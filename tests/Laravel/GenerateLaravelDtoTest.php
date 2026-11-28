@@ -579,10 +579,104 @@ final class GenerateLaravelDtoTest extends TestCase
         // A JSON object whose keys are 0..n-1 is still an object — the check must not overreach.
         $this->assertSame([], $verdict('{"flags":{"0":1,"1":2}}'));
         $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[1,2]}'));
-        // `[]` is an empty LIST on the wire, and the raw body still says so: refused as runtime refuses
-        // it. The empty object is `{}`.
-        $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[]}'));
+        // `[]` is how PHP encodes an empty array — `json_encode([])` — so it is what a PHP client sends
+        // for `{}`: the empty object. A non-empty list stays refused (above).
+        $this->assertSame([], $verdict('{"flags":[]}'));
         $this->assertSame([], $verdict('{"flags":{}}'));
+    }
+
+    /**
+     * An empty JSON array for a `type: object` whose fields are all optional is the empty object a PHP
+     * client sends (`json_encode([])`), on a property, one object further down and as the whole body;
+     * a non-empty list stays refused. Driven through the real validator with the RAW body the
+     * FormRequest hands `withValidator()`.
+     */
+    public function testAnEmptyJsonArrayIsTheEmptyObjectForATypeObject(): void
+    {
+        $target = $this->outputDirectory . '/LvEmptyObject';
+        if (!is_dir($target)) {
+            mkdir($target, 0o755, true);
+        }
+
+        $optionalObject = static fn(array $properties): array => ['type' => 'object', 'properties' => $properties];
+        $this->generator->generateFromArray([
+            'openapi' => '3.0.3',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [
+                '/widgets' => [
+                    'post' => [
+                        'operationId' => 'widgetsSearch',
+                        'requestBody' => [
+                            'content' => ['application/json' => ['schema' => $optionalObject([
+                                'filters' => $optionalObject([
+                                    'colour' => ['type' => 'string'],
+                                    'size' => ['type' => 'integer'],
+                                ]),
+                                // `propertyNames` and `additionalProperties: false` are the interpreter's: it is asked too.
+                                'keyed' => ['type' => 'object', 'propertyNames' => ['pattern' => '^x'], 'additionalProperties' => false, 'properties' => ['xa' => ['type' => 'integer']]],
+                                'either' => ['oneOf' => [$optionalObject(['hue' => ['type' => 'string']]), ['type' => 'string']]],
+                                'deep' => ['anyOf' => [['type' => 'array', 'items' => ['type' => 'object']], ['type' => 'integer']]],
+                                'nested' => ['oneOf' => [['oneOf' => [['type' => 'object']]], ['type' => 'string']]],
+                                'outer' => $optionalObject([
+                                    'inner' => $optionalObject(['tint' => ['type' => 'string']]),
+                                ]),
+                            ])]],
+                        ],
+                        'responses' => ['200' => ['description' => 'ok']],
+                    ],
+                ],
+            ],
+        ], $target, 'LvEmptyObject', 'laravel');
+
+        if (!class_exists(FormRequest::class)) {
+            require_once __DIR__ . '/Stub/form-request.php';
+        }
+        $files = glob($target . '/*.php') ?: [];
+        // The FormRequest names the DTO, so the DTOs go first.
+        usort($files, static fn(string $a, string $b): int => (int)str_ends_with($a, 'FormRequest.php') <=> (int)str_ends_with($b, 'FormRequest.php'));
+        foreach ($files as $file) {
+            require_once $file;
+        }
+
+        $factory = new Factory(new Translator(new ArrayLoader(), 'en'));
+        $verdict = static function (string $json) use ($factory): array {
+            /** @var array<string, mixed> $payload */
+            $payload = (array)json_decode($json, true);
+            $formRequest = \LvEmptyObject\WidgetsPostRequestFormRequest::create(
+                uri: '/widgets',
+                method: 'POST',
+                server: ['CONTENT_TYPE' => 'application/json'],
+                content: $json,
+            );
+
+            /** @var array<string, mixed> $rules */
+            $rules = $formRequest->rules();
+            $validator = $factory->make($payload, $rules);
+            $formRequest->withValidator($validator);
+
+            /** @var array<int, string> $errors */
+            $errors = $validator->errors()->all();
+
+            return $errors;
+        };
+
+        $this->assertSame([], $verdict('{"filters":[]}'));
+        $this->assertSame([], $verdict('{"filters":{}}'));
+        $this->assertSame([], $verdict('{"outer":{"inner":[]}}'));
+        $this->assertSame([], $verdict('{"outer":[]}'));
+        $this->assertSame([], $verdict('{"keyed":[]}'));
+        $this->assertSame([], $verdict('{"either":[]}'));
+        $this->assertSame([], $verdict('{"deep":[[]]}'));
+        $this->assertSame([], $verdict('{"nested":[]}'));
+        $this->assertNotSame([], $verdict('{"deep":[[1]]}'));
+        $this->assertNotSame([], $verdict('{"nested":[1]}'));
+        $this->assertNotSame([], $verdict('{"keyed":[1]}'));
+        $this->assertNotSame([], $verdict('{"either":[1]}'));
+        $this->assertSame([], $verdict('[]'));
+        $this->assertSame([], $verdict('{"filters":{"colour":"red","size":2}}'));
+        $this->assertSame(['filters expects object, got array.'], $verdict('{"filters":["red"]}'));
+        $this->assertSame(['outer.inner expects object, got array.'], $verdict('{"outer":{"inner":[1]}}'));
+        $this->assertSame(['JSON body must be an object, got array.'], $verdict('[1]'));
     }
 
     private function generateEndpointSpec(string $namespace): string

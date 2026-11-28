@@ -89,8 +89,11 @@ final class MorphDiscriminatorTest extends TestCase
         $this->assertSame('circle', $circle->shape->{$phpName});
         $this->assertSame(4, $square->shape->a);
 
-        // And back out under the name the document uses, not the PHP one.
-        $this->assertSame(['shape' => ['r' => 3, $wireName => 'circle']], $circle->toArray());
+        // And back out under the name the document uses, not the PHP one — in schema order: the tag the
+        // base declares came out last, behind the member's own properties.
+        $this->assertSame(['shape' => [$wireName => 'circle', 'r' => 3]], $circle->toArray());
+        $this->assertSame([$wireName, 'a'], array_keys($square->shape->toArray()));
+        $this->assertSame(sprintf('{"%s":"square","a":4}', $wireName), $square->shape->toJson());
     }
 
     /**

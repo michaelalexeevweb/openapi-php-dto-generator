@@ -252,6 +252,41 @@ trait RendersLaravelDataDto
             ];
         }
 
+        // laravel-data transforms the properties in reflection order — the class's own first, then the
+        // ones its base declares — so a member of a discriminated union wrote the tag its base holds
+        // LAST, where the schema and every other mode write it in place. The class puts the keys back
+        // in schema order in its own `transform()`.
+        $schemaKeyOrderLiteral = null;
+        if ($morphDiscriminator !== null) {
+            $wireOrder = [];
+            foreach ($properties as $property) {
+                if (($property['writeOnly'] ?? null) !== true) {
+                    $wireOrder[] = $property['openApiName'];
+                }
+            }
+            if ($wireOrder !== [] && $wireOrder[array_key_last($wireOrder)] !== $morphDiscriminator) {
+                $schemaKeyOrderLiteral = $this->renderPhpArrayLiteral($wireOrder, 2);
+            }
+        }
+        if ($wireNameRestore === null && $schemaKeyOrderLiteral !== null) {
+            $wireNameRestore = [
+                'namesLiteral' => null,
+                'contextRef' => $this->libraryClassRef(
+                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
+                    namespace: $namespace,
+                    useStatements: $useStatements,
+                ),
+                'contextFactoryRef' => $this->libraryClassRef(
+                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
+                    namespace: $namespace,
+                    useStatements: $useStatements,
+                ),
+                'optionalRef' => null,
+                'reflectionRef' => null,
+                'propertyRef' => null,
+            ];
+        }
+
         // A date beside a non-string scalar is cast only when a string arrives — see the template.
         // A date beside a string enum (`BoxA|DateTimeImmutable`) is cast only when a string arrives
         // that is no case of the enum: the constructor turns the case into the enum, and the date
@@ -445,6 +480,7 @@ trait RendersLaravelDataDto
             'declaredParams' => $this->inSchemaOrder($className, $params),
             'wireNameRestore' => $wireNameRestore,
             'emptyObjectWrite' => $emptyObjectWrite,
+            'schemaKeyOrderLiteral' => $schemaKeyOrderLiteral,
             'temporalUnionCast' => $temporalUnionCast,
             'untypedAbsence' => $untypedAbsence,
             'tracksDefaultedPresence' => $defaultedNames !== [],

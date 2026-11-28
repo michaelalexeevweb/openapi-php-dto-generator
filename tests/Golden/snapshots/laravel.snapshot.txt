@@ -1,4 +1,4 @@
-# laravel mode — 106 files, 33183 lines
+# laravel mode — 106 files, 33169 lines
 # spec: OpenApiExamples/test.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -8654,10 +8654,9 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -11258,10 +11257,9 @@ final class ApplicatorRefs implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -11795,7 +11793,7 @@ final class ApplicatorRefs implements JsonSerializable
         return match ($type) {
             'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
             'string' => is_string($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             default => true,
         };
     }
@@ -15255,10 +15253,9 @@ final class ChainLink implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -15915,10 +15912,9 @@ final class ChainMiddle implements JsonSerializable
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -17088,10 +17084,9 @@ final class ContainerAliases implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -17820,10 +17815,9 @@ final class Containers implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -18304,7 +18298,7 @@ final class Containers implements JsonSerializable
         return match ($type) {
             'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
             'string' => is_string($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             default => true,
         };
     }
@@ -20769,10 +20763,9 @@ final class ItemBounds implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -21671,10 +21664,9 @@ final class NestedContainers implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -22501,10 +22493,9 @@ final class NullableContainerValues implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -26175,10 +26166,9 @@ final class Test2 implements JsonSerializable
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -26607,7 +26597,7 @@ final class Test2 implements JsonSerializable
 
         return match ($type) {
             'string' => is_string($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             'null' => $value === null,
             default => true,
         };
@@ -28826,10 +28816,9 @@ final class TreeNode implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -30112,10 +30101,9 @@ final class UnionUnderContainer implements JsonSerializable
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -30651,7 +30639,7 @@ final class UnionUnderContainer implements JsonSerializable
             'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
             'string' => is_string($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             default => true,
         };
     }
@@ -31867,10 +31855,9 @@ final class User implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -32664,10 +32651,9 @@ final class User2 implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', $path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }

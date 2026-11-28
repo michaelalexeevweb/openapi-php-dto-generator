@@ -182,6 +182,12 @@ if ($dto->isEmailInRequest()) {
 }
 ```
 
+An optional property with a schema `default` that does not admit null has the default as its constructor
+default instead, and admits no null: `int|UnsetValue $page = 1`, `getPage(): int` — before 2.15.169
+`int|UnsetValue|null` and `?int`. Passed as `UnsetValue::UNSET` it is left out of the written payload and
+reads as the default. With `nullable: true` it stays `int|UnsetValue|null` and `?int`. A parameter with
+such a default is `int $limit = 10`, `getLimit(): int`.
+
 A parameter records where it came from instead: ask `isPageInQuery()` (or `…InPath()`, `…InHeader()`,
 `…InCookie()`) for a parameter, `isXInRequest()` for a body field.
 

@@ -274,7 +274,9 @@ final class Tapped extends Event
 
 PHP accepts the redeclaration only with the SAME type, so a base property some variant types
 differently stays that variant's alone (and a discriminator typed differently keeps the layout above).
-Before 2.15.99 the base declared only the discriminator, and every variant wrote it last.
+Before 2.15.99 the base declared only the discriminator, and every variant wrote it last. Where the
+base still declares the discriminator alone, the variant's `transform()` puts the keys back in schema
+order since 2.15.169.
 
 A `propertyName` that is not a PHP identifier — `pet_type` — gets a `#[MapName('pet_type')]` on the base
 alongside `#[PropertyForMorph]`. The morph runs before there is an object, and laravel-data looks the
@@ -339,10 +341,11 @@ strings — `"1"` was no int-backed enum case. A path parameter comes in later, 
 
 A request body sent as a non-empty JSON array is refused under `payload` with `JSON body must be an
 object, got array.`; it decodes to the PHP array an object keyed 0..n-1 does. At the root `[]` is the
-empty object, what `postJson()` sends with no data. Nested, the raw body decides since 2.15.147: `[]` is
-refused for a `type: object` property, `{}` for a list, and `{}` for a union of an object and an `array`
-member is judged as the object. Runtime mode refuses `[]` wherever an object is asked for, at the root
-and nested alike.
+empty object, what `postJson()` sends with no data — and nested too, as `json_encode([])` writes an
+empty PHP array (2.15.147 to 2.15.168 refused it there); a non-empty list stays refused. The raw body
+decides the rest since 2.15.147: `{}` is refused for a list, and `{}` for a union of an object and an
+`array` member is judged as the object. Runtime mode refuses `[]` wherever an object is asked for, at the
+root and nested alike.
 
 
 ## Divergences from the other modes
@@ -433,9 +436,6 @@ All measured and pinned; the full table with reasons is in
   enum (`"8812"` was a "Could not cast enum" 500); with `UnitEnum` it stands aside, and the constructor
   picks the case — `Tone::tryFrom()` for a value of the enum's backing type, the scalar as sent
   otherwise — as Laravel mode's hydrator does;
-- normalizes a member of a `oneOf` discriminated union with the discriminator LAST, because it is
-  inherited from the abstract base and PHP lists a class's own properties first. Same keys, same values.
-  An `allOf` union keeps the schema's order — its members redeclare the base's properties;
 - accepts a numeric string for `integer` / `number`, and `0`, `1`, `"0"`, `"1"` for `boolean`, in a
   JSON body. Laravel's own rules are lenient there, and Laravel mode refuses them only by reading the
   raw body in its `withValidator()`, a check this mode does not make;

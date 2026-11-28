@@ -959,17 +959,6 @@ final class NormalizationParityTest extends TestCase
                 'json' => '{"shape":{"kind":"circle","r":3}}',
                 'runtime' => ['shape' => ['kind' => 'circle', 'r' => 3]],
                 'symfony' => ['shape' => ['kind' => 'circle', 'r' => 3]],
-                'diverges' => [
-                    'laravel-data' => [
-                        'expected' => ['shape' => ['r' => 3, 'kind' => 'circle']],
-                        'reason' => 'the discriminated base is an abstract Data class here, not an '
-                            . 'interface, so the discriminator is an INHERITED property — and PHP '
-                            . 'reflection lists a class\'s own properties before its parent\'s, which is '
-                            . 'the order laravel-data normalizes in. Same keys and same values; JSON '
-                            . 'object order carries no meaning, and assertSame is the only thing that '
-                            . 'sees a difference here.',
-                    ],
-                ],
             ],
             'array of a discriminated union' => [
                 'schema' => self::object(
@@ -990,15 +979,6 @@ final class NormalizationParityTest extends TestCase
                 'json' => '{"shapes":[{"kind":"circle","r":3},{"kind":"square","a":4}]}',
                 'runtime' => ['shapes' => [['kind' => 'circle', 'r' => 3], ['kind' => 'square', 'a' => 4]]],
                 'symfony' => ['shapes' => [['kind' => 'circle', 'r' => 3], ['kind' => 'square', 'a' => 4]]],
-                'diverges' => [
-                    'laravel-data' => [
-                        'expected' => ['shapes' => [['r' => 3, 'kind' => 'circle'], ['a' => 4, 'kind' => 'square']]],
-                        'reason' => 'the same inherited-discriminator key order as the scalar union case, '
-                            . 'once per element: the base is an abstract Data class, so `kind` is an '
-                            . 'INHERITED property and PHP reflection lists a class\'s own properties '
-                            . 'first. Same keys and same values; only assertSame sees it.',
-                    ],
-                ],
             ],
             // The same union with a discriminator whose wire name is NOT a PHP identifier. laravel-data
             // reads the discriminator before it has an object — `DataMorphClassResolver` looks the value
@@ -1020,14 +1000,6 @@ final class NormalizationParityTest extends TestCase
                 'json' => '{"shape":{"pet_type":"circle","r":3}}',
                 'runtime' => ['shape' => ['pet_type' => 'circle', 'r' => 3]],
                 'symfony' => ['shape' => ['pet_type' => 'circle', 'r' => 3]],
-                'diverges' => [
-                    'laravel-data' => [
-                        'expected' => ['shape' => ['r' => 3, 'pet_type' => 'circle']],
-                        'reason' => 'the inherited-discriminator key order of the case above, unchanged '
-                            . 'by the name mapping: PHP reflection lists a class\'s own properties '
-                            . 'before its parent\'s, and the discriminator lives on the abstract base.',
-                    ],
-                ],
             ],
             // Document strings that are PHP syntax inside a single-quoted literal. Each lands in the
             // generated class — as a wire name, an enum case value, a pattern, a discriminator name and
@@ -1077,14 +1049,6 @@ final class NormalizationParityTest extends TestCase
                 'json' => (string)json_encode(['shape' => [self::QUOTED_WIRE_NAME => self::QUOTED_VALUE, 'r' => 3]]),
                 'runtime' => ['shape' => [self::QUOTED_WIRE_NAME => self::QUOTED_VALUE, 'r' => 3]],
                 'symfony' => ['shape' => [self::QUOTED_WIRE_NAME => self::QUOTED_VALUE, 'r' => 3]],
-                'diverges' => [
-                    'laravel-data' => [
-                        'expected' => ['shape' => ['r' => 3, self::QUOTED_WIRE_NAME => self::QUOTED_VALUE]],
-                        'reason' => 'the inherited-discriminator key order of "discriminated union": PHP '
-                            . 'reflection lists a class\'s own properties before its parent\'s, and the '
-                            . 'discriminator lives on the abstract base.',
-                    ],
-                ],
             ],
             // The default reaches the output only where the constructor default fills an absent key — see
             // "optional property with a default, absent" — and there it must be the document's string.

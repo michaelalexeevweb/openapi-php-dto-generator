@@ -1832,8 +1832,10 @@ PHP;
                 // indistinguishable from a list, so any array satisfies `object` here. Only the runtime
                 // deserializer sees the raw JSON and can refuse an array for a `type: object` property —
                 // and Laravel, once it has put every JSON object of the raw body back as a `\stdClass`.
+                // There `[]` still counts: it is how PHP encodes an empty array, `json_encode([])`, so it
+                // is what every PHP client sends for `{}`. A non-empty list is no object.
                 'object' => $readsRawJsonShapes
-                    ? 'is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown)'
+                    ? 'is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown))'
                     : 'is_array($value) || is_object($value)',
                 'null' => '$value === null',
             ];

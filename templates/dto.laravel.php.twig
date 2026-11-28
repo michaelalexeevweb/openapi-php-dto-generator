@@ -634,10 +634,9 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
         foreach ({% if reachesRecursion %}[...{{ objectPathsExpression }}, ...$recursivePaths['objectPaths']]{% else %}{{ objectPathsExpression }}{% endif %} as $path) {
 {{ splitPath }}            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                // Decoded, it was the empty object a PHP client sends as `json_encode([])` — the body
-                // is what the client sent, and `json_encode(new \stdClass())` is its empty object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }

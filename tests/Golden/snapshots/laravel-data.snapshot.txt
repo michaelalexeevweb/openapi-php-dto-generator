@@ -1,4 +1,4 @@
-# laravel-data mode — 80 files, 26727 lines
+# laravel-data mode — 80 files, 26799 lines
 # spec: OpenApiExamples/test.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -5690,8 +5690,9 @@ final class ApiTestSerializationGetQueryParams extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -7250,8 +7251,9 @@ final class ApplicatorRefs extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -7614,7 +7616,7 @@ final class ApplicatorRefs extends Data
         return match ($type) {
             'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
             'string' => is_string($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             default => true,
         };
     }
@@ -10522,8 +10524,9 @@ final class ChainLink extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -11191,8 +11194,9 @@ final class ChainMiddle extends Data
 
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -11578,6 +11582,8 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
 use LogicException;
+use Spatie\LaravelData\Support\Transformation\TransformationContext;
+use Spatie\LaravelData\Support\Transformation\TransformationContextFactory;
 
 use function array_key_exists;
 use function array_keys;
@@ -11610,6 +11616,33 @@ final class Circle extends Shape
         public readonly int $radius,
     ) {
         parent::__construct($kind);
+    }
+
+    /**
+     * laravel-data's own transform, with the keys in schema order.
+     *
+     * @return array<array-key, mixed>
+     */
+    public function transform(
+        null|TransformationContextFactory|TransformationContext $transformationContext = null,
+    ): array {
+        /** @var array<array-key, mixed> $restored */
+        $restored = parent::transform($transformationContext);
+
+        // laravel-data writes the class's own properties before the ones its base declares, so the
+        // discriminator came out last. In schema order, as every other mode writes it.
+        $ordered = [];
+        foreach ([
+            'kind',
+            'radius',
+        ] as $wireName) {
+            if (array_key_exists($wireName, $restored)) {
+                $ordered[$wireName] = $restored[$wireName];
+            }
+        }
+        $restored = $ordered + $restored;
+
+        return $restored;
     }
 
     /**
@@ -12281,8 +12314,9 @@ final class ContainerAliases extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -13077,8 +13111,9 @@ final class Containers extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -13415,7 +13450,7 @@ final class Containers extends Data
         return match ($type) {
             'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
             'string' => is_string($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             default => true,
         };
     }
@@ -15604,8 +15639,9 @@ final class ItemBounds extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -16481,8 +16517,9 @@ final class NestedContainers extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -17227,8 +17264,9 @@ final class NullableContainerValues extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -18818,6 +18856,8 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
 use LogicException;
+use Spatie\LaravelData\Support\Transformation\TransformationContext;
+use Spatie\LaravelData\Support\Transformation\TransformationContextFactory;
 
 use function array_key_exists;
 use function array_keys;
@@ -18850,6 +18890,33 @@ final class Square extends Shape
         public readonly int $side,
     ) {
         parent::__construct($kind);
+    }
+
+    /**
+     * laravel-data's own transform, with the keys in schema order.
+     *
+     * @return array<array-key, mixed>
+     */
+    public function transform(
+        null|TransformationContextFactory|TransformationContext $transformationContext = null,
+    ): array {
+        /** @var array<array-key, mixed> $restored */
+        $restored = parent::transform($transformationContext);
+
+        // laravel-data writes the class's own properties before the ones its base declares, so the
+        // discriminator came out last. In schema order, as every other mode writes it.
+        $ordered = [];
+        foreach ([
+            'kind',
+            'side',
+        ] as $wireName) {
+            if (array_key_exists($wireName, $restored)) {
+                $ordered[$wireName] = $restored[$wireName];
+            }
+        }
+        $restored = $ordered + $restored;
+
+        return $restored;
     }
 
     /**
@@ -20284,8 +20351,9 @@ final class Test2 extends Data
 
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -20626,7 +20694,7 @@ final class Test2 extends Data
 
         return match ($type) {
             'string' => is_string($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             'null' => $value === null,
             default => true,
         };
@@ -22506,8 +22574,9 @@ final class TreeNode extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -23779,8 +23848,9 @@ final class UnionUnderContainer extends Data
 
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -24255,7 +24325,7 @@ final class UnionUnderContainer extends Data
             'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
             'string' => is_string($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_object($value) || (is_array($value) && !self::$openApiJsonShapesKnown),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !self::$openApiJsonShapesKnown)),
             default => true,
         };
     }
@@ -25562,8 +25632,9 @@ final class User extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -26380,8 +26451,9 @@ final class User2 extends Data
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }

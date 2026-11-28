@@ -472,6 +472,37 @@ trait RendersRuntimeDto
     }
 
     /**
+     * The constructor default of an OPTIONAL property whose schema `default` does not admit null —
+     * `page: {type: integer, default: 1}` — or null when that does not apply. Such a property always
+     * has a value: the default when the key is missing, what was sent otherwise. It used to take and
+     * answer `null` anyway (`int|UnsetValue|null $page = 1`, `getPage(): ?int`), so every reader
+     * null-checked a value that cannot be null. A body field keeps `UnsetValue`, so it can still be
+     * left out of the written payload, and reads as the default then; a parameter is `int $limit = 10`.
+     *
+     * @param SchemaProperty $property
+     */
+    private function runtimeDefaultInsteadOfNull(array $property, string $namespace): ?string
+    {
+        if ($property['required'] || $property['default'] === null || ($property['schemaNullable'] ?? true) !== false) {
+            return null;
+        }
+
+        $phpType = $property['type'];
+        if (str_contains($phpType, '<') || $phpType === 'array' || $phpType === '?array') {
+            $phpType = 'array';
+        } else {
+            $phpType = $this->formatPhpTypeForNamespace($phpType, $namespace);
+        }
+        // `mixed` admits null whatever the schema says: nothing to narrow.
+        if ($phpType === 'mixed') {
+            return null;
+        }
+        $rendered = $this->renderDefaultValue($property['default'], $phpType, $property['type']);
+
+        return str_starts_with($rendered, ' = ') ? substr($rendered, 3) : null;
+    }
+
+    /**
      * @param SchemaProperty $property
      * @return array{
      *     description: ?string,
@@ -487,10 +518,15 @@ trait RendersRuntimeDto
      *     inCookieFlagName: string,
      *     isArray: bool,
      *     usesUnsetSentinel: bool,
+     *     unsetFallback: string,
      * }
      */
     private function resolvePropertyDeclarationData(array $property, string $namespace): array
     {
+        $defaultInsteadOfNull = $this->runtimeDefaultInsteadOfNull($property, $namespace);
+        if ($defaultInsteadOfNull !== null) {
+            $property['nullable'] = false;
+        }
         $phpType = $property['type'];
         $phpDocType = $property['type'];
         $isArray = false;
@@ -531,6 +567,8 @@ trait RendersRuntimeDto
             'inCookieFlagName' => $this->normalizeInCookieFlagName($property['name']),
             'isArray' => $isArray,
             'usesUnsetSentinel' => $this->propertyUsesUnsetSentinel($property),
+            // What an array property holds when the argument was `UnsetValue::UNSET`.
+            'unsetFallback' => $defaultInsteadOfNull ?? 'null',
         ];
     }
 
@@ -556,6 +594,10 @@ trait RendersRuntimeDto
      */
     private function resolveConstructorParameterData(array $property, string $namespace, bool $tracksArgPresence): array
     {
+        $defaultInsteadOfNull = $this->runtimeDefaultInsteadOfNull($property, $namespace);
+        if ($defaultInsteadOfNull !== null) {
+            $property['nullable'] = false;
+        }
         $phpType = $property['type'];
         $phpDocType = $property['type'];
         $isArray = false;
@@ -598,9 +640,10 @@ trait RendersRuntimeDto
             // description) used to emit a class that could not be loaded at all. `mixed` already admits
             // the sentinel and null, so it stands alone and the presence tracking is unaffected — the
             // constructor default is still `UnsetValue::UNSET`.
+            // A schema default that admits no null leaves the sentinel alone: the default stands in for it.
             $type = in_array('mixed', $members, true)
                 ? 'mixed'
-                : implode('|', $members) . '|UnsetValue|null';
+                : implode('|', $members) . ($defaultInsteadOfNull !== null ? '|UnsetValue' : '|UnsetValue|null');
 
             // No explicit default → the sentinel itself is the constructor default.
             if ($defaultValue === '') {
@@ -703,6 +746,7 @@ trait RendersRuntimeDto
      *     nullableArray: bool,
      *     usesUnsetSentinel: bool,
      *     getterUsesSentinel: bool,
+     *     unsetFallback: string,
      *     hasObjectGetter: bool,
      *     objectGetterMethodName: string,
      *     objectGetterReturnType: string,
@@ -713,6 +757,12 @@ trait RendersRuntimeDto
      */
     private function resolveMethodPropertyData(array $property, string $namespace): array
     {
+        $defaultInsteadOfNull = $this->runtimeDefaultInsteadOfNull($property, $namespace);
+        if ($defaultInsteadOfNull !== null) {
+            $property['nullable'] = false;
+        }
+        // Whether an unset sentinel reads as null: not where the schema default stands in for it.
+        $unsetReadsAsNull = $defaultInsteadOfNull === null;
         $phpType = $property['type'];
         $phpDocType = $property['type'];
 
@@ -775,10 +825,10 @@ trait RendersRuntimeDto
 
         if ($phpType === 'DateTimeImmutable' && $temporalFormat !== null) {
             $returnKind = 'temporal';
-            $returnType = $property['nullable'] || $usesUnsetSentinel ? '?string' : 'string';
+            $returnType = $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull) ? '?string' : 'string';
             $expectedFormat = $temporalFormat;
             $phpDateFormat = $temporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
-            $isNullableTemporal = $property['nullable'] || $usesUnsetSentinel;
+            $isNullableTemporal = $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull);
         } elseif (
             in_array('DateTimeImmutable', explode('|', ltrim($phpType, '?')), true)
             && ($property['unionTemporalFormats'] ?? []) !== []
@@ -801,7 +851,7 @@ trait RendersRuntimeDto
             $docReturnType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
         }
 
-        if ($usesUnsetSentinel) {
+        if ($usesUnsetSentinel && $unsetReadsAsNull) {
             $returnType = $this->ensureTypeAllowsNull($returnType);
             if (is_string($docReturnType)) {
                 $docReturnType = $this->ensureTypeAllowsNull($docReturnType);
@@ -823,7 +873,7 @@ trait RendersRuntimeDto
         if ($returnKind === 'temporalArray') {
             $objectGetterReturnType = $returnType;
             $objectGetterDocReturnType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
-            if ($usesUnsetSentinel) {
+            if ($usesUnsetSentinel && $unsetReadsAsNull) {
                 $objectGetterDocReturnType = $this->ensureTypeAllowsNull($objectGetterDocReturnType);
             }
         }
@@ -902,6 +952,8 @@ trait RendersRuntimeDto
             'nullableArray' => $property['nullable'],
             'usesUnsetSentinel' => $usesUnsetSentinel,
             'getterUsesSentinel' => $getterUsesSentinel,
+            // What the getter answers for `UnsetValue::UNSET`: null, or the schema default.
+            'unsetFallback' => $defaultInsteadOfNull ?? 'null',
             'hasObjectGetter' => $hasObjectGetter,
             'objectGetterMethodName' => $objectGetterMethodName,
             'objectGetterReturnType' => $objectGetterReturnType,

@@ -184,7 +184,7 @@ interface {{ className }}
 {% for property in privateProperties %}
 {% if property.isArray %}
 {% if property.usesUnsetSentinel %}
-        $this->{{ property.name }} = ${{ property.name }} !== {{ unsetValueRef }}::UNSET ? ${{ property.name }} : null;
+        $this->{{ property.name }} = ${{ property.name }} !== {{ unsetValueRef }}::UNSET ? ${{ property.name }} : {{ property.unsetFallback|raw }};
 {% else %}
         $this->{{ property.name }} = ${{ property.name }};
 {% endif %}
@@ -218,24 +218,30 @@ interface {{ className }}
     public function {{ property.methodName }}(): {{ property.returnType }}
     {
 {% if property.returnKind == 'temporal' %}
-{% if property.usesUnsetSentinel %}
+{% set subject = '$this->' ~ property.name %}
+{% if property.usesUnsetSentinel and property.unsetFallback == 'null' %}
         if ($this->{{ property.name }} === {{ unsetValueRef }}::UNSET) {
             return null;
         }
 
+{% elseif property.usesUnsetSentinel %}
+        // Left out, it reads as the schema default.
+        $value = $this->{{ property.name }} !== {{ unsetValueRef }}::UNSET ? $this->{{ property.name }} : {{ property.unsetFallback|raw }};
+
+{% set subject = '$value' %}
 {% endif %}
 {% if property.isNullableTemporal %}
-        if ($this->{{ property.name }} === null) {
+        if ({{ subject|raw }} === null) {
             return null;
         }
 
 {% endif %}
 {% if property.phpDateFormat == 'c' %}
-        return $this->{{ property.name }}->format('u') === '000000'
-            ? $this->{{ property.name }}->format('c')
-            : $this->{{ property.name }}->format('Y-m-d\TH:i:s.uP');
+        return {{ subject|raw }}->format('u') === '000000'
+            ? {{ subject|raw }}->format('c')
+            : {{ subject|raw }}->format('Y-m-d\TH:i:s.uP');
 {% else %}
-        return $this->{{ property.name }}->format('{{ property.phpDateFormat|php_string }}');
+        return {{ subject|raw }}->format('{{ property.phpDateFormat|php_string }}');
 {% endif %}
 {% elseif property.returnKind == 'temporalArray' %}
 {% if property.temporalArrayNullable %}
@@ -261,7 +267,7 @@ interface {{ className }}
 {% endif %}
 {% else %}
 {% if property.getterUsesSentinel %}
-        return $this->{{ property.name }} !== {{ unsetValueRef }}::UNSET ? $this->{{ property.name }} : null;
+        return $this->{{ property.name }} !== {{ unsetValueRef }}::UNSET ? $this->{{ property.name }} : {{ property.unsetFallback|raw }};
 {% else %}
         return $this->{{ property.name }};
 {% endif %}
@@ -278,7 +284,7 @@ interface {{ className }}
     {
 {% if property.getterUsesSentinel %}
         if ($this->{{ property.name }} === {{ unsetValueRef }}::UNSET) {
-            return null;
+            return {{ property.unsetFallback|raw }};
         }
 
 {% endif %}

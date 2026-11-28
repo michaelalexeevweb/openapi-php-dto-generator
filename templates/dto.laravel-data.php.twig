@@ -494,8 +494,10 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      * `array_merge()`s the result with the additional data, which renumbers an integer key, so
      * `{"2": …}` came out as a list. The renumbered keys keep their positions, and those follow the
      * properties in declaration order, skipping what was not written.
-{% else %}
+{% elseif emptyObjectWrite.writesNested|default(false) %}
      * laravel-data's own transform, with an empty nested object or map written as one.
+{% else %}
+     * laravel-data's own transform, with the keys in schema order.
 {% endif %}
 {% if emptyObjectWrite.nestedLiteral|default(null) is not null or emptyObjectWrite.itemsLiteral|default(null) is not null %}
      *
@@ -560,6 +562,18 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                 $restored[$wireName] = self::openApiEmptyObjects($restored[$wireName], $shape);
             }
         }
+{% endif %}
+{% if schemaKeyOrderLiteral|default(null) is not null %}
+
+        // laravel-data writes the class's own properties before the ones its base declares, so the
+        // discriminator came out last. In schema order, as every other mode writes it.
+        $ordered = [];
+        foreach ({{ schemaKeyOrderLiteral|raw }} as $wireName) {
+            if (array_key_exists($wireName, $restored)) {
+                $ordered[$wireName] = $restored[$wireName];
+            }
+        }
+        $restored = $ordered + $restored;
 {% endif %}
 
         return $restored;
@@ -1071,8 +1085,9 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 
         foreach ({% if reachesRecursion %}[...{{ objectPathsExpression }}, ...self::openApiRecursivePaths($decoded)['objectPaths']]{% else %}{{ objectPathsExpression }}{% endif %} as $path) {
             foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
-                // `[]` too: the raw body says it is an empty LIST, and the schema asks for an object.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }

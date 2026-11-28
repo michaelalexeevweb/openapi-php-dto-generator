@@ -160,11 +160,12 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;', $content);
         $this->assertStringContainsString('private readonly int $userId', $content);
         $this->assertStringContainsString('private readonly string $postId', $content);
-        $this->assertStringContainsString('private readonly ?int $page', $content);
+        // A parameter with a default always has a value: no null in its type (2.15.169).
+        $this->assertStringContainsString('private readonly int $page', $content);
         $this->assertStringContainsString('private readonly int|UnsetValue|null $limit', $content);
         $this->assertStringContainsString('public function getUserId(): int', $content);
         $this->assertStringContainsString('public function getPostId(): string', $content);
-        $this->assertStringContainsString('public function getPage(): ?int', $content);
+        $this->assertStringContainsString('public function getPage(): int', $content);
         $this->assertStringContainsString('public function getLimit(): ?int', $content);
         $this->assertStringContainsString('public function isUserIdInPath(): bool', $content);
         $this->assertStringContainsString('public function isPostIdInPath(): bool', $content);
@@ -3010,7 +3011,7 @@ final class GenerateDtoCommandTest extends TestCase
         // Required params first; the optional default-valued field carries the UnsetValue sentinel
         // (so it can still be omitted) while keeping the declared default as its constructor value.
         $this->assertMatchesRegularExpression(
-            pattern: '/public function __construct\(\s*array \$userIds,\s*private readonly UserTypeEnum\|UnsetValue\|null \$user = UserTypeEnum::ALL,/s',
+            pattern: '/public function __construct\(\s*array \$userIds,\s*private readonly UserTypeEnum\|UnsetValue \$user = UserTypeEnum::ALL,/s',
             string: $content,
         );
     }
@@ -3426,7 +3427,7 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertFileExists($file);
         $content = (string)file_get_contents($file);
 
-        $this->assertStringContainsString('TestEnumView|UnsetValue|null $testEnumValues = TestEnumView::SECOND', $content);
+        $this->assertStringContainsString('TestEnumView|UnsetValue $testEnumValues = TestEnumView::SECOND', $content);
     }
 
     public function testRefPropertyInheritsDefaultThroughSingleRefAllOf(): void
@@ -3464,7 +3465,7 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertFileExists($file);
         $content = (string)file_get_contents($file);
 
-        $this->assertStringContainsString('TestEnumView|UnsetValue|null $testEnumValues = TestEnumView::SECOND', $content);
+        $this->assertStringContainsString('TestEnumView|UnsetValue $testEnumValues = TestEnumView::SECOND', $content);
     }
 
     public function testInlineSiblingDefaultOverridesReferencedDefault(): void
@@ -3498,7 +3499,7 @@ final class GenerateDtoCommandTest extends TestCase
 
         $content = (string)file_get_contents($this->outputDirectory . '/TestRequest.php');
 
-        $this->assertStringContainsString('TestEnumView|UnsetValue|null $testEnumValues = TestEnumView::FIRST', $content);
+        $this->assertStringContainsString('TestEnumView|UnsetValue $testEnumValues = TestEnumView::FIRST', $content);
     }
 
     public function testOptionalBodyFieldWithDefaultKeepsUnsetSentinel(): void
@@ -3538,7 +3539,7 @@ final class GenerateDtoCommandTest extends TestCase
 
         // Sentinel union with the declared default as the constructor value.
         $this->assertStringContainsString(
-            needle: 'private readonly SampleEnumView|UnsetValue|null $stage = SampleEnumView::ALPHA',
+            needle: 'private readonly SampleEnumView|UnsetValue $stage = SampleEnumView::ALPHA',
             haystack: $content,
         );
         // Presence reflects whether the value was actually passed (not hardcoded true).
@@ -3547,9 +3548,9 @@ final class GenerateDtoCommandTest extends TestCase
             haystack: $content,
         );
         $this->assertStringNotContainsString('$this->stageInRequest = true;', $content);
-        // Getter unwraps the sentinel back to null.
+        // Getter reads the sentinel as the default: the schema admits no null.
         $this->assertStringContainsString(
-            needle: 'return $this->stage !== UnsetValue::UNSET ? $this->stage : null;',
+            needle: 'return $this->stage !== UnsetValue::UNSET ? $this->stage : SampleEnumView::ALPHA;',
             haystack: $content,
         );
     }

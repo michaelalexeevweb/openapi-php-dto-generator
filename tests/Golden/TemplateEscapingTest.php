@@ -48,7 +48,9 @@ final class TemplateEscapingTest extends TestCase
     private const array RAW_OUTPUTS = [
         'dto.php.twig' => [
             'entry.value|raw' => 'object constraints as a PHP array literal from renderPhpLiteral()',
+            'property.unsetFallback|raw' => '`null` or the schema default as renderDefaultValue() renders the constructor default',
             'requestBodyMediaTypes|raw' => 'the media-type list as a PHP array literal from renderPhpLiteral()',
+            'subject|raw' => '`$value` or `$this->` plus a sanitized PHP property name',
             'unionConstraints|raw' => 'oneOf/anyOf of generated member class names, built by runtimeUnionInterfaceConstraints()',
         ],
         'dto.symfony.php.twig' => [
@@ -75,6 +77,7 @@ final class TemplateEscapingTest extends TestCase
             'morphBase.guard.values|raw' => 'the discriminator values as an array literal, each via phpStringLiteral()',
             'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
             'wireNameRestore.namesLiteral|raw' => 'integer-like wire names as an array literal from renderPhpArrayLiteral()',
+            'schemaKeyOrderLiteral|raw' => 'the wire names in schema order as an array literal from renderPhpArrayLiteral()',
             'temporalUnionCast.enumsLiteral|raw' => 'property name (phpStringLiteral()) => list of generated enum class references (`Name::class`) as a PHP array literal',
             'temporalUnionCast.namesLiteral|raw' => 'sanitized PHP property names as an array literal, each via phpStringLiteral()',
             'temporalUnionCast.uncastLiteral|raw' => 'sanitized PHP property names as an array literal, each via phpStringLiteral()',

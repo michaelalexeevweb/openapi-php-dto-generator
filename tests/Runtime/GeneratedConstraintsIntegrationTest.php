@@ -3322,7 +3322,8 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         /** @var object{toArray: callable, getStage: callable, isStageInRequest: callable} $omitted */
         $omitted = new $cls([1, 2], \OpenapiPhpDtoGenerator\Contract\UnsetValue::UNSET);
         $this->assertFalse($omitted->isStageInRequest());
-        $this->assertNull($omitted->getStage());
+        // Left out, it still reads as the default: the schema admits no null (2.15.169).
+        $this->assertSame($enum::ALPHA, $omitted->getStage());
         $this->assertArrayNotHasKey('stage', $omitted->toArray());
 
         // Deserialization of a payload without the field → default applied, presence stays false.

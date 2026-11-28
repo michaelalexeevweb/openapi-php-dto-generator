@@ -3,6 +3,25 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 2.15.169 — 2026-11-28
+
+- laravel(-data): [] accepted as empty object again
+- laravel-data: discriminator written in schema order
+- runtime: defaulted optional admits no null
+
+**Regenerate after upgrading** (runtime, laravel, laravel-data).
+
+- laravel / laravel-data: an empty JSON array `[]` sent for a `type: object` property (`{"filters": []}`) is the
+  empty object again, as PHP clients encode an empty array — nested, as a list item and inside a union. It was
+  refused since 2.15.147 ("expects object, got array"). A non-empty list is still refused, and a union with an
+  `array` member still takes `[]` as the list. Runtime still refuses `[]` for an object (judged as sent);
+- laravel-data: a discriminated-union variant writes its properties in schema order — the tag declared by the
+  base came last;
+- runtime: an optional property with a schema `default` that does not admit null is
+  `T|UnsetValue $x = <default>` with getter `T` (was `T|UnsetValue|null` and `?T`); an UNSET value reads as the
+  default; a query/path parameter with a default is `T`. Wire output is unchanged. Passing an explicit `null` to
+  the constructor for such a property is now a TypeError — the schema never admitted it.
+
 ## 2.15.168 — 2026-11-28
 
 - undeclared required name fails generation
