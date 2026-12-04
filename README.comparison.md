@@ -6,9 +6,15 @@ installed and run**; every tool that reads an OpenAPI document got the same one,
 config and never saw the spec, so it holds no cell in the vocabulary or verdict tables. Nothing here is
 quoted from anyone's documentation — where a table says a tool accepts something, it accepted it.
 
-Measured 2026-08-19/20. Spec: `OpenApiExamples/test.yaml` as it stood that day (19 schemas, 589 lines; the file
+Measured 2026-08-19/20. Spec: `OpenApiExamples/test.yaml` (now `example-3.0.yaml`) as it stood that day (19 schemas, 589 lines; the file
 has grown since — a discriminated union,
 an undiscriminated `anyOf`, a scalar `oneOf`, recursion, `format`). Machine: Apple M3 Pro.
+
+**Historical record.** The tables below were measured with the 2.x release of each date, beside the
+competitor versions they name, and are kept as measured rather than refreshed. This library's column of
+[Verdicts on real payloads](#verdicts-on-real-payloads) was re-run with **3.0.0 on 2026-12-04**: all twelve
+verdicts and both quoted messages reproduce byte for byte. The competitor columns and the
+[startup-cost](#startup-cost) figures were not re-run for 3.0.
 
 ## What ran
 
@@ -226,8 +232,9 @@ interpretation is the 21.8 ms: it is paid on every process start because the doc
 Here the document is compiled into PHP array literals in the generated class (`getConstraints()` in
 runtime, a `private const` in the framework modes), so the cost does not exist.
 
-Current per-step numbers for all five modes are in [README.performance.md](README.performance.md); the
-figures above are kept as measured on the day, beside the competitors, rather than refreshed.
+Current per-step numbers for all five modes, measured with 3.0.0, are in
+[README.performance.md](README.performance.md); the figures above are historical — this library's rows are
+a 2.x release, kept as measured on the day beside the competitors rather than refreshed.
 
 ## Where we are behind
 
@@ -266,7 +273,7 @@ figures above are kept as measured on the day, beside the competitors, rather th
 
   Two things about the re-run itself are worth writing down. maxbeckers still does not start out of the
   box, for the reason footnote ¹ gives, and still needs `symfony/console` pinned below v8. And the full
-  `OpenApiExamples/test.yaml` no longer loads in a fresh league install at all: composer now resolves its
+  `OpenApiExamples/example-3.0.yaml` no longer loads in a fresh league install at all: composer now resolves its
   parser to `devizzent/cebe-php-openapi`, which refuses a boolean subschema our corpus carries on purpose.
   That is why league was re-measured on the reduced schema.
 

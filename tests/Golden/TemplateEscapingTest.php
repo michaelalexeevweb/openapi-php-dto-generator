@@ -58,9 +58,11 @@ final class TemplateEscapingTest extends TestCase
             'validationMethodsBlock|raw' => 'the emitted interpreter methods (RendersSchemaInterpreter), fixed code around sanitized names',
             'param.contextAttribute|raw' => 'a #[Context] attribute from symfonyContextAttribute(), format strings via phpStringLiteral()',
             'param.temporalDefault|raw' => 'a `new DateTimeImmutable(…)` default, the date via escapeSingleQuoted() in the renderer',
+            'param.presenceFallback|raw' => 'the presence comparison: a sanitized property name against its own default literal or temporal default',
             'param.constructorValue|raw' => 'the constructor assignment expression: sanitized property names and fixed code',
             'param.assignedValue|raw' => 'the property assignment expression: sanitized property names and fixed code',
             'param.factoryDefault|raw' => 'a ` = <literal>` default from the shared default-literal builder (escapeSingleQuoted())',
+            'param.factoryOptionalDefault|raw' => 'the property\'s own default (shared default-literal builder, escapeSingleQuoted()) or ` = null`',
         ],
         'dto.laravel.php.twig' => [
             'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
@@ -70,6 +72,7 @@ final class TemplateEscapingTest extends TestCase
             'param.temporalGetterBody|raw' => 'the temporal getter body from temporalGetterBody(): fixed code, formats via phpStringLiteral()',
             'param.toArrayExpression|raw' => 'the toArray() expression from laravelToArrayExpression(): sanitized names and fixed code',
             'hydrator.expression|raw' => 'the fromValidated() hydration expression: sanitized names, wire keys via phpStringLiteral()',
+            'payloadShape|raw' => 'the PHPStan array shape from laravelPayloadShape(): keys via phpStringLiteral(), a key holding `*/` drops the shape',
         ],
         'dto.laravel-data.php.twig' => [
             'attribute|raw' => 'a laravel-data attribute built with sprintf(), every document string via phpStringLiteral()',

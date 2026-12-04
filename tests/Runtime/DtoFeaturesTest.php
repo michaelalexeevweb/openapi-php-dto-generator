@@ -461,16 +461,16 @@ final class DtoFeaturesTest extends TestCase
         $this->assertSame('Alice', $dto->name);
     }
 
-    public function testInRequestTrackingTracksProvidedFields(): void
+    public function testProvidedTrackingTracksProvidedFields(): void
     {
         // Only provide 'id' and 'name', leave 'description' absent
         $request = $this->jsonRequest(['id' => 7, 'name' => 'Bob']);
 
         $dto = $this->deserializer->deserialize($request, TrackableBodyDto::class);
 
-        $this->assertTrue($dto->isIdInRequest());
-        $this->assertTrue($dto->isNameInRequest());
-        $this->assertFalse($dto->isDescriptionInRequest());
+        $this->assertTrue($dto->isIdProvided());
+        $this->assertTrue($dto->isNameProvided());
+        $this->assertFalse($dto->isDescriptionProvided());
     }
 
     public function testMissingNullableFieldWithDefaultUsesPhpDefaultAndNotMarkedAsProvided(): void
@@ -481,29 +481,27 @@ final class DtoFeaturesTest extends TestCase
         );
 
         $this->assertSame('default-message', $dto->message);
-        $this->assertFalse($dto->isMessageInRequest());
+        $this->assertFalse($dto->isMessageProvided());
     }
 
-    public function testInPathTracking(): void
+    public function testPathParameterProvidedTracking(): void
     {
         $request = new Request([], [], ['resourceId' => '55'], [], [], []);
 
         $dto = $this->deserializer->deserialize($request, TrackablePathDto::class);
 
         $this->assertSame(55, $dto->resourceId);
-        $this->assertTrue($dto->isResourceIdInRequest());
-        $this->assertTrue($dto->isResourceIdInPath());
+        $this->assertTrue($dto->isResourceIdProvided());
     }
 
-    public function testInQueryTracking(): void
+    public function testQueryParameterProvidedTracking(): void
     {
         $request = new Request(['filter' => 'active'], [], [], [], [], []);
 
         $dto = $this->deserializer->deserialize($request, TrackableQueryDto::class);
 
         $this->assertSame('active', $dto->filter);
-        $this->assertTrue($dto->isFilterInRequest());
-        $this->assertTrue($dto->isFilterInQuery());
+        $this->assertTrue($dto->isFilterProvided());
     }
 
     // =========================================================================
@@ -976,9 +974,9 @@ final class MixedSourceDto
 
 final class TrackableBodyDto
 {
-    private bool $idInRequest = false;
-    private bool $nameInRequest = false;
-    private bool $descriptionInRequest = false;
+    private bool $idProvided = false;
+    private bool $nameProvided = false;
+    private bool $descriptionProvided = false;
 
     public function __construct(
         public int $id,
@@ -987,81 +985,72 @@ final class TrackableBodyDto
     ) {
     }
 
-    public function isIdInRequest(): bool
+    public function isIdProvided(): bool
     {
-        return $this->idInRequest;
+        return $this->idProvided;
     }
 
-    public function isNameInRequest(): bool
+    public function isNameProvided(): bool
     {
-        return $this->nameInRequest;
+        return $this->nameProvided;
     }
 
-    public function isDescriptionInRequest(): bool
+    public function isDescriptionProvided(): bool
     {
-        return $this->descriptionInRequest;
+        return $this->descriptionProvided;
     }
 
-    public function isDescriptionRequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return false;
+        return [
+            'description' => ['metadata' => ['required' => false]],
+        ];
     }
 }
 
 final class TrackableDefaultNullableDto
 {
-    private bool $messageInRequest = false;
+    private bool $messageProvided = false;
 
     public function __construct(
         public ?string $message = 'default-message',
     ) {
     }
 
-    public function isMessageInRequest(): bool
+    public function isMessageProvided(): bool
     {
-        return $this->messageInRequest;
+        return $this->messageProvided;
     }
 }
 
 final class TrackablePathDto
 {
-    private bool $resourceIdInRequest = false;
-    private bool $resourceIdInPath = false;
+    private bool $resourceIdProvided = false;
 
     public function __construct(
         public int $resourceId,
     ) {
     }
 
-    public function isResourceIdInRequest(): bool
+    public function isResourceIdProvided(): bool
     {
-        return $this->resourceIdInRequest;
-    }
-
-    public function isResourceIdInPath(): bool
-    {
-        return $this->resourceIdInPath;
+        return $this->resourceIdProvided;
     }
 }
 
 final class TrackableQueryDto
 {
-    private bool $filterInRequest = false;
-    private bool $filterInQuery = false;
+    private bool $filterProvided = false;
 
     public function __construct(
         public string $filter,
     ) {
     }
 
-    public function isFilterInRequest(): bool
+    public function isFilterProvided(): bool
     {
-        return $this->filterInRequest;
-    }
-
-    public function isFilterInQuery(): bool
-    {
-        return $this->filterInQuery;
+        return $this->filterProvided;
     }
 }
 
@@ -1122,16 +1111,16 @@ final class FileUploadDto
 
 final class ManualPresenceDto implements GeneratedDtoInterface
 {
-    private bool $primaryInRequest = false;
-    private bool $secondaryInRequest = false;
+    private bool $primaryProvided = false;
+    private bool $secondaryProvided = false;
 
     public function __construct(
         private readonly string $primary,
         private readonly ?string $secondary = null,
     ) {
         $providedArgCount = func_num_args();
-        $this->primaryInRequest = $providedArgCount >= 1;
-        $this->secondaryInRequest = $providedArgCount >= 2;
+        $this->primaryProvided = $providedArgCount >= 1;
+        $this->secondaryProvided = $providedArgCount >= 2;
     }
 
     public function getPrimary(): string
@@ -1144,14 +1133,14 @@ final class ManualPresenceDto implements GeneratedDtoInterface
         return $this->secondary;
     }
 
-    public function isPrimaryInRequest(): bool
+    public function isPrimaryProvided(): bool
     {
-        return $this->primaryInRequest;
+        return $this->primaryProvided;
     }
 
-    public function isSecondaryInRequest(): bool
+    public function isSecondaryProvided(): bool
     {
-        return $this->secondaryInRequest;
+        return $this->secondaryProvided;
     }
 
     /** @return array<string, mixed> */
@@ -1161,7 +1150,7 @@ final class ManualPresenceDto implements GeneratedDtoInterface
             'primary' => $this->getPrimary(),
         ];
 
-        if ($this->secondaryInRequest) {
+        if ($this->secondaryProvided) {
             $result['secondary'] = $this->getSecondary();
         }
 
@@ -1186,13 +1175,13 @@ final class ManualPresenceDto implements GeneratedDtoInterface
                 'getter' => 'getPrimary',
                 'type' => 'string',
                 'nullable' => false,
-                'metadata' => ['openApiName' => 'primary', 'inRequestFlagGetter' => 'isPrimaryInRequest'],
+                'metadata' => ['openApiName' => 'primary', 'providedGetter' => 'isPrimaryProvided'],
             ],
             'secondary' => [
                 'getter' => 'getSecondary',
                 'type' => 'string',
                 'nullable' => true,
-                'metadata' => ['openApiName' => 'secondary', 'inRequestFlagGetter' => 'isSecondaryInRequest'],
+                'metadata' => ['openApiName' => 'secondary', 'providedGetter' => 'isSecondaryProvided'],
             ],
         ];
     }

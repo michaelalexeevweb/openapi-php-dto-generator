@@ -157,12 +157,9 @@ trait RendersLaravelDataDto
             foreach ($this->laravelObjectShapePaths($property, '', [$className], recurse: $child === null) as $objectPath) {
                 $objectShapePaths[] = $objectPath;
             }
-            // Only the numeric paths: a boolean path holding a boolean is what the schema asks for.
             $scalarCandidates = $checksScalarPaths ? $this->laravelScalarTypePaths($property, '', [$className], recurse: $child === null) : [];
             foreach ($scalarCandidates as $scalarPath => $scalarType) {
-                if ($scalarType !== 'boolean') {
-                    $scalarTypePaths[$scalarPath] = $scalarType;
-                }
+                $scalarTypePaths[$scalarPath] = $scalarType;
             }
 
             foreach ($this->laravelImportsForProperty($property, $namespace, $className) as $import) {
@@ -181,9 +178,11 @@ trait RendersLaravelDataDto
         }
 
         $objectShapePaths = array_values(array_unique($objectShapePaths));
-        // The numeric paths are checked for a JSON boolean, which Laravel's `integer` rule passes as 1 and
-        // laravel-data then casts or stores as it came. A numeric string stays accepted: that leniency is
-        // this mode's documented one, and refusing it would need the raw body Laravel mode reads.
+        // The integer, number and boolean paths are checked against the raw JSON body, as Laravel mode
+        // checks them: Laravel's `boolean` takes `"1"`, `1` and `"0"`, and `numeric` a numeric string, which
+        // a JSON body does not send for those types. Without a JSON body — a form post, a query string,
+        // `validateAndCreate($array)` — only a JSON boolean on a number path is refused, from the
+        // validator's data, so the string wires keep Laravel's reading.
         $nestedVars = $this->laravelNestedTemplateVars(
             className: $className,
             nestedChildren: $nestedChildren,
@@ -437,11 +436,11 @@ trait RendersLaravelDataDto
         $containerRef = null;
         $requestRef = null;
         $stdClassRef = null;
-        if ($nestedVars['checksObjectPaths'] || $rootIsObject || $readsEmptyContainers) {
+        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'] || $rootIsObject || $readsEmptyContainers) {
             $containerRef = $this->libraryClassRef('Illuminate\Container\Container', $namespace, $useStatements);
             $requestRef = $this->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements);
         }
-        if ($nestedVars['checksObjectPaths'] || $readsEmptyContainers) {
+        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'] || $readsEmptyContainers) {
             $stdClassRef = $this->libraryClassRef('stdClass', $namespace, $useStatements);
         }
 
@@ -471,6 +470,7 @@ trait RendersLaravelDataDto
             'className' => $className,
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'extends' => $extends ?? $dataBase,
+            'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
             'validatorRef' => $validatorRef,
             'containerRef' => $containerRef,
             'requestRef' => $requestRef,
@@ -493,6 +493,7 @@ trait RendersLaravelDataDto
             'inputAliasesLiteral' => $inputAliases === [] ? null : $this->renderPhpArrayLiteral($inputAliases, 3),
             'interpreterMethodsBlock' => $interpreter['methods'],
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'params' => $params,
@@ -666,6 +667,7 @@ trait RendersLaravelDataDto
             'hasObjectConstraints' => false,
             'interpreterMethodsBlock' => '',
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'params' => [],
@@ -861,7 +863,7 @@ trait RendersLaravelDataDto
         // the other members' payloads outright. It holds where an inline `discriminator` names the
         // member as well: the constructor builds that one, but laravel-data's messages-and-attributes
         // resolver still walks the first data class of the type, whatever the tag says.
-        foreach ($this->unionMembersBesideNull($property['type']) as $member) {
+        foreach ($this->unionMembersBesideNull($this->laravelDataMorphBasesLast($property['type'])) as $member) {
             $memberClass = $this->shortClassName($member);
             if (!array_key_exists($memberClass, $this->dtoSchemas) || $this->laravelIsEnumClass($memberClass)) {
                 continue;
@@ -871,6 +873,38 @@ trait RendersLaravelDataDto
         }
 
         return null;
+    }
+
+    /**
+     * A union type with its morph bases after the other generated classes: laravel-data's messages-and-
+     * attributes resolver walks the FIRST data class of a property's type whatever arrived, and a morph
+     * base there reads its discriminator out of the value — `array_key_exists()` on the `3` sent for
+     * `Shape|Plain`, a `TypeError` and a 500. A concrete class first is walked as a plain class, and the
+     * constructor still builds the member the payload matches, in the document's order. Members keep their
+     * order otherwise; a type that is no union of classes is returned as given.
+     */
+    private function laravelDataMorphBasesLast(string $phpType): string
+    {
+        $members = $this->unionMembersBesideNull($phpType);
+        if (str_contains($phpType, '<') || count($members) < 2) {
+            return $phpType;
+        }
+        $first = [];
+        $last = [];
+        foreach ($members as $member) {
+            $memberClass = $this->shortClassName($member);
+            if (array_key_exists($memberClass, $this->dtoSchemas) && $this->laravelDataIsMorphBase($memberClass)) {
+                $last[] = $member;
+            } else {
+                $first[] = $member;
+            }
+        }
+        if ($last === [] || $first === [] || $first[0] === $members[0]) {
+            return $phpType;
+        }
+        $nullable = str_starts_with(trim($phpType), '?') || in_array('null', array_map(trim(...), explode('|', $phpType)), true);
+
+        return implode('|', [...$first, ...$last, ...($nullable ? ['null'] : [])]);
     }
 
     /**
@@ -971,42 +1005,6 @@ trait RendersLaravelDataDto
     }
 
     /**
-     * The entry point of a request body that is an undiscriminated union of classes: an interface,
-     * which laravel-data cannot build and has no `from()` to call. `<Union>Resolver::from($request)`
-     * builds every member as its own `Data` and keeps the one the `oneOf` / `anyOf` rule leaves. Null
-     * for any other class.
-     */
-    private function renderLaravelDataUnionResolverClass(string $namespace, string $unionClassName): ?string
-    {
-        $unionBody = $this->attributeMode === self::ATTRIBUTE_MODE_LARAVEL_DATA ? $this->laravelUnionBodyMembers($unionClassName) : null;
-        if ($unionBody === null) {
-            return null;
-        }
-        $imports = [];
-        $this->importLibraryClass(fqcn: 'Closure', namespace: $namespace, useStatements: $imports);
-        $this->importLibraryClass(fqcn: 'Illuminate\Http\Request', namespace: $namespace, useStatements: $imports);
-        $this->importLibraryClass(fqcn: 'Illuminate\Validation\ValidationException', namespace: $namespace, useStatements: $imports);
-        $memberNames = [];
-        foreach ($unionBody['members'] as $member) {
-            $this->appendImportForClass($imports, $member, $namespace, $unionClassName . 'Resolver');
-            $memberNames[] = $this->shortClassName($member);
-        }
-        $imports = array_values(array_unique($imports));
-        sort($imports);
-
-        return $this->renderPhpTemplate('resolver.laravel-data-union.php.twig', [
-            'namespace' => $namespace,
-            'imports' => $imports,
-            'className' => $unionClassName . 'Resolver',
-            'unionClassName' => $unionClassName,
-            'members' => $memberNames,
-            'exactlyOne' => $unionBody['exactlyOne'],
-            'sourceEndpoint' => $this->endpointByClass[$unionClassName] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($unionClassName),
-        ]);
-    }
-
-    /**
      * @param array<int, string> $unionTypes
      * @param array<string, mixed>|null $discriminator
      */
@@ -1037,6 +1035,7 @@ trait RendersLaravelDataDto
             'interpreterConstsBlock' => '',
             'interpreterMethodsBlock' => '',
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'params' => [],
@@ -1048,12 +1047,51 @@ trait RendersLaravelDataDto
             'reachesRecursion' => false,
             'rawPathsSelectMembers' => false,
             'checksObjectPaths' => false,
+            // What an application tries a body that IS this union against (README.laravel-data, "A body that is a
+            // union without a discriminator"); a member of two such unions redeclares the constant.
+            'unionMemberList' => $this->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
             'unionMembers' => $unionTypes,
             'interfaceExtends' => $interfaceExtends,
             'discriminatorProperty' => is_array($discriminator) && is_string($discriminator['propertyName'] ?? null)
                 ? $discriminator['propertyName']
                 : null,
         ]);
+    }
+
+    /**
+     * The doc type with every class two containers deep or further also admitting the decoded object:
+     * `array<array<Tag|array<string, mixed>>>`.
+     *
+     * laravel-data builds the items of a list or a map of `Data` one container down
+     * (`#[DataCollectionOf]`) and nothing below: the `Tag` of `array<array<Tag>>`, and the member of a
+     * union interface there, is the array the payload decoded to — measured. Declared `array<array<Tag>>`,
+     * `$dto->rows[0][0]->label` passed PHPStan and failed at runtime. A `Tag` passed to the constructor is
+     * still transformed as one, so it stays beside the array.
+     */
+    private function laravelDataHeldTwoContainersDeep(string $docType): string
+    {
+        $depth = 0;
+        $held = '';
+        $length = strlen($docType);
+        for ($i = 0; $i < $length;) {
+            if (preg_match('/\G\\\?[A-Z][A-Za-z0-9_\\\]*/', $docType, $match, 0, $i) !== 1) {
+                $depth += $docType[$i] === '<' ? 1 : ($docType[$i] === '>' ? -1 : 0);
+                $held .= $docType[$i];
+                $i++;
+                continue;
+            }
+            $i += strlen($match[0]);
+            $short = $this->shortClassName(ltrim($match[0], '\\'));
+            if ($depth < 2 || !array_key_exists($short, $this->dtoSchemas) || array_key_exists($short, $this->enumSchemas)) {
+                $held .= $match[0];
+                continue;
+            }
+            // `?Tag` cannot stand in a union: its null is spelled out after the array.
+            $nullable = str_ends_with($held, '?');
+            $held = ($nullable ? substr($held, 0, -1) : $held) . $match[0] . '|array<string, mixed>' . ($nullable ? '|null' : '');
+        }
+
+        return $held;
     }
 
     /**
@@ -1068,7 +1106,7 @@ trait RendersLaravelDataDto
      */
     private function resolveLaravelDataParam(array $property, string $namespace): array
     {
-        $phpType = $property['type'];
+        $phpType = $this->laravelDataMorphBasesLast($property['type']);
         $docType = null;
 
         if (str_contains($phpType, '<')) {
@@ -1088,6 +1126,9 @@ trait RendersLaravelDataDto
         // Symfony and Laravel modes is stated in the support matrix.
         if ($docType !== null && $this->propertyHasTemporalItems($property)) {
             $docType = str_replace('DateTimeImmutable', 'string', $docType);
+        }
+        if ($docType !== null) {
+            $docType = $this->laravelDataHeldTwoContainersDeep($docType);
         }
 
         $attributes = [];

@@ -1169,7 +1169,7 @@ final class FuzzRunner
     public static function tagObjectsOfAPair(array $payloads, array $document, string $fqcn): array
     {
         foreach ($payloads as $index => $payload) {
-            if ($payload['kind'] !== 'valid' || $payload['property'] === null || !in_array('unionObjectPair', $payload['tags'], true)) {
+            if ($payload['kind'] !== 'valid' || $payload['property'] === null || array_intersect(['unionObjectPair', 'unionClassMember'], $payload['tags']) === []) {
                 continue;
             }
             $value = json_decode($payload['json'])->{$payload['property']};
@@ -1221,6 +1221,12 @@ final class FuzzRunner
             array: $classes,
             callback: static fn(string $class): bool => !enum_exists($class) && class_exists($class) && !(new ReflectionClass($class))->isInternal(),
         ));
+        // A JSON list reaches symfony as the PHP array a map keyed 0, 1, … is (README.support-matrix, "a JSON
+        // array for a `type: object` property"): the serializer builds the class it tries first out of it as
+        // out of that object, so the list is judged as that object here (metamorphic seed 101576).
+        if (is_array($value) && $value !== [] && array_is_list($value) && count($classes) >= 2 && count(self::objectMembers(schema: $schema, schemas: $schemas, depth: 0)) >= 2) {
+            $value = (object)$value;
+        }
         if ($value instanceof stdClass && $classes !== []) {
             $members = self::objectMembers(schema: $schema, schemas: $schemas, depth: 0);
             $class = $classes[0];

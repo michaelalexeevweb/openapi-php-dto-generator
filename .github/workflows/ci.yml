@@ -33,6 +33,14 @@ jobs:
             symfony: '8'
             dependencies: 'highest'
             os: 'ubuntu-latest'
+            platform: '8.4.1'
+          # The newest PHP: the only job that runs the `--php=8.5` parity test and lints the maximum
+          # profile's output (clone-with), which every older PHP skips.
+          - php-version: '8.5'
+            symfony: '8'
+            dependencies: 'highest'
+            os: 'ubuntu-latest'
+            platform: '8.5.0'
           # The declared FLOORS, installed for real: a constraint nobody resolves is a guess. This
           # found `list` missing from Laravel 11.0 and dates hydrating wrong on serializer 7.4.0-7.4.5.
           - php-version: '8.3'
@@ -63,8 +71,8 @@ jobs:
         run: composer validate --strict --no-check-lock
 
       - name: Resolve for the job's PHP
-        if: matrix.symfony == '8'
-        run: composer config platform.php 8.4.1
+        if: matrix.platform
+        run: composer config platform.php ${{ matrix.platform }}
 
       - name: Install dependencies
         run: composer update --prefer-dist --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest --prefer-stable' || '' }}

@@ -22,6 +22,9 @@ use {{ import }};
  *
 {% if sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -94,6 +97,9 @@ use {{ import }};
  *
 {% if sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -184,13 +190,48 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endif %}
 {% endfor %}
 {% if params is not empty %}
+{% set docParams = params|filter(param => param.createDocType is not null) %}
 
     /**
-     * The object built in code — a response, or a value to nest. The hydrator never calls this; it fills
-     * the properties itself. An optional argument left out is NOT SENT: its property stays absent, as when
-     * a payload lacks the key. Passing `null` writes `null` where the schema lets the property be null;
-     * anywhere else `null` means "not sent" too.
-{% set docParams = params|filter(param => param.createDocType is not null) %}
+     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
+     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
+     * property stays absent, as when a payload lacks the key — a required one too, which the validator
+     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
+     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+{% if docParams is not empty %}
+     *
+{% for param in docParams %}
+     * @param {{ param.propertyType starts with '?' and not (param.createDocType starts with '?') ? '?' : '' }}{{ param.createDocType }} ${{ param.name }}
+{% endfor %}
+{% endif %}
+     */
+    public function __construct(
+{% for param in params %}
+{% if param.constructorMarkerType is not null %}
+        {{ param.constructorMarkerType }} ${{ param.name }} = new {{ libStdClass }}(),
+{% else %}
+        {{ param.createType }} ${{ param.name }} = null,
+{% endif %}
+{% endfor %}
+    ) {
+{% for param in params %}
+{% if param.constructorMarkerType is not null %}
+        if (!${{ param.name }} instanceof {{ libStdClass }}) {
+            $this->{{ param.name }} = {{ param.createValue|raw }};
+        }
+{% else %}
+        if (${{ param.name }} !== null) {
+            $this->{{ param.name }} = {{ param.createValue|raw }};
+        }
+{% endif %}
+{% endfor %}
+    }
+
+    /**
+     * The object built in code — a response, or a value to nest — with every required argument
+     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
+     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
+     * else `null` means "not sent" too.
 {% if docParams is not empty %}
      *
 {% for param in docParams %}
@@ -210,22 +251,11 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endif %}
 {% endfor %}
     ): self {
-        ${{ createVariable }} = new self();
+        return new self(
 {% for param in params %}
-{% if param.createMarker %}
-        if (!${{ param.name }} instanceof {{ libStdClass }}) {
-            ${{ createVariable }}->{{ param.name }} = {{ param.createValue|raw }};
-        }
-{% elseif param.tracksPresence %}
-        if (${{ param.name }} !== null) {
-            ${{ createVariable }}->{{ param.name }} = {{ param.createValue|raw }};
-        }
-{% else %}
-        ${{ createVariable }}->{{ param.name }} = {{ param.createValue|raw }};
-{% endif %}
+            {{ param.name }}: ${{ param.name }},
 {% endfor %}
-
-        return ${{ createVariable }};
+        );
     }
 {% endif %}
 {% if params|filter(param => param.tracksPresence) is not empty %}
@@ -235,6 +265,9 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
      * kept. `create()` already writes null for a property the schema lets be null — for any other, null
      * is a value the schema refuses, so this is for a payload meant to fail.
      */
+{% if copy_result_attribute() is not empty %}
+    {{ copy_result_attribute() }}
+{% endif %}
     public function withProvided(string $property): self
     {
         $copy = clone $this;
@@ -250,6 +283,9 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
      * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
      * property `create()` writes whatever it is given.
      */
+{% if copy_result_attribute() is not empty %}
+    {{ copy_result_attribute() }}
+{% endif %}
     public function withoutProperty(string $property): self
     {
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
@@ -271,7 +307,7 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
      */
     public function getRules(): iterable
     {
-        return (new {{ libObjectParser }}($this))->getRules();
+        return {{ ('new ' ~ libObjectParser ~ '($this)')|chainable_new }}->getRules();
     }
 
     /**
@@ -286,7 +322,7 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
 
         return property_exists($this, $name)
-            && (new {{ libReflectionProperty }}($this, $name))->isInitialized($this);
+            && {{ ('new ' ~ libReflectionProperty ~ '($this, $name)')|chainable_new }}->isInitialized($this);
     }
 
     public function getPropertyValue(string $property): mixed

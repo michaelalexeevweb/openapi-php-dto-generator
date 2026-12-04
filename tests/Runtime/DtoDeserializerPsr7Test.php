@@ -11,6 +11,7 @@ use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializerPsr7;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Bridge\PsrHttpMessage\Factory\HttpFoundationFactory;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
@@ -64,6 +65,18 @@ final class DtoDeserializerPsr7Test extends TestCase
                                     'name' => ['type' => 'string', 'minLength' => 2],
                                     'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
                                 ],
+                            ]]],
+                        ],
+                        'responses' => ['200' => ['description' => 'ok']],
+                    ],
+                ],
+                '/notes' => [
+                    'post' => [
+                        'operationId' => 'createNote',
+                        'requestBody' => [
+                            'content' => ['application/json' => ['schema' => [
+                                'type' => 'object',
+                                'properties' => ['title' => ['type' => 'string']],
                             ]]],
                         ],
                         'responses' => ['200' => ['description' => 'ok']],
@@ -128,6 +141,31 @@ final class DtoDeserializerPsr7Test extends TestCase
 
         $this->assertSame('Widget', $dto->getName());
         $this->assertSame(['a', 'b'], $dto->getTags());
+    }
+
+    /**
+     * A JSON-only body with no required field refuses a form post through the PSR-7 entry too,
+     * instead of coming out empty; a JSON body and no body at all are still read.
+     */
+    public function testJsonOnlyBodyWithOnlyOptionalFieldsRefusesAFormPostFromPsr7(): void
+    {
+        $form = (new ServerRequest(
+            method: 'POST',
+            uri: '/notes',
+            headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+            body: 'title=ab',
+        ))->withParsedBody(['title' => 'ab']);
+
+        try {
+            $this->psr7Deserializer->deserializePsr7($form, 'Psr7Ns\NotesPostRequest');
+            $this->fail('A form post to a JSON-only body must be refused.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('must be application/json, got Content-Type "application/x-www-form-urlencoded"', $exception->getMessage());
+        }
+
+        $json = new ServerRequest(method: 'POST', uri: '/notes', headers: ['Content-Type' => 'application/json'], body: '{"title":"ab"}');
+        $this->assertSame('ab', $this->psr7Deserializer->deserializePsr7($json, 'Psr7Ns\NotesPostRequest')->getTitle());
+        $this->assertNull($this->psr7Deserializer->deserializePsr7(new ServerRequest('POST', '/notes'), 'Psr7Ns\NotesPostRequest')->getTitle());
     }
 
     public function testQueryAndPathDeserializeFromPsr7Request(): void

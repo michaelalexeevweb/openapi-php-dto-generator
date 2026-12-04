@@ -61,7 +61,7 @@ final class GenerateDtoCommandTest extends TestCase
         $commandTester = new CommandTester(new GenerateDtoCommand());
 
         $exitCode = $commandTester->execute([
-            '--file' => __DIR__ . '/../../OpenApiExamples/test.yaml',
+            '--file' => __DIR__ . '/../../OpenApiExamples/example-3.0.yaml',
             '--directory' => $this->outputDirectory,
             '--namespace' => 'RefNsProbe',
             '--ref-namespace' => ['absent.yaml=Some\Namespace'],
@@ -167,26 +167,25 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('public function getPostId(): string', $content);
         $this->assertStringContainsString('public function getPage(): int', $content);
         $this->assertStringContainsString('public function getLimit(): ?int', $content);
-        $this->assertStringContainsString('public function isUserIdInPath(): bool', $content);
-        $this->assertStringContainsString('public function isPostIdInPath(): bool', $content);
-        $this->assertStringContainsString('public function isPageInQuery(): bool', $content);
-        $this->assertStringContainsString('public function isLimitInQuery(): bool', $content);
-        $this->assertStringContainsString('return $this->userIdInPath;', $content);
-        $this->assertStringContainsString('return $this->pageInQuery;', $content);
-        $this->assertStringContainsString('$this->userIdInPath = true;', $content);
-        $this->assertStringContainsString('$this->postIdInPath = true;', $content);
+        $this->assertStringContainsString('public function isUserIdProvided(): bool', $content);
+        $this->assertStringContainsString('public function isPostIdProvided(): bool', $content);
+        $this->assertStringContainsString('public function isPageProvided(): bool', $content);
+        $this->assertStringContainsString('public function isLimitProvided(): bool', $content);
+        $this->assertStringContainsString('return $this->userIdProvided;', $content);
+        $this->assertStringContainsString('return $this->pageProvided;', $content);
+        $this->assertStringContainsString('$this->userIdProvided = true;', $content);
+        $this->assertStringContainsString('$this->postIdProvided = true;', $content);
         // page is an optional query param WITH a default — its presence cannot be inferred
         // from the constructor default, so the flag starts false (deserializer sets it true
         // when the value is actually present), not unconditionally true.
-        $this->assertStringContainsString('$this->pageInQuery = false;', $content);
-        $this->assertStringContainsString('$this->limitInQuery = $limit !== UnsetValue::UNSET;', $content);
-        $this->assertStringNotContainsString('$this->limitInRequest = $limit !== UnsetValue::UNSET;', $content);
+        $this->assertStringContainsString('$this->pageProvided = false;', $content);
+        $this->assertStringContainsString('$this->limitProvided = $limit !== UnsetValue::UNSET;', $content);
         // Parameter-bound fields (path/query/header/cookie) are request transport, not
         // response payload — they must not appear in toArray() output at all.
         $this->assertStringNotContainsString("\$result['limit']", $content);
         $this->assertStringNotContainsString("\$result['userId']", $content);
-        $this->assertStringContainsString("\$sources['limit'] = 'query';", $content);
-        $this->assertStringContainsString("\$sources['userId'] = 'path';", $content);
+        $this->assertStringContainsString("'in' => 'query',\n                'providedGetter' => 'isLimitProvided',", $content);
+        $this->assertStringContainsString("'in' => 'path',\n                'providedGetter' => 'isUserIdProvided',", $content);
     }
 
     public function testParameterStyleMetadataIsEmitted(): void
@@ -838,12 +837,13 @@ final class GenerateDtoCommandTest extends TestCase
             if ($level < 7) {
                 $properties['next'] = ['type' => 'array', 'items' => ['oneOf' => [
                     ['$ref' => '#/components/schemas/L' . ($level + 1)],
+                    ['type' => 'boolean'],
                 ]]];
             }
             $chain['L' . $level] = ['type' => 'object', 'required' => ['code'], 'properties' => $properties];
         }
         $chain['Root'] = ['type' => 'object', 'required' => ['chain'], 'properties' => [
-            'chain' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/L0']]]],
+            'chain' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/L0'], ['type' => 'boolean']]]],
         ]];
 
         $this->generator->generateFromArray(
@@ -879,10 +879,10 @@ final class GenerateDtoCommandTest extends TestCase
                 'components' => ['schemas' => [
                     'Loop' => ['type' => 'object', 'required' => ['code'], 'properties' => [
                         'code' => ['type' => 'string', 'minLength' => 2],
-                        'kids' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop']]]],
+                        'kids' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop'], ['type' => 'boolean']]]],
                     ]],
                     'LoopRoot' => ['type' => 'object', 'required' => ['loops'], 'properties' => [
-                        'loops' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop']]]],
+                        'loops' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop'], ['type' => 'boolean']]]],
                     ]],
                 ]],
             ],
@@ -1435,7 +1435,7 @@ final class GenerateDtoCommandTest extends TestCase
      * The array adder raises the presence flag only where that flag can still be false.
      *
      * For a REQUIRED property the constructor assigns `true` unconditionally, so the adder's
-     * `if (!$this->xInRequest)` could never fire — dead code in every generated DTO carrying a
+     * `if (!$this->xProvided)` could never fire — dead code in every generated DTO carrying a
      * required array. An OPTIONAL one derives the flag from the UnsetValue sentinel and can genuinely
      * still be false when an item is added, so its guard stays.
      */
@@ -1462,9 +1462,9 @@ final class GenerateDtoCommandTest extends TestCase
 
         $content = (string)file_get_contents($this->outputDirectory . '/Container.php');
 
-        $this->assertStringContainsString('$this->mustsInRequest = true;', $content);
-        $this->assertStringNotContainsString('if (!$this->mustsInRequest) {', $content);
-        $this->assertStringContainsString('if (!$this->maybesInRequest) {', $content);
+        $this->assertStringContainsString('$this->mustsProvided = true;', $content);
+        $this->assertStringNotContainsString('if (!$this->mustsProvided) {', $content);
+        $this->assertStringContainsString('if (!$this->maybesProvided) {', $content);
     }
 
     /**
@@ -1812,9 +1812,9 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('bool|UnsetValue|null $idHeader', $content);
 
         // Each reads its own source...
-        $this->assertStringContainsString("\$sources['id'] = 'path';", $content);
-        $this->assertStringContainsString("\$sources['idQuery'] = 'query';", $content);
-        $this->assertStringContainsString("\$sources['idHeader'] = 'header';", $content);
+        $this->assertStringContainsString("'in' => 'path',\n                'providedGetter' => 'isIdProvided',", $content);
+        $this->assertStringContainsString("'in' => 'query',\n                'providedGetter' => 'isIdQueryProvided',", $content);
+        $this->assertStringContainsString("'in' => 'header',\n                'providedGetter' => 'isIdHeaderProvided',", $content);
 
         // ...and all three look up the same field name, which is what the document declared.
         $this->assertStringContainsString("\$aliases['idQuery'] = 'id';", $content);
@@ -1857,8 +1857,8 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('$id', $get);
         $this->assertStringContainsString('$shared', $get);
         $this->assertStringContainsString('$own', $get, 'the operation keeps its own');
-        $this->assertStringContainsString("\$sources['id'] = 'path';", $get);
-        $this->assertStringContainsString("\$sources['shared'] = 'query';", $get);
+        $this->assertStringContainsString("'in' => 'path',\n                'providedGetter' => 'isIdProvided',", $get);
+        $this->assertStringContainsString("'in' => 'query',\n                'providedGetter' => 'isSharedProvided',", $get);
 
         // Before the fix this file did not exist: the operation declares nothing of its own.
         $delete = (string)file_get_contents($this->outputDirectory . '/ItemsDeleteQueryParams.php');
@@ -1951,7 +1951,7 @@ final class GenerateDtoCommandTest extends TestCase
 
         $content = (string)file_get_contents($this->outputDirectory . '/CgetQueryParams.php');
         $this->assertStringContainsString('private readonly int $id', $content);
-        $this->assertStringContainsString("\$sources['id'] = 'path';", $content);
+        $this->assertStringContainsString("'in' => 'path',\n                'providedGetter' => 'isIdProvided',", $content);
     }
 
     /**
@@ -3169,12 +3169,12 @@ final class GenerateDtoCommandTest extends TestCase
 
         // inRequest flag must be tracked via sentinel comparison.
         $this->assertStringContainsString(
-            needle: '$this->companionInRequest = $companion !== UnsetValue::UNSET',
+            needle: '$this->companionProvided = $companion !== UnsetValue::UNSET',
             haystack: $content,
         );
-        $this->assertStringContainsString('$this->ageInRequest = $age !== UnsetValue::UNSET', $content);
-        $this->assertStringContainsString('$this->scoreInRequest = $score !== UnsetValue::UNSET', $content);
-        $this->assertStringContainsString('$this->activeInRequest = $active !== UnsetValue::UNSET', $content);
+        $this->assertStringContainsString('$this->ageProvided = $age !== UnsetValue::UNSET', $content);
+        $this->assertStringContainsString('$this->scoreProvided = $score !== UnsetValue::UNSET', $content);
+        $this->assertStringContainsString('$this->activeProvided = $active !== UnsetValue::UNSET', $content);
 
         // Getter must normalize UnsetValue::UNSET to null for optional fields.
         $this->assertStringContainsString(
@@ -3307,7 +3307,8 @@ final class GenerateDtoCommandTest extends TestCase
         // `/** @var array $payload */` over a local whose ternary an analyser reads as `array|null`
         // against a non-nullable parameter; that one names a variable and is neither superfluous nor
         // removable, so the pattern requires the absence of a following `$name`.
-        $this->assertDoesNotMatchRegularExpression('/@var array(?!\s+\$)/', $content);
+        // A generic `@var array<…>` says more than the native type and stays.
+        $this->assertDoesNotMatchRegularExpression('/@var array(?!<|\s+\$)/', $content);
         $this->assertStringContainsString('@param array $payload Example: []', $content);
     }
 
@@ -3544,10 +3545,10 @@ final class GenerateDtoCommandTest extends TestCase
         );
         // Presence reflects whether the value was actually passed (not hardcoded true).
         $this->assertStringContainsString(
-            needle: '$this->stageInRequest = $stage !== UnsetValue::UNSET;',
+            needle: '$this->stageProvided = $stage !== UnsetValue::UNSET;',
             haystack: $content,
         );
-        $this->assertStringNotContainsString('$this->stageInRequest = true;', $content);
+        $this->assertStringNotContainsString('$this->stageProvided = true;', $content);
         // Getter reads the sentinel as the default: the schema admits no null.
         $this->assertStringContainsString(
             needle: 'return $this->stage !== UnsetValue::UNSET ? $this->stage : SampleEnumView::ALPHA;',
@@ -3933,8 +3934,9 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('public static function getConstraints(): array', $content);
         $this->assertStringContainsString('Constraints: minLength=3, format=email', $content);
         $this->assertStringContainsString("'format' => 'email'", $content);
-        $this->assertStringContainsString("'minimum' => 1", $content);
-        $this->assertStringContainsString("'exclusiveMinimum' => true", $content);
+        // The 3.0 `minimum: 1, exclusiveMinimum: true` arrives as the one numeric spelling (normalizer rule 6).
+        $this->assertStringContainsString("'exclusiveMinimum' => 1", $content);
+        $this->assertStringNotContainsString("'exclusiveMinimum' => true", $content);
         $this->assertStringContainsString("'multipleOf' => 2.5", $content);
         $this->assertStringContainsString("'uniqueItems' => true", $content);
     }
@@ -5004,10 +5006,10 @@ final class GenerateDtoCommandTest extends TestCase
         // Query required flags from malformed specs still map as required/non-nullable.
         $this->assertStringContainsString('private readonly int $page', $content);
         $this->assertStringContainsString('private readonly int|UnsetValue|null $limit', $content);
-        $this->assertStringContainsString('public function isPageInQuery(): bool', $content);
-        $this->assertStringContainsString('public function isLimitInQuery(): bool', $content);
-        $this->assertStringContainsString('return $this->pageInQuery;', $content);
-        $this->assertStringContainsString('return $this->limitInQuery;', $content);
+        $this->assertStringContainsString('public function isPageProvided(): bool', $content);
+        $this->assertStringContainsString('public function isLimitProvided(): bool', $content);
+        $this->assertStringContainsString('return $this->pageProvided;', $content);
+        $this->assertStringContainsString('return $this->limitProvided;', $content);
         $this->assertStringNotContainsString("Field \"limit\" wasn\\'t provided in request", $content);
     }
 
@@ -5043,15 +5045,15 @@ final class GenerateDtoCommandTest extends TestCase
         // PHP property remains valid identifier while alias keeps original OpenAPI key.
         $this->assertStringContainsString('private readonly string $testProcess', $content);
         $this->assertStringContainsString('$aliases[\'testProcess\'] = \'test-process\';', $content);
-        $this->assertStringContainsString('public function isTestProcessRequired(): bool', $content);
+        $this->assertStringContainsString('public function isTestProcessProvided(): bool', $content);
 
         // The sibling renames nothing, so it earns no row: every reader spells the lookup
         // `$aliases[$name] ?? $name` and an identity entry answers exactly what absence answers.
         $this->assertStringNotContainsString('$aliases[\'processed\']', $content);
-        $this->assertStringContainsString('return true;', $content);
+        $this->assertStringContainsString("'openApiName' => 'test-process',\n                'required' => true,", $content);
 
         // Getter should not be guarded by inRequest flag.
-        $this->assertStringNotContainsString('if (!$this->processedInRequest) {', $content);
+        $this->assertStringNotContainsString('if (!$this->processedProvided) {', $content);
         $this->assertStringNotContainsString("Field \"processed\" wasn\\'t provided in request", $content);
     }
 
@@ -5118,7 +5120,7 @@ final class GenerateDtoCommandTest extends TestCase
 
         $this->assertStringContainsString('private readonly string $testName', $content);
         $this->assertStringContainsString('$aliases[\'testName\'] = \'<<test name>>\';', $content);
-        $this->assertStringContainsString('public function isTestNameRequired(): bool', $content);
+        $this->assertStringContainsString('public function isTestNameProvided(): bool', $content);
     }
 
     public function testUppercaseUnderscoreNameUsesCamelCaseInRequestFlagAndKeepsAlias(): void
@@ -5150,9 +5152,9 @@ final class GenerateDtoCommandTest extends TestCase
         $content = file_get_contents($file);
 
         $this->assertStringContainsString('private readonly string $testName', $content);
-        $this->assertStringContainsString('private bool $testNameInRequest = false;', $content);
+        $this->assertStringContainsString('private bool $testNameProvided = false;', $content);
         $this->assertStringContainsString('$aliases[\'testName\'] = \'TEST_NAME\';', $content);
-        $this->assertStringContainsString('return $this->testNameInRequest;', $content);
+        $this->assertStringContainsString('return $this->testNameProvided;', $content);
     }
 
     public function testGenerationFailsWhenTwoPropertiesNormalizeToSameCamelCaseName(): void
@@ -5232,7 +5234,7 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('$this->testMap[$key] = $item;', $content);
         $this->assertStringContainsString('public static function getAliases(): array', $content);
         $this->assertStringContainsString('public static function getConstraints(): array', $content);
-        $this->assertStringContainsString('private bool $testMapInRequest = false;', $content);
+        $this->assertStringContainsString('private bool $testMapProvided = false;', $content);
         $this->assertFileDoesNotExist($this->outputDirectory . '/TestMapModelTestMap.php');
     }
 
@@ -5430,7 +5432,7 @@ final class GenerateDtoCommandTest extends TestCase
 
     public function testMultipartBinaryFileSupport(): void
     {
-        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/test.yaml');
+        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/example-3.0.yaml');
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'TestNamespace');
 
         // Inline multipart request body
@@ -5453,7 +5455,7 @@ final class GenerateDtoCommandTest extends TestCase
 
     public function testDateAndDateTimeFormatSupport(): void
     {
-        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/test.yaml');
+        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/example-3.0.yaml');
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'TestNamespace');
 
         $userFile = $this->outputDirectory . '/User.php';
@@ -5461,7 +5463,7 @@ final class GenerateDtoCommandTest extends TestCase
         $userContent = file_get_contents($userFile);
         $this->assertStringContainsString('use DateTimeImmutable;', $userContent);
         $this->assertStringContainsString('private readonly DateTimeImmutable $createdAt', $userContent);
-        $this->assertStringContainsString('public function getCreatedAt(): string', $userContent);
+        $this->assertStringContainsString('public function getCreatedAt(): DateTimeImmutable', $userContent);
         // date-time getter preserves sub-second precision when present, else plain 'c'.
         $this->assertStringContainsString('$this->createdAt->format(\'u\') === \'000000\'', $userContent);
         $this->assertStringContainsString('$this->createdAt->format(\'Y-m-d\TH:i:s.uP\')', $userContent);
@@ -5472,7 +5474,7 @@ final class GenerateDtoCommandTest extends TestCase
         $user2Content = file_get_contents($user2File);
         $this->assertStringContainsString('use DateTimeImmutable;', $user2Content);
         $this->assertStringContainsString('private readonly DateTimeImmutable $createdAt', $user2Content);
-        $this->assertStringContainsString('public function getCreatedAt(): string', $user2Content);
+        $this->assertStringContainsString('public function getCreatedAt(): DateTimeImmutable', $user2Content);
         $this->assertStringContainsString('return $this->createdAt->format(\'Y-m-d\');', $user2Content);
         $this->assertStringContainsString('Expected format: Y-m-d', $user2Content);
     }
@@ -5487,7 +5489,7 @@ final class GenerateDtoCommandTest extends TestCase
         $aliasContent = file_get_contents($aliasFile);
         $this->assertStringContainsString('use DateTimeImmutable;', $aliasContent);
         $this->assertStringContainsString('private readonly DateTimeImmutable $createdAt', $aliasContent);
-        $this->assertStringContainsString('public function getCreatedAt(): string', $aliasContent);
+        $this->assertStringContainsString('public function getCreatedAt(): DateTimeImmutable', $aliasContent);
         $this->assertStringContainsString('$this->createdAt->format(\'u\') === \'000000\'', $aliasContent);
         $this->assertStringContainsString('$this->createdAt->format(\'Y-m-d\TH:i:s.uP\')', $aliasContent);
         $this->assertStringContainsString('Expected format: yyyy-MM-dd HH:mm:ss', $aliasContent);
@@ -5691,7 +5693,6 @@ final class GenerateDtoCommandTest extends TestCase
             'DtoDeserializer.php',
             'DtoDeserializerInterface.php',
             'DtoServiceSupport.php',
-            'JsonShapeAwareValidatorInterface.php',
         ];
 
         foreach ($expectedFiles as $file) {
@@ -6112,13 +6113,12 @@ final class GenerateDtoCommandTest extends TestCase
             haystack: $content,
         );
 
-        // The four parameter maps went further than "return directly": on a body-only class they are not
+        // The parameter maps went further than "return directly": on a body-only class they are not
         // emitted at all. The deserializer reads a missing method as an empty map — `is_callable()` says
         // no, the caller falls back to `[]` — so fifteen lines per method per class said nothing. They
         // are still emitted on a class that EXTENDS or IS EXTENDED, where a child's `parent::` call
         // needs something to reach.
         foreach ([
-            'function getParameterSources',
             'function getParameterStyles',
             'function getParameterAllowReserved',
             'function getParameterAllowEmptyValue',
@@ -6677,8 +6677,9 @@ final class GenerateDtoCommandTest extends TestCase
      * field failed with `Cannot deserialize nested DTO Uuid from non-array value`, so the endpoint
      * could not be used at all. Long-standing (2.8.18 behaves the same), fixed in 2.9.0.
      *
-     * Covered here: property, array item, `allOf: [{$ref}]`, a parameter schema, a `nullable` enum
-     * and a `type: number` enum (neither can be a backed enum) — plus the constraints of the alias,
+     * Covered here: property, array item, `allOf: [{$ref}]`, a parameter schema and a `type: number`
+     * enum (no backed enum can hold it; a `nullable` enum is a class of its own since 3.0, so it stands
+     * beside them as the contrast) — plus the constraints of the alias,
      * which have to survive the inlining or the payload would be validated more weakly than the spec
      * says.
      */
@@ -6724,22 +6725,23 @@ final class GenerateDtoCommandTest extends TestCase
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'ScalarAlias');
 
         // No class for an alias — the same rule `type: array` components already followed.
-        foreach (['Uuid', 'ShortStr', 'Count', 'NullableChoice', 'NumEnum'] as $alias) {
+        foreach (['Uuid', 'ShortStr', 'Count', 'NumEnum'] as $alias) {
             $this->assertFileDoesNotExist($this->outputDirectory . '/' . $alias . '.php');
         }
+        // A nullable enum is no alias: an enum class of its members, the null left to the nullability.
+        $this->assertFileExists($this->outputDirectory . '/NullableChoice.php');
 
         $holder = (string)file_get_contents($this->outputDirectory . '/Holder.php');
         $this->assertStringContainsString('private readonly string $id', $holder);
         $this->assertStringContainsString('@param array<string> $ids', $holder);
         $this->assertStringContainsString('private readonly int $n', $holder);
-        $this->assertStringContainsString('private readonly ?string $choice', $holder);
+        $this->assertStringContainsString('private readonly ?NullableChoice $choice', $holder);
         $this->assertStringContainsString('private readonly float $num', $holder);
         $this->assertStringContainsString('private readonly string $viaAllOf', $holder);
 
         // The alias keywords land as constraints; an enum arriving with the alias must be marked for
         // constraint validation exactly like an inline one, or its values are never checked.
         $this->assertStringContainsString("\$constraints['id'] = ['type' => 'string', 'format' => 'uuid'];", $holder);
-        $this->assertStringContainsString("'enum' => ['a', 'b', null]", $holder);
         $this->assertStringContainsString("'enum' => [1.5, 2.5]", $holder);
 
         // A parameter referencing an alias is a plain scalar parameter too.
@@ -6763,12 +6765,13 @@ final class GenerateDtoCommandTest extends TestCase
         );
         $this->assertSame($valid, json_encode((new DtoNormalizer())->validateAndNormalizeToArray($dto)));
 
-        // Each inlined rule still rejects: format, item format, minimum, and both enums.
+        // Each inlined rule still rejects: format, item format, minimum, the number enum — and the
+        // nullable enum class refuses a value it has no case for.
         $rejections = [
             'format' => [['id' => 'nope'], 'must match format uuid'],
             'item format' => [['ids' => ['nope']], 'must match format uuid'],
             'minimum' => [['n' => 0], 'must be greater than or equal to 1'],
-            'string enum' => [['choice' => 'zz'], 'must be one of'],
+            'string enum' => [['choice' => 'zz'], 'expects enum ScalarAlias\NullableChoice'],
             'number enum' => [['num' => 9.9], 'must be one of'],
         ];
         foreach ($rejections as $label => [$override, $expected]) {

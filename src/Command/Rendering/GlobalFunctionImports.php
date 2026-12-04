@@ -55,6 +55,13 @@ final class GlobalFunctionImports
     ];
 
     /**
+     * Functions newer than this package's PHP floor that a `--php` target lets the emitted code call. A
+     * generator running on 8.3 has no `array_any()` (8.4) or `array_last()` (8.5), yet must import it exactly
+     * as one on a newer PHP does, or the same command would write different files on the two.
+     */
+    private const array NEWER_THAN_FLOOR = ['array_all', 'array_any', 'array_first', 'array_last'];
+
+    /**
      * @return list<string> the global functions $php calls unqualified, sorted, without duplicates
      */
     public static function detect(string $php): array
@@ -108,7 +115,7 @@ final class GlobalFunctionImports
             if (
                 array_key_exists($lowered, $declared)
                 || array_key_exists($name, $found)
-                || !function_exists($name)
+                || (!function_exists($name) && !in_array($lowered, self::NEWER_THAN_FLOOR, true))
             ) {
                 continue;
             }

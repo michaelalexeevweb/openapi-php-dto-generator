@@ -3,6 +3,313 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.0.0 — 2026-12-05
+
+- schema normalized before generation
+- equivalent spellings, same code
+- one-member ref union typed
+- type lists in fixed order
+- 3.0 exclusive bounds numeric
+- runtime: dates DateTimeImmutable
+- runtime: AsDateTime getters removed
+- runtime: one validator interface
+- runtime: BC static wrappers dropped
+- runtime: received notes in DTO
+- runtime: retired vendored files removed
+- symfony, laravel-data: DTOs only
+- symfony: normalizer is a recipe
+- symfony: getters never throw
+- symfony: nested empty objects {}
+- laravel: docblock names FormRequest
+- laravel: union and parameter constants
+- laravel-data: union resolver recipe
+- laravel-data: nullable ref items decoded
+- yii3: constructor with named arguments
+- yii3: 3.0 exclusive bound native
+- union enum-ref allOf branch kept
+- runtime: tuple tail past prefix
+- every nullable enum: enum class
+- runtime: other-file union component built
+- symfony: nested nullable wrapper component
+- yii3: integer past int range refused
+- yii3: lone query list value read
+- symfony: list item past int range refused
+- 3.1 ref-or-null: nullable reference
+- runtime: allOf map alias keeps final
+- extra keys of a $ref checked
+- alias chains followed across files
+- laravel-data: nullable alias item held
+- tuple slot nullable enum admits null
+- typeless const typed by value
+- create() writes what is passed
+- symfony, laravel: array recipe
+- laravel: fromValidated() keeps presence
+- laravel: payload array shapes
+- CLI: --mode replaces --attributes
+- CLI: --php targets, opt-in
+- symfony 8.2: union lists built
+- PHP 8.4: shorter generated syntax
+- PHP 8.5: syntax and NoDiscard
+- runtime: JSON-only body refuses forms
+- symfony: union two deep built
+- laravel-data: two-deep DTOs declared held
+- laravel-data: JSON scalars read strictly
+- yii3: JSON scalars read strictly
+- shared ref class written alike
+- symfony: PropertyNormalizer presence
+- runtime: one isXProvided() per field
+- yii3: body integer held int|float
+- symfony: multipleOf asks finite first
+- number past float range refused
+- anyOf number member refuses INF
+- runtime: anyOf-nested oneOf exact
+- --ref union member in nested union
+- annotated allOf union member linked
+- symfony: held enum-ref branch checked
+- nullable inline union, one form
+- nullable union with siblings too
+- runtime: union key count
+
+**Major release — regenerate every output directory, in every mode.** Every change, with before/after
+code and what to change in your own code, is in **[UPGRADE-3.0.md](UPGRADE-3.0.md)**.
+
+- CLI: `--attributes` is removed (exit 1 with a pointer to `--mode`). `--mode=<mode>[:<version>]` names the
+  mode and, optionally, the lowest framework version the code must run on; `--php=<version>` the lowest PHP.
+  Without a version the target is the minimum one (PHP 8.3, symfony 7.4, Laravel 11.1, laravel-data 4.23,
+  yii3's oldest) — the same output as before. Nothing is read from composer.json: the same command writes
+  the same code on any machine, and a newer feature is on only when its version is named;
+- symfony, target symfony/serializer 8.2+: a list or map whose item is one discriminated union component
+  beside `string` / `boolean` members is typed `array<Shape|string>` with `#[Assert\Valid]`; the serializer
+  builds the members through the discriminator, where a bare `array` held decoded items. Verdicts unchanged;
+  a wrong tag or a member's missing field is now a denormalization error at the item's path;
+- symfony, laravel, laravel-data, yii3, target PHP 8.4+ (`--php=8.4`): the generated method bodies use
+  8.4 syntax where it is shorter — `new Foo($this)->bar()` without the wrapping parentheses, `array_any()`
+  for a `foreach` that stopped at its first hit. Behaviour-neutral: same verdicts, messages and DTOs as the
+  8.3 output;
+- runtime, laravel, laravel-data, yii3, target PHP 8.5+ (`--php=8.5`): a method that returns a changed copy
+  (`withProvided()`, `withoutProperty()`, `withUndeclaredProperties()`) carries `#[NoDiscard]`, so dropping its
+  result warns; the copy is built with `clone($this, [...])`, a path's last segment read with `array_last()`.
+  Otherwise behaviour-neutral. A generator on a PHP older than the target writes the same files and skips
+  only its own parse check of them, which refused `--php=8.4` output on 8.3;
+- every mode: the document is rewritten to one canonical spelling before generation, so the same schema
+  spelled two ways gives the same class. User-visible: `oneOf` / `anyOf` of a single `$ref` is typed as that
+  class; `type` lists are written `string|int|…|null` in a fixed order; the OpenAPI 3.0
+  `minimum` + `exclusiveMinimum: true` is `exclusiveMinimum: m`; `multipleOf: 1` on an integer is dropped;
+  a 3.1 boolean / null / fraction `const` is a one-value `enum`; a 3.1 `nullable` fragment in `allOf` is
+  no longer read as nullable; a 3.1 property `anyOf: [{$ref: X}, {type: 'null'}]` is generated as the 3.0
+  nullable reference `?X` (no `anyOf=(type=null)` constraint, no interpreter copy of X); an `allOf` alias of
+  a map component no longer makes the map a non-final parent class;
+- runtime: `format: date` / `date-time` getters return `DateTimeImmutable` everywhere, `getXAsDateTime()` is
+  gone; `JsonShapeAwareValidatorInterface` is merged into `DtoValidatorInterface`; the `DtoValidator` static
+  wrappers kept since 2.15.150 are removed (use `DtoServiceSupport`); the `{}` and undeclared-key notes live
+  in the DTO, not in static WeakMaps;
+- symfony, laravel-data, yii3: the generator writes DTOs only — no framework service of any kind. What a
+  mode needs around them is a recipe in its README, ready to copy and driven through the real framework by
+  the test suite; runtime mode keeps shipping its services, laravel its thin `<Dto>FormRequest`, which
+  needs no registration and delegates everything to the DTO;
+- symfony: `OmitUnsetFieldsNormalizer` is a README recipe (one class for every DTO under a namespace), not a
+  generated file — unregistered, unset fields go out as `null`, as in 2.x; an inline undiscriminated union
+  of classes gets a `UnionMemberDenormalizer` recipe; getters never throw; a nested empty object is written
+  `{}`; a nullable date list item is held as the string;
+- laravel: the DTO docblock points to the generated FormRequest and `toDto()`; a union interface without a
+  discriminator gets `OPENAPI_UNION_MEMBERS` and a parameters DTO `OPENAPI_PARAMETER_LOCATIONS`, for code
+  that validates without the generated FormRequest (README.laravel shows one base class for that); the
+  generated FormRequests are unchanged apart from `toDto()` typing the validated array as the DTO's
+  `@var <Dto>Payload`;
+- laravel-data: `<Union>Resolver` is no longer generated — the `UnionData` recipe reads the interface's new
+  `OPENAPI_UNION_MEMBERS`; a 3.0 `items: {$ref, nullable: true}` is held decoded and accepts `[null]`;
+- the warning about a union body without an entry point names the mode's README recipe (laravel: the
+  missing `<Union>FormRequest`, as in 2.x);
+- yii3: a public constructor with named, optional arguments beside `create()`; a 3.0 exclusive bound emits
+  `#[GreaterThan]` / `#[LessThan]`;
+- symfony, laravel (breaking): `create()` writes what it is passed, as yii3 already did — a `null` argument
+  is `"key": null`, no longer "not set". A response that leaves a key out is built from an array with the
+  framework's own path: symfony `denormalize()` with `ALLOW_EXTRA_ATTRIBUTES => false`, laravel
+  `fromValidated()`, laravel-data `from()`, yii3 the hydrator (each mode's README, "A response that leaves a
+  key out"). laravel's `toArray()` of a `fromValidated()` DTO now leaves out an absent nullable key, which
+  2.x wrote as `null`. A nullable symfony / laravel `create()` argument with a schema default keeps it when
+  left out;
+- laravel: every DTO declares `@phpstan-type <Dto>Payload array{…}`, the wire form `fromValidated()` takes
+  (`@param <Dto>Payload $data`), nested payloads through `@phpstan-import-type`. PHPStan reports a missing
+  required key and a wrong type, and a typo key under sealed array shapes (bleedingEdge). A self-reference,
+  and one edge of a cycle, is `array<string, mixed>`.
+
+Fixed (also in 2.15.169):
+
+- runtime, laravel, laravel-data, yii3: a `oneOf` / `anyOf` component with two object branches and a scalar
+  branch spelled `allOf: [{type: string}, {$ref: <enum component>}]` became a union interface of the objects
+  only and refused every enum value; the branch is now read as the scalar it is, as the bare `$ref` was;
+- runtime: a 3.1 tuple (`prefixItems` + `items`) on a key of an inline object, whose `items` the class spells
+  differently from the use site, was checked with the use-site `items` on every element — the leading
+  `prefixItems` positions were refused. A keyword kept at the use site now keeps the neighbours it depends
+  on (`prefixItems`, `if`, a 3.0 boolean `exclusiveMinimum`'s `minimum`, …);
+- yii3: an integer past PHP's int range — `?perPage=99999999999999999999`, or such a numeric string in a
+  body — was stored as `PHP_INT_MAX` and passed: the raw `Integer` rule takes any run of digits and the
+  cast saturates. A range check runs after it now, and a query list item past the range is no longer read
+  as the bound. Symfony still saturates a scalar integer parameter, in its serializer — a framework boundary
+  (README.support-matrix);
+- yii3: a query or path list sent in the form its `style` names — `?ids=3`, the default `form` spelling of
+  `[3]`, or `?ids=1,22` — was skipped by the hydrator and read as "not sent", so `?ids=abc` passed;
+  `#[ToArrayOfStrings]` now reads it into the list;
+- symfony (and the interpreter of every framework mode): a JSON number past the int range in a list of
+  integers (`[1e20]`) counted as an integer, being a whole number, and was kept as a float.
+
+Fixed in 3.0:
+
+- runtime, laravel, laravel-data: the keys a class does not declare, given a reference as their schema
+  (`additionalProperties: {$ref: X}`, or a nullable one: `{$ref: X, nullable: true}`, the 3.0
+  `{allOf: [{$ref: X}], nullable: true}`, the 3.1 `anyOf: [{$ref: X}, {type: 'null'}]`), were not checked
+  against X — the reference beside `nullable` was read as the `nullable` alone (runtime, laravel,
+  laravel-data), and laravel judged a plain reference not at all. A map component whose values are a
+  reference now carries that check in laravel and laravel-data too;
+- every mode: a `prefixItems` slot naming a nullable enum component (`{$ref: Rank}`, `Rank: {type: [integer,
+  'null'], enum: [1, 2, null]}` or the 3.0 `nullable: true` spelling) refused the `null` it admits — the enum
+  was inlined with its members and without its null;
+- every mode: a `const` with no `type` (`{const: tint}`), and a typeless `enum` of booleans or numbers, is
+  typed by its value — `string`, `float`, `bool` — instead of `mixed`. An integer alone stays `mixed` (it
+  admits `4.0`, which Symfony refuses for an `int`), and yii3 keeps every non-string one untyped, since its
+  hydrator would cast `"4"` before the `const` is checked;
+- every mode: a component that names an object class and declares more keys beside the reference
+  (`Badge: {$ref: Plate, properties: {label: …}, required: [label]}`) was built from the keys beside it
+  alone — `Plate`'s own properties neither declared nor checked. It now extends `Plate`, as the same schema
+  written as a property or a union member always did;
+- runtime, symfony, yii3: a component that names a map or a list with a count bound beside it (`ShortTally:
+  {$ref: Tally, maxProperties: 2}`) was a class of its own holding the bound alone — the map's values went
+  unchecked, and symfony and yii3 dropped the bound too. It is now the map with the bound;
+- yii3: a 3.1 union member naming a component that only admits null (`anyOf: [{$ref: Figure}, {$ref:
+  Nothing}]`, `Nothing: {type: 'null'}`) let a JSON list through; it is now the null pair it means;
+- yii3, laravel, laravel-data: a discriminated union component beside a class in an undiscriminated union
+  (`anyOf: [{$ref: Figure}, {$ref: Plate}]`): yii3 took `[1, 2]` (the tag check skipped a list), laravel
+  answered it with a 500, and laravel-data answered a scalar with a 500 (spatie read the discriminator out
+  of it). Every mode now refuses both;
+- yii3: an item of a query list that is a list itself (`?labels[0][]=x`) was flattened to `''` and
+  accepted; it is refused under its index;
+- yii3, laravel, laravel-data: an empty value of an exploded query list (`?ids=`) was one empty item,
+  `['']`; it is the empty list, as runtime reads it (a delimited list in yii3 stays a documented boundary).
+  The symfony DTO's own list reader reads it so too, for a string handed to it directly;
+- laravel-data: a 3.1 list item that is a reference or null (`items: {anyOf: [{$ref: Tag}, {type:
+  'null'}]}`) refused its `null` — it stayed `#[DataCollectionOf]`; it is held as the 3.0 spelling is;
+- every mode: an alias in a file spelled with a directory (`./shared/colours.yaml#/…/FrameSize`,
+  `FrameSize: {$ref: ../widgets.yaml#/…/WidgetSize}`) was not followed to the end of its chain, and was
+  typed as a class no run wrote — every value refused, a 500 in both Laravel modes. It is followed;
+- runtime (breaking): a body the document declares as JSON only, whose fields are all optional, took a
+  form post — or any body in another media type — as an empty DTO: nothing was missing to fail on. Such a
+  request is now refused ("The body of X must be application/json, got Content-Type …"), as a union body
+  already was; no body at all is still an empty object, and every JSON spelling (`; charset=utf-8`,
+  `+json`) is read. The PSR-7 entry goes through the same check;
+- runtime (breaking): a field's presence is `isXProvided()`, the name symfony, laravel and yii3 already use.
+  `isXInPath()` / `InQuery()` / `InHeader()` / `InCookie()` / `InRequest()` and `isXRequired()` are gone, with
+  the private flag per location: a parameter's location is fixed by the document, so all but one always
+  answered false. `required` and the location (`'in' => 'query'`) are read from `getNormalizationMap()`,
+  which also replaces `getParameterSources()`. A name declared in several locations keeps
+  `is<Name>In<Location>()` for those locations only. Generated runtime code is about a quarter shorter;
+  verdicts unchanged;
+- symfony: a discriminated union component two containers deep — a list of lists (`list<list<Shape>>`) or a
+  map of lists — was typed `mixed` and held as the decoded arrays, checked by the callback alone. It is typed
+  `array<array<Shape>>` with `#[Assert\Valid]`, and the serializer builds each member through the
+  interface's `#[DiscriminatorMap]` (7.4 and 8.2), as one container up. Verdicts unchanged; a tag the map
+  does not name is now the serializer's to refuse;
+- laravel-data: a DTO or union member two containers deep (`array<array<Tag>>`, a map of lists) was declared
+  the class while laravel-data holds the decoded array there — `$dto->rows[0][0]->label` passed PHPStan and
+  failed at runtime. It is declared `Tag|array<string, mixed>`, as yii3 declares it;
+- laravel-data (breaking): a JSON body took `"1"`, `1` and `"0"` for a boolean and `"5"`, `"1.5"` for a
+  number and `"5"` for an integer — at any depth, list items included. Its
+  `withValidator()` now reads the JSON types from the raw request body, as laravel mode's does, and
+  refuses them. A form post, a query string and `validateAndCreate($array)` keep Laravel's lenient rules;
+- yii3 (breaking): a JSON body took `"1"`, `1`, `"0"` and `0` for a boolean, `"5"` for an integer and `"5"`,
+  `"1.5"` for a number — at the top and in a nested object, and for the numeric member of a scalar union
+  (`oneOf: [integer, boolean]`); the cast then stored `true` and `5`. The raw `#[Validate]` of a class that
+  arrives as JSON takes a JSON boolean (`BooleanValue(trueValue: true, falseValue: false, strict: true)`)
+  and a JSON number (the class's `validateOpenApiJsonNumber()` before `Integer` / `Number`) alone. A
+  parameters class, a form or multipart body and every class they reach keep the text reading — the split
+  Laravel's rules make. A form body's integer enum took no `"2"` either, read strictly as JSON; it is read
+  as text now;
+- yii3, laravel, laravel-data: a class of a document another one `--ref`s is written by both runs, and its
+  scalar reading was decided by the operations each run saw — yii3's raw rules strict in one file and lenient
+  in the other, Laravel 12.21's `boolean:strict` in one and `boolean` in the other; the last run won. Both
+  runs now write the same file. The Laravel modes write Laravel's lenient `boolean` / `numeric` on every
+  target and read the JSON types per request from the raw body, so a JSON body refuses `"1"` and `"5"` and
+  a form body takes them, whichever document the class is of; `rules()` alone and `validateAndCreate($array)`
+  are lenient on Laravel 12.21 too. yii3 cannot ask a raw rule which wire brought the value, so a class reads
+  as its OWN document's operations send it, and another document reaching it through the other wire gets
+  that reading (README.yii3, the JSON class boundary).
+- every mode: a docblock whose prose began with the name of a global class — a description "Deprecated, use
+  …" — kept that class fully qualified in its one file while
+  every other file imported it. Only a docblock TYPE position (`@param`, `@var`, `{@see X}`, …) now keeps a
+  name from being imported;
+- laravel, laravel-data, yii3, runtime: a request body that `$ref`s a class of another file was no request
+  payload — no `<Dto>FormRequest`, no `#[FromBody]`, no root-array check, no media-type mark. In one run
+  (the file's classes beside the root's) it is now the operation's payload, as a local `$ref` is. In a
+  `--ref`ed document the class is written by two runs, and the run of its own document wrote those parts
+  while the referring run did not — the last run decided the file, and the referring operation had no
+  request class when its run came last. Such a class is now a payload as its OWN document's operations
+  make it, in both runs: both write the same file and the same FormRequest, and the referring operation
+  uses them. A body its own document never receives (or not under that media type) is warned about
+  (README.cli, the `--ref` section);
+- symfony: a DTO built by Symfony's `PropertyNormalizer` — which writes the private property by
+  reflection and never calls the setter — read every optional field as not sent: `isXProvided()` false,
+  the field left out of `toOpenApiValidationPayload()`, so the generated OpenAPI check (`not`, `oneOf`, …)
+  passed any value for it. `isXProvided()` now also answers true once the property holds something other
+  than its initial value, and the payload and the checks ask it; `ObjectNormalizer` and
+  `GetSetMethodNormalizer` read as before. A key written with the initial value itself (`null`, the
+  schema default) still reads as not sent under `PropertyNormalizer` (README.symfony, presence tracking);
+- yii3 (breaking, the declared type): on PHP 8.5 a JSON number no `int` can hold — `{"count": 1e20}`,
+  `9223372036854775808`, `1e400` — sent to an integer property was answered with a 500 where warnings are
+  errors: the raw `#[Validate]` refused it, but a failed raw rule does not stop the hydrator's cast, and
+  `(int)1e20` warns "not representable as an int" since 8.5. A body property holding an `int` is now
+  declared with `float` beside it (`int|float`, `int|float|null`), which the cast leaves alone; the getter
+  and the validation payload hand out the `int`. Verdicts unchanged; a parameter, read as text, keeps `int`;
+- symfony: on PHP 8.5 `DivisibleBy` warned on a number past the float range (`{"step": 1e400}`, INF) —
+  `fmod(INF, …)` is a NAN coerced to bool — a 500 where warnings are errors. A `multipleOf` is now
+  `Sequentially([Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), DivisibleBy(…)])`, which also refuses the
+  INF it used to take there (README.support-matrix);
+- symfony, yii3: a JSON number past the float range (`1e400`, `-1e400`), which PHP decodes to INF and no
+  JSON encoder writes back, was taken where runtime refuses it — Symfony on a plain `type: number`
+  property or one bounded on a single side, Symfony and yii3 as an item of a plain number list or a value
+  of a number map. A `float` property short of a bound on either side now gets a finite `Range` for the
+  missing side only (`#[Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX)]` with no bound at all),
+  which leaves its own bounds' messages alone, and the interpreter's `number` check asks `is_finite()` in
+  every mode that emits it. `1.7976931348623157e308` still passes (README.support-matrix);
+- symfony, runtime: the same INF for the number member of an `anyOf` beside a string (`anyOf: [{type:
+  number}, {type: string}]`) — symfony on the property, whose `AtLeastOneOf` branch was `Type('float')`
+  alone, runtime as a list item. The branch is now `Sequentially([Type('float'), Range(±PHP_FLOAT_MAX), …])`,
+  and runtime's `number` type check asks `is_finite()`;
+- runtime: a `oneOf` of classes as a branch of an `anyOf` — the 3.1 "X or null" of an inline union
+  (`anyOf: [{oneOf: [{…}, {$ref: Plate}]}, {type: 'null'}]`), or beside other branches — took an object two
+  of its classes accept: the deserializer read the outer `anyOf` alone and built the first class that took
+  it. Such a branch now lists its classes (`x-php-one-of-members`), and two of them accepting the value
+  fail the branch, as the bare `oneOf` refuses it;
+- runtime, symfony, laravel, laravel-data: a discriminated union with a member another document's run
+  writes (`--ref`), named as a BRANCH of another union (`$ref PetOrTag`, `PetOrTag: {oneOf: [$ref Pet,
+  {type: integer}]}`), kept the union's class in the property type, which that member never extends:
+  runtime refused it ("must extend or implement Pet"), laravel and laravel-data threw a `TypeError`,
+  symfony a 500. The branch is the union written out, as for the bare reference — runtime and the
+  Laravel modes type the property by the members, symfony holds the decoded array the tag's member judges;
+- runtime, laravel, laravel-data (new in 3.0): a union member wrapping an annotated reference in `allOf`
+  whose description differed from the wrapper's (`{allOf: [{$ref: Lantern, description: a}], description:
+  b}`) stayed wrapped: the member class implemented no union interface and every payload was refused
+  ("Unsupported type"). Prose that disagrees (`description`, `title`, `example`, …) no longer keeps the
+  normalizer from merging; the outer side's is kept;
+- symfony: below a union held as the decoded array, an enum component named with keywords beside it as a
+  union branch (`notch: {anyOf: [{$ref: Tier, multipleOf: 2}, {type: string}]}`) was judged as "is a
+  Tier", the PHP enum the array never holds, and every valid member refused. It is spelled as its members;
+- every mode (new in 3.0): "one of M, or null" for an inline union M generated differently by spelling —
+  the 3.1 null pair of the union (`anyOf: [{oneOf: M}, {type: 'null'}]`, either keyword outside or inside)
+  kept the wrapper, the 3.0 `{allOf: [{oneOf: M}], nullable: true}` became the union with `nullable` beside
+  it: other constraints and docblocks for one schema. Both are now the union with an honoured `nullable`,
+  as a nullable reference is. Verdicts unchanged. Keywords asserting on the union's value beside it
+  (`minProperties`, `required`, `maxItems`, a bound, `enum`, …) stay on the union and pass null in both
+  spellings, so `anyOf: [{oneOf: M, minProperties: 1}, {type: 'null'}]` and the 3.0 `{oneOf: M,
+  minProperties: 1, nullable: true}` are one form too. Beside `not` or a conditional the two stay apart: a
+  3.0 `nullable` leaves those to judge null (README.validation), the 3.1 null member does not;
+- runtime: `minProperties` / `maxProperties` beside a union counted the keys of the member class the body
+  was built as, not the keys the body sent: `{"other": 1}`, built as a member that declares no `other`,
+  failed `minProperties: 1` (and passed `maxProperties` it broke). The undeclared keys sent count as well;
+- yii3 (new in 3.0): a body integer getter threw a `TypeError` for a float no int holds (`{"age": 1e20}`,
+  refused by validation, then read anyway): the `int|float` property handed the float out of an `int`
+  getter. A nullable getter (or one with a default) now answers `null` (the default), a non-nullable one
+  `PHP_INT_MAX` / `PHP_INT_MIN`; a representable value is unchanged, and no PHP 8.5 warning is raised;
+
 ## 2.15.169 — 2026-11-28
 
 - laravel(-data): [] accepted as empty object again

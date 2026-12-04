@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use stdClass;
 
 /**
@@ -128,6 +129,28 @@ final class ReferenceOracle
     }
 
     /**
+     * @param array<mixed> $schema
+     */
+    private function nullableBesideAReference(array $schema): bool
+    {
+        if (is_string($schema['$ref'] ?? null) && ($schema['nullable'] ?? null) === true) {
+            return true;
+        }
+
+        $members = $schema['allOf'] ?? null;
+        if (!is_array($members) || count($members) !== 2 || !in_array(['nullable' => true], $members, true)) {
+            return false;
+        }
+        foreach ($members as $member) {
+            if ($member !== ['nullable' => true] && !(is_array($member) && array_keys($member) === ['$ref'])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @param bool $unionMember whether the schema is a `oneOf` / `anyOf` member, or reached from one
      *     through a `$ref` or an `allOf` without descending into a value
      */
@@ -145,6 +168,14 @@ final class ReferenceOracle
             $this->unsure = true;
         }
 
+        // 3.0 `nullable` beside a `$ref` admits null (README.validation: a keyword beside a 3.0 `$ref` is
+        // honoured), and so does `allOf: [{$ref: X}, {nullable: true}]` — a `nullable` fragment beside a
+        // lone reference (README.validation, the same deviation).
+        // A 3.1 `nullable` is no keyword — unless the normalizer marked it honoured (its spelling of "X or null").
+        $honoured = !$this->openApi31 || ($schema[SchemaNormalizer::HONOURED_NULLABLE] ?? null) === true;
+        if ($value === null && $honoured && $this->nullableBesideAReference($schema)) {
+            return true;
+        }
         if (is_string($schema['$ref'] ?? null)) {
             if (!str_starts_with($schema['$ref'], self::REF_PREFIX)) {
                 $this->unsure = true;

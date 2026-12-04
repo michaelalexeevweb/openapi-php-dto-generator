@@ -85,7 +85,7 @@ final class WireShapeTest extends TestCase
         self::assertSame([1, 2], $dto->getList());
         self::assertSame(['a' => 1], $dto->getMap());
         self::assertSame(3, $dto->getXSize());
-        self::assertTrue($dto->isNInQuery());
+        self::assertTrue($dto->isNProvided());
 
         // The same values the body refuses: a JSON string for an integer, an object for a list,
         // a list for a map.

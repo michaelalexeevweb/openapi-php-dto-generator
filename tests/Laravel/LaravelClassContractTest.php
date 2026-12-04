@@ -121,7 +121,7 @@ final class LaravelClassContractTest extends TestCase
         ];
         foreach ($referencedLast ? $runs : array_reverse($runs) as $run) {
             $tester = new CommandTester(new GenerateDtoCommand());
-            $tester->execute([...$run, '--attributes' => $mode]);
+            $tester->execute([...$run, '--mode' => $mode]);
             $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
         }
         $root = $this->root;

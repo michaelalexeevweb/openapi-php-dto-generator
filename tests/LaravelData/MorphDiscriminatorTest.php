@@ -235,7 +235,7 @@ final class MorphDiscriminatorTest extends TestCase
         yield 'two classes down' => ['{"kennel":{"pet":"x"}}', ['kennel.pet']];
         yield 'in a list of classes' => ['{"kennels":[{"pet":"x"}]}', ['kennels.0.pet']];
         yield 'inside the member chosen' => ['{"pet":{"kind":"dog","size":2,"friend":"x"}}', ['pet.friend']];
-        yield 'null item of a nullable list' => ['{"maybePets":[null]}', ['maybePets.0']];
+        yield 'a number as an item of a nullable list' => ['{"maybePets":[5]}', ['maybePets.0']];
         // Neighbours: what was a 422 already stays one.
         yield 'a string for a plain object' => ['{"kennel":"x"}', ['kennel']];
         // The union's own rules answer a null, under its discriminator; the interpreter, which checks the

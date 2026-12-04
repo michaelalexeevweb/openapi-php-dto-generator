@@ -228,6 +228,47 @@ final class MetamorphicTest extends TestCase
     }
 
     /**
+     * Seed 101576, members of an inline `oneOf` of two objects swapped: `[1, 2]` for the property reaches
+     * symfony as the map keyed 0 and 1, and the serializer builds the class that sorts first out of it.
+     * Where that member requires a key the map lacks, the list is refused; where it requires none, the list
+     * is built into it and accepted — the documented "JSON array for a `type: object` property" row. The
+     * refusal is right only by the class tried first, so the divergence is no finding.
+     */
+    public function testAListRefusedOnlyByTheClassTriedFirstExcusesADocumentedWrongAccept(): void
+    {
+        $document = ['openapi' => '3.1.0', 'info' => ['title' => 'Fuzz', 'version' => '1.0.0'], 'components' => ['schemas' => [
+            'Probe' => ['type' => 'object', 'properties' => ['macaw' => ['oneOf' => [
+                ['type' => 'object', 'properties' => ['gibbon' => ['type' => 'integer']], 'required' => ['gibbon']],
+                ['type' => 'object', 'properties' => ['stoat' => ['type' => 'number']]],
+            ]]]],
+        ]]];
+        $payload = [
+            'property' => 'macaw',
+            'kind' => 'wrongType:array',
+            'json' => '{"macaw":[1,2]}',
+            'expected' => PayloadVerdict::Refused,
+            'tags' => ['site:union', 'unionClassMember'],
+        ];
+        $runner = new FuzzRunner(outputDirectory: $this->outputDirectory . '/list-pair', modes: [GenerationMode::Symfony], propertiesPerSpec: 1);
+        $generation = (new ReflectionMethod(FuzzRunner::class, 'generateChecked'))->invoke($runner, $document, GenerationMode::Symfony);
+        $rightTags = FuzzRunner::tagObjectsOfAPair(payloads: [[...$payload, 'kind' => 'valid']], document: $document, fqcn: $generation['fqcn'])[0]['tags'];
+
+        $this->assertContains('objectOfPair', $rightTags);
+        $this->assertNotNull(MetamorphicRunner::excusedByASpellingDependentRefusal(
+            mode: GenerationMode::Symfony,
+            category: 'wrong-accept',
+            payload: $payload,
+            right: PayloadOutcome::refused(stage: 'deserialize', detail: 'Failed to create object because the class misses the "gibbon" property.'),
+            rightTags: $rightTags,
+        ));
+
+        $metamorphic = new MetamorphicRunner(outputDirectory: $this->outputDirectory, modes: [GenerationMode::Symfony], propertiesPerSpec: self::LONG_RUN_PROPERTIES);
+        $metamorphic->runSpec(seed: 101576);
+        $reordered = array_filter($metamorphic->findings(), static fn(array $finding): bool => $finding['rewrite'] === SpecRewriter::REORDER_MEMBERS);
+        $this->assertSame([], array_column($reordered, 'signature'));
+    }
+
+    /**
      * Symfony sorts a union's classes by FULLY-QUALIFIED name. A member moved to another file is placed
      * by `--ref` in `<namespace>\Other`, so `Lynx|Other\Fox` tries `Lynx` first although `Fox` is the
      * first short name: the object only `Fox` accepts is refused for `Lynx`'s missing `paw` — the

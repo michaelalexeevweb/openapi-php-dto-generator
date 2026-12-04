@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Symfony;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Tests\Recipe\ReadmeRecipe;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
@@ -14,6 +15,7 @@ use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 
@@ -105,6 +107,32 @@ final class SymfonySerializationGroupsTest extends TestCase
         );
     }
 
+    /**
+     * The README's `OmitUnsetFieldsNormalizer` recipe leaves an unset field out under a group filter as well:
+     * it only adds names to `ignored_attributes`, and the groups still decide the rest.
+     */
+    public function testTheReadmeNormalizerKeepsTheGroupFilter(): void
+    {
+        $fqcn = $this->generate(self::accountSpec(), 'GroupsOmitUnset');
+        $normalizerClass = ReadmeRecipe::load(
+            readme: 'README.symfony.md',
+            heading: '## Absent optional fields in the response',
+            className: 'OmitUnsetFieldsNormalizer',
+        );
+        $serializer = $this->serializer(new $normalizerClass('GroupsOmitUnset\\'));
+        $dto = $serializer->deserialize('{"login":"u","password":"p","child":{"note":"n"}}', $fqcn, 'json', ['groups' => 'write']);
+
+        $this->assertSame(
+            expected: ['login' => 'u', 'child' => ['note' => 'n']],
+            actual: $serializer->normalize($dto, null, ['groups' => 'read']),
+        );
+        $dto->setId(null);
+        $this->assertSame(
+            expected: ['id' => null, 'login' => 'u', 'child' => ['note' => 'n']],
+            actual: $serializer->normalize($dto, null, ['groups' => 'read']),
+        );
+    }
+
     public function testNestedDtoSurvivesGroupFiltering(): void
     {
         $fqcn = $this->generate(self::accountSpec(), 'GroupsNested');
@@ -126,7 +154,8 @@ final class SymfonySerializationGroupsTest extends TestCase
 
         $dto = $serializer->deserialize(self::PAYLOAD, $fqcn, 'json', ['groups' => 'write']);
 
-        $this->assertNull($dto->getId(), 'a readOnly value sent by the client must not be accepted');
+        $this->assertFalse($dto->isIdProvided(), 'a readOnly value sent by the client must not be accepted');
+        $this->assertNull($dto->getId());
         $this->assertSame('u', $dto->getLogin());
         $this->assertSame('secret', $dto->getPassword());
     }
@@ -242,13 +271,14 @@ final class SymfonySerializationGroupsTest extends TestCase
         return $fqcn;
     }
 
-    private function serializer(): Serializer
+    private function serializer(?NormalizerInterface $inFront = null): Serializer
     {
         $classMetadataFactory = new ClassMetadataFactory(new AttributeLoader());
         $typeExtractor = new PropertyInfoExtractor([], [new PhpDocExtractor(), new ReflectionExtractor()]);
 
         return new Serializer(
             normalizers: [
+                ...($inFront === null ? [] : [$inFront]),
                 new ObjectNormalizer(
                     classMetadataFactory: $classMetadataFactory,
                     nameConverter: new MetadataAwareNameConverter($classMetadataFactory),

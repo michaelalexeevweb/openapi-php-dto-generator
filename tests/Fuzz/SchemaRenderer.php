@@ -13,8 +13,8 @@ namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
  * `anyOf`/`oneOf` with `{type: "null"}`. Each spelling is chosen at random; none changes what is valid,
  * which is the invariant the instance generator relies on.
  *
- * Spellings whose meaning is disputed are not produced: 3.0 `nullable` is put only where a `type` (or
- * the `allOf: [$ref]` idiom) is beside it, siblings of a `$ref` appear only in 3.1, and an `allOf` split
+ * Spellings whose meaning is disputed are not produced: 3.0 `nullable` is put only where a `type`, the
+ * `allOf: [$ref]` idiom or a union none of whose branches takes null is beside it, siblings of a `$ref` appear only in 3.1, and an `allOf` split
  * of an object never carries `additionalProperties`, which would judge the other branch's keys.
  */
 final class SchemaRenderer
@@ -382,6 +382,9 @@ final class SchemaRenderer
         // A 3.0 union component may take its `null` at the use site, `{allOf: [$ref Union], nullable:
         // true}`, rather than on a branch inside; it is a component then even where the roll says no.
         $nullOutside = $nullable && !$this->openApi31 && (!$objectPair || ($node['asComponent'] ?? false)) && ($this->variety?->chance(0.5) ?? false);
+        // Or beside the inline union itself, `{oneOf: M, nullable: true}` or the idiom `{allOf: [{oneOf: M}],
+        // nullable: true}` — the 3.0 twin of the 3.1 null pair of an inline union. No branch takes null then.
+        $nullBeside = $nullable && !$this->openApi31 && !$nullOutside && ($this->variety?->chance(0.5) ?? false);
         // 3.0 has no null type: the union admits null through `nullable` on ONE branch — exactly one,
         // so a `oneOf` still matches null once — never a discriminated one, which 3.0 never makes nullable.
         $nullBranch = 0;
@@ -394,7 +397,7 @@ final class SchemaRenderer
         }
         $branches = [];
         foreach ($node['branches'] as $index => $branch) {
-            if ($nullable && !$this->openApi31 && !$nullOutside && $index === $nullBranch) {
+            if ($nullable && !$this->openApi31 && !$nullOutside && !$nullBeside && $index === $nullBranch) {
                 $branch['nullable'] = true;
             }
             $branches[] = $this->render($branch);
@@ -420,8 +423,11 @@ final class SchemaRenderer
                 $this->componentUnions[] = $node['unionId'];
             }
         }
-        if ($nullOutside) {
+        if ($nullOutside || ($nullBeside && !array_key_exists($node['op'], $schema))) {
             return array_key_exists('allOf', $schema) ? $schema + ['nullable' => true] : $this->wrapNullable(schema: $schema, nullable: true);
+        }
+        if ($nullBeside) {
+            return ($this->variety?->chance(0.5) ?? false) ? ['allOf' => [$schema], 'nullable' => true] : $schema + ['nullable' => true];
         }
 
         return $this->openApi31 && $nullable && !$nullInside ? $this->wrapNullable(schema: $schema, nullable: true) : $schema;

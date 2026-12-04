@@ -142,7 +142,7 @@ final class ReferenceConfinementTest extends TestCase
             '--file' => 'spec/zzz.yaml',
             '--directory' => 'out',
             '--namespace' => 'Widgets' . $mode->tag(),
-            '--attributes' => $mode->value,
+            '--mode' => $mode->value,
             '--ref' => ['shared=gen/Shared=Widgets' . $mode->tag() . '\Shared'],
         ]);
 
@@ -211,6 +211,7 @@ final class ReferenceConfinementTest extends TestCase
             needle: 'namespace ' . $namespace . '\Shared;',
             haystack: (string)file_get_contents($this->root . '/gen/Shared/Tint.php'),
         );
+        // DTOs only, in every mode: nothing beside the root document's classes.
         $this->assertSame(expected: ['.', '..', 'Holder.php'], actual: scandir($this->root . '/out'));
     }
 
@@ -297,7 +298,7 @@ final class ReferenceConfinementTest extends TestCase
             '--file' => $this->root . '/vendorspec/api.yaml',
             '--directory' => 'src/Api/Generated/Petstore',
             '--namespace' => 'App\Api\Generated\Petstore',
-            '--attributes' => $mode->value,
+            '--mode' => $mode->value,
         ]);
 
         $this->assertSame(1, $exitCode, $tester->getDisplay());

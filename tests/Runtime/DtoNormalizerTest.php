@@ -549,7 +549,7 @@ final class DtoNormalizerTest extends TestCase
     public function testNormalizerExcludesParameterBoundFieldsFromOutput(): void
     {
         // The DTO's own toArray() still emits the header param (simulating a hand-written
-        // or pre-feature DTO); the normalizer must drop it via getParameterSources/isParameter
+        // or pre-feature DTO); the normalizer must drop it via the map's `in`
         // metadata while keeping genuine body fields.
         $normalizer = new DtoNormalizer();
 
@@ -1556,7 +1556,7 @@ final class NormalizerDtoWithOpaqueGetter implements GeneratedDtoInterface
                 'getter' => 'getNestedValue',
                 'type' => OpaqueObject::class,
                 'nullable' => false,
-                'metadata' => ['openApiName' => 'nestedValue', 'required' => true, 'inPathFlagGetter' => '', 'inQueryFlagGetter' => '', 'inRequestFlagGetter' => '', 'constraints' => []],
+                'metadata' => ['openApiName' => 'nestedValue', 'required' => true, 'providedGetter' => '', 'constraints' => []],
             ],
         ];
     }
@@ -2470,7 +2470,7 @@ final class NormalizerParamMixedDto implements GeneratedDtoInterface
                 'getter' => 'getToken',
                 'type' => 'string',
                 'nullable' => false,
-                'metadata' => ['openApiName' => 'token', 'isParameter' => true],
+                'metadata' => ['openApiName' => 'token', 'in' => 'header'],
             ],
         ];
     }
@@ -2485,12 +2485,6 @@ final class NormalizerParamMixedDto implements GeneratedDtoInterface
     public static function getConstraints(): array
     {
         return [];
-    }
-
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
-    {
-        return ['token' => 'header'];
     }
 }
 

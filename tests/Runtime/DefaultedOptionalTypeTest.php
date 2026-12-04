@@ -42,7 +42,7 @@ final class DefaultedOptionalTypeTest extends TestCase
     {
         $class = $this->generate() . '\Gadget';
 
-        $nonNullable = ['page' => 'int', 'label' => 'string', 'on' => 'bool', 'ratio' => 'float', 'tags' => 'array', 'day' => 'string'];
+        $nonNullable = ['page' => 'int', 'label' => 'string', 'on' => 'bool', 'ratio' => 'float', 'tags' => 'array', 'day' => 'DateTimeImmutable'];
         foreach ($nonNullable as $property => $type) {
             $getter = new ReflectionMethod($class, 'get' . ucfirst($property));
             $this->assertSame($type, (string)$getter->getReturnType(), $property);
@@ -72,13 +72,13 @@ final class DefaultedOptionalTypeTest extends TestCase
         $this->assertSame(0.5, $empty->getRatio());
         $this->assertSame([], $empty->getTags());
         $this->assertSame('red', $empty->getHue()->value);
-        $this->assertSame('2020-01-02', $empty->getDay());
+        $this->assertSame('2020-01-02', $empty->getDay()->format('Y-m-d'));
         $this->assertSame('dim', $empty->getTint());
 
         $sent = $deserializer->deserialize(request: self::jsonRequest('{"page":3,"tags":["a"],"day":"2021-05-06"}'), dtoClass: $class);
         $this->assertSame(3, $sent->getPage());
         $this->assertSame(['a'], $sent->getTags());
-        $this->assertSame('2021-05-06', $sent->getDay());
+        $this->assertSame('2021-05-06', $sent->getDay()->format('Y-m-d'));
         $this->assertSame('{"page":3,"tags":["a"],"day":"2021-05-06"}', $normalizer->toJson(dto: $sent));
 
         foreach (['page', 'label', 'on', 'ratio', 'tags', 'hue', 'day'] as $property) {
@@ -100,9 +100,9 @@ final class DefaultedOptionalTypeTest extends TestCase
         $dto = new $class(page: UnsetValue::UNSET, tags: UnsetValue::UNSET, day: UnsetValue::UNSET, on: true);
         $this->assertSame(1, $dto->getPage());
         $this->assertSame([], $dto->getTags());
-        $this->assertSame('2020-01-02', $dto->getDay());
-        $this->assertSame('2020-01-02', $dto->getDayAsDateTime()->format('Y-m-d'));
-        $this->assertFalse($dto->isPageInRequest());
+        // Since 3.0 the getter of a date answers the object, so the default reads as one too.
+        $this->assertSame('2020-01-02', $dto->getDay()->format('Y-m-d'));
+        $this->assertFalse($dto->isPageProvided());
         // Left out on the wire, as before: an argument not passed is its default and is written, one
         // passed as `UnsetValue::UNSET` is not.
         $this->assertSame('{"label":"plain","on":true,"ratio":0.5,"hue":"red","tint":"dim"}', $normalizer->toJson(dto: $dto));

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Rendering;
 
+use OpenapiPhpDtoGenerator\Command\Target\Emission\Syntax;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 
 /**
@@ -110,7 +111,7 @@ trait RendersSchemaInterpreter
     /**
      * @param array<string, mixed> $constraints
      * @param array<string, string> $phpToOpenApiNameMap PHP name -> OpenAPI name mapping
-     * @param array<string, string> $providedFlags PHP name -> presence flag property, optional properties only
+     * @param array<string, string> $providedGetters PHP name -> presence getter (`isXProvided`), optional properties only
      * @param array{enum: bool, temporal: bool} $valueKinds non-scalar value kinds the callback can meet
      * @param bool $payloadIsHydratedObject whether the interpreter runs over THIS object once it is built,
      *                                      as in Symfony mode. False for a mode that enters the interpreter
@@ -142,7 +143,7 @@ trait RendersSchemaInterpreter
     private function renderInterpreterBlock(
         array $constraints,
         array $phpToOpenApiNameMap,
-        array $providedFlags,
+        array $providedGetters,
         array $valueKinds,
         bool $payloadIsHydratedObject = true,
         array $recursiveSchemas = [],
@@ -161,7 +162,7 @@ trait RendersSchemaInterpreter
 
         $constraintsLiteral = $this->renderPhpArrayLiteral($constraints, 1);
         $nameMapLiteral = $this->renderPhpArrayLiteral($phpToOpenApiNameMap, 1);
-        $providedFlagsLiteral = $this->renderPhpArrayLiteral($providedFlags, 1);
+        $providedGettersLiteral = $this->renderPhpArrayLiteral($providedGetters, 1);
         // Which keyword blocks to emit is decided over the folded schemas as well: a `not` that appears
         // ONLY inside a recursive fold still has to have its block emitted, or the re-entered schema
         // would reference logic that is not there.
@@ -196,7 +197,7 @@ trait RendersSchemaInterpreter
 
     private const array OPENAPI_PHP_TO_NAME_MAP = {$nameMapLiteral};
 
-    private const array OPENAPI_PROVIDED_FLAGS = {$providedFlagsLiteral};
+    private const array OPENAPI_PROVIDED_GETTERS = {$providedGettersLiteral};
 
 PHP
             : '';
@@ -436,11 +437,11 @@ PHP,
         $payload = [];
         foreach (self::OPENAPI_PHP_TO_NAME_MAP as $phpName => $openApiName) {
             // A required property always exists. An optional one belongs in the payload only when
-            // it was actually provided — its presence flag says so, which is also what keeps the
-            // flags themselves out of the payload (iterating the object's properties would put
-            // them in and trip `additionalProperties: false`).
-            $flag = self::OPENAPI_PROVIDED_FLAGS[$phpName] ?? null;
-            if ($flag !== null && $this->{$flag} !== true) {
+            // it was actually provided — its presence getter says so, whichever normalizer filled
+            // it; iterating the object's properties would put the presence flags in as well and trip
+            // `additionalProperties: false`.
+            $providedGetter = self::OPENAPI_PROVIDED_GETTERS[$phpName] ?? null;
+            if ($providedGetter !== null && $this->{$providedGetter}() !== true) {
                 continue;
             }
             $payload[$openApiName] = $this->{$phpName};
@@ -547,9 +548,12 @@ PHP;
         }
 
         if ($hasEnum) {
-            $sections[] = <<<'PHP'
-        if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $enumMatch = $this->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES)
+                ? <<<'PHP'
+            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->jsonValueFingerprint($candidate));
+
+PHP
+                : <<<'PHP'
             $matches = false;
             if ($fingerprint !== null) {
                 foreach ($schema['enum'] as $candidate) {
@@ -559,6 +563,13 @@ PHP;
                     }
                 }
             }
+
+PHP;
+            $sections[] = <<<'PHP'
+        if (is_array($schema['enum'] ?? null)) {
+            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+
+PHP . $enumMatch . <<<'PHP'
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
             } elseif (!$matches) {
@@ -838,8 +849,16 @@ PHP;
         }
 
         if ($hasType) {
-            $unionTypeBranch = $hasUnionType
-                ? <<<'PHP'
+            $unionTypeBranch = match (true) {
+                !$hasUnionType => '',
+                $this->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES) => <<<'PHP'
+            } elseif (is_array($typeConstraint)) {
+                if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
+                    $errors[] = sprintf('%s must be of type %s', $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                }
+
+PHP,
+                default => <<<'PHP'
             } elseif (is_array($typeConstraint)) {
                 $typeMatched = false;
                 foreach ($typeConstraint as $candidateType) {
@@ -852,8 +871,8 @@ PHP;
                     $errors[] = sprintf('%s must be of type %s', $path, implode('|', array_filter($typeConstraint, 'is_string')));
                 }
 
-PHP
-                : '';
+PHP,
+            };
             $listTypeMessage = in_array('array', $usedTypes, true)
                 ? <<<'PHP'
                     $errors[] = $typeConstraint === 'array' && is_array($normalizedValue)
@@ -1822,9 +1841,12 @@ PHP;
         if ($needsTypeMatcher) {
             $typeTests = [
                 // A JSON `42.0` is an integer per JSON Schema 2020-12 §6.1.1 — a number with a zero
-                // fractional part — and PHP decodes it to a float.
-                'integer' => 'is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value)',
-                'number' => 'is_int($value) || is_float($value)',
+                // fractional part — and PHP decodes it to a float. One past PHP's int range decodes to a
+                // float too, and no int holds it: `[1e20]` was taken for a list of integers. `PHP_INT_MAX`
+                // compares as the float 2^63, the first magnitude out of range.
+                'integer' => 'is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) < PHP_INT_MAX)',
+                // A number past the float range decodes to INF, which no JSON encoder writes back.
+                'number' => 'is_int($value) || (is_float($value) && is_finite($value))',
                 'string' => 'is_string($value)',
                 'boolean' => 'is_bool($value)',
                 'array' => 'is_array($value) && array_is_list($value)',
@@ -1853,8 +1875,15 @@ PHP;
 
 PHP
                 : '';
-            $listTypeRecursion = $hasUnionType
-                ? <<<'PHP'
+            $listTypeRecursion = match (true) {
+                !$hasUnionType => '',
+                $this->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES) => <<<'PHP'
+        if (is_array($type)) {
+            return $type === [] || array_any($type, fn(mixed $candidate): bool => is_string($candidate) && $candidate !== '' && $this->matchesOpenApiCallbackType($value, $candidate));
+        }
+
+PHP,
+                default => <<<'PHP'
         if (is_array($type)) {
             if ($type === []) {
                 return true;
@@ -1868,8 +1897,8 @@ PHP
             return false;
         }
 
-PHP
-                : '';
+PHP,
+            };
             $sections[] = <<<PHP
 
     private function matchesOpenApiCallbackType(mixed \$value, mixed \$type): bool
@@ -1889,6 +1918,19 @@ PHP;
             // Any PHP array satisfies `object` (a dense-key map is a list), so a union of a map and a list
             // let `[7]` through as a map of numbers, and counted `["ab"]` twice under `oneOf`. Beside a
             // branch that admits a list, a list is that list: an object-only branch is skipped for it.
+            $siblingAdmitsList = $this->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES)
+                ? <<<'PHP'
+        return array_any($branches, fn(mixed $sibling): bool => in_array('array', self::openApiAssertedTypes($sibling), true));
+PHP
+                : <<<'PHP'
+        foreach ($branches as $sibling) {
+            if (in_array('array', self::openApiAssertedTypes($sibling), true)) {
+                return true;
+            }
+        }
+
+        return false;
+PHP;
             $sections[] = <<<'PHP'
 
     /**
@@ -1902,13 +1944,9 @@ PHP;
             return false;
         }
 
-        foreach ($branches as $sibling) {
-            if (in_array('array', self::openApiAssertedTypes($sibling), true)) {
-                return true;
-            }
-        }
 
-        return false;
+PHP . $siblingAdmitsList . <<<'PHP'
+
     }
 
     /**
@@ -2221,7 +2259,18 @@ PHP;
             || $hasContentMediaType
             || $hasContentSchema
         ) {
-            $sections[] = <<<'PHP'
+            $sections[] = $this->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES)
+                ? <<<'PHP'
+
+    /**
+     * @param array<int, string> $keys
+     */
+    private function schemaHasAnyOpenApiKey(array $schema, array $keys): bool
+    {
+        return array_any($keys, fn(string $key): bool => array_key_exists($key, $schema));
+    }
+PHP
+                : <<<'PHP'
 
     /**
      * @param array<int, string> $keys
@@ -3931,7 +3980,7 @@ PHP;
                         }
                     }
                     if ($filtered[$key] === []) {
-                        unset($filtered[$key]);
+                        $filtered = array_diff_key($filtered, [$key => true]);
                     }
                     break;
                 case 'dependentRequired':
@@ -3952,7 +4001,7 @@ PHP;
                     $filtered[$key] = $value;
                     break;
                 case 'enum':
-                    if ($allowScalarKeywords || $this->schemaAllowsNull($constraints) || $this->enumRequiresJsonEquality($constraints)) {
+                    if ($allowScalarKeywords || $this->schemaClassifier->declaresNull($constraints) || $this->enumRequiresJsonEquality($constraints)) {
                         $filtered[$key] = $value;
                     }
                     break;
@@ -4045,7 +4094,7 @@ PHP;
                     }
                 }
                 if (!$hasMeaningfulPropertyConstraints) {
-                    unset($filtered['properties']);
+                    $filtered = array_diff_key($filtered, ['properties' => true]);
                 }
             }
         }

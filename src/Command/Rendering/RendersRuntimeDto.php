@@ -151,6 +151,7 @@ trait RendersRuntimeDto
                 'imports' => $useStatements,
                 'className' => $className,
                 'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+                'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
                 'sourceSpecLink' => $this->resolveSpecLink($className),
                 'sourceRelated' => $this->relatedByClass[$className] ?? null,
                 // A union renders an INTERFACE: no body, so none of these are reached. They are
@@ -183,7 +184,6 @@ trait RendersRuntimeDto
                 'extends' => null,
                 'constraintAssignments' => [],
                 'aliasAssignments' => [],
-                'parameterSourceAssignments' => [],
             ]);
         }
 
@@ -311,11 +311,16 @@ trait RendersRuntimeDto
 
         $allProperties = [];
         $methodProperties = [];
+        $severalLocationNames = $this->wireNamesInSeveralLocations($ownProperties);
         foreach ($ownProperties as $property) {
             if (array_key_exists($property['name'], $parentByName)) {
                 continue;
             }
-            $methodProperties[] = $this->resolveMethodPropertyData($property, $namespace);
+            $methodProperties[] = $this->resolveMethodPropertyData(
+                property: $property,
+                namespace: $namespace,
+                nameInSeveralLocations: array_key_exists($property['openApiName'], $severalLocationNames),
+            );
         }
 
         $discriminatorData = $discriminator !== null
@@ -336,7 +341,6 @@ trait RendersRuntimeDto
         }
         $fastHydrator = $this->resolveFastHydratorPlan($ownProperties, $constructorParams, $extends, $discriminator);
         $aliasAssignments = $this->resolveAliasAssignments($ownProperties);
-        $parameterSourceAssignments = $this->resolveParameterSourceAssignments($ownProperties);
         $parameterStyleAssignments = $this->resolveParameterStyleAssignments($ownProperties);
         $parameterAllowReservedAssignments = $this->resolveParameterAllowReservedAssignments($ownProperties);
         $parameterAllowEmptyValueAssignments = $this->resolveParameterAllowEmptyValueAssignments($ownProperties);
@@ -359,17 +363,13 @@ trait RendersRuntimeDto
             $runtimeExceptionRef = $this->libraryClassRef('RuntimeException', $namespace, $useStatements);
         }
 
-        // Named only where a property can hold `{}` as `[]`, so every other class keeps its imports.
-        $emptyJsonObjectFieldsRef = 'DtoServiceSupport';
+        // The note of a `{}` held as `[]` is declared only where a property can hold one.
         $needsEmptyJsonObjectFields = array_filter(
             array: $methodProperties,
             callback: static fn(array $property): bool => $property['mayHoldEmptyJsonObject'] && !$property['writeOnly'] && !$property['isParameter'],
         ) !== [];
-        if ($needsEmptyJsonObjectFields) {
-            $emptyJsonObjectFieldsRef = $this->libraryClassRef($this->dtoServiceSupportFqcn(), $namespace, $useStatements);
-        }
 
-        if ($needsUnsetValueImport || $fastHydrator !== null || $needsEmptyJsonObjectFields) {
+        if ($needsUnsetValueImport || $fastHydrator !== null) {
             $useStatements = array_values(array_unique($useStatements));
             sort($useStatements);
         }
@@ -380,6 +380,7 @@ trait RendersRuntimeDto
             'className' => $className,
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'unionMembers' => null,
@@ -422,14 +423,20 @@ trait RendersRuntimeDto
             'closureRef' => $closureRef,
             'runtimeExceptionRef' => $runtimeExceptionRef,
             'jsonExceptionRef' => $jsonExceptionRef,
-            'emptyJsonObjectFieldsRef' => $emptyJsonObjectFieldsRef,
+            // What the deserializer notes of the body beside the typed fields — see
+            // `DtoServiceSupport::RECEIVED_UNDECLARED_KEYS` and `RECEIVED_EMPTY_JSON_OBJECTS`. Protected
+            // in a hierarchy, so a parent's `toArray()` and the deserializer, which writes the concrete
+            // class, share one slot; private in a final class with no parent.
+            'noteVisibility' => $classModifiers === 'final ' && $extends === null ? 'private' : 'protected',
+            'declaresEmptyJsonObjectNote' => $needsEmptyJsonObjectFields,
+            'receivedEmptyJsonObjectsName' => DtoServiceSupport::RECEIVED_EMPTY_JSON_OBJECTS,
+            'receivedUndeclaredKeysName' => DtoServiceSupport::RECEIVED_UNDECLARED_KEYS,
             'aliasAssignments' => $aliasAssignments,
-            // A base keeps the four parameter methods even when its own maps are empty: its children
-            // call `parent::getParameterSources()`, and a parent that skipped the method turns that
+            // A base keeps the three parameter methods even when its own maps are empty: its children
+            // call `parent::getParameterStyles()`, and a parent that skipped the method turns that
             // into `Call to undefined method`. Measured the hard way — the corpus's discriminated
             // unions and one plain `allOf` base both blew up before this flag existed.
             'isExtendedByAnother' => array_key_exists($className, $this->parentClasses),
-            'parameterSourceAssignments' => $parameterSourceAssignments,
             'parameterStyleAssignments' => $parameterStyleAssignments,
             'parameterAllowReservedAssignments' => $parameterAllowReservedAssignments,
             'parameterAllowEmptyValueAssignments' => $parameterAllowEmptyValueAssignments,
@@ -511,11 +518,7 @@ trait RendersRuntimeDto
      *     docVarType: ?string,
      *     type: string,
      *     name: string,
-     *     inRequestFlagName: string,
-     *     inPathFlagName: string,
-     *     inQueryFlagName: string,
-     *     inHeaderFlagName: string,
-     *     inCookieFlagName: string,
+     *     providedFlagName: string,
      *     isArray: bool,
      *     usesUnsetSentinel: bool,
      *     unsetFallback: string,
@@ -560,11 +563,7 @@ trait RendersRuntimeDto
             'docVarType' => $docVarType,
             'type' => $type,
             'name' => $property['name'],
-            'inRequestFlagName' => $this->normalizeInRequestFlagName($property['name']),
-            'inPathFlagName' => $this->normalizeInPathFlagName($property['name']),
-            'inQueryFlagName' => $this->normalizeInQueryFlagName($property['name']),
-            'inHeaderFlagName' => $this->normalizeInHeaderFlagName($property['name']),
-            'inCookieFlagName' => $this->normalizeInCookieFlagName($property['name']),
+            'providedFlagName' => $this->normalizeProvidedFlagName($property['name']),
             'isArray' => $isArray,
             'usesUnsetSentinel' => $this->propertyUsesUnsetSentinel($property),
             // What an array property holds when the argument was `UnsetValue::UNSET`.
@@ -586,7 +585,6 @@ trait RendersRuntimeDto
      *   constraintsLine: ?string,
      *   shouldDocument: bool,
      *   tracksArgPresence: bool,
-     *   inRequestFlagName: string,
      *   presenceFlagName: string,
      *   usesUnsetSentinel: bool,
      *   presenceFromArgsOnly: bool
@@ -706,7 +704,6 @@ trait RendersRuntimeDto
             'constraintsLine' => $constraintsLine,
             'shouldDocument' => $shouldDocument,
             'tracksArgPresence' => $tracksArgPresence,
-            'inRequestFlagName' => $this->normalizeInRequestFlagName($property['name']),
             'presenceFlagName' => $presenceFlagName,
             'usesUnsetSentinel' => $usesUnsetSentinel,
             'presenceFromArgsOnly' => $presenceFromArgsOnly,
@@ -730,11 +727,8 @@ trait RendersRuntimeDto
      *     isNullableTemporal: bool,
      *     temporalArrayNullable: bool,
      *     requiredLiteral: string,
-     *     inPathFlagName: string,
-     *     inQueryFlagName: string,
-     *     inHeaderFlagName: string,
-     *     inCookieFlagName: string,
-     *     inRequestFlagName: string,
+     *     location: string,
+     *     locationMethodName: ?string,
      *     presenceFlagName: string,
      *     presenceAlwaysTrue: bool,
      *     isMap: bool,
@@ -746,17 +740,18 @@ trait RendersRuntimeDto
      *     nullableArray: bool,
      *     usesUnsetSentinel: bool,
      *     getterUsesSentinel: bool,
+     *     hasWireFormatter: bool,
+     *     wireMethodName: string,
+     *     wireReturnType: string,
+     *     wireDocReturnType: ?string,
      *     unsetFallback: string,
-     *     hasObjectGetter: bool,
-     *     objectGetterMethodName: string,
-     *     objectGetterReturnType: string,
-     *     objectGetterDocReturnType: ?string,
      *     writeOnly: bool,
      *     isParameter: bool,
      * }
      */
-    private function resolveMethodPropertyData(array $property, string $namespace): array
+    private function resolveMethodPropertyData(array $property, string $namespace, bool $nameInSeveralLocations): array
     {
+        $location = $this->propertyLocation($property);
         $defaultInsteadOfNull = $this->runtimeDefaultInsteadOfNull($property, $namespace);
         if ($defaultInsteadOfNull !== null) {
             $property['nullable'] = false;
@@ -823,12 +818,20 @@ trait RendersRuntimeDto
             && is_string($itemsTemporalFormat)
             && ltrim($arrayItemPhpType, '?') === 'DateTimeImmutable';
 
+        // A `format: date` / `date-time` value is a DateTimeImmutable wherever it sits — a plain
+        // property, a list or map of them, a union branch — and its getter hands back the object. The
+        // wire form (the string the schema declares) is written by a private formatter `toArray()`
+        // calls; before 3.0 the plain spelling's getter returned that string and a `getXAsDateTime()`
+        // twin returned the object, while a wrapped spelling of the same schema returned the object.
+        $wireReturnType = '';
+        $wireDocReturnType = null;
         if ($phpType === 'DateTimeImmutable' && $temporalFormat !== null) {
             $returnKind = 'temporal';
-            $returnType = $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull) ? '?string' : 'string';
+            $isNullableTemporal = $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull);
+            $returnType = $isNullableTemporal ? '?DateTimeImmutable' : 'DateTimeImmutable';
+            $wireReturnType = $isNullableTemporal ? '?string' : 'string';
             $expectedFormat = $temporalFormat;
             $phpDateFormat = $temporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
-            $isNullableTemporal = $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull);
         } elseif (
             in_array('DateTimeImmutable', explode('|', ltrim($phpType, '?')), true)
             && ($property['unionTemporalFormats'] ?? []) !== []
@@ -841,9 +844,9 @@ trait RendersRuntimeDto
             $returnKind = 'temporalArray';
             $expectedFormat = $itemsTemporalFormat;
             $phpDateFormat = $itemsTemporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
-            // The getter hands back strings, so its docblock — and the `arrayItemType` the
-            // normalization map reads off it — must say strings.
-            $docReturnType = $this->composePhpTypeHint(
+            $docReturnType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
+            // The formatter hands back strings, so its docblock says strings.
+            $wireDocReturnType = $this->composePhpTypeHint(
                 type: $this->replaceTemporalItemTypeWithString($phpDocType),
                 nullable: $property['nullable'],
             );
@@ -856,6 +859,12 @@ trait RendersRuntimeDto
             if (is_string($docReturnType)) {
                 $docReturnType = $this->ensureTypeAllowsNull($docReturnType);
             }
+            if (is_string($wireDocReturnType)) {
+                $wireDocReturnType = $this->ensureTypeAllowsNull($wireDocReturnType);
+            }
+        }
+        if ($returnKind === 'temporalArray') {
+            $wireReturnType = $returnType;
         }
 
         // Array fields are stored in a dedicated `?array` property (the constructor maps the
@@ -863,20 +872,10 @@ trait RendersRuntimeDto
         // the property is never UnsetValue at read time. Non-array sentinel getters still do.
         $getterUsesSentinel = $usesUnsetSentinel && $phpType !== 'array';
 
-        // Temporal fields expose a second getter that returns the underlying DateTimeImmutable
-        // value(s) — the primary getter returns the formatted string(s). The value is already
-        // stored as DateTimeImmutable, so this just unwraps the sentinel/null.
-        $hasObjectGetter = $returnKind === 'temporal' || $returnKind === 'temporalArray';
-        $objectGetterMethodName = $hasObjectGetter ? 'get' . ucfirst($property['name']) . 'AsDateTime' : '';
-        $objectGetterReturnType = $isNullableTemporal ? '?DateTimeImmutable' : 'DateTimeImmutable';
-        $objectGetterDocReturnType = null;
-        if ($returnKind === 'temporalArray') {
-            $objectGetterReturnType = $returnType;
-            $objectGetterDocReturnType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
-            if ($usesUnsetSentinel && $unsetReadsAsNull) {
-                $objectGetterDocReturnType = $this->ensureTypeAllowsNull($objectGetterDocReturnType);
-            }
-        }
+        // Named after the property, not the getter: a `get…` prefix would put it beside the public
+        // getters, and no other generated member starts with `wireFormOf`.
+        $hasWireFormatter = $returnKind === 'temporal' || $returnKind === 'temporalArray';
+        $wireMethodName = $hasWireFormatter ? 'wireFormOf' . ucfirst($property['name']) : '';
 
         return [
             'name' => $property['name'],
@@ -899,11 +898,14 @@ trait RendersRuntimeDto
             // mapper tests `instanceof`, which a null fails like any other non-date value.
             'temporalArrayNullable' => str_starts_with($returnType, '?'),
             'requiredLiteral' => $property['required'] ? 'true' : 'false',
-            'inPathFlagName' => $this->normalizeInPathFlagName($property['name']),
-            'inQueryFlagName' => $this->normalizeInQueryFlagName($property['name']),
-            'inHeaderFlagName' => $this->normalizeInHeaderFlagName($property['name']),
-            'inCookieFlagName' => $this->normalizeInCookieFlagName($property['name']),
-            'inRequestFlagName' => $this->normalizeInRequestFlagName($property['name']),
+            // Where the request carries it — `getNormalizationMap()` says so to the services.
+            'location' => $location,
+            // `is<Name>In<Location>()`, only where the document declares this parameter's name in
+            // more than one location: elsewhere the location is fixed and `is<Name>Provided()` says
+            // everything there is to say.
+            'locationMethodName' => $nameInSeveralLocations
+                ? 'is' . ucfirst($this->normalizePropertyName($property['openApiName'])) . 'In' . ucfirst($location)
+                : null,
             'presenceFlagName' => $this->resolvePresenceFlagName($property),
             'presenceAlwaysTrue' => $presenceAlwaysTrue,
             // A map (array<string, V>) is keyed: its adder takes ($key, $item) and it serializes
@@ -952,12 +954,12 @@ trait RendersRuntimeDto
             'nullableArray' => $property['nullable'],
             'usesUnsetSentinel' => $usesUnsetSentinel,
             'getterUsesSentinel' => $getterUsesSentinel,
+            'hasWireFormatter' => $hasWireFormatter,
+            'wireMethodName' => $wireMethodName,
+            'wireReturnType' => $wireReturnType,
+            'wireDocReturnType' => $wireDocReturnType,
             // What the getter answers for `UnsetValue::UNSET`: null, or the schema default.
             'unsetFallback' => $defaultInsteadOfNull ?? 'null',
-            'hasObjectGetter' => $hasObjectGetter,
-            'objectGetterMethodName' => $objectGetterMethodName,
-            'objectGetterReturnType' => $objectGetterReturnType,
-            'objectGetterDocReturnType' => $objectGetterDocReturnType,
             'readOnly' => $property['readOnly'] ?? false,
             'writeOnly' => $property['writeOnly'] ?? false,
             'deprecated' => $property['deprecated'] ?? false,
@@ -971,17 +973,48 @@ trait RendersRuntimeDto
     }
 
     /**
-     * Where `DtoServiceSupport` lives for these DTOs: beside `GeneratedDtoInterface` when the
-     * services are vendored (they are copied into one flat namespace), in the package otherwise.
+     * Where a request carries the property: its parameter location, or `body`.
+     *
+     * @param SchemaProperty $property
      */
-    private function dtoServiceSupportFqcn(): string
+    private function propertyLocation(array $property): string
     {
-        $servicesNamespace = implode('\\', array_slice(explode('\\', $this->generatedDtoInterfaceImportFqcn), 0, -1));
-        if ($servicesNamespace === 'OpenapiPhpDtoGenerator\Contract') {
-            $servicesNamespace = 'OpenapiPhpDtoGenerator\Service';
+        return match (true) {
+            ($property['inPath'] ?? false) === true => 'path',
+            ($property['inQuery'] ?? false) === true => 'query',
+            ($property['inHeader'] ?? false) === true => 'header',
+            ($property['inCookie'] ?? false) === true => 'cookie',
+            ($property['inQueryString'] ?? false) === true => 'querystring',
+            default => 'body',
+        };
+    }
+
+    /**
+     * The wire names the class declares in more than one parameter location — `id` in the path AND
+     * in a cookie. Each is a property of its own (`id`, `idCookie`); these are the names that also
+     * get an `is<Name>In<Location>()` per location, so a caller can ask by the name the document uses.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, true>
+     */
+    private function wireNamesInSeveralLocations(array $properties): array
+    {
+        $locationsByWireName = [];
+        foreach ($properties as $property) {
+            $location = $this->propertyLocation($property);
+            if ($location === 'body') {
+                continue;
+            }
+            $locationsByWireName[$property['openApiName']][$location] = true;
         }
 
-        return $servicesNamespace . '\DtoServiceSupport';
+        return array_map(
+            callback: static fn(): bool => true,
+            array: array_filter(
+                array: $locationsByWireName,
+                callback: static fn(array $locations): bool => count($locations) > 1,
+            ),
+        );
     }
 
     /**
@@ -989,23 +1022,7 @@ trait RendersRuntimeDto
      */
     private function resolvePresenceFlagName(array $property): string
     {
-        if (($property['inPath'] ?? false) === true) {
-            return $this->normalizeInPathFlagName($property['name']);
-        }
-
-        if (($property['inQuery'] ?? false) === true) {
-            return $this->normalizeInQueryFlagName($property['name']);
-        }
-
-        if (($property['inHeader'] ?? false) === true) {
-            return $this->normalizeInHeaderFlagName($property['name']);
-        }
-
-        if (($property['inCookie'] ?? false) === true) {
-            return $this->normalizeInCookieFlagName($property['name']);
-        }
-
-        return $this->normalizeInRequestFlagName($property['name']);
+        return $this->normalizeProvidedFlagName($property['name']);
     }
 
     private function ensureTypeAllowsNull(string $type): string
@@ -1047,41 +1064,6 @@ trait RendersRuntimeDto
             'propertyName' => $discriminator['propertyName'],
             'mappingEntries' => $mappingEntries,
         ];
-    }
-
-    /**
-     * Builds the property → request-source map emitted as getParameterSources().
-     * Only properties bound to an explicit OpenAPI `in:` (path/query/header/cookie)
-     * appear; body properties are omitted and fall back to the body waterfall.
-     *
-     * @param array<int, SchemaProperty> $properties
-     * @return array<int, array{name: string, source: string}>
-     */
-    private function resolveParameterSourceAssignments(array $properties): array
-    {
-        $result = [];
-
-        foreach ($properties as $property) {
-            $source = match (true) {
-                ($property['inPath'] ?? false) === true => 'path',
-                ($property['inQuery'] ?? false) === true => 'query',
-                ($property['inHeader'] ?? false) === true => 'header',
-                ($property['inCookie'] ?? false) === true => 'cookie',
-                ($property['inQueryString'] ?? false) === true => 'querystring',
-                default => null,
-            };
-
-            if ($source === null) {
-                continue;
-            }
-
-            $result[] = [
-                'name' => $property['name'],
-                'source' => $source,
-            ];
-        }
-
-        return $result;
     }
 
     /**
@@ -1181,7 +1163,7 @@ trait RendersRuntimeDto
      * @param array<int, SchemaProperty> $properties
      * @param array<int, array<string, mixed>> $constructorParams in the order the constructor declares them
      * @param array{propertyName: string, mapping: array<array-key, string>}|null $discriminator
-     * @return array<int, array{name: string, value: string, given: string, wireName: string, required: bool, declaredType: string, flag: string}>|null
+     * @return array<int, array{name: string, value: string, given: string, wireName: string, required: bool, declaredType: string}>|null
      */
     private function resolveFastHydratorPlan(
         array $properties,
@@ -1249,7 +1231,6 @@ trait RendersRuntimeDto
                 'wireName' => $property['openApiName'],
                 'required' => $property['required'],
                 'declaredType' => $declaredTypes[$property['name']],
-                'flag' => $this->normalizeInRequestFlagName($property['name']),
             ];
         }
 
@@ -1372,9 +1353,13 @@ trait RendersRuntimeDto
 
         // A SCHEMA for the keys the class does not declare: each such value must match it. Not
         // emitted, an `{"a":1,"b":2}` against `additionalProperties: {type: string}` was accepted.
-        if (!$closed && is_array($schema['additionalProperties'] ?? null) && is_array($extracted['additionalProperties'] ?? null)) {
+        // A reference first: beside a `nullable` the extraction keeps the `nullable` alone (it leaves a
+        // reference to what hydrates it), and the class it names went unchecked.
+        $extraIsReference = is_array($schema['additionalProperties'] ?? null) && array_key_exists('$ref', $schema['additionalProperties']);
+        if (!$closed && !$extraIsReference && is_array($schema['additionalProperties'] ?? null) && is_array($extracted['additionalProperties'] ?? null)) {
             $objectConstraints['additionalProperties'] = $extracted['additionalProperties'];
-        } elseif (!$closed && is_array($schema['additionalProperties'] ?? null) && array_key_exists('$ref', $schema['additionalProperties'])) {
+        } elseif (!$closed && $extraIsReference) {
+            $extraSchema = $schema['additionalProperties'];
             // `additionalProperties: {$ref: Gear}`: on a property such a map is typed and hydrated, so
             // the extraction leaves the reference alone — but beside named properties nothing
             // materializes the extra keys, and the key was neither checked against Gear nor kept.
@@ -1382,7 +1367,7 @@ trait RendersRuntimeDto
             // A reference to a generated class is checked BY that class: the deserializer hydrates
             // each extra value through it and keeps what was sent. An inlined copy stops after a few
             // levels of a component that holds itself, and accepted a wrong value below that.
-            $extraClass = $this->extraPropertiesDtoClass(className: $className, schema: $schema['additionalProperties']);
+            $extraClass = $this->extraPropertiesDtoClass(className: $className, schema: $extraSchema);
             if ($extraClass !== null) {
                 $objectConstraints['additionalProperties'] = ['x-php-dto' => $extraClass['class']]
                     + ($extraClass['nullable'] ? ['nullable' => true] : []);
@@ -1392,7 +1377,7 @@ trait RendersRuntimeDto
             $extraKeys = $this->withConstraintSourceOf(
                 className: $className,
                 extraction: fn(): array => $this->extractValidationConstraints($this->inlineNestedContainerValidation(
-                    schema: $schema['additionalProperties'],
+                    schema: $extraSchema,
                     belowMaterialization: true,
                 )),
             );
@@ -1475,7 +1460,7 @@ trait RendersRuntimeDto
 
         return [
             'class' => ltrim(($this->schemaNamespaces[$refClass] ?? $this->baseNamespace) . '\\' . $refClass, '\\'),
-            'nullable' => ($schema['nullable'] ?? null) === true || $this->schemaAllowsNull($refSchema),
+            'nullable' => $this->schemaClassifier->honoursNullable($schema) || $this->schemaClassifier->declaresNull($refSchema),
         ];
     }
 
@@ -1854,37 +1839,17 @@ trait RendersRuntimeDto
         return true;
     }
 
-    private function normalizeInRequestFlagName(string $propertyName): string
+    private function normalizeProvidedFlagName(string $propertyName): string
     {
-        return $this->normalizeTrackingFlagName($propertyName, 'InRequest');
-    }
-
-    private function normalizeInPathFlagName(string $propertyName): string
-    {
-        return $this->normalizeTrackingFlagName($propertyName, 'InPath');
-    }
-
-    private function normalizeInQueryFlagName(string $propertyName): string
-    {
-        return $this->normalizeTrackingFlagName($propertyName, 'InQuery');
-    }
-
-    private function normalizeInHeaderFlagName(string $propertyName): string
-    {
-        return $this->normalizeTrackingFlagName($propertyName, 'InHeader');
-    }
-
-    private function normalizeInCookieFlagName(string $propertyName): string
-    {
-        return $this->normalizeTrackingFlagName($propertyName, 'InCookie');
+        return $this->normalizeTrackingFlagName($propertyName, 'Provided');
     }
 
     private function normalizeTrackingFlagName(string $propertyName, string $suffix): string
     {
         // Same class as `normalizePropertyName()`, and for the same reason: PHP identifiers accept
         // `\x80-\xFF`, and stripping those bytes collapsed every non-ASCII name to `value` — so two
-        // such properties emitted `$valueInRequest` twice and the class would not even load
-        // ("Cannot redeclare P::$valueInRequest"). The flag name has to track the property name.
+        // such properties emitted `$valueProvided` twice and the class would not even load
+        // ("Cannot redeclare P::$valueProvided"). The flag name has to track the property name.
         // The format characters go first, as they do from the property name the flag sits beside.
         $splitResult = preg_split('/[^A-Za-z0-9\x80-\xFF]+/', $this->withoutFormatCharacters($propertyName));
         $parts = array_values(array_filter($splitResult !== false ? $splitResult : [], static fn(string $part): bool => $part !== ''));

@@ -118,6 +118,40 @@ final class EmissionEdgeCasesTest extends TestCase
     }
 
     /**
+     * A 3.0 nullable reference ITEM naming a list or a map is that container or null, typed as such
+     * whether the component it names is declared before the class or after it. laravel-data holds a
+     * nullable reference item to a DTO wrapped (no `#[DataCollectionOf]` has a null case); a component
+     * declared after the class is not known yet when the class is registered, so the item is held and
+     * released once it turns out a container — left held, the list lost its item type.
+     */
+    #[DataProvider('nullableContainerItemOrders')]
+    public function testANullableReferenceItemToAContainerIsTypedAsThatContainer(bool $aliasFirst): void
+    {
+        $probe = ['type' => 'object', 'properties' => [
+            'fox' => ['type' => 'array', 'items' => ['allOf' => [['$ref' => '#/components/schemas/Teal']], 'nullable' => true]],
+            'owl' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Lagoon', 'nullable' => true]],
+        ]];
+        $containers = [
+            'Teal' => ['type' => 'array', 'items' => ['type' => 'integer'], 'maxItems' => 2],
+            'Lagoon' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+        ];
+        $namespace = $this->generate(schemas: $aliasFirst ? $containers + ['Probe' => $probe] : ['Probe' => $probe] + $containers, openApi: '3.0.3');
+
+        $docblock = (string)(new ReflectionClass($namespace . '\Probe'))->getConstructor()?->getDocComment();
+        $this->assertStringContainsString('@param array<?array<int>>|Optional $fox', $docblock);
+        $this->assertStringContainsString('@param array<?array<string, mixed>>|Optional $owl', $docblock);
+    }
+
+    /**
+     * @return iterable<string, array{0: bool}>
+     */
+    public static function nullableContainerItemOrders(): iterable
+    {
+        yield 'the container declared after the class' => [false];
+        yield 'the container declared before the class' => [true];
+    }
+
+    /**
      * A temporal CONTAINER declares `array<string>`, because that is what it holds.
      *
      * `#[WithCast]` casts the PROPERTY, never the items — see
@@ -446,16 +480,16 @@ final class EmissionEdgeCasesTest extends TestCase
     /**
      * @param array<string, array<string, mixed>> $schemas
      */
-    private function generate(array $schemas): string
+    private function generate(array $schemas, string $openApi = '3.1.0'): string
     {
-        $namespace = 'Emission' . substr(md5((string)$this->name() . serialize($schemas)), 0, 8);
+        $namespace = 'Emission' . substr(md5((string)$this->name() . $openApi . serialize($schemas)), 0, 8);
         $this->outputDirectory = sys_get_temp_dir() . '/ld-emission-' . strtolower($namespace);
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
         }
 
         (new GenerateDtoCommand())->generateFromArray(
-            openApi: ['openapi' => '3.1.0', 'info' => ['title' => 'T', 'version' => '1.0.0'], 'components' => ['schemas' => $schemas]],
+            openApi: ['openapi' => $openApi, 'info' => ['title' => 'T', 'version' => '1.0.0'], 'components' => ['schemas' => $schemas]],
             outputDirectory: $this->outputDirectory,
             namespace: $namespace,
             mode: GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA,

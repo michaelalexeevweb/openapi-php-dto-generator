@@ -34,6 +34,14 @@ trait RendersLaravelDto
     private array $laravelClassesWithInterpreter = [];
 
     /**
+     * The classes each class's payload shape names (through union members), for telling a cyclic edge
+     * from a plain one. Reset per run with the other caches.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $laravelPayloadEdgesCache = [];
+
+    /**
      * @param array<int, SchemaProperty> $properties
      * @param array<int, string> $unionTypes
      * @param array<string, mixed>|null $discriminator
@@ -79,9 +87,26 @@ trait RendersLaravelDto
         // happens to share a parameter's name says nothing about that parameter.
         $readsRawBody = !array_key_exists($className, $this->parameterPayloadClasses);
 
+        $payloadImports = [];
+        $payloadEntries = [];
         foreach ($properties as $property) {
             $param = $this->resolveLaravelParam($property, $namespace);
             $params[] = $param;
+            $payloadType = $this->laravelPayloadPropertyType(
+                property: $property,
+                ownerClass: $className,
+                namespace: $namespace,
+                imports: $payloadImports,
+            );
+            // Two parameters of one name in different places (a query `tenant` and a header `tenant`) are
+            // one key of the validated array: it is optional unless both require it, and either type.
+            $earlier = $payloadEntries[$property['openApiName']] ?? null;
+            $payloadEntries[$property['openApiName']] = $earlier === null
+                ? ['optional' => !$param['required'], 'type' => $payloadType]
+                : [
+                    'optional' => $earlier['optional'] || !$param['required'],
+                    'type' => $earlier['type'] === $payloadType ? $payloadType : $earlier['type'] . '|' . $payloadType,
+                ];
             $rules[] = [
                 'path' => $this->laravelPathSegment($property['openApiName']),
                 'rules' => $this->laravelRulesLiteral($this->laravelRulesForProperty($property, true)),
@@ -197,6 +222,8 @@ trait RendersLaravelDto
             'rulesKeyType' => $this->laravelRulesKeyType(array_column($rules, 'path')),
             'rootIsObject' => $readsRawBody && array_key_exists($className, $this->requestPayloadClasses),
             'implementedInterfaces' => $implementedInterfaces,
+            'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
+            'parameterLocations' => $this->laravelParameterLocations($className),
             'ownDiscriminatorProperty' => $ownDiscriminator['property'] ?? null,
             'ownDiscriminatorVariants' => $ownVariants,
             'ownDiscriminatorUnions' => array_map($this->shortClassName(...), $ownDiscriminator['unions'] ?? []),
@@ -206,10 +233,21 @@ trait RendersLaravelDto
             'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
             'interpreterMethodsBlock' => $interpreter['methods'],
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'params' => $params,
             'toArrayParams' => $this->inSchemaOrder($className, $params),
+            'payloadAlias' => $this->laravelPayloadAlias($className),
+            // A key holding `*/` would close the docblock the shape sits in; such a payload is the wider
+            // `array<string, mixed>`.
+            'payloadShape' => array_filter(array_column($properties, 'openApiName'), static fn(string $name): bool => str_contains($name, '*/')) !== []
+                ? 'array<string, mixed>'
+                : $this->laravelPayloadShape(
+                    entries: $payloadEntries,
+                    order: array_column($this->inSchemaOrder($className, $params), 'openApiName'),
+                ),
+            'payloadImports' => $payloadImports,
             'rules' => $rules,
             'hydrators' => $hydrators,
             'ignoredKeys' => $ignoredKeys,
@@ -224,7 +262,9 @@ trait RendersLaravelDto
             'freeFormPaths' => $freeFormPaths,
             'recursiveFreeForm' => $recursiveFreeForm,
             'collectsFreeFormPaths' => $readsRawBody,
-            'laravelFormRequest' => $this->laravelFormRequest,
+            // The DTO's docblock points to the FormRequest generated for it, where there is one, rather
+            // than showing how to write one by hand.
+            'generatedFormRequest' => $this->laravelEmitsFormRequestFor($className) ? $className . 'FormRequest' : null,
             'rawPathsEscapeDots' => $nestedVars['nestedPathsEscapeDots'] || array_filter(
                 array: [...$objectShapePaths, ...array_keys($scalarTypePaths)],
                 callback: static fn(string $rawPath): bool => str_contains($rawPath, '\.'),
@@ -367,6 +407,7 @@ trait RendersLaravelDto
             'className' => $className,
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'params' => [],
@@ -387,11 +428,15 @@ trait RendersLaravelDto
             'rawPathsSelectMembers' => false,
             'checksObjectPaths' => false,
             'checksScalarPaths' => false,
-            'laravelFormRequest' => $this->laravelFormRequest,
+            'generatedFormRequest' => null,
             'rawPathsEscapeDots' => false,
             'interpreterConstsBlock' => '',
             'hasObjectConstraints' => false,
             'interpreterMethodsBlock' => '',
+            // What code validating without the generated FormRequest tries a body that IS this union against
+            // (README.laravel, "One FormRequest base class instead of the generated ones"); a member of two
+            // such unions redeclares the constant.
+            'unionMemberList' => $this->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
             // Rendered as an interface; the discriminator is documented, not enforced here (nothing
             // in Laravel resolves a polymorphic payload on its own).
             'unionMembers' => $unionTypes,
@@ -400,6 +445,322 @@ trait RendersLaravelDto
                 ? $discriminator['propertyName']
                 : null,
         ]);
+    }
+
+    /**
+     * The name of the `@phpstan-type` a class declares for the array `fromValidated()` takes:
+     * `<Class>Payload`, with a numeric suffix where a generated class already carries that name — an
+     * alias PHPStan reads beside a class of the same name is a different type in every file.
+     */
+    private function laravelPayloadAlias(string $className): string
+    {
+        $short = $this->shortClassName($className);
+        $alias = $short . 'Payload';
+        for ($suffix = 2; array_key_exists($alias, $this->dtoSchemas) || array_key_exists($alias, $this->enumSchemas); $suffix++) {
+            $alias = $short . 'Payload' . $suffix;
+        }
+
+        return $alias;
+    }
+
+    /**
+     * The `array{…}` of a class's payload, a key once each, in schema order.
+     *
+     * @param array<string, array{optional: bool, type: string}> $entries
+     * @param array<int, string> $order
+     */
+    private function laravelPayloadShape(array $entries, array $order): string
+    {
+        $written = [];
+        foreach ($order as $openApiName) {
+            $entry = $entries[$openApiName] ?? null;
+            if ($entry === null || array_key_exists($openApiName, $written)) {
+                continue;
+            }
+            $written[$openApiName] = sprintf(
+                '%s%s: %s',
+                $this->laravelPayloadKey($openApiName),
+                $entry['optional'] ? '?' : '',
+                $entry['type'],
+            );
+        }
+
+        return sprintf('array{%s}', implode(', ', $written));
+    }
+
+    /**
+     * A key of an array shape: bare where PHPStan reads it as a name, quoted (`'first-name'`) anywhere
+     * else.
+     */
+    private function laravelPayloadKey(string $openApiName): string
+    {
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $openApiName) === 1
+            ? $openApiName
+            : $this->phpStringLiteral($openApiName);
+    }
+
+    /**
+     * The WIRE type of one payload key: what the JSON carries, not what the DTO holds — an enum is its
+     * backing value, a date its string, a nested object the shape of its own class. Null only where the
+     * schema allows it, so an optional key is `key?: T`, not `key?: ?T`.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, string> $imports alias => class, the shapes this one imports
+     */
+    private function laravelPayloadPropertyType(array $property, string $ownerClass, string $namespace, array &$imports): string
+    {
+        $schemaNullable = $property['schemaNullable'] ?? $property['nullable'];
+        $type = $this->laravelPayloadType(
+            type: $property['type'],
+            ownerClass: $ownerClass,
+            namespace: $namespace,
+            imports: $imports,
+            // A query, path, header or cookie value is a string on the wire, and Laravel's rules hand it
+            // over as one: `?page=5` reaches `fromValidated()` as `'5'`.
+            stringScalars: array_key_exists($ownerClass, $this->parameterPayloadClasses),
+        );
+        $members = $this->laravelPayloadTopLevelMembers($type);
+        $withoutNull = array_values(array_filter($members, static fn(string $member): bool => $member !== 'null'));
+        if ($withoutNull === [] || in_array('mixed', $withoutNull, true)) {
+            return 'mixed';
+        }
+        if ($schemaNullable === true) {
+            $withoutNull[] = 'null';
+        }
+
+        return implode('|', array_values(array_unique($withoutNull)));
+    }
+
+    /**
+     * The wire form of a generator type string: `?array<string, ?Swatch>` is
+     * `array<array-key, SwatchPayload|null>|null`.
+     *
+     * A map is `array<array-key, …>`: a JSON key that reads as a number (`"702"`) is an int key once
+     * PHP holds it, so `array<string, …>` would refuse a payload the document allows.
+     *
+     * @param array<string, string> $imports alias => class
+     */
+    private function laravelPayloadType(string $type, string $ownerClass, string $namespace, array &$imports, bool $stringScalars): string
+    {
+        $type = trim($type);
+        $nullable = str_starts_with($type, '?');
+        $mapped = [];
+        foreach ($this->laravelPayloadTopLevelMembers(ltrim($type, '?')) as $member) {
+            $memberType = $this->laravelPayloadMemberType(
+                member: $member,
+                ownerClass: $ownerClass,
+                namespace: $namespace,
+                imports: $imports,
+                stringScalars: $stringScalars,
+            );
+            foreach ($this->laravelPayloadTopLevelMembers($memberType) as $piece) {
+                $mapped[] = $piece;
+            }
+        }
+        if ($nullable) {
+            $mapped[] = 'null';
+        }
+
+        return implode('|', array_values(array_unique($mapped)));
+    }
+
+    /**
+     * @param array<string, string> $imports alias => class
+     */
+    private function laravelPayloadMemberType(string $member, string $ownerClass, string $namespace, array &$imports, bool $stringScalars): string
+    {
+        if (preg_match('/^array<(.+)>$/s', $member, $generic) === 1) {
+            $arguments = $this->laravelPayloadTopLevelMembers($generic[1], ',');
+            $value = $this->laravelPayloadType(
+                type: $arguments[count($arguments) - 1],
+                ownerClass: $ownerClass,
+                namespace: $namespace,
+                imports: $imports,
+                stringScalars: $stringScalars,
+            );
+
+            return count($arguments) === 1 ? sprintf('list<%s>', $value) : sprintf('array<array-key, %s>', $value);
+        }
+
+        $short = $this->shortClassName($member);
+
+        return match (true) {
+            in_array($member, ['null', 'mixed', 'string'], true) => $member,
+            $member === 'int' => $stringScalars ? 'int|numeric-string' : 'int',
+            // A JSON `2` is an integer to PHP, and a float property takes it.
+            $member === 'float' => $stringScalars ? 'float|int|numeric-string' : 'float|int',
+            $member === 'bool' => $stringScalars ? 'bool|string' : 'bool',
+            in_array($member, ['array', 'iterable'], true) => 'array<mixed>',
+            $member === 'object' => 'object',
+            $short === 'DateTimeImmutable' => 'string',
+            array_key_exists($short, $this->enumSchemas) => $this->enumSchemas[$short]['type'] === 'int'
+                ? ($stringScalars ? 'int|numeric-string' : 'int')
+                : 'string',
+            array_key_exists($short, $this->dtoSchemas) => $this->laravelPayloadOfClass(
+                className: $short,
+                ownerClass: $ownerClass,
+                imports: $imports,
+                visiting: [],
+            ),
+            default => $this->formatPhpTypeForNamespace($member, $namespace),
+        };
+    }
+
+    /**
+     * The payload of a nested generated class: its imported `<Class>Payload`, or for a union interface
+     * the union of its members' payloads.
+     *
+     * PHPStan refuses a type alias that reaches itself ("Circular definition"), through an import
+     * included. So a class that names itself, and an edge between two classes that reach each other
+     * whose target sorts AFTER its owner, is the wider `array<string, mixed>` instead. Inside a cycle
+     * the remaining edges all point down the name order, so none of them closes a loop again, and
+     * every other edge keeps its shape: `Widget` ⇄ `Gadget` keeps `part: GadgetPayload` and widens
+     * `owner` alone.
+     *
+     * @param array<string, string> $imports alias => class
+     * @param list<string> $visiting the union interfaces already entered
+     */
+    private function laravelPayloadOfClass(string $className, string $ownerClass, array &$imports, array $visiting): string
+    {
+        $members = $this->laravelPayloadUnionMembers($className);
+        if ($members !== null) {
+            if ($members === [] || in_array($className, $visiting, true)) {
+                return 'array<string, mixed>';
+            }
+            $shapes = [];
+            foreach ($members as $memberClass) {
+                $shapes[] = $this->laravelPayloadOfClass(
+                    className: $this->shortClassName($memberClass),
+                    ownerClass: $ownerClass,
+                    imports: $imports,
+                    visiting: [...$visiting, $className],
+                );
+            }
+
+            return implode('|', array_values(array_unique($shapes)));
+        }
+
+        if ($className === $ownerClass || (strcmp($ownerClass, $className) < 0 && $this->laravelPayloadReaches($className, $ownerClass))) {
+            return 'array<string, mixed>';
+        }
+        $alias = $this->laravelPayloadAlias($className);
+        $imports[$alias] = $this->laravelDtoClassRef($className);
+
+        return $alias;
+    }
+
+    /**
+     * The member classes of a class rendered as an interface — a union component, a discriminated base
+     * — or null for a class of its own, which declares a payload.
+     *
+     * @return list<string>|null
+     */
+    private function laravelPayloadUnionMembers(string $className): ?array
+    {
+        if (
+            $this->laravelIsAllOfDiscriminatorBase($className)
+            || (array_key_exists($className, $this->discriminatorSchemas) && $this->laravelDiscriminatorBaseIsInterface($className))
+        ) {
+            return array_values(array_map($this->shortClassName(...), $this->discriminatorSchemas[$className]['mapping']));
+        }
+        $schema = $this->dtoSchemas[$className] ?? null;
+        if (is_array($schema) && $this->rendersAsUnion($schema)) {
+            return array_map($this->shortClassName(...), $this->laravelUnionComponentMembers($className));
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the payload of `$from` names `$to`, directly or through other payloads.
+     */
+    private function laravelPayloadReaches(string $from, string $to): bool
+    {
+        $seen = [$from => true];
+        $queue = [$from];
+        while ($queue !== []) {
+            $current = array_pop($queue);
+            foreach ($this->laravelPayloadEdges($current) as $next) {
+                if ($next === $to) {
+                    return true;
+                }
+                if (!array_key_exists($next, $seen)) {
+                    $seen[$next] = true;
+                    $queue[] = $next;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The generated classes one class's payload names, union interfaces read through to their members.
+     * A superset is safe here — it only turns an edge wider — so every class a property type mentions
+     * counts.
+     *
+     * @return list<string>
+     */
+    private function laravelPayloadEdges(string $className): array
+    {
+        if (array_key_exists($className, $this->laravelPayloadEdgesCache)) {
+            return $this->laravelPayloadEdgesCache[$className];
+        }
+        $this->laravelPayloadEdgesCache[$className] = [];
+
+        $edges = [];
+        $members = $this->laravelPayloadUnionMembers($className);
+        if ($members !== null) {
+            $edges = $members;
+        } else {
+            foreach ($this->getSchemaProperties($className) as $property) {
+                preg_match_all('/[A-Za-z_\\\][A-Za-z0-9_\\\]*/', $property['type'], $names);
+                foreach ($names[0] as $name) {
+                    $short = $this->shortClassName($name);
+                    if (array_key_exists($short, $this->dtoSchemas)) {
+                        $edges[] = $short;
+                    }
+                }
+            }
+        }
+        $expanded = [];
+        foreach (array_values(array_unique($edges)) as $edge) {
+            $expanded[] = $edge;
+            foreach ($this->laravelPayloadUnionMembers($edge) ?? [] as $member) {
+                $expanded[] = $member;
+            }
+        }
+
+        return $this->laravelPayloadEdgesCache[$className] = array_values(array_unique($expanded));
+    }
+
+    /**
+     * The members of a type string split at `$separator` outside `<…>` and `{…}`.
+     *
+     * @return list<string>
+     */
+    private function laravelPayloadTopLevelMembers(string $type, string $separator = '|'): array
+    {
+        $members = [];
+        $depth = 0;
+        $current = '';
+        foreach (str_split($type) as $character) {
+            $depth += match ($character) {
+                '<', '{' => 1,
+                '>', '}' => -1,
+                default => 0,
+            };
+            if ($character === $separator && $depth === 0) {
+                $members[] = trim($current);
+                $current = '';
+
+                continue;
+            }
+            $current .= $character;
+        }
+        $members[] = trim($current);
+
+        return array_values(array_filter($members, static fn(string $member): bool => $member !== ''));
     }
 
     /**
@@ -1244,6 +1605,31 @@ trait RendersLaravelDto
     }
 
     /**
+     * The path, header and cookie parameters of a parameters DTO, OpenAPI name => `in`, in document
+     * order: Laravel validates the query string and the body only, so the code validating the request
+     * has to bring these in itself — without them a required one's `present` rule fails on every
+     * request. Empty for any other class.
+     *
+     * @return array<string, string>
+     */
+    private function laravelParameterLocations(string $className): array
+    {
+        if (!array_key_exists($className, $this->parameterPayloadClasses)) {
+            return [];
+        }
+        $locations = [];
+        $properties = $this->dtoSchemas[$className]['properties'] ?? [];
+        foreach (is_array($properties) ? $properties : [] as $name => $schema) {
+            $in = is_array($schema) ? ($schema['x-parameter-in'] ?? null) : null;
+            if (is_string($name) && in_array($in, ['path', 'header', 'cookie'], true)) {
+                $locations[$name] = $in;
+            }
+        }
+
+        return $locations;
+    }
+
+    /**
      * The FormRequest for a request-payload class: the first-party place where Laravel resolves,
      * validates and only then hands the controller a typed object.
      *
@@ -1279,12 +1665,8 @@ trait RendersLaravelDto
         // `header` or `cookie` is elsewhere, and without being brought in its `present` rule failed
         // on every request — the FormRequest answered 422 whatever was sent.
         $located = ['path' => [], 'header' => [], 'cookie' => []];
-        $properties = $this->dtoSchemas[$dtoClassName]['properties'] ?? [];
-        foreach (is_array($properties) ? $properties : [] as $name => $schema) {
-            $in = is_array($schema) ? ($schema['x-parameter-in'] ?? null) : null;
-            if (is_string($name) && is_string($in) && array_key_exists($in, $located)) {
-                $located[$in][] = $name;
-            }
+        foreach ($this->laravelParameterLocations($dtoClassName) as $name => $in) {
+            $located[$in][] = $name;
         }
 
         return $this->renderPhpTemplate('formrequest.laravel.php.twig', [
@@ -1292,6 +1674,7 @@ trait RendersLaravelDto
             'imports' => $imports,
             'className' => $dtoClassName . 'FormRequest',
             'dtoClassName' => $dtoClassName,
+            'payloadAlias' => $this->laravelPayloadAlias($dtoClassName),
             'hasInterpreter' => $hasInterpreter,
             'pathParameters' => $located['path'],
             'headerParameters' => $located['header'],

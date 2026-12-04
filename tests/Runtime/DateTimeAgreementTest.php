@@ -20,7 +20,7 @@ use Symfony\Component\HttpFoundation\Request;
  * one value was accepted or refused depending on where it sat. Both now answer from one reader.
  *
  * The reading is the lenient one clients already rely on: a space separator and a missing offset are
- * accepted (a strict RFC 3339 reading is a 3.0 candidate); a lowercase `t` / `z` is accepted (RFC 3339
+ * accepted, on purpose (3.0 keeps it); a lowercase `t` / `z` is accepted (RFC 3339
  * §5.6); an offset out of range, a date with no time and anything PHP would merely parse are refused.
  */
 final class DateTimeAgreementTest extends TestCase
@@ -49,6 +49,38 @@ final class DateTimeAgreementTest extends TestCase
             actual: ['validator' => $validated, 'deserializer' => $deserialized],
             message: $value,
         );
+    }
+
+    /**
+     * The same answer wherever the value sits: a typed list item, a union branch, an item of a union's
+     * list member (held as decoded data), a map value, and a nested object's field.
+     */
+    #[DataProvider('values')]
+    public function testEveryPositionGivesTheSameAnswer(string $value, bool $accepted): void
+    {
+        $positions = [
+            'list item' => ['stamps' => [$value]],
+            'union branch' => ['either' => $value],
+            'item of a union list member' => ['eitherList' => [$value]],
+            'map value' => ['byName' => ['a' => $value]],
+            'nested field' => ['inner' => ['stamp' => $value]],
+        ];
+        $verdicts = [];
+        foreach ($positions as $position => $payload) {
+            try {
+                (new DtoDeserializer())->deserialize(Request::create(
+                    uri: '/',
+                    method: 'POST',
+                    server: ['CONTENT_TYPE' => 'application/json'],
+                    content: (string)json_encode($payload),
+                ), self::probeClass());
+                $verdicts[$position] = true;
+            } catch (RuntimeException) {
+                $verdicts[$position] = false;
+            }
+        }
+
+        $this->assertSame(array_fill_keys(array_keys($positions), $accepted), $verdicts, $value);
     }
 
     /**
@@ -94,12 +126,21 @@ final class DateTimeAgreementTest extends TestCase
                 'openapi' => '3.1.0',
                 'info' => ['title' => 'T', 'version' => '1.0.0'],
                 'components' => ['schemas' => [
-                    'Probe' => ['type' => 'object', 'properties' => ['stamp' => ['type' => 'string', 'format' => 'date-time']]],
+                    'Probe' => ['type' => 'object', 'properties' => [
+                        'stamp' => ['type' => 'string', 'format' => 'date-time'],
+                        'stamps' => ['type' => 'array', 'items' => ['type' => 'string', 'format' => 'date-time']],
+                        'either' => ['oneOf' => [['type' => 'string', 'format' => 'date-time'], ['type' => 'integer']]],
+                        'eitherList' => ['oneOf' => [['type' => 'array', 'items' => ['type' => 'string', 'format' => 'date-time']], ['type' => 'integer']]],
+                        'byName' => ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'format' => 'date-time']],
+                        'inner' => ['$ref' => '#/components/schemas/Inner'],
+                    ]],
+                    'Inner' => ['type' => 'object', 'properties' => ['stamp' => ['type' => 'string', 'format' => 'date-time']]],
                 ]],
             ],
             outputDirectory: $directory,
             namespace: 'DateTimeAgreement',
         );
+        require_once $directory . '/Inner.php';
         require_once $directory . '/Probe.php';
 
         return self::$probe = 'DateTimeAgreement\Probe';

@@ -492,8 +492,8 @@ final class SymfonySerdeRoundTripTest extends TestCase
 
     /**
      * What the serializer writes must be what the validator then accepts. An optional untyped property
-     * whose schema refuses null (`const: zed`) was written as `"pin": null` when never set, and that
-     * body came back as `field "pin" must equal "zed"`. The untyped `{}` beside it admits null, so its
+     * whose schema refuses null (`const: 7`, an integer `const` stays untyped) was written as `"pin": null`
+     * when never set, and that body came back as `field "pin" must equal 7`. The untyped `{}` beside it admits null, so its
      * null is still written — and still read back.
      */
     public function testAnAbsentPinnedUntypedPropertyRoundTrips(): void
@@ -511,7 +511,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     'Widget' => [
                         'type' => 'object',
                         'required' => ['id'],
-                        'properties' => ['id' => ['type' => 'integer'], 'pin' => ['const' => 'zed'], 'any' => []],
+                        'properties' => ['id' => ['type' => 'integer'], 'pin' => ['const' => 7], 'any' => []],
                     ],
                 ],
             ],
@@ -521,10 +521,12 @@ final class SymfonySerdeRoundTripTest extends TestCase
         $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
         $cls = $ns . '\Widget';
 
-        foreach ([['id' => 1], ['id' => 1, 'pin' => 'zed']] as $payload) {
+        foreach ([['id' => 1], ['id' => 1, 'pin' => 7]] as $payload) {
             $written = $serializer->normalize($serializer->denormalize($payload, $cls));
             $this->assertIsArray($written);
             $this->assertSame($payload['pin'] ?? 'absent', $written['pin'] ?? 'absent', (string)json_encode($payload));
+            // `any` has no type, so null is a value it may hold: never set, the stock serializer writes the
+            // null its getter answers (the README's `OmitUnsetFieldsNormalizer` recipe would leave it out).
             $this->assertArrayHasKey('any', $written);
             $this->assertNull($written['any']);
             $this->assertCount(0, $validator->validate($serializer->denormalize($written, $cls)), (string)json_encode($written));

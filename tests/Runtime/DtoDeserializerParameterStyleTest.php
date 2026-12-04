@@ -404,7 +404,14 @@ final class DtoDeserializerParameterStyleTest extends TestCase
 
         $class = $namespace . '\SearchGetQueryParams';
 
-        return [$class, call_user_func([$class, 'getParameterSources'])];
+        $sources = [];
+        foreach (call_user_func([$class, 'getNormalizationMap']) as $property => $row) {
+            if ($row['metadata']['in'] !== 'body') {
+                $sources[$property] = $row['metadata']['in'];
+            }
+        }
+
+        return [$class, $sources];
     }
 
     public function testQuerystringParameterBindsTheWholeFormEncodedQueryString(): void
@@ -572,7 +579,7 @@ final class DtoDeserializerParameterStyleTest extends TestCase
         $this->assertSame($reserved, $dto->getReservedItems());
         $this->assertSame($decoded, $dto->getDecodedItems());
         $this->assertSame($reserved, $dto->getReservedLater());
-        $this->assertTrue($dto->isReservedItemsInQuery());
+        $this->assertTrue($dto->isReservedItemsProvided());
     }
 
     public static function reservedArrayValues(): array

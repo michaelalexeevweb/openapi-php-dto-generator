@@ -9,11 +9,12 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Validator;
 
 /**
- * The emitted FormRequest extends `Illuminate\Foundation\Http\FormRequest`, which ships with
- * `laravel/framework` — a dependency this package deliberately does not carry (the generated code needs
- * it, the generator does not). This stub is the smallest thing that lets the emitted class be LOADED and
- * driven: a Laravel `Request` (from `illuminate/http`, which the tests do have) with the members the
- * generated code calls beyond the request itself.
+ * The emitted FormRequest — and README.laravel's FormRequest base class — extends
+ * `Illuminate\Foundation\Http\FormRequest`, which ships with `laravel/framework` — a dependency this
+ * package deliberately does not carry (the generated code needs it, the generator does not). This stub is
+ * the smallest thing that lets the emitted class be LOADED and driven: a Laravel `Request` (from
+ * `illuminate/http`, which the tests do have) with the members the generated code calls beyond the request
+ * itself.
  *
  * It is required manually and only when the real class is absent, so an environment that has the
  * framework uses the real one.

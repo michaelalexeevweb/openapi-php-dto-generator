@@ -21,6 +21,9 @@ use {{ import }};
  *
 {% if sourceEndpoint is defined and sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is defined and sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -198,13 +201,14 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     }
 
     /**
-     * Whether the payload carried this key — true even when its value was null. Set by the setter,
-     * so it answers for a request the serializer built and for a DTO assembled by hand alike.
+     * Whether the payload carried this key — true even when its value was null. The setter records
+     * it; a normalizer that writes the property itself (PropertyNormalizer) shows as a value other
+     * than the initial one. So it answers for any serializer setup and a DTO assembled by hand alike.
      */
     #[\Symfony\Component\Serializer\Attribute\Ignore]
     public function {{ param.providedGetter }}(): bool
     {
-        return $this->{{ param.providedFlag }};
+        return $this->{{ param.providedFlag }} || {{ param.presenceFallback|raw }};
     }
 {% endif %}
 {% endfor %}
@@ -221,7 +225,9 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
      * serializer calls, still demands it.
 {% endif %}
 {% if optionalParams is not empty %}
-     * A null optional argument means "not set" — to send an explicit null, call the setter.
+     * Each argument is written as passed: `null` is written as `null` where the schema lets the field be
+     * null, and means "not set" anywhere else. A response that leaves a key out is built from
+     * an array by the serializer's `denormalize()`, or with the setters (README.symfony).
 {% endif %}
 {% set factoryDocParams = params|filter(param => param.factoryDocType is not null) %}
 {% if factoryDocParams is not empty %}
@@ -236,7 +242,7 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         {{ param.factoryType }} ${{ param.name }}{{ param.factoryDefault|raw }},
 {% endfor %}
 {% for param in optionalParams %}
-        {{ param.factoryType }} ${{ param.name }} = null,
+        {{ param.factoryType }} ${{ param.name }}{{ param.factoryOptionalDefault|raw }},
 {% endfor %}
     ): self {
 {% if optionalParams is empty %}
@@ -244,9 +250,13 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% else %}
         ${{ factoryLocal }} = new self({% for param in requiredParams %}{{ param.name }}: ${{ param.name }}{{ loop.last ? '' : ', ' }}{% endfor %});
 {% for param in optionalParams %}
+{% if param.factoryWritesNull %}
+        ${{ factoryLocal }}->{{ param.setter }}(${{ param.name }});
+{% else %}
         if (${{ param.name }} !== null) {
             ${{ factoryLocal }}->{{ param.setter }}(${{ param.name }});
         }
+{% endif %}
 {% endfor %}
 
         return ${{ factoryLocal }};
@@ -278,7 +288,8 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     /**
      * A query list in either form the URL carries it: PHP's `ids[]=1&ids[]=22` arrives as a list, the
      * spec's own `ids=1,22` as one string, split here on the delimiter the parameter's `style` names.
-     * A parameter without one sends an item per key, so a lone string is a list of one.
+     * A parameter without one sends an item per key, so a lone string is a list of one. An empty value
+     * (`?ids=`) is no item, in either form, as the runtime reads it.
      *
      * @param array<mixed>|string $value
      * @param ?non-empty-string $delimiter
@@ -289,11 +300,11 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         if (is_array($value)) {
             return $value;
         }
-        if ($delimiter === null) {
-            return [$value];
+        if ($value === '') {
+            return [];
         }
 
-        return $value === '' ? [] : explode($delimiter, $value);
+        return $delimiter === null ? [$value] : explode($delimiter, $value);
     }
 {% endif %}
 {% if 'readQueryEnums' in queryListReaders %}

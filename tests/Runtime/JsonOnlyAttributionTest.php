@@ -93,7 +93,7 @@ final class JsonOnlyAttributionTest extends TestCase
             '--file' => 'specs/*/api.json',
             '--directory' => 'out/{1}',
             '--namespace' => 'Acme\{1}',
-            '--attributes' => $mode->value,
+            '--mode' => $mode->value,
             '--ref' => ['specs/shared=out/Shared=Acme\Shared'],
         ]);
 
@@ -157,7 +157,7 @@ final class JsonOnlyAttributionTest extends TestCase
         $gadget = $namespace . '\Billing\Gadget';
         $this->assertRefused(
             call: fn(): mixed => $this->deserializeForm(class: $gadget, body: 'name=ab', fields: ['name' => 'ab']),
-            message: 'Required parameter "name" not found',
+            message: 'must be application/json, got Content-Type "application/x-www-form-urlencoded"',
         );
         $this->assertSame('{"name":"ab"}', $this->deserializeJson(class: $gadget, body: '{"name":"ab"}')->toJson());
     }
@@ -249,7 +249,7 @@ final class JsonOnlyAttributionTest extends TestCase
                     body: 'name=ab&kind=' . $kind,
                     fields: ['name' => 'ab', 'kind' => $kind],
                 ),
-                message: 'Required parameter "name" not found',
+                message: 'must be application/json, got Content-Type "application/x-www-form-urlencoded"',
             );
             $json = $this->deserializeJson(class: $namespace . '\\' . $class, body: '{"name":"ab","kind":"' . $kind . '"}');
             $this->assertSame(expected: '{"name":"ab","kind":"' . $kind . '"}', actual: $json->toJson(), message: $class);
@@ -298,7 +298,7 @@ final class JsonOnlyAttributionTest extends TestCase
 
         $this->assertRefused(
             call: fn(): mixed => $this->deserializeForm(class: $namespace . '\Lambda', body: 'name=ab', fields: ['name' => 'ab']),
-            message: 'Required parameter "name" not found',
+            message: 'must be application/json, got Content-Type "application/x-www-form-urlencoded"',
         );
         $this->assertSame('{"name":"ab"}', $this->deserializeJson(class: $namespace . '\Lambda', body: '{"name":"ab"}')->toJson());
     }

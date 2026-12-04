@@ -8,15 +8,12 @@ use BackedEnum;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
-use Error;
 use JsonException;
 use JsonSerializable;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
-use OpenapiPhpDtoGenerator\Contract\JsonShapeAwareValidatorInterface;
 use PhpToken;
 use ReflectionClass;
-use ReflectionException;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
@@ -183,11 +180,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *     arrayItemsNullable: bool,
      *     nestedArrayItemsNullable: bool,
      *   }>,
-     *   inRequestProperties: array<string, ReflectionProperty|null>,
-     *   inPathProperties: array<string, ReflectionProperty|null>,
-     *   inQueryProperties: array<string, ReflectionProperty|null>,
-     *   inHeaderProperties: array<string, ReflectionProperty|null>,
-     *   inCookieProperties: array<string, ReflectionProperty|null>,
+     *   providedProperties: array<string, ReflectionProperty|null>,
      *   requestFieldNames: array<string, true>,
      * }>
      */
@@ -203,6 +196,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
     /** @var array<class-string, array<string, array<string, mixed>>> */
     private static array $constraintsCache = [];
+
+    /** @var array<class-string, array<string, array<array-key, mixed>>> */
+    private static array $normalizationMetadataCache = [];
 
     /**
      * What the fast path can work out ONCE per class: whether the class has its own hydrator, and the
@@ -305,7 +301,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
     /**
      * {@see $constraintValidator} reading an empty array as `[]`, built on first use.
      */
-    private ?JsonShapeAwareValidatorInterface $jsonShapesValidator = null;
+    private ?DtoValidatorInterface $jsonShapesValidator = null;
 
     public function __construct(
         ?DtoValidatorInterface $constraintValidator = null,
@@ -329,6 +325,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
             return $member;
         }
+
+        $this->refuseNonJsonBodyOfJsonOnlyClass(request: $request, reflection: $reflection, dtoClass: $dtoClass);
 
         // The raw query string is only needed by `allowReserved` parameters, which most documents
         // never declare — parsing it eagerly cost every request a second pass over the query string
@@ -361,6 +359,41 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         return $dto;
+    }
+
+    /**
+     * A class the document accepts as a JSON body only refuses a request that carries a body in any
+     * other media type. `deserializeInternal()` already reads such a class from the JSON body alone, so
+     * a form post found its required fields missing — but a class whose fields are ALL optional came
+     * out as an empty DTO, and the endpoint accepted a post it never declared (a cross-site form among
+     * them). The rule is the one a union body follows: a body is there — raw content, form fields or
+     * uploads — and its Content-Type is not JSON. No body at all (a GET, an empty POST) is still an
+     * empty object, and a body decoded upstream (`PREDECODED_BODY_ATTRIBUTE`) is taken as given.
+     *
+     * @param ReflectionClass<object> $reflection
+     * @param class-string $dtoClass
+     */
+    private function refuseNonJsonBodyOfJsonOnlyClass(Request $request, ReflectionClass $reflection, string $dtoClass): void
+    {
+        self::$dtoMetaCache[$dtoClass] ??= $this->buildDtoMeta(reflection: $reflection, dtoClass: $dtoClass);
+        if (!self::$dtoMetaCache[$dtoClass]['jsonOnlyBody']) {
+            return;
+        }
+
+        $contentType = (string)$request->headers->get('Content-Type', '');
+        if ($this->isJsonMediaType($contentType) || is_array($request->attributes->get(self::PREDECODED_BODY_ATTRIBUTE))) {
+            return;
+        }
+
+        if ($request->getContent() === '' && $request->request->count() === 0 && $request->files->count() === 0) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'The body of %s must be application/json, got Content-Type %s.',
+            $dtoClass,
+            $contentType === '' ? 'absent' : sprintf('"%s"', $contentType),
+        ));
     }
 
     /**
@@ -818,7 +851,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // (see `RendersRuntimeDto::resolveObjectConstraints()`), so nothing here reports twice — but for
         // the `required` names the class does not declare, which no property flag asks for.
         $objectConstraints = $this->resolveOpenApiObjectConstraints($reflection);
-        unset($objectConstraints['additionalProperties']);
+        $objectConstraints = array_diff_key($objectConstraints, ['additionalProperties' => true]);
         if ($objectConstraints !== []) {
             // `body`, not an empty subject. These messages are composed as `"{subject}.{name}"` and
             // `"{subject} is …"`, so an empty one produced `.b is required.` and
@@ -1240,25 +1273,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $dto = $reflection->newInstanceArgs($args);
         DtoServiceSupport::rememberEmptyJsonObjects($dto, $emptyJsonObjectFields);
 
-        // Set tracking flags: all to false first, then mark provided sources.
+        // The `<property>Provided` flags: whether the request carried the field. The constructor cannot
+        // tell for a parameter with a default, which it receives either way.
         foreach ($classMeta['params'] as $paramMeta) {
             $paramName = $paramMeta['name'];
-            $source = $providedParamSources[$paramName] ?? null;
-
-            if (($prop = $classMeta['inRequestProperties'][$paramName] ?? null) !== null) {
-                $prop->setValue($dto, $source !== null);
-            }
-            if (($prop = $classMeta['inPathProperties'][$paramName] ?? null) !== null) {
-                $prop->setValue($dto, $source === 'path');
-            }
-            if (($prop = $classMeta['inQueryProperties'][$paramName] ?? null) !== null) {
-                $prop->setValue($dto, $source === 'query');
-            }
-            if (($prop = $classMeta['inHeaderProperties'][$paramName] ?? null) !== null) {
-                $prop->setValue($dto, $source === 'header');
-            }
-            if (($prop = $classMeta['inCookieProperties'][$paramName] ?? null) !== null) {
-                $prop->setValue($dto, $source === 'cookie');
+            if (($prop = $classMeta['providedProperties'][$paramName] ?? null) !== null) {
+                $prop->setValue($dto, array_key_exists($paramName, $providedParamSources));
             }
         }
 
@@ -1344,11 +1364,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *     arrayItemsNullable: bool,
      *     nestedArrayItemsNullable: bool,
      *   }>,
-     *   inRequestProperties: array<string, ReflectionProperty|null>,
-     *   inPathProperties: array<string, ReflectionProperty|null>,
-     *   inQueryProperties: array<string, ReflectionProperty|null>,
-     *   inHeaderProperties: array<string, ReflectionProperty|null>,
-     *   inCookieProperties: array<string, ReflectionProperty|null>,
+     *   providedProperties: array<string, ReflectionProperty|null>,
      *   requestFieldNames: array<string, true>,
      * }
      */
@@ -1361,11 +1377,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 'plainBodyOnly' => true,
                 'jsonOnlyBody' => false,
                 'params' => [],
-                'inRequestProperties' => [],
-                'inPathProperties' => [],
-                'inQueryProperties' => [],
-                'inHeaderProperties' => [],
-                'inCookieProperties' => [],
+                'providedProperties' => [],
                 'requestFieldNames' => [],
             ];
         }
@@ -1375,7 +1387,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // Per-property OpenAPI source binding (path/query/header/cookie). Properties
         // absent from the map — request-body and plain component-schema fields — keep
         // the permissive waterfall. Null when the DTO predates this metadata.
-        $parameterSources = $this->resolveParameterSources($reflection) ?? [];
+        $parameterSources = $this->resolveParameterSources($reflection);
         // Per-property OpenAPI serialization style/explode — drives delimited-array
         // splitting for query/header/cookie params. Empty for legacy DTOs.
         $parameterStyles = $this->resolveParameterStyles($reflection);
@@ -1383,11 +1395,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $parameterAllowEmptyValue = $this->resolveParameterAllowEmptyValue($reflection);
 
         $params = [];
-        $inRequestProperties = [];
-        $inPathProperties = [];
-        $inQueryProperties = [];
-        $inHeaderProperties = [];
-        $inCookieProperties = [];
+        $providedProperties = [];
 
         foreach ($constructor->getParameters() as $param) {
             $paramName = $param->getName();
@@ -1493,25 +1501,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 )
                 : null;
 
-            $inRequestProperties[$paramName] = $this->resolveReflectionProperty(
+            $providedProperties[$paramName] = $this->resolveReflectionProperty(
                 reflection: $reflection,
-                propName: $this->resolveInRequestFlagPropertyName(reflection: $reflection, paramName: $paramName),
-            );
-            $inPathProperties[$paramName] = $this->resolveReflectionProperty(
-                reflection: $reflection,
-                propName: $this->resolveInPathFlagPropertyName(reflection: $reflection, paramName: $paramName),
-            );
-            $inQueryProperties[$paramName] = $this->resolveReflectionProperty(
-                reflection: $reflection,
-                propName: $this->resolveInQueryFlagPropertyName(reflection: $reflection, paramName: $paramName),
-            );
-            $inHeaderProperties[$paramName] = $this->resolveReflectionProperty(
-                reflection: $reflection,
-                propName: $this->resolveInHeaderFlagPropertyName(reflection: $reflection, paramName: $paramName),
-            );
-            $inCookieProperties[$paramName] = $this->resolveReflectionProperty(
-                reflection: $reflection,
-                propName: $this->resolveInCookieFlagPropertyName(reflection: $reflection, paramName: $paramName),
+                propName: $this->resolveTrackingFlagPropertyName(reflection: $reflection, paramName: $paramName, suffixes: ['Provided']),
             );
 
             $sourceConstraint = $parameterSources[$paramName] ?? null;
@@ -1603,11 +1595,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             'plainBodyOnly' => $plainBodyOnly,
             'jsonOnlyBody' => $jsonOnlyBody,
             'params' => $params,
-            'inRequestProperties' => $inRequestProperties,
-            'inPathProperties' => $inPathProperties,
-            'inQueryProperties' => $inQueryProperties,
-            'inHeaderProperties' => $inHeaderProperties,
-            'inCookieProperties' => $inCookieProperties,
+            'providedProperties' => $providedProperties,
             'requestFieldNames' => $requestFieldNames,
         ];
     }
@@ -1650,36 +1638,51 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
-     * Reads the optional getParameterSources() metadata that binds properties to a
-     * single OpenAPI request source. Returns null when the DTO does not declare it
-     * (legacy / hand-written DTOs) so callers can fall back to the permissive waterfall.
+     * The properties bound to one OpenAPI request source (path/query/header/cookie/querystring), read
+     * off the `in` of each `getNormalizationMap()` row. A body field — `in: body` — and every property
+     * of a class with no map (hand-written, nested component) keeps the permissive waterfall.
      *
      * @param ReflectionClass<object> $reflection
-     * @return array<string, string>|null
+     * @return array<string, string>
      */
-    private function resolveParameterSources(ReflectionClass $reflection): ?array
+    private function resolveParameterSources(ReflectionClass $reflection): array
     {
-        $method = $this->resolveMetadataMethod(
-            className: $reflection->getName(),
-            candidateMethods: ['getParameterSources'],
-        );
-        if ($method === null) {
-            return null;
-        }
-
-        $sources = call_user_func($method);
-        if (!is_array($sources)) {
-            return null;
-        }
-
         $result = [];
-        foreach ($sources as $propertyName => $source) {
-            if (is_string($propertyName) && is_string($source)) {
-                $result[$propertyName] = $source;
+        foreach ($this->resolveNormalizationMetadata($reflection) as $propertyName => $metadata) {
+            $location = $metadata['in'] ?? null;
+            if (is_string($location) && $location !== 'body') {
+                $result[$propertyName] = $location;
             }
         }
 
         return $result;
+    }
+
+    /**
+     * The `metadata` of each `getNormalizationMap()` row, by property name; empty for a class with no
+     * map. Where the generated class says what the document says — `required`, `in` — the
+     * deserializer reads it here instead of guessing it from the PHP signature.
+     *
+     * @param ReflectionClass<object> $reflection
+     * @return array<string, array<array-key, mixed>>
+     */
+    private function resolveNormalizationMetadata(ReflectionClass $reflection): array
+    {
+        $className = $reflection->getName();
+        if (array_key_exists($className, self::$normalizationMetadataCache)) {
+            return self::$normalizationMetadataCache[$className];
+        }
+
+        $method = $this->resolveMetadataMethod(className: $className, candidateMethods: ['getNormalizationMap']);
+        $map = $method !== null ? call_user_func($method) : null;
+        $result = [];
+        foreach (is_array($map) ? $map : [] as $propertyName => $row) {
+            if (is_string($propertyName) && is_array($row) && is_array($row['metadata'] ?? null)) {
+                $result[$propertyName] = $row['metadata'];
+            }
+        }
+
+        return self::$normalizationMetadataCache[$className] = $result;
     }
 
     /**
@@ -2082,6 +2085,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
+     * Whether the document lists the property in `required`: the `required` of its
+     * `getNormalizationMap()` row. Only a class with no such row — hand-written, or not generated by
+     * runtime mode — falls back to the PHP signature, where a non-null argument without a default is
+     * the closest guess. A required NULLABLE field is the case the guess gets wrong, so it never
+     * decides for a generated class.
+     *
      * @param ReflectionClass<object> $reflection
      */
     private function resolveParameterRequiredFlag(
@@ -2090,35 +2099,17 @@ final class DtoDeserializer implements DtoDeserializerInterface
         bool $allowsNull,
         bool $hasDefaultValue,
     ): bool {
-        $requiredMethodName = 'is' . ucfirst($paramName) . 'Required';
-
-        if (!$reflection->hasMethod($requiredMethodName)) {
-            return !$allowsNull && !$hasDefaultValue;
-        }
-
-        return $this->invokeRequiredMethod($reflection, $requiredMethodName)
-            ?? (!$allowsNull && !$hasDefaultValue);
+        return $this->requiredFromMap($reflection, $paramName) ?? (!$allowsNull && !$hasDefaultValue);
     }
 
     /**
      * @param ReflectionClass<object> $reflection
      */
-    private function invokeRequiredMethod(ReflectionClass $reflection, string $methodName): ?bool
+    private function requiredFromMap(ReflectionClass $reflection, string $paramName): ?bool
     {
-        try {
-            $method = $reflection->getMethod($methodName);
-            $instance = $method->isStatic() ? null : $reflection->newInstanceWithoutConstructor();
-            return (bool)$method->invoke($instance);
-        } catch (ReflectionException | Error) {
-            // Fall back to PHP type inference when:
-            //  - reflection itself failed (missing method, uninstantiable class), or
-            //  - the method touched an uninitialized typed property on the constructor-less
-            //    instance (a PHP Error) — an artifact of newInstanceWithoutConstructor(), not
-            //    a user bug, so it must not bubble up as a 500.
-            // Genuine app-level exceptions (RuntimeException etc.) from the body still
-            // propagate so real logic faults surface.
-            return null;
-        }
+        $required = $this->resolveNormalizationMetadata($reflection)[$paramName]['required'] ?? null;
+
+        return is_bool($required) ? $required : null;
     }
 
     /**
@@ -2473,14 +2464,79 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * Whether a union property's constraints are a `oneOf` with no `discriminator` to pick the member:
      * the payload must then match exactly one class member, not merely the first. Where a discriminator
      * is declared, its tag chooses — the validator checks the built member against it — and members that
-     * overlap apart from the tag are the norm, not a second match.
+     * overlap apart from the tag are the norm, not a second match. A `oneOf` wrapped in an `anyOf` beside
+     * nothing but `{type: null}` is that `oneOf` (`nullWrappedOneOf()`).
      */
     private function unionMustMatchExactlyOne(mixed $constraints): bool
     {
+        $constraints = $this->nullWrappedOneOf($constraints);
+
         return is_array($constraints)
             && is_array($constraints['oneOf'] ?? null)
             && !array_key_exists('x-discriminator-map', $constraints)
             && !array_key_exists('x-discriminator-property', $constraints);
+    }
+
+    /**
+     * The classes of each `oneOf` branch of an `anyOf` (`x-php-one-of-members`, written by the generator):
+     * a value two classes of one group accept fails that branch.
+     *
+     * @param array<array-key, mixed> $unionConstraints
+     * @return list<list<string>>
+     */
+    private function nestedOneOfGroups(array $unionConstraints): array
+    {
+        $groups = [];
+        foreach (is_array($unionConstraints['anyOf'] ?? null) ? $unionConstraints['anyOf'] : [] as $branch) {
+            $members = is_array($branch) ? ($branch['x-php-one-of-members'] ?? null) : null;
+            if (is_array($members) && count($members) > 1) {
+                $groups[] = array_values(array_map(static fn(mixed $member): string => ltrim((string)$member, '\\'), $members));
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * @param list<list<string>> $groups
+     */
+    private function nestedOneOfGroupOf(string $typeName, array $groups): ?int
+    {
+        foreach ($groups as $index => $members) {
+            if (in_array(ltrim($typeName, '\\'), $members, true)) {
+                return $index;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The `oneOf` an `anyOf` wraps beside nothing but `{type: null}` — `anyOf: [{oneOf: [{…}, $ref
+     * Mauve]}, {type: null}]`, the 3.1 "X or null" of an inline union — or the constraints unchanged. The
+     * null adds no member, so the classes are the `oneOf`'s, and a payload two of them accept is refused:
+     * read as an `anyOf`, the first class built ended the loop and the second was never tried. The
+     * normalizer writes the pair as the `oneOf` with `nullable` beside it, keywords such as `minProperties`
+     * beside it included; the wrapper still reaches here where the `oneOf` carries a `not` or a conditional
+     * (a 3.0 `nullable` would let them judge null) or a member may be null.
+     */
+    private function nullWrappedOneOf(mixed $constraints): mixed
+    {
+        if (!is_array($constraints) || array_key_exists('oneOf', $constraints) || !is_array($constraints['anyOf'] ?? null)) {
+            return $constraints;
+        }
+        $wrapped = null;
+        foreach ($constraints['anyOf'] as $branch) {
+            if (is_array($branch) && count($branch) === 1 && in_array($branch['type'] ?? null, ['null', ['null']], true)) {
+                continue;
+            }
+            if ($wrapped !== null || !is_array($branch) || !is_array($branch['oneOf'] ?? null)) {
+                return $constraints;
+            }
+            $wrapped = $branch;
+        }
+
+        return $wrapped ?? $constraints;
     }
 
     /**
@@ -2736,20 +2792,29 @@ final class DtoDeserializer implements DtoDeserializerInterface
         bool $exactlyOne = false,
         array $unionConstraints = [],
     ): mixed {
+        $wrapped = $this->nullWrappedOneOf($unionConstraints);
+        $unionConstraints = is_array($wrapped) ? $wrapped : $unionConstraints;
         $errors = [];
         $matched = false;
         $match = null;
         $matchedBranch = null;
-        foreach ($typeNames as $typeName) {
-            if ($matched && !$this->isObjectUnionMember($typeName)) {
-                continue;
-            }
-            // A member of the same `oneOf` branch as the one already matched — the nested `anyOf` it
-            // and that one came from — can add no second match.
-            $branch = $this->oneOfBranchOfMember(typeName: $typeName, unionConstraints: $unionConstraints);
-            if ($matched && $branch === $matchedBranch) {
-                continue;
-            }
+        // Builds one member from the raw value: the member, or the message it was refused with.
+        $attempt = function (string $typeName) use (
+            $rawValue,
+            $paramName,
+            $rawSource,
+            $arrayItemType,
+            $schemaAllowsNull,
+            $dtoReflection,
+            $openApiFormat,
+            $allowsAssociativeArray,
+            $alsoAllowsJsonList,
+            $arrayItemsNullable,
+            $arrayItemTemporalFormat,
+            $nestedArrayItemType,
+            $nestedArrayItemsNullable,
+            $unionConstraints,
+        ): array {
             $temporalFormat = $typeName === DateTimeImmutable::class && $dtoReflection !== null
                 ? $this->resolveTemporalFormat(
                     reflection: $dtoReflection,
@@ -2757,7 +2822,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     openApiFormat: $openApiFormat,
                 )
                 : null;
-
             try {
                 $cast = $this->castValue(
                     value: $rawValue,
@@ -2779,22 +2843,42 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     constraints: $this->unionInterfaceBranch(typeName: $typeName, unionConstraints: $unionConstraints),
                 );
             } catch (RuntimeException $e) {
-                if (!$matched) {
-                    $errors[] = $e->getMessage();
-                }
-
-                continue;
+                return ['cast' => null, 'error' => $e->getMessage()];
             }
             // A class has no slot for a `required` name its branch does not declare: built, it says
             // nothing about that name, and the raw value answers instead.
             $missingName = is_object($cast) ? $this->missingUndeclaredRequiredName($typeName, $unionConstraints, $rawValue) : null;
-            if ($missingName !== null) {
+
+            return $missingName !== null
+                ? ['cast' => null, 'error' => "param \"{$paramName}\".{$missingName} is required"]
+                : ['cast' => $cast, 'error' => null];
+        };
+        // Under `anyOf`, a branch that is a `oneOf` of classes still takes exactly one of them.
+        $oneOfGroups = $exactlyOne ? [] : $this->nestedOneOfGroups($unionConstraints);
+        $failedGroups = [];
+        foreach ($typeNames as $typeName) {
+            if ($matched && !$this->isObjectUnionMember($typeName)) {
+                continue;
+            }
+            // A member of the same `oneOf` branch as the one already matched — the nested `anyOf` it
+            // and that one came from — can add no second match.
+            $branch = $this->oneOfBranchOfMember(typeName: $typeName, unionConstraints: $unionConstraints);
+            if ($matched && $branch === $matchedBranch) {
+                continue;
+            }
+            $group = $this->nestedOneOfGroupOf(typeName: $typeName, groups: $oneOfGroups);
+            if ($group !== null && in_array($group, $failedGroups, true)) {
+                continue;
+            }
+            $built = $attempt($typeName);
+            if ($built['error'] !== null) {
                 if (!$matched) {
-                    $errors[] = "param \"{$paramName}\".{$missingName} is required";
+                    $errors[] = $built['error'];
                 }
 
                 continue;
             }
+            $cast = $built['cast'];
             if ($matched) {
                 throw new RuntimeException(
                     message: $this->finalizeParamMessage("param \"{$paramName}\" matches more than one allowed oneOf branch"),
@@ -2802,6 +2886,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
             // A null, where the schema allows one, is no member at all: every class "accepts" it.
             if (!$exactlyOne || !is_object($cast) || !$this->isObjectUnionMember($typeName)) {
+                // The `oneOf` branch this class came from fails when another of its classes accepts the
+                // value too: read as the `anyOf` alone, the first one built was taken and `{"size": 0}`,
+                // which two members of `anyOf: [{oneOf: [{…}, $ref Plate]}, {type: boolean}]` accept, passed.
+                foreach ($group !== null && is_object($cast) ? $oneOfGroups[$group] : [] as $sibling) {
+                    if ($sibling === ltrim($typeName, '\\') || !in_array($sibling, array_map(static fn(string $name): string => ltrim($name, '\\'), $typeNames), true)) {
+                        continue;
+                    }
+                    if ($attempt($sibling)['error'] === null) {
+                        $failedGroups[] = $group;
+                        $errors[] = "param \"{$paramName}\" matches more than one allowed oneOf branch";
+
+                        continue 2;
+                    }
+                }
+
                 return $cast;
             }
             $matched = true;
@@ -3105,10 +3204,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 // `?a=1&a[b]=2` ends up as `a => [b => 2]`, which is what parse_str() does too.
                 $cursor[$cursorKey] = [];
             }
-            /** @var array<array-key, mixed> $next */
-            $next = &$cursor[$cursorKey];
-            $cursor = &$next;
-            unset($next);
+            $cursor = &$cursor[$cursorKey];
 
             if ($segment === '') {
                 $cursor[] = null;
@@ -3187,7 +3283,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * read off their docblock came back null and the elements of an array were handed to the
      * constructor exactly as `json_decode()` produced them (a string where the DTO declares an enum,
      * a `stdClass` where it declares a nested DTO). The tracking flags went the same way: the
-     * `…InRequest` property could not be found, so it was never reset and `isXInRequest()` answered
+     * `…Provided` property could not be found, so it was never reset and `isXProvided()` answered
      * true for a field the payload never carried.
      *
      * A `ReflectionProperty` obtained from the DECLARING class reads and writes the value on an
@@ -3204,65 +3300,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         return null;
-    }
-
-    /**
-     * @param ReflectionClass<object> $reflection
-     */
-    private function resolveInRequestFlagPropertyName(ReflectionClass $reflection, string $paramName): ?string
-    {
-        return $this->resolveTrackingFlagPropertyName(reflection: $reflection, paramName: $paramName, suffixes: [
-            'InRequest',
-            'WasProvidedInRequest',
-        ]);
-    }
-
-    /**
-     * @param ReflectionClass<object> $reflection
-     */
-    private function resolveInPathFlagPropertyName(ReflectionClass $reflection, string $paramName): ?string
-    {
-        return $this->resolveTrackingFlagPropertyName(
-            reflection: $reflection,
-            paramName: $paramName,
-            suffixes: ['InPath'],
-        );
-    }
-
-    /**
-     * @param ReflectionClass<object> $reflection
-     */
-    private function resolveInQueryFlagPropertyName(ReflectionClass $reflection, string $paramName): ?string
-    {
-        return $this->resolveTrackingFlagPropertyName(
-            reflection: $reflection,
-            paramName: $paramName,
-            suffixes: ['InQuery'],
-        );
-    }
-
-    /**
-     * @param ReflectionClass<object> $reflection
-     */
-    private function resolveInHeaderFlagPropertyName(ReflectionClass $reflection, string $paramName): ?string
-    {
-        return $this->resolveTrackingFlagPropertyName(
-            reflection: $reflection,
-            paramName: $paramName,
-            suffixes: ['InHeader'],
-        );
-    }
-
-    /**
-     * @param ReflectionClass<object> $reflection
-     */
-    private function resolveInCookieFlagPropertyName(ReflectionClass $reflection, string $paramName): ?string
-    {
-        return $this->resolveTrackingFlagPropertyName(
-            reflection: $reflection,
-            paramName: $paramName,
-            suffixes: ['InCookie'],
-        );
     }
 
     /**
@@ -4257,15 +4294,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return $constraintsVerdict;
         }
 
-        $requiredMethodName = 'is' . ucfirst($paramName) . 'Required';
-        if (!$reflection->hasMethod($requiredMethodName)) {
-            return $phpAllowsNull;
-        }
-
         // required + PHP-nullable → schema nullable:true → null is valid in JSON.
         // not required + PHP-nullable → just optional → null is NOT valid in JSON.
-        return $this->invokeRequiredMethod($reflection, $requiredMethodName)
-            ?? $phpAllowsNull;
+        return $this->requiredFromMap($reflection, $paramName) ?? $phpAllowsNull;
     }
 
     /**
@@ -4975,18 +5006,13 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
     /**
      * The validator's errors for one value, counting a validation the regex engine gave up in — see
-     * {@see $engineGaveUpCount}. A validator other than this package's has no such flag to give, and
-     * a list walk then simply goes on to the end, as it did before the stop existed.
+     * {@see $engineGaveUpCount}.
      *
      * @param array<string, mixed> $constraints
      * @return array<string>
      */
     private function validateValue(string $subject, mixed $value, array $constraints): array
     {
-        if (!$this->constraintValidator instanceof JsonShapeAwareValidatorInterface) {
-            return $this->constraintValidator->validate($subject, $value, $constraints);
-        }
-
         $validator = $this->constraintValidator;
         if ($this->jsonShapesKnown) {
             $validator = $this->jsonShapesValidator ??= $validator->readingEmptyArraysAsJsonArrays();

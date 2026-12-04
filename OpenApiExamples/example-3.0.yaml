@@ -311,6 +311,23 @@ paths:
             type: array
             items:
               type: integer
+        # A list of strings, exploded: ?badges= is the empty list, and ?badges[0][]=x (an item that is a
+        # list) is refused.
+        - in: query
+          name: badges
+          schema:
+            type: array
+            items:
+              type: string
+        # The same, stated: ?tintIds=3 is the list [3], and digits past PHP's int range are refused.
+        - in: query
+          name: tintIds
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
         - in: query
           name: joined
           style: form
@@ -625,6 +642,28 @@ paths:
                   ok:
                     type: boolean
 
+  # A JSON-only body whose fields are all optional. Nothing is missing from a form post to it, so
+  # runtime mode filled it as an empty DTO until 3.0.0; now any body that is not JSON is refused.
+  /api/test/notes:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                # A boolean and a number of a JSON body: laravel-data's minimum profile took `"1"` and `"5"`
+                # for them until 3.0; it reads the JSON types from the raw body now, as laravel mode does.
+                pinned:
+                  type: boolean
+                rating:
+                  type: number
+      responses:
+        204:
+          description: test
+
   # A Path Item written as a reference — the 3.1 `components.pathItems` home for a shared path.
   # Neither this shape nor a pointer at another path was read until 2.15.32: the path produced no
   # classes and no message.
@@ -815,6 +854,10 @@ components:
           enum:
             - cat
             - dog
+    NullableTag:
+      nullable: true
+      allOf:
+        - $ref: '#/components/schemas/Tag'
     Tag:
       type: object
       required:
@@ -841,6 +884,51 @@ components:
         - class
         - shelf
         - shelf
+    # A nullable enum is an enum class and null: `?SwatchColor`. The canonical spelling lists null
+    # among the members, and the 3.0 branch lost the class to it until the generator read the members
+    # without that null — every one of these shapes came out `?string`.
+    Tint:
+      type: string
+      nullable: true
+      enum:
+        - warm
+        - cool
+    Swatch:
+      type: object
+      required:
+        - color
+      properties:
+        color:
+          type: string
+          nullable: true
+          enum:
+            - red
+            - green
+        hue:
+          type: string
+          nullable: true
+          enum:
+            - cyan
+            - plum
+            - null
+        tint:
+          $ref: '#/components/schemas/Tint'
+        sizes:
+          type: array
+          items:
+            type: string
+            nullable: true
+            enum:
+              - small
+              - large
+        marks:
+          type: object
+          additionalProperties:
+            type: string
+            nullable: true
+            enum:
+              - dot
+              - dash
     User:
       type: object
       required:
@@ -1107,6 +1195,21 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/Tag'
+        # A discriminated union two deep: a list of lists and a map of lists. Symfony typed the items
+        # `mixed` and held the decoded arrays until 3.0; its serializer builds them through the
+        # interface's `#[DiscriminatorMap]` as it does one container up, so they are `Shape` now.
+        shapeRows:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/Shape'
+        shapeListsByKey:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/Shape'
     # Property names a document is entitled to and PHP is not: a quote and a backslash both END a
     # single-quoted literal, so an unescaped one is a file that does not parse. Kept in the corpus
     # because `testEveryGeneratedCorpusFileParses` then answers for all five modes at once — the
@@ -1375,6 +1478,61 @@ components:
               - $ref: '#/components/schemas/Tag'
               - type: string
                 minLength: 2
+        # An `allOf` of one union and a member that only constrains is that union with the constraint
+        # beside it — on a property and under `items` alike (3.0 normalizer rule 7).
+        boundedUnion:
+          allOf:
+            - anyOf:
+                - type: string
+                  minLength: 2
+                - type: integer
+            - maxLength: 5
+        boundedUnionItems:
+          type: array
+          items:
+            allOf:
+              - oneOf:
+                  - $ref: '#/components/schemas/Tag'
+                  - type: integer
+              - minimum: 1
+        # A 3.0 nullable reference two lists down, where nothing materializes: the reference is inlined
+        # with the `nullable` beside the target's keywords, written at the use site or as a component
+        # that is itself the nullable wrapper.
+        nullableTagGrid:
+          type: array
+          items:
+            type: array
+            items:
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/Tag'
+        nullableTagAliasGrid:
+          type: array
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/NullableTag'
+        # A property naming the 3.0 nullable idiom around a union of VALUES (a list, a string, a map): the
+        # component is that union or null, no class extending one.
+        maybeMedley:
+          $ref: '#/components/schemas/NullableMedley'
+    NullableMedley:
+      nullable: true
+      allOf:
+        - $ref: '#/components/schemas/Medley'
+    Medley:
+      oneOf:
+        - type: array
+          items:
+            type: integer
+        - type: string
+          maxLength: 2
+        - allOf:
+            - $ref: '#/components/schemas/MedleyTally'
+    MedleyTally:
+      type: object
+      additionalProperties:
+        type: integer
     # A component whose top level is a CONTAINER is a type ALIAS, not an object. Referenced from a
     # property that was already understood; referenced from `items` or `additionalProperties` it used
     # to be named as a class — and for `type: array` that class is never written, so a valid payload
@@ -1479,3 +1637,71 @@ components:
         secret:
           type: string
           writeOnly: true
+
+    # "One of M, or null" for an inline union M, as a property, a list item and a map value: the 3.0 idiom
+    # `{allOf: [{oneOf: M}], nullable: true}`. Its twin in example-3.1.yaml is the null pair of the union;
+    # both are the union with an honoured `nullable` beside it.
+    Mount:
+      type: object
+      properties:
+        shape:
+          allOf:
+            - oneOf:
+                - $ref: '#/components/schemas/Circle'
+                - $ref: '#/components/schemas/Square'
+              discriminator:
+                propertyName: kind
+          nullable: true
+        pets:
+          type: array
+          items:
+            allOf:
+              - anyOf:
+                  - $ref: '#/components/schemas/Cat'
+                  - $ref: '#/components/schemas/Dog'
+            nullable: true
+        marks:
+          type: object
+          additionalProperties:
+            allOf:
+              - oneOf:
+                  - type: object
+                    required:
+                      - width
+                    properties:
+                      width:
+                        type: integer
+                  - type: object
+                    required:
+                      - depth
+                    properties:
+                      depth:
+                        type: integer
+            nullable: true
+        # The union asserting beside its members: the keyword stays on the union, `nullable` lets null past it.
+        tile:
+          allOf:
+            - oneOf:
+                - type: object
+                  required:
+                    - width
+                  properties:
+                    width:
+                      type: integer
+                - type: object
+                  required:
+                    - depth
+                  properties:
+                    depth:
+                      type: integer
+              minProperties: 2
+          nullable: true
+        slabs:
+          type: array
+          items:
+            allOf:
+              - anyOf:
+                  - $ref: '#/components/schemas/Circle'
+                  - $ref: '#/components/schemas/Square'
+                maxProperties: 2
+            nullable: true

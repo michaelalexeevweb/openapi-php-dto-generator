@@ -1,0 +1,74 @@
+# The multi-file corner of the golden corpus: a root document, a sibling file and a file in a nested
+# directory, generated the way README.cli.md runs a split spec — `--file` names the root, and every
+# `$ref` below its directory is followed without a `--ref`. Pinned in every mode as
+# `tests/Golden/snapshots/<mode>.multi-file.snapshot.txt`.
+openapi: 3.0.3
+info:
+  title: Golden corpus, several files
+  version: 1.0.0
+paths:
+  /api/test/galleries/{galleryId}:
+    get:
+      operationId: getGallery
+      parameters:
+        - name: galleryId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The gallery.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gallery'
+  # A body that is a class of the sibling file. This run alone writes that class, so it is this
+  # operation's payload, as a local `$ref` would be: a FormRequest, `#[FromBody]`, the root-array check.
+  /api/test/frames:
+    post:
+      operationId: createFrame
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './widgets.yaml#/components/schemas/Frame'
+      responses:
+        '204':
+          description: Created.
+components:
+  schemas:
+    Gallery:
+      type: object
+      required: [title, featured, frame]
+      properties:
+        title:
+          type: string
+        # A union whose members live in the sibling file, dispatched by its discriminator there.
+        featured:
+          $ref: './shapes.yaml#/components/schemas/Shape'
+        # An object component from the sibling file.
+        frame:
+          $ref: './widgets.yaml#/components/schemas/Frame'
+        # A list whose item is a class of the sibling file.
+        exhibits:
+          type: array
+          items:
+            $ref: './shapes.yaml#/components/schemas/Circle'
+        # An enum and a scalar alias from the nested directory, and an alias from the sibling file.
+        colour:
+          $ref: './shared/colours.yaml#/components/schemas/Colour'
+        hex:
+          $ref: './shared/colours.yaml#/components/schemas/HexCode'
+        size:
+          $ref: './widgets.yaml#/components/schemas/WidgetSize'
+        # An object of the nested directory that itself points back up into the sibling file.
+        palette:
+          $ref: './shared/colours.yaml#/components/schemas/Palette'
+        # Aliases in the nested directory: of a component beside them, and of one a directory up. Each is
+        # followed to the end of its chain, spelled from here.
+        shade:
+          $ref: './shared/colours.yaml#/components/schemas/Shade'
+        frameSize:
+          $ref: './shared/colours.yaml#/components/schemas/FrameSize'

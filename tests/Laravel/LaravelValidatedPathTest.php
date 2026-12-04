@@ -398,6 +398,11 @@ final class LaravelValidatedPathTest extends TestCase
         }
         $dtoClass = $namespace . '\\' . basename((string)current(array_filter($files, static fn(string $f): bool => !str_contains($f, 'FormRequest'))), '.php');
         $formRequestClass = $dtoClass . 'FormRequest';
+        // The same parameters, listed on the DTO for code that validates without the generated FormRequest.
+        $this->assertSame(
+            expected: ['on' => 'path', 'X-Flag' => 'header', 'X-Ids' => 'header', 'X-Ratio' => 'header', 'crisp' => 'cookie', 'X-Name' => 'header'],
+            actual: constant($dtoClass . '::OPENAPI_PARAMETER_LOCATIONS'),
+        );
         $factory = $this->validatorFactory();
         /** @var array<string, mixed> $rules */
         $rules = call_user_func([$dtoClass, 'rules']);

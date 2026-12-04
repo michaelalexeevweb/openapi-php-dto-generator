@@ -6,6 +6,7 @@ namespace OpenapiPhpDtoGenerator\Tests\Symfony;
 
 use DateTimeImmutable;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Tests\Recipe\ReadmeRecipe;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionNamedType;
@@ -24,11 +25,13 @@ use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
 use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Exception\ExtraAttributesException;
 use Symfony\Component\Serializer\Exception\MissingConstructorArgumentsException;
 use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
 use Symfony\Component\Serializer\Mapping\Factory\ClassMetadataFactory;
 use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
+use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
@@ -40,9 +43,9 @@ use Symfony\Component\Validator\Validation;
 
 /**
  * What a Symfony-mode DTO looks like on the wire when it goes through the stock serializer and
- * argument resolvers, with nothing registered by the application: keys in schema order, a property
- * that was never set left out, a null the schema allows kept, and a query DTO `#[MapQueryString]`
- * can actually bind.
+ * argument resolvers: keys in schema order, a null the schema allows kept, a query DTO
+ * `#[MapQueryString]` can actually bind — and a property that was never set left out once the
+ * README's `OmitUnsetFieldsNormalizer` recipe is registered, written as null without it.
  */
 final class SymfonyWireShapeTest extends TestCase
 {
@@ -97,10 +100,12 @@ final class SymfonyWireShapeTest extends TestCase
         $gadget = $namespace . '\Gadget';
 
         $bare = new $widget(beta: 'b', delta: null);
-        // gamma is optional AND nullable: unset and explicit null cannot be told apart without a
-        // normalizer of the application's own, so it is written as the null the schema allows.
-        // size is written with its default, which is its value.
+        // gamma is optional AND nullable: with nothing registered, unset and explicit null cannot be told
+        // apart on the way out, so it is written as the null the schema allows (the generated normalizer
+        // leaves it out — the test below). size is written with its default, which is its value.
         $this->assertSame('{"beta":"b","gamma":null,"delta":null,"size":3}', $this->serializer()->serialize($bare, 'json'));
+        $this->assertNull($bare->getGamma());
+        $this->assertFalse($bare->isGammaProvided());
 
         $nested = new $widget(beta: 'b', delta: null);
         $nested->setPart(new $gadget(tint: null));
@@ -111,6 +116,139 @@ final class SymfonyWireShapeTest extends TestCase
         $this->assertSame(
             expected: '{"beta":"b","gamma":null,"delta":null,"part":{"tint":null},"size":3}',
             actual: $this->serializer()->serialize($nested, 'json', [AbstractObjectNormalizer::SKIP_NULL_VALUES => true]),
+        );
+    }
+
+    /**
+     * A generated object with nothing set is written `{}`, not `[]`, wherever it sits below another one:
+     * a property, a list item, a map value. The property carries `PRESERVE_EMPTY_OBJECTS`, and the
+     * context reaches the object. The ROOT object is the caller's to say — the serializer reads that
+     * flag from the call alone. "Nothing set" is nothing on the wire once the generated normalizer
+     * leaves the unset fields out.
+     */
+    public function testAnEmptyNestedObjectIsWrittenAsAnObject(): void
+    {
+        $namespace = 'WireEmptyObject';
+        $target = $this->outputDirectory . '/' . $namespace;
+        (new GenerateDtoCommand())->generateFromArray([
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Lid' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'shade' => ['type' => 'string'],
+                            'note' => ['type' => ['string', 'null']],
+                        ],
+                    ],
+                    'Crate' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'lid' => ['$ref' => '#/components/schemas/Lid'],
+                            'lids' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Lid']],
+                            'lidsByName' => ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/Lid']],
+                        ],
+                    ],
+                ],
+            ],
+        ], $target, $namespace, 'symfony');
+        require_once $target . '/Lid.php';
+        require_once $target . '/Crate.php';
+        $lid = $namespace . '\Lid';
+        $crate = $namespace . '\Crate';
+        $serializer = $this->serializer($namespace);
+
+        $built = new $crate();
+        $built->setLid(new $lid());
+        $built->setLids([new $lid()]);
+        $built->setLidsByName(['a' => new $lid()]);
+        $this->assertSame(
+            expected: '{"lid":{},"lids":[{}],"lidsByName":{"a":{}}}',
+            actual: $serializer->serialize($built, 'json'),
+        );
+
+        $read = $serializer->deserialize('{"lid":{},"lids":[{}]}', $crate, 'json');
+        $this->assertSame('{"lid":{},"lids":[{}]}', $serializer->serialize($read, 'json'));
+
+        $this->assertSame('[]', $serializer->serialize(new $lid(), 'json'));
+        $this->assertSame('{}', $serializer->serialize(new $lid(), 'json', [AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true]));
+
+        // Without the normalizer the nullable note nobody set goes out as null, so the object is not empty.
+        $shadeOnly = new $crate();
+        $shadeOnly->setLid(new $lid());
+        $this->assertSame('{"lid":{"note":null}}', $this->serializer()->serialize($shadeOnly, 'json'));
+    }
+
+    /**
+     * The README's normalizer recipe leaves an optional field nobody set out of the response — at the root,
+     * in a nested object, in a list item and in a map value — and keeps a field set to null. Without
+     * it the same objects go out with that field as null, as before 3.0. The getters answer null for a
+     * field nobody set either way; none of them throws.
+     */
+    public function testTheReadmeNormalizerLeavesFieldsNobodySetOut(): void
+    {
+        $namespace = 'WireOmitUnset';
+        $target = $this->outputDirectory . '/' . $namespace;
+        (new GenerateDtoCommand())->generateFromArray([
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Lid' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'shade' => ['type' => 'string'],
+                            'note' => ['type' => ['string', 'null']],
+                            'any' => ['description' => 'anything'],
+                            'size' => ['type' => 'integer', 'default' => 3],
+                        ],
+                    ],
+                    'Crate' => [
+                        'type' => 'object',
+                        'required' => ['label'],
+                        'properties' => [
+                            'label' => ['type' => 'string'],
+                            'tag' => ['type' => ['string', 'null']],
+                            'lid' => ['$ref' => '#/components/schemas/Lid'],
+                            'lids' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Lid']],
+                            'lidsByName' => ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/Lid']],
+                        ],
+                    ],
+                ],
+            ],
+        ], $target, $namespace, 'symfony');
+        $listed = scandir($target);
+        $this->assertIsArray($listed);
+        // DTOs only: the normalizer is the application's copy of the recipe.
+        $this->assertSame(['.', '..', 'Crate.php', 'Lid.php'], $listed);
+        foreach (['Lid', 'Crate'] as $class) {
+            require_once $target . '/' . $class . '.php';
+        }
+        $crate = $namespace . '\Crate';
+
+        $payload = '{"label":"a","lid":{"note":null},"lids":[{},{"shade":"x","any":null},{"note":"n","size":4}],"lidsByName":{"k":{"size":3}}}';
+        $omitting = $this->serializer($namespace);
+        $read = $omitting->deserialize($payload, $crate, 'json');
+
+        $this->assertNull($read->getTag());
+        $this->assertFalse($read->isTagProvided());
+        $this->assertNull($read->getLid()->getShade());
+        $this->assertNull($read->getLid()->getAny());
+        $this->assertSame(3, $read->getLid()->getSize());
+
+        $this->assertSame($payload, $omitting->serialize($read, 'json'));
+        // The caller's own `ignored_attributes` still hold, at the root and below it.
+        $this->assertSame(
+            expected: '{"lid":{"note":null},"lids":[{},{"any":null},{"note":"n","size":4}],"lidsByName":{"k":{"size":3}}}',
+            actual: $omitting->serialize($read, 'json', [AbstractNormalizer::IGNORED_ATTRIBUTES => ['label', 'shade']]),
+        );
+
+        $this->assertSame(
+            expected: '{"label":"a","tag":null,"lid":{"note":null,"any":null,"size":3},'
+                . '"lids":[{"note":null,"any":null,"size":3},{"shade":"x","note":null,"any":null,"size":3},{"note":"n","any":null,"size":4}],'
+                . '"lidsByName":{"k":{"note":null,"any":null,"size":3}}}',
+            actual: $this->serializer()->serialize($read, 'json'),
         );
     }
 
@@ -174,7 +312,7 @@ final class SymfonyWireShapeTest extends TestCase
             '--file' => $specFile,
             '--directory' => $this->outputDirectory . '/Cli',
             '--namespace' => 'WireCli',
-            '--attributes' => 'symfony',
+            '--mode' => 'symfony',
             '--dto-generator-directory' => $commonDirectory,
         ]);
 
@@ -221,8 +359,84 @@ final class SymfonyWireShapeTest extends TestCase
     }
 
     /**
-     * `create()` builds the DTO in one expression; an optional argument left out, or passed as null,
-     * is simply not set.
+     * The README recipe for a response that leaves a key out: the DTO built from an ARRAY by the
+     * serializer's own `denormalize()` — the constructor takes the required fields, a setter each key
+     * the array carries. With the README's `OmitUnsetFieldsNormalizer` registered, an absent key stays
+     * out of the output and a null is written as null. `ALLOW_EXTRA_ATTRIBUTES => false` turns a typo
+     * key into an `ExtraAttributesException`; a missing required field is a
+     * `MissingConstructorArgumentsException`; an absent optional key is fine.
+     */
+    public function testTheArrayRecipeWritesTheKeysTheArrayCarries(): void
+    {
+        $namespace = 'WireArrayRecipe';
+        $this->generate($namespace);
+        $widget = $namespace . '\Widget';
+        $serializer = $this->serializer($namespace);
+        $context = [AbstractNormalizer::ALLOW_EXTRA_ATTRIBUTES => false];
+
+        $withNull = $serializer->denormalize(['beta' => 'b', 'delta' => null, 'gamma' => null], $widget, null, $context);
+        $this->assertSame('{"beta":"b","gamma":null,"delta":null}', $serializer->serialize($withNull, 'json'));
+
+        $absent = $serializer->denormalize(['beta' => 'b', 'delta' => 'd'], $widget, null, $context);
+        $this->assertSame('{"beta":"b","delta":"d"}', $serializer->serialize($absent, 'json'));
+
+        try {
+            $serializer->denormalize(['beta' => 'b', 'delta' => null, 'gama' => null], $widget, null, $context);
+            $this->fail('a typo key is refused');
+        } catch (ExtraAttributesException $exception) {
+            $this->assertSame(['gama'], $exception->getExtraAttributes());
+        }
+
+        try {
+            $serializer->denormalize(['delta' => null], $widget, null, $context);
+            $this->fail('a missing required field is refused');
+        } catch (MissingConstructorArgumentsException $exception) {
+            $this->assertSame(['beta'], $exception->getMissingConstructorArguments());
+        }
+    }
+
+    /**
+     * `create()` writes what it is passed: `gamma: null` is `"gamma": null` even with the
+     * `OmitUnsetFieldsNormalizer` registered. Before 3.0 a null argument meant "not set", and the key
+     * left the output.
+     */
+    public function testCreateWritesAnExplicitNull(): void
+    {
+        $namespace = 'WireCreateNull';
+        $this->generate($namespace);
+        $widget = $namespace . '\Widget';
+
+        $this->assertSame(
+            expected: '{"beta":"b","gamma":null,"delta":null}',
+            actual: $this->serializer($namespace)->serialize($widget::create(beta: 'b', delta: null, gamma: null), 'json'),
+        );
+
+        // A nullable property with a schema default: left out it keeps the default, passed null it is null.
+        $defaults = 'WireCreateNullDefault';
+        (new GenerateDtoCommand())->generateFromArray(
+            openApi: [
+                'openapi' => '3.1.0',
+                'info' => ['title' => 'T', 'version' => '1.0.0'],
+                'paths' => [],
+                'components' => ['schemas' => ['Lamp' => [
+                    'type' => 'object',
+                    'properties' => ['glow' => ['type' => ['string', 'null'], 'default' => 'warm']],
+                ]]],
+            ],
+            outputDirectory: $this->outputDirectory . '/' . $defaults,
+            namespace: $defaults,
+            mode: 'symfony',
+        );
+        require_once $this->outputDirectory . '/' . $defaults . '/Lamp.php';
+        $lamp = $defaults . '\Lamp';
+        $this->assertSame('{"glow":"warm"}', $this->serializer($defaults)->serialize($lamp::create(), 'json'));
+        $this->assertSame('{"glow":null}', $this->serializer($defaults)->serialize($lamp::create(glow: null), 'json'));
+    }
+
+    /**
+     * `create()` builds the DTO in one expression. An argument is written as passed: a property the
+     * schema lets be null (`gamma`) is set to null — left out of `create()`, it is the null of its
+     * default, which the setter records as given. Null on any other optional property means "not set".
      */
     public function testCreateBuildsTheDtoInOneExpression(): void
     {
@@ -234,7 +448,7 @@ final class SymfonyWireShapeTest extends TestCase
         $dto = $widget::create(beta: 'b', delta: null, alpha: 'a', part: $gadget::create(tint: 'azure'));
 
         $this->assertTrue($dto->isAlphaProvided());
-        $this->assertFalse($dto->isGammaProvided());
+        $this->assertTrue($dto->isGammaProvided());
         $this->assertSame(
             expected: '{"alpha":"a","beta":"b","gamma":null,"delta":null,"part":{"tint":"azure"},"size":3}',
             actual: $this->serializer()->serialize($dto, 'json'),
@@ -705,7 +919,7 @@ final class SymfonyWireShapeTest extends TestCase
                 '--file' => $specFile,
                 '--directory' => $directory,
                 '--namespace' => 'WireShared',
-                '--attributes' => $mode,
+                '--mode' => $mode,
             ]));
 
             // The console wraps the warning to its width, at a place that depends on the path's length:
@@ -715,7 +929,7 @@ final class SymfonyWireShapeTest extends TestCase
 
         $run('runtime');
         $this->assertStringNotContainsString('being replaced', $run('runtime'), 'same mode again is no clash');
-        $this->assertStringContainsString('--attributes=runtime; they are being replaced by symfony', $run('symfony'));
+        $this->assertStringContainsString('--mode=runtime; they are being replaced by symfony', $run('symfony'));
     }
 
     private function resolveQuery(string $fqcn, string $uri): object
@@ -810,12 +1024,22 @@ final class SymfonyWireShapeTest extends TestCase
         ];
     }
 
-    private function serializer(): Serializer
+    /**
+     * The stock serializer; with a namespace, the README's `OmitUnsetFieldsNormalizer` recipe goes
+     * first for the DTOs generated there, as `autoconfigure` or a services.yaml tag puts it.
+     */
+    private function serializer(?string $omitUnsetFieldsIn = null): Serializer
     {
         $classMetadataFactory = new ClassMetadataFactory(new AttributeLoader());
+        $normalizerClass = ReadmeRecipe::load(
+            readme: 'README.symfony.md',
+            heading: '## Absent optional fields in the response',
+            className: 'OmitUnsetFieldsNormalizer',
+        );
 
         return new Serializer(
             normalizers: [
+                ...($omitUnsetFieldsIn === null ? [] : [new $normalizerClass($omitUnsetFieldsIn . '\\')]),
                 new BackedEnumNormalizer(),
                 new DateTimeNormalizer(),
                 new ObjectNormalizer(

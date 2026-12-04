@@ -1112,6 +1112,63 @@ final class ValidationParityTest extends TestCase
     }
 
     /**
+     * Plain keywords written a second way (normalizer rule 6): every mode judges them as the canonical
+     * spelling — a 3.0 boolean flag modifies only the bound in its own schema, `multipleOf: 1` and a
+     * string format beside a non-string type say nothing, a vacuous `items` / `additionalProperties` /
+     * `required` asserts nothing, `type: [T]` is T, and a boolean `const` is the one-value `enum`.
+     *
+     * @param array<string, mixed> $schema
+     */
+    #[DataProvider('plainRespellingCases')]
+    public function testAPlainRespellingIsJudgedAsTheCanonicalSpelling(
+        GenerationMode $mode,
+        string $key,
+        string $openApi,
+        array $schema,
+        string $validJson,
+        string $invalidJson,
+    ): void {
+        $spec = ['openapi' => $openApi] + self::probeSpec($schema);
+
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict($mode, $spec, 'plain-respelling-' . $key, $validJson, $invalidJson),
+            message: $mode->value . ': ' . $key,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{0: GenerationMode, 1: string, 2: string, 3: array<string, mixed>, 4: string, 5: string}>
+     */
+    public static function plainRespellingCases(): iterable
+    {
+        $alpha = ['a' => ['type' => 'string']];
+        $cases = [
+            'lone 3.0 exclusive flag beside another fragment bound' => [
+                '3.0.3',
+                ['allOf' => [['type' => 'integer', 'minimum' => 1], ['exclusiveMinimum' => true]]],
+                '1',
+                '0',
+            ],
+            '3.0 boolean exclusive maximum' => ['3.0.3', ['type' => 'integer', 'maximum' => 10, 'exclusiveMaximum' => true], '9', '10'],
+            '3.0 false exclusive flag' => ['3.0.3', ['type' => 'integer', 'minimum' => 10, 'exclusiveMinimum' => false], '10', '9'],
+            'integer multipleOf 1' => ['3.1.0', ['type' => 'integer', 'multipleOf' => 1, 'maximum' => 9.0], '9', '10'],
+            'one-type list' => ['3.1.0', ['type' => ['integer']], '3', '"a"'],
+            'unordered type list' => ['3.1.0', ['type' => ['integer', 'string']], '"a"', 'true'],
+            'boolean const' => ['3.1.0', ['type' => 'boolean', 'const' => true], 'true', 'false'],
+            'string format on an integer' => ['3.1.0', ['type' => 'integer', 'format' => 'date'], '5', '"2020-01-01"'],
+            'empty items' => ['3.1.0', ['type' => 'array', 'items' => [], 'maxItems' => 2], '[1,"a"]', '[1,2,3]'],
+            'empty required' => ['3.1.0', ['type' => 'object', 'properties' => $alpha, 'required' => []], '{}', '{"a":1}'],
+            'true additionalProperties' => ['3.1.0', ['type' => 'object', 'properties' => $alpha, 'additionalProperties' => true], '{"b":1}', '{"a":1}'],
+        ];
+        foreach ($cases as $key => [$openApi, $schema, $valid, $invalid]) {
+            foreach (GenerationMode::cases() as $mode) {
+                yield $key . ' / ' . $mode->value => [$mode, $key, $openApi, $schema, '{"f":' . $valid . '}', '{"f":' . $invalid . '}'];
+            }
+        }
+    }
+
+    /**
      * @param array<string, mixed> $schema
      */
     #[DataProvider('patternAndNullCases')]
@@ -1860,6 +1917,51 @@ final class ValidationParityTest extends TestCase
     }
 
     /**
+     * An alias in a file spelled with a directory — `./shared/colours.json#/…/FrameSize`, `FrameSize: {$ref:
+     * ../widgets.json#/…/Size}` — names the end of its chain (normalizer rule 5). The loader refused any
+     * spelling with a `/`, so the alias was left as written and typed as a class `FrameSize` no run wrote:
+     * runtime, symfony and yii3 refused every value, both Laravel modes crashed on every payload. `Shade`, an alias of its own file's
+     * enum, went through another path and is pinned beside it.
+     */
+    public function testAnAliasInAFileSpelledWithADirectoryIsFollowed(): void
+    {
+        $this->siblingDocuments = [
+            'shared/colours.json' => ['openapi' => '3.0.3', 'info' => ['title' => 'C', 'version' => '1.0.0'], 'paths' => [], 'components' => ['schemas' => [
+                'Colour' => ['type' => 'string', 'enum' => ['crimson', 'azure']],
+                'Shade' => ['$ref' => '#/components/schemas/Colour'],
+                'FrameSize' => ['$ref' => '../widgets.json#/components/schemas/Size'],
+            ]]],
+            'widgets.json' => ['openapi' => '3.0.3', 'info' => ['title' => 'W', 'version' => '1.0.0'], 'paths' => [], 'components' => ['schemas' => [
+                'Size' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100],
+            ]]],
+        ];
+        $spec = [
+            'openapi' => '3.0.3',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => ['Probe' => ['type' => 'object', 'properties' => [
+                'shade' => ['$ref' => './shared/colours.json#/components/schemas/Shade'],
+                'frameSize' => ['$ref' => './shared/colours.json#/components/schemas/FrameSize'],
+            ]]]],
+        ];
+
+        $this->assertSame(
+            expected: [],
+            actual: $this->payloadTableMisses(
+                spec: $spec,
+                key: 'alias in a file spelled with a directory',
+                payloads: [
+                    '{"frameSize":5}' => true,
+                    '{"frameSize":0}' => false,
+                    '{"frameSize":"x"}' => false,
+                    '{"shade":"azure"}' => true,
+                    '{"shade":"green"}' => false,
+                ],
+            ),
+        );
+    }
+
+    /**
      * A LOCAL component that only names a schema of another document — `LocalCircle: {$ref:
      * other.json#/components/schemas/Circle}`, with or without a `description` beside it — is an alias of
      * that schema, as the same alias of a local component already was. A property `$ref LocalCircle` failed
@@ -2299,13 +2401,14 @@ final class ValidationParityTest extends TestCase
             'class propertyNames sees undeclared keys' => [self::probeSpec($shape(['propertyNames' => ['maxLength' => 1]])), '{"f":{"a":1,"z":2}}', '{"f":{"a":1,"zz":2}}', $undeclaredUnseen],
             'class patternProperties sees undeclared keys' => [self::probeSpec($shape(['patternProperties' => ['^x' => ['type' => 'integer']]])), '{"f":{"a":1,"x1":2}}', '{"f":{"a":1,"x1":"s"}}', $undeclaredUnseen],
             'class minProperties met by declared keys' => [self::probeSpec($shape(['minProperties' => 1])), '{"f":{"a":1}}', '{"f":{}}'],
-            // Symfony's `BackedEnumNormalizer` and laravel-data hand "1" to `Level::from()`, which
-            // takes it: README.support-matrix lists it beside the numeric string for `type: integer`.
+            // Symfony's `BackedEnumNormalizer` hands "1" to `Level::from()`, which takes it:
+            // README.support-matrix lists it beside the numeric string for `type: integer`. laravel-data
+            // did too until 3.0; its raw-body check refuses the string in a JSON body now.
             'integer enum given a numeric string' => [
                 self::probeSpec(['type' => 'integer', 'enum' => [1, 2]]),
                 '{"f":2}',
                 '{"f":"1"}',
-                ['symfony' => ['valid' => true, 'invalid' => true], 'laravel-data' => ['valid' => true, 'invalid' => true]],
+                ['symfony' => ['valid' => true, 'invalid' => true]],
             ],
         ];
         foreach ($cases as $key => $case) {
@@ -2501,11 +2604,27 @@ final class ValidationParityTest extends TestCase
         );
     }
 
-    public static function everyMode(): iterable
+    /**
+     * The same through a component that IS the 3.0 nullable wrapper — `Teala: {nullable: true, allOf:
+     * [{$ref: Person}]}` named two containers down. Symfony marks an inlined member with its class
+     * (`x-php-inlined-member`), so the wrapper and the member it was inlined into both carried the key,
+     * and the fold that lifted the member beside its `nullable` refused: `[[null]]` was refused there.
+     */
+    #[DataProvider('everyMode')]
+    public function testANullableAllOfReferenceComponentAdmitsNullWhereItIsInlined(GenerationMode $mode): void
     {
-        foreach (GenerationMode::cases() as $mode) {
-            yield $mode->value => [$mode];
-        }
+        $spec = self::probeSpec([
+            'type' => 'array',
+            'items' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Teala']],
+        ]);
+        $spec['openapi'] = '3.0.3';
+        $spec['components']['schemas']['Person'] = ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]];
+        $spec['components']['schemas']['Teala'] = ['nullable' => true, 'allOf' => [['$ref' => '#/components/schemas/Person']]];
+
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict($mode, $spec, 'nullable-allof-ref-component', '{"f":[[null, {"name":"a"}]]}', '{"f":[[{}]]}'),
+        );
     }
 
     /**
@@ -2707,13 +2826,11 @@ final class ValidationParityTest extends TestCase
         }
         $payloads['{"okapi":["2018-02-19",null]}'] = true;
         $payloads['{"okapi":["2018-02-19T10:00:00Z"]}'] = false;
-        // Symfony's serializer parses every map value before any constraint runs: a null value is
-        // refused (README.support-matrix, "a `null` ITEM of a nullable list of dates"), and how much
-        // of a date-time its parser lets through for a `Y-m-d` value is its own business — the row
-        // "a loose `format: date-time` string". Unasserted there.
+        // Symfony holds a nullable date value as its string since 3.0, so its null is accepted; how much
+        // of a date-time its parser lets through for a `Y-m-d` value is its own business — the row "a
+        // loose `format: date-time` string". Unasserted there.
         $symfonyParsesFirst = [];
         foreach (['bison', 'heron', 'lynx', 'puma'] as $name) {
-            $symfonyParsesFirst['{"' . $name . '":{"k":null}}'] = null;
             $symfonyParsesFirst['{"' . $name . '":{"k":"2018-02-19T10:00:00Z"}}'] = null;
         }
 
@@ -2951,7 +3068,7 @@ final class ValidationParityTest extends TestCase
      * read, and the alias's own keywords went unchecked where the value was accepted.
      *
      * @param array<string, mixed> $property
-     * @param list<array{string, string, bool}> $pairs valid payload, invalid payload, whether the invalid one is a numeric string
+     * @param list<array{string, string}> $pairs valid payload, invalid payload
      */
     #[DataProvider('scalarAliasPositionCases')]
     public function testAScalarAliasIsTheSchemaItNamesWhereverAValueSits(GenerationMode $mode, string $key, array $property, array $pairs): void
@@ -2963,12 +3080,7 @@ final class ValidationParityTest extends TestCase
         $spec['components']['schemas']['Never'] = false;
         $spec['components']['schemas']['CodeOrCount'] = ['anyOf' => [['$ref' => '#/components/schemas/Code'], ['$ref' => '#/components/schemas/Count']]];
 
-        foreach ($pairs as $index => [$valid, $invalid, $numericString]) {
-            // A numeric string for an integer is the documented leniency of these two modes
-            // (README.support-matrix.md, `testLenientScalarsArePinnedPerMode`), not this defect.
-            if ($numericString && in_array($mode, [GenerationMode::LaravelData, GenerationMode::Yii3], true)) {
-                continue;
-            }
+        foreach ($pairs as $index => [$valid, $invalid]) {
             $this->assertSame(
                 expected: ['valid' => true, 'invalid' => false],
                 actual: $this->verdict($mode, $spec, 'alias-position-' . $key . '-' . $index, $valid, $invalid),
@@ -2984,60 +3096,60 @@ final class ValidationParityTest extends TestCase
         $cases = [
             'anyof-two-aliases' => [
                 ['anyOf' => [$code, $count]],
-                [['{"f":"ab"}', '{"f":"a"}', false], ['{"f":3}', '{"f":-1}', false], ['{"f":3}', '{"f":true}', false], ['{"f":"ab"}', '{"f":1.5}', false]],
+                [['{"f":"ab"}', '{"f":"a"}'], ['{"f":3}', '{"f":-1}'], ['{"f":3}', '{"f":true}'], ['{"f":"ab"}', '{"f":1.5}']],
             ],
             'anyof-alias-null-scalar' => [
                 ['anyOf' => [$code, ['type' => 'null'], ['type' => 'integer']]],
-                [['{"f":"ab"}', '{"f":"a"}', false], ['{"f":null}', '{"f":1.5}', false], ['{"f":-4}', '{"f":true}', false]],
+                [['{"f":"ab"}', '{"f":"a"}'], ['{"f":null}', '{"f":1.5}'], ['{"f":-4}', '{"f":true}']],
             ],
             'oneof-alias-inline-scalar' => [
                 ['oneOf' => [$count, ['type' => 'string']]],
-                [['{"f":3}', '{"f":-1}', false], ['{"f":"x"}', '{"f":true}', false]],
+                [['{"f":3}', '{"f":-1}'], ['{"f":"x"}', '{"f":true}']],
             ],
             'union-component' => [
                 ['$ref' => '#/components/schemas/CodeOrCount'],
-                [['{"f":"ab"}', '{"f":"a"}', false], ['{"f":3}', '{"f":-1}', false]],
+                [['{"f":"ab"}', '{"f":"a"}'], ['{"f":3}', '{"f":-1}']],
             ],
             'list-of-union-component' => [
                 ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/CodeOrCount']],
-                [['{"f":["ab",3]}', '{"f":["a"]}', false], ['{"f":[]}', '{"f":[-1]}', false]],
+                [['{"f":["ab",3]}', '{"f":["a"]}'], ['{"f":[]}', '{"f":[-1]}']],
             ],
             'map-of-union-component' => [
                 ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/CodeOrCount']],
-                [['{"f":{"k":"ab","j":3}}', '{"f":{"k":-1}}', false]],
+                [['{"f":{"k":"ab","j":3}}', '{"f":{"k":-1}}']],
             ],
             'allof-alias-and-bound' => [
                 ['allOf' => [$count, ['maximum' => 10]]],
-                [['{"f":5}', '{"f":true}', false], ['{"f":5}', '{"f":"5"}', true], ['{"f":0}', '{"f":11}', false], ['{"f":10}', '{"f":-1}', false]],
+                [['{"f":5}', '{"f":true}'], ['{"f":5}', '{"f":"5"}'], ['{"f":0}', '{"f":11}'], ['{"f":10}', '{"f":-1}']],
             ],
             'map-of-string-alias' => [
                 ['type' => 'object', 'additionalProperties' => $code],
-                [['{"f":{"k":"ab"}}', '{"f":{"k":"abcd"}}', false], ['{"f":{}}', '{"f":{"k":5}}', false]],
+                [['{"f":{"k":"ab"}}', '{"f":{"k":"abcd"}}'], ['{"f":{}}', '{"f":{"k":5}}']],
             ],
             'map-of-integer-alias' => [
                 ['type' => 'object', 'additionalProperties' => $count],
-                [['{"f":{"k":1,"j":0}}', '{"f":{"k":-1}}', false], ['{"f":{}}', '{"f":{"k":"1"}}', true]],
+                [['{"f":{"k":1,"j":0}}', '{"f":{"k":-1}}'], ['{"f":{}}', '{"f":{"k":"1"}}']],
             ],
             'map-with-key-constraint' => [
                 ['type' => 'object', 'propertyNames' => ['maxLength' => 3], 'additionalProperties' => $code],
-                [['{"f":{"k":"ab"}}', '{"f":{"k":"abcd"}}', false], ['{"f":{"k":"ab"}}', '{"f":{"long":"ab"}}', false]],
+                [['{"f":{"k":"ab"}}', '{"f":{"k":"abcd"}}'], ['{"f":{"k":"ab"}}', '{"f":{"long":"ab"}}']],
             ],
             'map-of-true' => [
                 ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/Any']],
-                [['{"f":{"x":{},"y":[],"z":1}}', '{"f":5}', false]],
+                [['{"f":{"x":{},"y":[],"z":1}}', '{"f":5}']],
             ],
             'map-of-false' => [
                 ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/Never']],
-                [['{"f":{}}', '{"f":{"x":1}}', false]],
+                [['{"f":{}}', '{"f":{"x":1}}']],
             ],
             // Neighbours that already worked and must keep working.
             'list-of-alias' => [
                 ['type' => 'array', 'items' => $count],
-                [['{"f":[0,4]}', '{"f":[-1]}', false]],
+                [['{"f":[0,4]}', '{"f":[-1]}']],
             ],
             'alias-or-null' => [
                 ['anyOf' => [$code, ['type' => 'null']]],
-                [['{"f":"ab"}', '{"f":"a"}', false], ['{"f":null}', '{"f":5}', false]],
+                [['{"f":"ab"}', '{"f":"a"}'], ['{"f":null}', '{"f":5}']],
             ],
         ];
         foreach (GenerationMode::cases() as $mode) {
@@ -3933,13 +4045,18 @@ final class ValidationParityTest extends TestCase
     /**
      * A JSON number past the float range (`1e400`) decodes to INF. Laravel's `multiple_of` threw
      * `MathException` on it — a 500 for any client — and `numeric` took it into the DTO, where no JSON
-     * encoder could write it back. Runtime, yii3 and now the Laravel modes refuse it everywhere;
-     * Symfony mode still accepts it for a `type: number` property of the class itself (the serializer
-     * and `DivisibleBy` both take INF) and refuses it in a list or a map, which the interpreter checks —
-     * the support matrix row "a number past the float range".
+     * encoder could write it back. Every mode refuses it now — a plain property, one bounded on a
+     * single side, a list item and a map value, either sign — and still takes the largest finite
+     * double. Symfony took it on a property of the class until 3.0 (a finite `Range` for the missing
+     * side now), and Symfony and yii3 in a plain list or map (the interpreter's `number` check now asks
+     * `is_finite()`). Beside a `multipleOf` a finite `Range` runs before `DivisibleBy` under
+     * `Sequentially`: `fmod(INF, …)` is a NAN PHP 8.5 warns about — the support matrix row "a number
+     * past the float range". The number member of an `anyOf` beside a string took it too: Symfony's
+     * `AtLeastOneOf` branch was `Type('float')` alone (a finite `Range` follows it now), and runtime's
+     * `number` check of a union list item did not ask `is_finite()`.
      */
     #[DataProvider('overflowingNumberCases')]
-    public function testANumberPastTheFloatRangeIsRefused(GenerationMode $mode, string $key, string $invalidJson, bool $refused): void
+    public function testANumberPastTheFloatRangeIsRefused(GenerationMode $mode, string $key, string $invalidJson): void
     {
         $spec = [
             'openapi' => '3.1.0',
@@ -3955,18 +4072,27 @@ final class ValidationParityTest extends TestCase
                             'weights' => ['type' => 'object', 'additionalProperties' => ['type' => 'number', 'multipleOf' => 0.5]],
                             'ratio' => ['type' => 'number'],
                             'limit' => ['type' => 'number', 'maximum' => 10],
+                            'floor' => ['type' => 'number', 'minimum' => 0],
+                            'ratios' => ['type' => 'array', 'items' => ['type' => 'number']],
+                            'scores' => ['type' => 'object', 'additionalProperties' => ['type' => 'number']],
+                            'either' => ['anyOf' => [['type' => 'number'], ['type' => 'string']]],
+                            'eithers' => ['type' => 'array', 'items' => ['anyOf' => [['type' => 'number'], ['type' => 'string']]]],
+                            'single' => ['oneOf' => [['type' => 'number', 'maximum' => 5], ['type' => 'string']]],
                         ],
                     ],
                 ],
             ],
         ];
         $this->assertSame(
-            expected: ['valid' => true, 'invalid' => !$refused],
+            expected: ['valid' => true, 'invalid' => false],
             actual: $this->verdict(
                 mode: $mode,
                 spec: $spec,
                 key: 'overflowing-number-' . $key,
-                validJson: '{"step":0.02,"count":3,"halves":[0.5],"weights":{"a":1},"ratio":1.5,"limit":-2}',
+                validJson: '{"step":0.02,"count":3,"halves":[0.5],"weights":{"a":1},"ratio":1.7976931348623157e308,'
+                    . '"limit":-1.7976931348623157e308,"floor":1.7976931348623157e308,"ratios":[-1.7976931348623157e308,2],'
+                    . '"scores":{"a":1.7976931348623157e308},"either":1.7976931348623157e308,"eithers":["a",-1.7976931348623157e308],'
+                    . '"single":-1.7976931348623157e308}',
                 invalidJson: $invalidJson,
             ),
             message: $mode->value . ': ' . $key,
@@ -3975,18 +4101,380 @@ final class ValidationParityTest extends TestCase
 
     public static function overflowingNumberCases(): iterable
     {
-        // The last column: whether Symfony mode refuses it.
         $cases = [
-            'multipleOf number' => ['{"step":1e400}', false],
-            'multipleOf integer' => ['{"count":1e400}', true],
-            'multipleOf list item' => ['{"halves":[1e400]}', true],
-            'multipleOf map value' => ['{"weights":{"a":1e400}}', true],
-            'plain number' => ['{"ratio":1e400}', false],
-            'negative beside a maximum' => ['{"limit":-1e400}', false],
+            'multipleOf number' => '{"step":1e400}',
+            'multipleOf integer' => '{"count":1e400}',
+            'multipleOf list item' => '{"halves":[1e400]}',
+            'multipleOf map value' => '{"weights":{"a":1e400}}',
+            'plain number' => '{"ratio":1e400}',
+            'negative plain number' => '{"ratio":-1e400}',
+            'negative beside a maximum' => '{"limit":-1e400}',
+            'beside a minimum' => '{"floor":1e400}',
+            'plain list item' => '{"ratios":[1e400]}',
+            'negative plain list item' => '{"ratios":[-1e400]}',
+            'plain map value' => '{"scores":{"a":1e400}}',
+            'negative plain map value' => '{"scores":{"a":-1e400}}',
+            'anyOf number or string' => '{"either":1e400}',
+            'negative anyOf number or string' => '{"either":-1e400}',
+            'anyOf list item' => '{"eithers":[1e400]}',
+            'oneOf beside a maximum' => '{"single":-1e400}',
         ];
-        foreach ($cases as $key => [$invalid, $symfonyRefuses]) {
+        foreach ($cases as $key => $invalid) {
             foreach (GenerationMode::cases() as $mode) {
-                yield $key . ' / ' . $mode->value => [$mode, $key, $invalid, $mode !== GenerationMode::Symfony || $symfonyRefuses];
+                yield $key . ' / ' . $mode->value => [$mode, $key, $invalid];
+            }
+        }
+    }
+
+    /**
+     * An enum component named with keywords beside it, as a branch of a property's union —
+     * `gibbon: {anyOf: [{$ref: Rank, multipleOf: 2}, {type: null}]}` — on an inline object member of a
+     * union Symfony holds as the decoded array. The held schema kept the branch as "is a Rank", the PHP
+     * enum the array never holds, so Symfony refused every valid `-10` (metamorphic seed 130379,
+     * `extractComponent`). The enum is spelled as its members there now, the keywords beside it kept.
+     */
+    #[DataProvider('everyMode')]
+    public function testAnEnumReferenceBranchBelowAHeldUnionIsJudgedByItsMembers(GenerationMode $mode): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Rank' => ['type' => 'integer', 'enum' => [-10, 4]],
+                    'Olive' => ['type' => 'object', 'required' => ['hyena'], 'properties' => ['hyena' => ['type' => 'boolean']], 'additionalProperties' => false],
+                    'Probe' => ['type' => 'object', 'properties' => ['vole' => ['oneOf' => [
+                        ['anyOf' => [
+                            [
+                                'type' => 'object',
+                                'required' => ['hyena', 'gibbon'],
+                                'additionalProperties' => false,
+                                'properties' => [
+                                    'hyena' => ['type' => 'boolean'],
+                                    'gibbon' => ['anyOf' => [['$ref' => '#/components/schemas/Rank', 'multipleOf' => 2, 'exclusiveMinimum' => -12], ['type' => 'null']]],
+                                ],
+                            ],
+                            ['$ref' => '#/components/schemas/Olive'],
+                        ]],
+                        ['type' => 'array', 'items' => ['type' => 'boolean'], 'maxItems' => 2],
+                    ]]]],
+                ],
+            ],
+        ];
+        foreach (['{"vole":{"hyena":false,"gibbon":-10}}' => '{"vole":{"hyena":false,"gibbon":5}}', '{"vole":{"hyena":true,"gibbon":null}}' => '{"vole":{"hyena":false,"gibbon":"x"}}'] as $valid => $invalid) {
+            $this->assertSame(
+                expected: ['valid' => true, 'invalid' => false],
+                actual: $this->verdict(
+                    mode: $mode,
+                    spec: $spec,
+                    key: 'enum-reference-branch-below-a-held-union',
+                    validJson: $valid,
+                    invalidJson: $invalid,
+                ),
+                message: $mode->value . ': ' . $valid,
+            );
+        }
+    }
+
+    /**
+     * A union member that wraps an annotated reference in `allOf` — `{allOf: [{$ref: Amber, description:
+     * inner}], description: outer}` — is the reference, whatever the two descriptions say. The normalizer
+     * merged the wrapper only when its prose agreed with the reference's; otherwise the member stayed
+     * wrapped, Amber implemented no union interface, and runtime and both Laravel modes refused every
+     * payload ("Unsupported type: Indigo"). Prose that disagrees now merges, the outer side's kept
+     * (metamorphic seed 130376, `annotateRef`).
+     */
+    #[DataProvider('everyMode')]
+    public function testAUnionMemberWrappingAnAnnotatedReferenceIsThatReference(GenerationMode $mode): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Crimson' => ['type' => 'object', 'required' => ['tapir'], 'properties' => ['tapir' => ['type' => 'integer']]],
+                    'Amber' => ['type' => 'object', 'required' => ['egret'], 'properties' => ['egret' => ['type' => 'number']]],
+                    'Indigo' => ['anyOf' => [
+                        ['$ref' => '#/components/schemas/Crimson'],
+                        ['allOf' => [['$ref' => '#/components/schemas/Amber', 'description' => 'The inner word.']], 'description' => 'The outer word.', 'title' => 'Object'],
+                    ]],
+                    'Probe' => ['type' => 'object', 'properties' => ['toucan' => ['$ref' => '#/components/schemas/Indigo']]],
+                ],
+            ],
+        ];
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict(
+                mode: $mode,
+                spec: $spec,
+                key: 'union-member-wrapping-an-annotated-reference',
+                validJson: '{"toucan":{"egret":4}}',
+                invalidJson: '{"toucan":{"egret":"x"}}',
+            ),
+            message: $mode->value,
+        );
+    }
+
+    public static function everyMode(): iterable
+    {
+        foreach (GenerationMode::cases() as $mode) {
+            yield $mode->value => [$mode];
+        }
+    }
+
+    /**
+     * An inline `oneOf` of two object members wrapped in the 3.1 "X or null" (`anyOf: [{oneOf: [{…},
+     * $ref Mauve]}, {type: null}]`) still refuses an object both members accept. Runtime read the outer
+     * `anyOf` alone: it built the first class that took the payload and never tried the second, so
+     * `{"urchin": 0}` passed — the bare `oneOf` refused it. Found by the fuzzer (seed 120022). The same
+     * `oneOf` as one branch of a wider `anyOf` (beside a null and a boolean) took it too: the generator
+     * now lists the classes of such a branch (`x-php-one-of-members`), and two of them accepting the value
+     * fail the branch. A list item and a map value are controls.
+     */
+    #[DataProvider('nullWrappedOneOfCases')]
+    public function testANullWrappedOneOfOfObjectsRefusesAValueTwoMembersAccept(GenerationMode $mode, string $property): void
+    {
+        $twoMembers = static fn(array $third): array => ['oneOf' => [
+            ['type' => 'object', 'properties' => ['urchin' => ['type' => 'integer']]],
+            ['$ref' => '#/components/schemas/Mauve'],
+            ...$third,
+        ]];
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Mauve' => ['type' => 'object', 'required' => ['urchin'], 'properties' => ['urchin' => ['type' => 'integer']]],
+                    'Probe' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'panda' => ['anyOf' => [$twoMembers([]), ['type' => 'null']]],
+                            'koala' => ['anyOf' => [['type' => 'null'], $twoMembers([['type' => 'boolean']])]],
+                            'pandas' => ['type' => 'array', 'items' => ['anyOf' => [$twoMembers([]), ['type' => 'null']]]],
+                            // Not a null pair: the `oneOf` beside a null AND a boolean.
+                            'lemur' => ['anyOf' => [$twoMembers([]), ['type' => 'null'], ['type' => 'boolean']]],
+                            'lemurs' => ['type' => 'object', 'additionalProperties' => ['anyOf' => [['type' => 'boolean'], $twoMembers([])]]],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $wrap = static fn(string $value): string => match ($property) {
+            'pandas' => '[' . $value . ']',
+            'lemurs' => '{"a":' . $value . '}',
+            default => $value,
+        };
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict(
+                mode: $mode,
+                spec: $spec,
+                key: 'null-wrapped-one-of-' . $property,
+                validJson: '{"' . $property . '":' . $wrap('{"other":1}') . '}',
+                invalidJson: '{"' . $property . '":' . $wrap('{"urchin":0}') . '}',
+            ),
+            message: $mode->value . ': ' . $property,
+        );
+    }
+
+    public static function nullWrappedOneOfCases(): iterable
+    {
+        foreach (['panda', 'koala', 'pandas', 'lemur', 'lemurs'] as $property) {
+            foreach (GenerationMode::cases() as $mode) {
+                yield $property . ' / ' . $mode->value => [$mode, $property];
+            }
+        }
+    }
+
+    /**
+     * "One of M, or null" for an inline union M, in its 3.1 spelling (the null pair of the union) and its
+     * 3.0 one (`{allOf: [{oneOf|anyOf: M}], nullable: true}`): both normalize to the union with an honoured
+     * `nullable` beside it, and the verdicts are those of the union — null and a value one member takes
+     * pass, a value no member takes fails, a value both members take fails a `oneOf` and passes an `anyOf`.
+     */
+    #[DataProvider('nullableInlineUnionCases')]
+    public function testANullableInlineUnionJudgesAlikeInBothSpellings(GenerationMode $mode, string $outer, string $inner, string $version): void
+    {
+        $union = [$inner => [
+            ['type' => 'object', 'properties' => ['urchin' => ['type' => 'integer']]],
+            ['$ref' => '#/components/schemas/Mauve'],
+        ]];
+        $spec = [
+            'openapi' => $version,
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Mauve' => ['type' => 'object', 'required' => ['urchin'], 'properties' => ['urchin' => ['type' => 'integer']]],
+                    'Probe' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'panda' => $version === '3.0.3'
+                                ? ['allOf' => [$union], 'nullable' => true]
+                                : [$outer => [$union, ['type' => 'null']]],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $key = 'nullable-inline-union-' . $outer . '-' . $inner . '-' . $version;
+
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: $key, validJson: '{"panda":null}', invalidJson: '{"panda":5}'),
+            message: $mode->value . ': null / none',
+        );
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => $inner === 'anyOf'],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: $key, validJson: '{"panda":{"other":1}}', invalidJson: '{"panda":{"urchin":0}}'),
+            message: $mode->value . ': one member / two members',
+        );
+    }
+
+    public static function nullableInlineUnionCases(): iterable
+    {
+        foreach (['anyOf', 'oneOf'] as $outer) {
+            foreach (['oneOf', 'anyOf'] as $inner) {
+                // 3.0 has no outer keyword to vary: its idiom is generated once per inner one.
+                foreach ($outer === 'anyOf' ? ['3.1.0', '3.0.3'] : ['3.1.0'] as $version) {
+                    foreach (GenerationMode::cases() as $mode) {
+                        yield $outer . ' of ' . $inner . ' ' . $version . ' / ' . $mode->value => [$mode, $outer, $inner, $version];
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The same "one of M, or null" with keywords asserting on the union's value beside it — in 3.1 on the
+     * union inside the null pair, in 3.0 beside the union under the idiom's `nullable`. Null passes them;
+     * any other value is judged by the union AND them: a value one member takes but the keyword refuses
+     * (`{}` below `minProperties: 1`) fails. `not` judges null under a 3.0 `nullable` (README.validation)
+     * and never beside the 3.1 null member: there the two spellings are two schemas and stay apart.
+     *
+     * @param array<string, mixed> $siblings
+     */
+    #[DataProvider('nullableAssertedInlineUnionCases')]
+    public function testANullableInlineUnionWithAssertingSiblingsJudgesAlikeInBothSpellings(
+        GenerationMode $mode,
+        string $outer,
+        string $inner,
+        string $version,
+        array $siblings,
+        string $bothJson,
+        string $refusedJson,
+    ): void {
+        $union = [$inner => [
+            ['type' => 'object', 'properties' => ['urchin' => ['type' => 'integer'], 'other' => ['type' => 'integer'], 'tint' => ['type' => 'integer']]],
+            ['$ref' => '#/components/schemas/Mauve'],
+        ]] + $siblings;
+        $spec = [
+            'openapi' => $version,
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Mauve' => ['type' => 'object', 'required' => ['urchin'], 'properties' => ['urchin' => ['type' => 'integer'], 'other' => ['type' => 'integer']]],
+                    'Probe' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'panda' => $version === '3.0.3'
+                                ? ['allOf' => [$union], 'nullable' => true]
+                                : [$outer => [$union, ['type' => 'null']]],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $key = 'nullable-asserted-union-' . $outer . '-' . $inner . '-' . $version . '-' . implode('-', array_keys($siblings));
+        $nullJudged = $version === '3.0.3' && array_key_exists('not', $siblings);
+
+        $this->assertSame(
+            expected: ['valid' => !$nullJudged, 'invalid' => false],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: $key, validJson: '{"panda":null}', invalidJson: '{"panda":5}'),
+            message: $mode->value . ': null / none',
+        );
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => $inner === 'anyOf'],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: $key, validJson: '{"panda":{"other":1}}', invalidJson: '{"panda":' . $bothJson . '}'),
+            message: $mode->value . ': one member / two members',
+        );
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: $key, validJson: '{"panda":{"other":1}}', invalidJson: '{"panda":' . $refusedJson . '}'),
+            message: $mode->value . ': one member / one member the sibling refuses',
+        );
+    }
+
+    public static function nullableAssertedInlineUnionCases(): iterable
+    {
+        $siblings = [
+            'minProperties' => [['type' => 'object', 'minProperties' => 1], '{"urchin":0}', '{}'],
+            'maxProperties' => [['maxProperties' => 1], '{"urchin":0}', '{"other":1,"tint":2}'],
+            'required' => [['required' => ['other']], '{"urchin":0,"other":1}', '{"tint":2}'],
+            'not' => [['not' => ['required' => ['tint']]], '{"urchin":0}', '{"tint":2}'],
+        ];
+        foreach ($siblings as $name => [$asserting, $bothJson, $refusedJson]) {
+            foreach (['anyOf', 'oneOf'] as $outer) {
+                foreach (['oneOf', 'anyOf'] as $inner) {
+                    // 3.0 has no outer keyword to vary: its idiom is generated once per inner one.
+                    foreach ($outer === 'anyOf' ? ['3.1.0', '3.0.3'] : ['3.1.0'] as $version) {
+                        foreach (GenerationMode::cases() as $mode) {
+                            yield $name . ' ' . $outer . ' of ' . $inner . ' ' . $version . ' / ' . $mode->value => [$mode, $outer, $inner, $version, $asserting, $bothJson, $refusedJson];
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A key-counting keyword beside a union counts the keys the body sent, also those the member class
+     * built from it does not declare: the runtime counted what the object held, and `{"other": 1}`, built
+     * as a member with no property of that name, failed `minProperties: 1`. Symfony drops such a key before
+     * anything validates (README.symfony) and is not asked.
+     */
+    #[DataProvider('modesButSymfony')]
+    public function testAKeyCountBesideAUnionCountsTheUndeclaredKeysSent(GenerationMode $mode): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Mauve' => ['type' => 'object', 'required' => ['urchin'], 'properties' => ['urchin' => ['type' => 'integer']]],
+                    'Probe' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'panda' => [
+                                'oneOf' => [
+                                    ['type' => 'object', 'properties' => ['urchin' => ['type' => 'integer']]],
+                                    ['$ref' => '#/components/schemas/Mauve'],
+                                ],
+                                'minProperties' => 1,
+                                'maxProperties' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: 'union-key-count-undeclared', validJson: '{"panda":{"other":1}}', invalidJson: '{"panda":{}}'),
+            message: $mode->value . ': one undeclared key / none',
+        );
+        $this->assertSame(
+            expected: ['valid' => true, 'invalid' => false],
+            actual: $this->verdict(mode: $mode, spec: $spec, key: 'union-key-count-undeclared', validJson: '{"panda":{"other":1}}', invalidJson: '{"panda":{"other":1,"more":2}}'),
+            message: $mode->value . ': one undeclared key / two',
+        );
+    }
+
+    public static function modesButSymfony(): iterable
+    {
+        foreach (GenerationMode::cases() as $mode) {
+            if ($mode !== GenerationMode::Symfony) {
+                yield $mode->value => [$mode];
             }
         }
     }
@@ -4126,18 +4614,18 @@ final class ValidationParityTest extends TestCase
     }
 
     /**
-     * A JSON string or 0/1 where the schema says integer, number or boolean: refused by the modes that
-     * check the JSON type, accepted by the two whose framework rules (or hydrator) are lenient — the
-     * support matrix row "a numeric string for `type: integer`". Laravel mode joined the strict side in
-     * 2.15.81: its rules are as lenient as laravel-data's, but `withValidator()` reads the raw body.
+     * A JSON string or 0/1 where the schema says integer, number or boolean: refused in every mode — the
+     * support matrix row "a numeric string for `type: integer`". The framework rules are lenient in the
+     * Laravel modes and yii3, because a query string or a form sends exactly these; Laravel mode reads
+     * the raw JSON body in `withValidator()` since 2.15.81, laravel-data since 3.0, and yii3's raw
+     * `#[Validate]` of a class that arrives as JSON takes a JSON number and boolean alone since 3.0.
      */
-    public function testLenientScalarsArePinnedPerMode(): void
+    public function testAJsonScalarIsReadStrictlyInEveryMode(): void
     {
-        $lenient = [GenerationMode::LaravelData, GenerationMode::Yii3];
         foreach ([['integer', '5', '"5"'], ['number', '1.5', '"1.5"'], ['boolean', 'true', '1'], ['boolean', 'false', '"0"']] as [$type, $valid, $invalid]) {
             foreach (GenerationMode::cases() as $mode) {
                 $this->assertSame(
-                    expected: ['valid' => true, 'invalid' => in_array($mode, $lenient, true)],
+                    expected: ['valid' => true, 'invalid' => false],
                     actual: $this->verdict($mode, self::probeSpec(['type' => $type]), 'lenient-' . $type . $invalid, '{"f":' . $valid . '}', '{"f":' . $invalid . '}'),
                     message: $mode->value . ' ' . $type . ' ' . $invalid,
                 );
@@ -4935,31 +5423,19 @@ final class ValidationParityTest extends TestCase
                 ['type' => 'array', 'items' => ['type' => ['string', 'null'], 'format' => 'date']],
                 [],
                 '{"f":[null,"2026-01-02"]}',
+                // Symfony holds a nullable date item as its string since 3.0, the callback checking the
+                // format: typed `?DateTimeImmutable`, the serializer's DateTimeNormalizer was handed the
+                // null item and threw.
                 '{"f":["x"]}',
-                // OPEN DEFECT, not a design choice: the serializer's DateTimeNormalizer is handed the
-                // null item and throws. "x" is refused since 2.15.160 (the date is read as `!Y-m-d`).
-                self::diverges(
-                    mode: GenerationMode::Symfony,
-                    expected: ['valid' => false, 'invalid' => false],
-                    reason: 'open defect: Symfony serializer cannot denormalize a null date item',
-                ),
             ],
             'nullable dto items' => [
                 ['type' => 'array', 'items' => ['anyOf' => [$tagRef, ['type' => 'null']]]],
                 $tag,
                 '{"f":[null,{"id":1}]}',
                 '{"f":[{}]}',
-                // README.support-matrix "a `null` ITEM of a nullable list of DTOs": `#[DataCollectionOf(Tag::class)]`
-                // builds a Tag out of every item and has no null case, so the generated guard refuses the
-                // null item first — a 422, where it was `CannotCreateData`, a 500. The crash-free answer is
-                // pinned in `testLaravelRendererShapesValidateInEveryMode` ("null item of a list or map of a
-                // plain class"). yii3 holds such a list without `#[Collection]`, and the interpreter checks
-                // its items.
-                self::diverges(
-                    mode: GenerationMode::LaravelData,
-                    expected: ['valid' => false, 'invalid' => false],
-                    reason: 'framework boundary: DataCollectionOf cannot hold a null item, refused before it',
-                ),
+                // laravel-data holds a reference-or-null item for the interpreter (no `#[DataCollectionOf]`,
+                // which has no null case), in 3.1 as in 3.0, so the null item is accepted. yii3 holds such a
+                // list without `#[Collection]`, and the interpreter checks its items.
             ],
             // A non-object ITEM of a DTO list or map. Laravel had no rule on `f.*` and yii3's collection
             // hydrator skipped what it could not build, so `["x"]` hydrated to `[]` without an error.
@@ -9409,8 +9885,9 @@ final class ValidationParityTest extends TestCase
      *
      * The laravel modes had no entry point at all: laravel emitted no FormRequest for the interface
      * and laravel-data an empty `interface Shape {}` with no `from()`; written inline in the request
-     * body, the union generated no class in any mode. laravel now gets `ShapeFormRequest` and
-     * laravel-data `ShapeResolver::from($request)`, both trying every member and keeping exactly one
+     * body, the union generated no class in any mode. laravel now gets `ShapeFormRequest`, and
+     * laravel-data's interface names the members in `OPENAPI_UNION_MEMBERS` for the recipe
+     * README.laravel-data gives (`UnionData::from()`), both trying every member and keeping exactly one
      * for `oneOf`, the first for `anyOf`.
      *
      * Symfony's serializer and yii3's hydrator cannot build an interface either — every payload was a
@@ -9579,10 +10056,10 @@ final class ValidationParityTest extends TestCase
     /**
      * A union body a mode cannot try member by member — one member is itself a discriminated union —
      * gets no entry point, and says so at generation time instead of leaving a bare interface nothing
-     * can build: no FormRequest (laravel), no resolver (laravel-data), no member list for the deserializer
-     * (runtime) or for the application to try (symfony, yii3). The union of plain classes beside it is
-     * built by runtime and the laravel modes and named in yii3's `OPENAPI_UNION_MEMBERS`, so it is not
-     * warned about there; symfony is told about it all the same, since `#[MapRequestPayload]` answers
+     * can build: no FormRequest (laravel), no member list for the deserializer (runtime) or for the
+     * README recipe to try (the other framework modes), and the warning names that recipe. The union of
+     * plain classes beside it is built by runtime and laravel and named in `OPENAPI_UNION_MEMBERS`
+     * elsewhere, so it is not warned about there; symfony is told about it all the same, since `#[MapRequestPayload]` answers
      * every payload with a 500 until the application tries the members itself.
      *
      * A body that is a union of a class and a value (`oneOf: [$ref Circle, {type: string}]`, as a
@@ -9620,13 +10097,13 @@ final class ValidationParityTest extends TestCase
         ];
 
         $entryPoints = [
-            'runtime' => ['OPENAPI_UNION_CONSTRAINTS', 'DTO'],
-            'symfony' => ['OPENAPI_UNION_MEMBERS', 'payload class'],
-            'laravel' => ['ProbeFormRequest', 'FormRequest'],
-            'laravel-data' => ['ProbeResolver', 'Data class or resolver'],
-            'yii3' => ['OPENAPI_UNION_MEMBERS', 'input class'],
+            'runtime' => ['OPENAPI_UNION_CONSTRAINTS', 'DTO', null],
+            'symfony' => ['OPENAPI_UNION_MEMBERS', 'payload class', 'README.symfony.md, "A body that is a union without a discriminator"'],
+            'laravel' => ['ProbeFormRequest', 'FormRequest', null],
+            'laravel-data' => ['OPENAPI_UNION_MEMBERS', 'DTO', 'README.laravel-data.md, "A body that is a union without a discriminator"'],
+            'yii3' => ['OPENAPI_UNION_MEMBERS', 'input class', 'README.yii3.md, "A body that is a union"'],
         ];
-        foreach ($entryPoints as $mode => [$probeEntryPoint, $valueEntryPoint]) {
+        foreach ($entryPoints as $mode => [$probeEntryPoint, $valueEntryPoint, $recipe]) {
             $valueUnion = static fn(string $body): string => sprintf(
                 'The request body of %s is a union of a class and a value (Circle|string): %s mode generates no %s for it, '
                     . 'so nothing validates or builds the payload%s. Make the body an object schema, or wrap the '
@@ -9641,10 +10118,11 @@ final class ValidationParityTest extends TestCase
             $expected = [
                 sprintf(
                     'The request body Probe is an undiscriminated union whose members are not all plain classes: %s mode '
-                    . 'generates no entry point for it (no %s), so nothing validates or builds the payload. '
+                    . 'generates no entry point for it (no %s), so nothing validates or builds the payload%s. '
                     . 'Add a discriminator, or make every member an object schema.',
                     $mode,
                     $probeEntryPoint,
+                    $recipe === null ? '' : ' — the recipe (' . $recipe . ') has no members to try',
                 ),
                 $valueUnion('POST /paint (Colour)'),
                 $valueUnion('POST /pen'),
@@ -9652,7 +10130,7 @@ final class ValidationParityTest extends TestCase
             if ($mode === 'symfony') {
                 $expected[] = 'The request body Plain is an undiscriminated union: the Symfony serializer cannot build the '
                     . 'interface, so #[MapRequestPayload] answers every payload with a 500. Try the members in '
-                    . 'Plain::OPENAPI_UNION_MEMBERS yourself (README.symfony.md), or add a discriminator.';
+                    . 'Plain::OPENAPI_UNION_MEMBERS yourself (' . $recipe . '), or add a discriminator.';
             }
             $command = new GenerateDtoCommand();
             $command->generateFromArray($spec, $this->outputDirectory . '/UnionBodyWarning' . ucfirst(str_replace('-', '', $mode)), 'UnionBodyWarning', $mode);
@@ -11446,7 +11924,129 @@ final class ValidationParityTest extends TestCase
             'yii3' => array_fill_keys($json, true),
         ];
 
+        $tally = ['Tally' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer', 'minimum' => -9]]];
+        $plate = [
+            'Plate' => ['type' => 'object', 'properties' => ['size' => ['allOf' => [['$ref' => '#/components/schemas/Size']]]], 'required' => ['size']],
+            'Size' => ['type' => 'integer', 'enum' => [20, 22]],
+        ];
+        $badgePayloads = ['{"f":true}' => true, '{"f":{"label":"x","size":22}}' => true, '{"f":{"label":"x","size":{"zz":1}}}' => false, '{"f":{"label":"x","size":21}}' => false, '{"f":{"size":22}}' => false];
+        $plain = ['Plain' => ['type' => 'object', 'properties' => ['a' => ['type' => 'integer']], 'required' => ['a']]];
+        $shapes = [
+            'Shape' => ['anyOf' => [['$ref' => '#/components/schemas/Circle'], ['$ref' => '#/components/schemas/Square']], 'discriminator' => ['propertyName' => 'kind']],
+            'Circle' => ['type' => 'object', 'properties' => ['kind' => ['type' => 'string', 'enum' => ['Circle']], 'radius' => ['type' => 'integer']], 'required' => ['kind']],
+            'Square' => ['type' => 'object', 'properties' => ['kind' => ['type' => 'string', 'enum' => ['Square']], 'side' => ['type' => 'integer']], 'required' => ['kind']],
+        ];
+
         return [
+            // A 3.1 list item that is a reference or null: laravel-data held only the 3.0 spelling for the
+            // interpreter, and the 3.1 one stayed `#[DataCollectionOf]`, which has no null case — `[null]` refused.
+            'a 3.1 list item of a reference or null' => [
+                '3.1.0',
+                ['type' => 'array', 'items' => ['anyOf' => [['$ref' => '#/components/schemas/Lime'], ['type' => 'null']]]],
+                $closedLime,
+                ['{"f":[null]}' => true, '{"f":[{"hue":"x"},null]}' => true, '{"f":[{}]}' => false, '{"f":[3]}' => false],
+            ],
+            'a 3.0 list item of a nullable reference' => [
+                '3.0.3',
+                ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Lime', 'nullable' => true]],
+                $closedLime,
+                ['{"f":[null]}' => true, '{"f":[{"hue":"x"},null]}' => true, '{"f":[{}]}' => false, '{"f":[3]}' => false],
+            ],
+            // A component that names a map and bounds its key count, `Bounded: {$ref: Tally, maxProperties: 1}`:
+            // generated as a class of its own with the bound alone, so the map's values went unchecked in
+            // runtime, symfony and yii3, and symfony and yii3 dropped the bound too (metamorphic seed 99261,
+            // the member extracted into a component). Now the map's body with the bound laid over it.
+            'a component naming a map with a key-count bound beside it' => [
+                '3.1.0',
+                ['oneOf' => [['$ref' => '#/components/schemas/Bounded'], ['type' => 'null']]],
+                ['Bounded' => ['$ref' => '#/components/schemas/Tally', 'maxProperties' => 1]] + $tally,
+                ['{"f":null}' => true, '{"f":{"ka":-9}}' => true, '{"f":{"ka":-10}}' => false, '{"f":{"ka":1,"kb":2}}' => false],
+            ],
+            'a component naming a map with a key-count bound beside it, 3.0' => [
+                '3.0.3',
+                ['$ref' => '#/components/schemas/Bounded', 'nullable' => true],
+                ['Bounded' => ['allOf' => [['$ref' => '#/components/schemas/Tally']], 'maxProperties' => 1]] + $tally,
+                ['{"f":null}' => true, '{"f":{"ka":-9}}' => true, '{"f":{"ka":-10}}' => false, '{"f":{"ka":1,"kb":2}}' => false],
+            ],
+            'a component naming a list with an item-count bound beside it' => [
+                '3.1.0',
+                ['$ref' => '#/components/schemas/Pair'],
+                ['Pair' => ['$ref' => '#/components/schemas/Scores', 'maxItems' => 2], 'Scores' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 0]]],
+                ['{"f":[1,2]}' => true, '{"f":[1,2,3]}' => false, '{"f":[-1]}' => false],
+            ],
+            // Pinned: the same bound written at the use site always held.
+            'a map reference with a key-count bound beside it, inline' => [
+                '3.1.0',
+                ['oneOf' => [['$ref' => '#/components/schemas/Tally', 'maxProperties' => 1], ['type' => 'null']]],
+                $tally,
+                ['{"f":null}' => true, '{"f":{"ka":-9}}' => true, '{"f":{"ka":-10}}' => false, '{"f":{"ka":1,"kb":2}}' => false],
+            ],
+            // A component that names an object class and declares more keys beside it, `Badge: {$ref: Plate,
+            // properties: {label}, required: [label]}`: registered from the keys beside the reference alone —
+            // no `Plate`, its `size` neither declared nor checked — in every mode (metamorphic seed 99290, the
+            // union member extracted into a component). Now the class extending `Plate`, as the same schema
+            // written as the union member always was.
+            'a component naming an object with properties beside it' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Badge'], ['type' => 'boolean']]],
+                ['Badge' => ['$ref' => '#/components/schemas/Plate', 'properties' => ['label' => ['type' => 'string']], 'required' => ['label']]] + $plate,
+                $badgePayloads,
+            ],
+            'a component naming an object with properties beside it, 3.0' => [
+                '3.0.3',
+                ['anyOf' => [['$ref' => '#/components/schemas/Badge'], ['type' => 'boolean']]],
+                ['Badge' => ['$ref' => '#/components/schemas/Plate', 'properties' => ['label' => ['type' => 'string']], 'required' => ['label']]] + $plate,
+                $badgePayloads,
+            ],
+            'a reference to an object with properties beside it, inline' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Plate', 'properties' => ['label' => ['type' => 'string']], 'required' => ['label']], ['type' => 'boolean']]],
+                $plate,
+                $badgePayloads,
+            ],
+            // A union member naming a component that only admits null, `anyOf: [{$ref: Shape}, {$ref:
+            // Nothing}]`, `Nothing: {type: null}`: read as a union of two classes, and yii3 took a list for
+            // it (metamorphic seed 99053, the null member extracted into a component). Now the null pair.
+            'a union member naming a null component' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Shape'], ['$ref' => '#/components/schemas/Nothing']]],
+                ['Nothing' => ['type' => 'null']] + $shapes,
+                ['{"f":null}' => true, '{"f":{"kind":"Circle","radius":1}}' => true, '{"f":[1,2]}' => false, '{"f":3}' => false, '{"f":{"kind":"Oval"}}' => false],
+            ],
+            'a union member naming a null component beside an object' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Plain'], ['$ref' => '#/components/schemas/Nothing']]],
+                ['Nothing' => ['type' => 'null']] + $plain,
+                ['{"f":null}' => true, '{"f":{"a":1}}' => true, '{"f":[1,2]}' => false, '{"f":3}' => false],
+            ],
+            'a discriminated union component or null, inline' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Shape'], ['type' => 'null']]],
+                $shapes,
+                ['{"f":null}' => true, '{"f":{"kind":"Circle","radius":1}}' => true, '{"f":[1,2]}' => false, '{"f":3}' => false, '{"f":{"kind":"Oval"}}' => false],
+            ],
+            // A discriminated union component beside a class in an undiscriminated union. yii3 took `[1, 2]`:
+            // its decoded list passes the dispatch's `if: {type: object}` (a list cannot be told from a map
+            // keyed 0, 1 there), and the `then` asked `required` with no `type: object` beside it, which
+            // a list skips. laravel `Unknown kind ""` (500) for `[1, 2]` the same way, and laravel-data a
+            // `TypeError` (500) for `3`: spatie walks the FIRST data class of `Shape|Plain`, and the morph
+            // base read its discriminator out of the integer. Symfony builds `Plain` first, by class name,
+            // and reports its missing `a` for a valid `Circle` (support matrix, "an object only a member
+            // whose class name does not sort first …").
+            'a union of a discriminated union component and a class' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Shape'], ['$ref' => '#/components/schemas/Plain']]],
+                $plain + $shapes,
+                ['{"f":{"a":1}}' => true, '{"f":{"kind":"Circle","radius":1}}' => true, '{"f":[1,2]}' => false, '{"f":3}' => false, '{"f":null}' => false],
+                ['symfony' => ['{"f":{"kind":"Circle","radius":1}}' => null]],
+            ],
+            'a union of a class and a discriminated union component' => [
+                '3.1.0',
+                ['anyOf' => [['$ref' => '#/components/schemas/Plain'], ['$ref' => '#/components/schemas/Shape']]],
+                $plain + $shapes,
+                ['{"f":{"a":1}}' => true, '{"f":{"kind":"Circle","radius":1}}' => true, '{"f":[1,2]}' => false, '{"f":3}' => false, '{"f":null}' => false],
+                ['symfony' => ['{"f":{"kind":"Circle","radius":1}}' => null]],
+            ],
             // Pinned: the plain spellings already named the branches apart.
             'oneOf of an inline object and an inline enum' => [
                 '3.0.3',
@@ -11548,6 +12148,76 @@ final class ValidationParityTest extends TestCase
             'additionalProperties anyOf of an object $ref and null' => [
                 '3.0.3',
                 ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']], 'additionalProperties' => ['anyOf' => [['$ref' => '#/components/schemas/Lime'], ['type' => 'null']]]],
+                $closedLime,
+                ['{"f":{"tan":{"hue":"x"}}}' => true, '{"f":{"tan":null}}' => true, '{"f":{"tan":{}}}' => false, '{"f":{"tan":3}}' => false],
+                $extraKeyDroppedUnchecked('{"f":{"tan":{}}}', '{"f":{"tan":3}}'),
+            ],
+            // The same "Lime or null" for the keys a class does not declare, in the spellings the normalizer
+            // writes as the nullable reference: the 3.1 null union and the 3.0 idioms. The reference beside
+            // `nullable` was read as `{nullable: true}` alone, and Lime went unchecked in runtime, laravel
+            // and laravel-data.
+            'additionalProperties anyOf of an object $ref and null, 3.1' => [
+                '3.1.0',
+                ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']], 'additionalProperties' => ['anyOf' => [['$ref' => '#/components/schemas/Lime'], ['type' => 'null']]]],
+                $closedLime,
+                ['{"f":{"tan":{"hue":"x"}}}' => true, '{"f":{"tan":null}}' => true, '{"f":{"tan":{}}}' => false, '{"f":{"tan":3}}' => false],
+                $extraKeyDroppedUnchecked('{"f":{"tan":{}}}', '{"f":{"tan":3}}'),
+            ],
+            'additionalProperties the 3.0 nullable reference idiom' => [
+                '3.0.3',
+                ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']], 'additionalProperties' => ['allOf' => [['$ref' => '#/components/schemas/Lime']], 'nullable' => true]],
+                $closedLime,
+                ['{"f":{"tan":{"hue":"x"}}}' => true, '{"f":{"tan":null}}' => true, '{"f":{"tan":{}}}' => false, '{"f":{"tan":3}}' => false],
+                $extraKeyDroppedUnchecked('{"f":{"tan":{}}}', '{"f":{"tan":3}}'),
+            ],
+            // A component that is the 3.0 nullable idiom around a union of VALUES (a list, a string, a map):
+            // no parent class, the union or null. Kept a class, it extended a union that has no class and
+            // runtime died loading it; the other modes took a wrong map value.
+            'a nullable allOf component around a union of values' => [
+                '3.0.3',
+                ['$ref' => '#/components/schemas/Extracted'],
+                [
+                    'Extracted' => ['allOf' => [['$ref' => '#/components/schemas/Mixed']], 'nullable' => true],
+                    'Mixed' => ['oneOf' => [
+                        ['type' => 'array', 'items' => ['type' => 'integer']],
+                        ['type' => 'string', 'maxLength' => 2],
+                        ['allOf' => [['$ref' => '#/components/schemas/Tally']]],
+                    ]],
+                    'Tally' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+                ],
+                ['{"f":null}' => true, '{"f":[1]}' => true, '{"f":"ab"}' => true, '{"f":{"ka":1}}' => true, '{"f":"abc"}' => false, '{"f":{"ka":"zzq"}}' => false],
+            ],
+            // A nullable enum component named by a `prefixItems` slot, where nothing materializes: the
+            // registered enum was inlined with its members and without its null, and `[null]` was refused
+            // in every mode (fuzz seed 102054). The inline spelling, pinned beside it, always took it.
+            'a prefixItems slot naming a nullable enum component' => [
+                '3.1.0',
+                ['type' => ['array', 'null'], 'prefixItems' => [['$ref' => '#/components/schemas/Mauve', 'default' => -12]], 'items' => ['type' => 'string']],
+                ['Mauve' => ['type' => ['integer', 'null'], 'enum' => [-11, -12, null]]],
+                ['{"f":[null]}' => true, '{"f":[-11]}' => true, '{"f":[3]}' => false, '{"f":[null,"a"]}' => true, '{"f":[null,1]}' => false],
+            ],
+            'a prefixItems slot naming a nullable enum component, 3.0' => [
+                '3.0.3',
+                ['type' => 'array', 'prefixItems' => [['$ref' => '#/components/schemas/Mauve']]],
+                ['Mauve' => ['type' => 'integer', 'nullable' => true, 'enum' => [-11, -12]]],
+                ['{"f":[null]}' => true, '{"f":[-11]}' => true, '{"f":[3]}' => false],
+            ],
+            'a prefixItems slot of a nullable enum, inline' => [
+                '3.1.0',
+                ['type' => 'array', 'prefixItems' => [['type' => ['integer', 'null'], 'enum' => [-11, -12, null]]]],
+                [],
+                ['{"f":[null]}' => true, '{"f":[-11]}' => true, '{"f":[3]}' => false],
+            ],
+            'additionalProperties a reference' => [
+                '3.0.3',
+                ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']], 'additionalProperties' => ['$ref' => '#/components/schemas/Lime']],
+                $closedLime,
+                ['{"f":{"tan":{"hue":"x"}}}' => true, '{"f":{"tan":null}}' => false, '{"f":{"tan":{}}}' => false, '{"f":{"tan":3}}' => false],
+                $extraKeyDroppedUnchecked('{"f":{"tan":null}}', '{"f":{"tan":{}}}', '{"f":{"tan":3}}'),
+            ],
+            'additionalProperties a 3.0 nullable reference' => [
+                '3.0.3',
+                ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']], 'additionalProperties' => ['$ref' => '#/components/schemas/Lime', 'nullable' => true]],
                 $closedLime,
                 ['{"f":{"tan":{"hue":"x"}}}' => true, '{"f":{"tan":null}}' => true, '{"f":{"tan":{}}}' => false, '{"f":{"tan":3}}' => false],
                 $extraKeyDroppedUnchecked('{"f":{"tan":{}}}', '{"f":{"tan":3}}'),
@@ -12306,21 +12976,29 @@ final class ValidationParityTest extends TestCase
                 // `testAnObjectBranchBesideAScalarBranchIsJudgedByTheBranchItMatches`, README.support-matrix
                 // "a scalar for a property typed as a generated class"); a class member beside a scalar
                 // is not judged by the callback there either.
-                ['symfony' => [
-                    '{"mix":"x"}' => null,
-                    '{"mix":{"flag":true,"hue":"r"}}' => null,
-                    '{"ibis":"chj"}' => null,
-                    '{"ibis":{"ocelot":true,"koala":"k"}}' => null,
-                    '{"pet":"x"}' => null,
-                    '{"pet":{"eye":true}}' => null,
-                    '{"pet":{"eye":true,"wing":"w"}}' => null,
-                    '{"egret":{"crane":1}}' => null,
-                    '{"egret":"ab"}' => null,
-                    // Built into the class member, `"caz"` is an object to the callback. It used to be
-                    // refused only because the class member, filtered to nothing, had left the union and
-                    // every object with it — `{"egret": {"crane": 1}}` too.
-                    '{"egret":"caz"}' => null,
-                ]],
+                [
+                    'symfony' => [
+                        '{"mix":"x"}' => null,
+                        '{"mix":{"flag":true,"hue":"r"}}' => null,
+                        '{"ibis":"chj"}' => null,
+                        '{"ibis":{"ocelot":true,"koala":"k"}}' => null,
+                        '{"pet":"x"}' => null,
+                        '{"pet":{"eye":true}}' => null,
+                        '{"pet":{"eye":true,"wing":"w"}}' => null,
+                        '{"egret":{"crane":1}}' => null,
+                        '{"egret":"ab"}' => null,
+                        // Built into the class member, `"caz"` is an object to the callback. It used to be
+                        // refused only because the class member, filtered to nothing, had left the union and
+                        // every object with it — `{"egret": {"crane": 1}}` too.
+                        '{"egret":"caz"}' => null,
+                    ],
+                    // `lemur` is the list of `Leaf` objects `type: [array, "null"]` spells, and yii3 builds
+                    // each item into a `Leaf`: the use-site `newt` beside the reference is a key the class
+                    // does not declare — README.support-matrix, "`properties` beside `allOf: [$ref]` … for a
+                    // key the class does not declare", as for `{type: array, items: {$ref: Leaf, properties:
+                    // {newt}}}`. Held decoded behind the null union, it was judged.
+                    'yii3' => ['{"lemur":[{"raven":"r","newt":1}]}' => null],
+                ],
             ],
             'container ref with sibling keywords' => [
                 '3.1.0',
@@ -12508,6 +13186,12 @@ final class ValidationParityTest extends TestCase
                     '{"plainMap":{"k":{"hue":"blue"}}}' => true,
                     '{"plainMap":{"k":{"hue":"zzq"}}}' => false,
                 ],
+                // `moth` is the map of `Ring` objects `type: [object, "null"]` spells, and Symfony builds
+                // each value into a `Ring`: the undeclared `stray` is left behind before any validator
+                // runs, its value unchecked — README.support-matrix, "a key `additionalProperties:
+                // {schema}` admits beside the named properties", as for `{type: object,
+                // additionalProperties: {$ref: Ring}}`. Held decoded behind the null union, it was judged.
+                ['symfony' => ['{"moth":{"a":{"stray":4}}}' => null]],
             ],
             // G2.6: an enum below a container nothing hydrates is kept.
             'enum below a raw container' => [
@@ -14683,6 +15367,36 @@ final class ValidationParityTest extends TestCase
                     '{"owl":{"lynx":null}}' => false,
                 ],
             ],
+            // A typeless `const` / non-class `enum` is typed by its value: the declared type must not
+            // refuse what the keyword admits, nor admit what it refuses.
+            'typeless const and value enum typed by their values' => [
+                '3.1.0',
+                $probe([
+                    'kind' => ['const' => 'tile'],
+                    'size' => ['const' => 4],
+                    'glazed' => ['const' => true],
+                    'ratio' => ['const' => 0.5],
+                    'finish' => ['enum' => [0.5, 1]],
+                ]),
+                [
+                    '{}' => true,
+                    '{"kind":"tile","size":4,"glazed":true,"ratio":0.5,"finish":1}' => true,
+                    '{"finish":0.5}' => true,
+                    '{"size":4.0}' => true,
+                    '{"kind":"slab"}' => false,
+                    '{"kind":4}' => false,
+                    '{"size":5}' => false,
+                    '{"size":"4"}' => false,
+                    '{"glazed":false}' => false,
+                    '{"glazed":"true"}' => false,
+                    '{"glazed":1}' => false,
+                    '{"ratio":0.25}' => false,
+                    '{"ratio":"0.5"}' => false,
+                    '{"finish":"1"}' => false,
+                    '{"finish":2}' => false,
+                    '{"kind":null}' => false,
+                ],
+            ],
         ];
     }
 
@@ -15399,9 +16113,6 @@ final class ValidationParityTest extends TestCase
         $tuple = ['type' => 'array', 'prefixItems' => [['type' => 'integer']], 'items' => ['type' => 'string']];
         $weights = ['Weights' => ['type' => 'object', 'additionalProperties' => ['type' => 'number']]];
         $uuid = '"0b7e6c1a-3f4d-4c2b-9a8e-1d2c3b4a5f60"';
-        // "a `null` ITEM of a nullable list of dates, or a `null` VALUE of such a map": symfony/serializer
-        // hands the null to the date normalizer, which refuses it. An enum one is held as its string.
-        $symfonyRefusesANullMember = static fn(string $json): array => ['symfony' => [$json => false]];
 
         return [
             // "a non-object ITEM of a list or map of DTOs" with an item class that requires nothing:
@@ -15511,8 +16222,8 @@ final class ValidationParityTest extends TestCase
                 '3.1.0',
                 ['type' => 'object', 'additionalProperties' => ['type' => ['string', 'null'], 'format' => 'date']],
                 [],
+                // Symfony holds a nullable date value as its string since 3.0, so its null is accepted.
                 ['{"f":{"a":null}}' => true, '{"f":{"a":"2020-01-02"}}' => true, '{"f":{"a":5}}' => false],
-                $symfonyRefusesANullMember('{"f":{"a":null}}'),
             ],
             'map of a nullable enum, the 3.0 spelling' => [
                 '3.0.3',
@@ -16823,11 +17534,9 @@ final class ValidationParityTest extends TestCase
                 '{"serval":{"a":null}}' => true,
                 '{"serval":{"a":{"kind":"Umber"}}}' => true,
             ],
-            // README.support-matrix "a `null` ITEM of a nullable list of DTOs": laravel-data's
-            // `#[DataCollectionOf]` built the null into an empty `Umber`, written back as `{}`.
+            // README.support-matrix "a `null` VALUE of such a map": laravel-data's typed map value has no
+            // null case. A list item is held for the interpreter since 3.0 and takes its null.
             ['laravel-data' => [
-                '{"ocelot":[null]}' => false,
-                '{"ocelot":[{"kind":"Umber"},null]}' => false,
                 '{"serval":{"a":null}}' => false,
             ]],
         ];
@@ -16956,6 +17665,7 @@ final class ValidationParityTest extends TestCase
                 '{"named":{"ka":{"kind":"circle","ferret":"01"}}}' => true,
                 '{"named":{"ka":{"kind":"circle","ferret":"zz"}}}' => false,
                 '{"named":null}' => true,
+                '{"named":{"ka":null}}' => true,
                 '{"aliased":{"ka":{"kind":"circle","ferret":"01"}}}' => true,
                 '{"aliased":{"ka":{"kind":"circle","ferret":"zz"}}}' => false,
                 '{"lynx":{"ka":{"kind":"circle","ferret":"01"}}}' => true,
@@ -16978,6 +17688,12 @@ final class ValidationParityTest extends TestCase
                 '{"otter":["a"]}' => true,
                 '{"otter":3}' => true,
             ],
+            // `lynx` and `tiger` are the map and list of `Azure` items beside null that `type: [object |
+            // array, "null"]` spells, and laravel-data builds each item through `#[DataCollectionOf]`:
+            // README.support-matrix, "a `null` ITEM of a nullable list of DTOs … a discriminated union's
+            // included" — the generated guard refuses the null, as for the plain `{type: array, items:
+            // {oneOf: [{$ref: Azure}, {type: null}]}}`. Held decoded behind the null union, it was judged.
+            ['laravel-data' => ['{"lynx":{"ka":null}}' => null, '{"tiger":[null]}' => null, '{"named":{"ka":null}}' => null]],
         ];
     }
 
@@ -17027,6 +17743,29 @@ final class ValidationParityTest extends TestCase
     {
         $ref = static fn(string $name): array => ['$ref' => '#/components/schemas/' . $name];
         $probe = static fn(array $properties): array => ['type' => 'object', 'properties' => $properties];
+
+        // An annotated reference to a 3.0 nullable alias (`{allOf: [$ref Core], nullable}`) admits null in
+        // both spellings: `{$ref, description}` — which the normalizer writes as the wrapper — and the
+        // wrapper itself. The wrapped spelling put the alias's null on the member, where no reader saw it.
+        yield 'an annotated reference to a nullable alias' => [
+            '3.0.3',
+            [
+                'Core' => ['type' => 'string', 'enum' => ['violet', 'cyan']],
+                'Shade' => ['allOf' => [$ref('Core')], 'nullable' => true],
+                'Probe' => $probe([
+                    'bare' => $ref('Shade') + ['description' => 'A shade.', 'default' => 'cyan'],
+                    'wrapped' => ['allOf' => [$ref('Shade')], 'description' => 'A shade.'],
+                ]),
+            ],
+            [
+                '{"bare":null}' => true,
+                '{"bare":"violet"}' => true,
+                '{"bare":"red"}' => false,
+                '{"wrapped":null}' => true,
+                '{"wrapped":"cyan"}' => true,
+                '{"wrapped":"red"}' => false,
+            ],
+        ];
 
         // A union member written as an `allOf` of a type and a bound: the member is that type.
         $shortString = ['allOf' => [['type' => 'string'], ['maxLength' => 3]]];
@@ -17318,7 +18057,9 @@ final class ValidationParityTest extends TestCase
                     '{"boxes":[{"lid":"a"},null]}' => false,
                     '{"bag":{"k":null}}' => false,
                     '{"many":[null]}' => false,
-                    '{"spelled":[null]}' => false,
+                    // 3.0 reads `{$ref, nullable}` as the `allOf` idiom, held decoded: its null is accepted.
+                    // In 3.1 `nullable` is no keyword, and the item is the plain reference again.
+                    ...($version === '3.1.0' ? ['{"spelled":[null]}' => false] : []),
                 ]],
             ];
         }
@@ -19446,6 +20187,9 @@ final class ValidationParityTest extends TestCase
             $inline['Probe']['properties']['otter'] = ['type' => 'array', 'items' => ['allOf' => [$scarletRef]]];
             yield 'inline array, items allOf, ' . $name => ['3.0.3', array_diff_key($inline, ['Olive' => true]), $items];
         }
+        // Since 3.0 the one-member `allOf` is the bare `items: {$ref: Azure}`, a list of DTOs: symfony's
+        // serializer builds the string item into an empty `Azure`, which requires nothing — the
+        // support-matrix row "a non-object ITEM of a list or map of DTOs", a framework boundary.
         yield 'array component, items allOf of a plain class' => [
             '3.0.3',
             $otterSchemas(['type' => 'array', 'items' => ['allOf' => [['$ref' => '#/components/schemas/Azure']]]], false),
@@ -19454,6 +20198,7 @@ final class ValidationParityTest extends TestCase
                 '{"otter":["zzq"]}' => false,
                 '{"otter":[{"kind":"circle","raven":"i"}]}' => false,
             ],
+            ['symfony' => ['{"otter":["zzq"]}' => null]],
         ];
 
         $hyenaFragment = ['type' => 'object', 'properties' => ['hyena' => ['type' => 'string']], 'required' => ['hyena']];
@@ -21233,8 +21978,6 @@ final class ValidationParityTest extends TestCase
             ['anyOf' => [$cat, ['type' => 'null']]],
             ['type' => ['string', 'null']],
             $payloads,
-            // README.support-matrix, "a `null` ITEM of a nullable list of DTOs": `#[DataCollectionOf]`.
-            ['laravel-data' => ['{"nullWrapped":[null]}' => false]],
         ];
     }
 
@@ -21397,12 +22140,17 @@ final class ValidationParityTest extends TestCase
      * sibling matched was refused as `Unsupported type: Olive`, and one both members match passed a
      * `oneOf`. The same branch without `nullable` (`Olivine`) already was Amber, and is the neighbour
      * pinned here; `null` is accepted through the branch's `nullable`, as the generator reads 3.0.
+     *
+     * In a 3.1 document the branch dropped out of the union again in 3.0 development: the normalizer
+     * kept it wrapped (`nullable` is no 3.1 keyword) and no generator reader unwrapped it any more. It
+     * is the member Amber there too, its `nullable` read as the generator reads `nullable` everywhere.
      */
-    public function testANullableAllOfWrappedRefMemberOfAUnionComponentIsThatMember(): void
+    #[DataProvider('openApiVersions')]
+    public function testANullableAllOfWrappedRefMemberOfAUnionComponentIsThatMember(string $openApiVersion): void
     {
         $ref = static fn(string $name): array => ['$ref' => '#/components/schemas/' . $name];
         $spec = [
-            'openapi' => '3.0.3',
+            'openapi' => $openApiVersion,
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
                 'schemas' => [
@@ -21443,7 +22191,7 @@ final class ValidationParityTest extends TestCase
 
         $this->assertSame(
             expected: [],
-            actual: $this->payloadTableMisses(spec: $spec, key: 'nullable allOf wrapped ref member', payloads: $payloads),
+            actual: $this->payloadTableMisses(spec: $spec, key: 'nullable allOf wrapped ref member ' . $openApiVersion, payloads: $payloads),
         );
         // The member built is Scarlet, written back without Amber's `lemur`. Only `crane` is compared:
         // laravel-data writes the absent optional keys back as null.
@@ -21451,7 +22199,7 @@ final class ValidationParityTest extends TestCase
             expected: array_fill(0, 3, ['macaw' => 'ab']),
             actual: array_map(
                 callback: static fn(mixed $written): mixed => is_array($written) ? $written['crane'] ?? 'absent' : $written,
-                array: $this->writtenBackByTheWritingModes($spec, 'nullable allOf wrapped ref member', '{"crane":{"macaw":"ab"}}'),
+                array: $this->writtenBackByTheWritingModes($spec, 'nullable allOf wrapped ref member ' . $openApiVersion, '{"crane":{"macaw":"ab"}}'),
             ),
         );
     }
@@ -21728,15 +22476,6 @@ final class ValidationParityTest extends TestCase
             expected: [],
             actual: $this->payloadTableMisses(spec: $spec, key: 'single ref allOf around union ' . $version, payloads: $payloads),
         );
-    }
-
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function openApiVersions(): iterable
-    {
-        yield '3.0' => ['3.0.3'];
-        yield '3.1' => ['3.1.0'];
     }
 
     /**
@@ -23019,6 +23758,15 @@ final class ValidationParityTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     */
+    public static function openApiVersions(): iterable
+    {
+        yield '3.0' => ['3.0.3'];
+        yield '3.1' => ['3.1.0'];
+    }
+
+    /**
      * A `$ref` with an `enum` beside it, on a property of an inline object branch of a union Symfony
      * holds as the decoded array (the `array` member is what keeps it decoded). In OpenAPI 3.1 the
      * sibling asserts. The extraction left the members to the backed enum the property became, which
@@ -23511,14 +24259,7 @@ final class ValidationParityTest extends TestCase
                     '{"olive":{"pack":["x"]}}' => false,
                     '{"olive":{"pack":[null,{"hue":"red"}]}}' => true,
                 ],
-                // A boundary (support matrix, a `null` ITEM of a nullable list of DTOs): laravel-data's
-                // `#[DataCollectionOf]` has no null case, and the guard refuses the null first.
-                diverging: [
-                    GenerationMode::LaravelData->value => [
-                        '{"wren":{"pack":[null,{"hue":"red"}]}}' => false,
-                        '{"olive":{"pack":[null,{"hue":"red"}]}}' => false,
-                    ],
-                ],
+                // laravel-data holds a reference-or-null item for the interpreter since 3.0, in 3.1 too.
             ),
         );
     }
@@ -23739,6 +24480,9 @@ final class ValidationParityTest extends TestCase
      * the `Dog`. Both runs now write the same Dog; the holder is typed by the members and dispatched by
      * the tag (runtime, laravel, laravel-data) or held as the decoded array the tag's member judges
      * (symfony) — a list of them too. yii3 left the member of another document unchecked: `then: []`.
+     * The same union as a branch of another (`mascot: $ref PetOrTag`, `PetOrTag: {oneOf: [$ref Pet,
+     * {type: integer}]}`) kept the base in the type: runtime refused a Dog ("must extend or implement
+     * Pet"), laravel and laravel-data threw a `TypeError` and symfony a 500 (metamorphic seed 130293).
      */
     public function testAUnionMemberAnotherDocumentWritesIsHeldByItsMembers(): void
     {
@@ -23751,7 +24495,10 @@ final class ValidationParityTest extends TestCase
             'Probe' => ['type' => 'object', 'properties' => [
                 'pet' => $ref('#/components/schemas/Pet'),
                 'pets' => ['type' => 'array', 'items' => $ref('#/components/schemas/Pet')],
+                // The union as a branch of another union, a component of its own.
+                'mascot' => $ref('#/components/schemas/PetOrTag'),
             ]],
+            'PetOrTag' => ['oneOf' => [$ref('#/components/schemas/Pet'), ['type' => 'integer']]],
             'Pet' => [
                 'oneOf' => [$ref('#/components/schemas/Cat'), $ref('ext.json#/components/schemas/Dog')],
                 'discriminator' => ['propertyName' => 'kind', 'mapping' => ['cat' => '#/components/schemas/Cat', 'dog' => 'ext.json#/components/schemas/Dog']],
@@ -23765,6 +24512,11 @@ final class ValidationParityTest extends TestCase
             '{"pet":{"kind":"dog","bark":"x"}}' => false,
             '{"pets":[{"kind":"dog","bark":"x"}]}' => false,
             '{"pet":{"kind":"cow"}}' => false,
+            '{"mascot":{"kind":"dog","bark":2}}' => true,
+            '{"mascot":{"kind":"cat","purr":true}}' => true,
+            '{"mascot":7}' => true,
+            '{"mascot":{"kind":"dog","bark":"x"}}' => false,
+            '{"mascot":{"kind":"cow"}}' => false,
         ];
 
         $workingDirectory = (string)getcwd();
@@ -23781,7 +24533,7 @@ final class ValidationParityTest extends TestCase
                     '--file' => 'documents/main.json',
                     '--directory' => 'Main',
                     '--namespace' => $namespace . '\Main',
-                    '--attributes' => $mode->value,
+                    '--mode' => $mode->value,
                     '--ref' => ['documents/ext.json=Ext=' . $namespace . '\Ext'],
                 ]);
                 $writtenForTheUnion = (string)file_get_contents($root . '/Ext/Dog.php');
@@ -23789,7 +24541,7 @@ final class ValidationParityTest extends TestCase
                     '--file' => 'documents/ext.json',
                     '--directory' => 'Ext',
                     '--namespace' => $namespace . '\Ext',
-                    '--attributes' => $mode->value,
+                    '--mode' => $mode->value,
                 ]);
                 $written = (string)file_get_contents($root . '/Ext/Dog.php');
                 if ($writtenForTheUnion !== $written) {
@@ -24384,9 +25136,26 @@ final class ValidationParityTest extends TestCase
             ],
             ['{"robin":"violet"}' => true, '{"robin":null}' => true, '{"robin":"red"}' => false],
         ];
+        // Its canonical spelling, the pair as an `anyOf`: symfony's `AtLeastOneOf` spelled the `const`
+        // branch as `Type('string')` and took `"red"` — now the callback reads the branch.
+        yield 'const fragment, the anyOf spelling inline' => [
+            '3.1.0',
+            ['Probe' => $probe(['robin' => ['anyOf' => [['type' => 'string', 'const' => 'violet'], ['type' => 'null']]]])],
+            ['{"robin":"violet"}' => true, '{"robin":null}' => true, '{"robin":"red"}' => false],
+        ];
         yield 'enum fragment union referenced' => [
             '3.1.0',
             ['Probe' => $probe(['stoat' => $ref('Crimson')]), 'Crimson' => $crimson],
+            ['{"stoat":6}' => true, '{"stoat":null}' => true, '{"stoat":-15}' => false, '{"stoat":"6"}' => false],
+            // README.support-matrix: a numeric string for an integer `enum` builds the backed enum.
+            ['symfony' => ['{"stoat":"6"}' => null], 'laravel-data' => ['{"stoat":"6"}' => null]],
+        ];
+        // Its canonical spelling, inline: yii3 held it as `?int` and its lenient raw `Integer` rule took
+        // `"6"`, the enum then checked on the cast value — now the raw value is checked against the list.
+        // It is a backed enum class like the referenced spelling, with the same numeric-string row.
+        yield 'enum fragment union, the type-list spelling inline' => [
+            '3.1.0',
+            ['Probe' => $probe(['stoat' => ['type' => ['integer', 'null'], 'enum' => [6, 9, 0, null]]])],
             ['{"stoat":6}' => true, '{"stoat":null}' => true, '{"stoat":-15}' => false, '{"stoat":"6"}' => false],
             // README.support-matrix: a numeric string for an integer `enum` builds the backed enum.
             ['symfony' => ['{"stoat":"6"}' => null], 'laravel-data' => ['{"stoat":"6"}' => null]],
@@ -24463,6 +25232,102 @@ final class ValidationParityTest extends TestCase
             ['Probe' => $probe(['newt' => ['type' => 'array', 'items' => ['allOf' => [$ref('Nonnull')]]]]), 'Nonnull' => $nonnull],
             ['{"newt":[{"wombat":"x"}]}' => true, '{"newt":[{"wombat":1}]}' => false],
         ];
+        // A union branch whose fragments reach the scalar through a `$ref` to an enum component, beside
+        // TWO object branches: read as no scalar, the union became an interface of the object members
+        // only and refused "red" as no object (runtime, laravel, laravel-data, yii3). One object branch
+        // beside it, or the bare `$ref`, already worked — pinned as the neighbours.
+        $teal = ['type' => 'string', 'enum' => ['red', 'violet']];
+        $otter = ['type' => 'object', 'properties' => ['stoat' => ['type' => 'string']], 'required' => ['stoat']];
+        $heron = ['type' => 'object', 'properties' => ['ocelot' => ['type' => 'string']], 'required' => ['ocelot']];
+        $koala = ['{"koala":"red"}' => true, '{"koala":{"stoat":"x"}}' => true, '{"koala":{"ocelot":"x"}}' => true, '{"koala":"blue"}' => false, '{"koala":5}' => false, '{"koala":{}}' => false];
+        foreach ([
+            'enum reference fragment beside two object branches' => [$otter, ['allOf' => [['type' => 'string'], $ref('Teala')]], $heron],
+            'bounded enum reference fragment beside two object branches' => [$otter, ['allOf' => [['type' => 'string', 'maxLength' => 4], $ref('Teala')]], $heron],
+            'enum reference fragment beside one object branch' => [$otter, ['allOf' => [['type' => 'string'], $ref('Teala')]]],
+            'bare enum reference beside two object branches' => [$otter, $ref('Teala'), $heron],
+        ] as $label => $branches) {
+            $payloads = str_starts_with($label, 'bounded') ? [...$koala, '{"koala":"violet"}' => false] : [...$koala, '{"koala":"violet"}' => true];
+            if (str_contains($label, 'one object')) {
+                $payloads = array_filter($payloads, static fn(string $json): bool => !str_contains($json, 'ocelot'), ARRAY_FILTER_USE_KEY);
+            }
+            // Symfony types the bare spelling `Teala|ProbeKoalaOneOf1|ProbeKoalaOneOf3` and its serializer
+            // builds the class that sorts first, collecting its missing `stoat` — the README.support-matrix
+            // row on an object only a member whose class name does not sort first accepts.
+            $diverging = str_starts_with($label, 'bare') ? [GenerationMode::Symfony->value => ['{"koala":{"ocelot":"x"}}' => null]] : [];
+            yield $label => [
+                '3.0.3',
+                ['Probe' => $probe(['koala' => $ref('Saffrona')]), 'Saffrona' => ['oneOf' => $branches], 'Teala' => $teal],
+                $payloads,
+                $diverging,
+            ];
+            yield $label . ', inline' => [
+                '3.0.3',
+                ['Probe' => $probe(['koala' => ['oneOf' => $branches]]), 'Teala' => $teal],
+                $payloads,
+                $diverging,
+            ];
+        }
+    }
+
+    /**
+     * A 3.1 tuple whose tail `items` the class spells differently from the use site (fuzz seed 96148):
+     * `items: {anyOf: [$ref Saffron, {type: null}]}` beside `prefixItems: [{type: string}, …]` on a key of
+     * an inline object. The runtime validator dropped the `prefixItems` the class holds alike and kept
+     * the use-site `items` alone — which then judged EVERY element, and refused the leading string as
+     * no number. On the property itself, and with the tail a bare reference, it already worked.
+     *
+     * @param array<string, mixed> $schemas
+     * @param array<string, bool|null> $payloads
+     */
+    #[DataProvider('tupleTailCases')]
+    public function testATupleHoldsItsTailItemsPastThePrefixOnly(array $schemas, array $payloads): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => $schemas],
+        ];
+
+        $this->assertSame(
+            expected: [],
+            actual: $this->payloadTableMisses(
+                spec: $spec,
+                key: 'tuple tail ' . md5((string)json_encode($spec)),
+                payloads: $payloads,
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, mixed>, 1: array<string, bool|null>}>
+     */
+    public static function tupleTailCases(): iterable
+    {
+        $ref = static fn(string $name): array => ['$ref' => '#/components/schemas/' . $name];
+        $tuple = static fn(array $items): array => ['type' => 'array', 'prefixItems' => [['type' => 'string'], ['type' => 'string']], 'items' => $items];
+        $table = static fn(string $wrap, bool $nullTail): array => [
+            sprintf($wrap, '[""]') => true,
+            sprintf($wrap, '["a","b"]') => true,
+            sprintf($wrap, '["a","b",1.5,2]') => true,
+            sprintf($wrap, '["a","b",1.5,null]') => $nullTail,
+            sprintf($wrap, '[5]') => false,
+            sprintf($wrap, '["a","b","c"]') => false,
+        ];
+        foreach ([
+            'reference or null' => ['anyOf' => [$ref('Saffron'), ['type' => 'null']]],
+            'reference' => $ref('Saffron'),
+            'number or null' => ['type' => ['number', 'null']],
+        ] as $label => $items) {
+            yield $label . ' on the property' => [
+                ['Probe' => ['type' => 'object', 'properties' => ['gecko' => $tuple($items)]], 'Saffron' => ['type' => 'number']],
+                $table('{"gecko":%s}', $label !== 'reference'),
+            ];
+            yield $label . ' in an inline object' => [
+                ['Probe' => ['type' => 'object', 'properties' => ['urchin' => ['type' => 'object', 'properties' => ['gecko' => $tuple($items)]]]], 'Saffron' => ['type' => 'number']],
+                $table('{"urchin":{"gecko":%s}}', $label !== 'reference'),
+            ];
+        }
     }
 
     /**
@@ -24550,6 +25415,63 @@ final class ValidationParityTest extends TestCase
         yield 'type beside the reference' => [['allOf' => [['type' => 'string'], $amber]]];
         yield 'minLength beside the reference' => [['allOf' => [$amber, ['minLength' => 1]]]];
         yield 'the reference alone' => [['allOf' => [$amber]]];
+    }
+
+    /**
+     * An undiscriminated union COMPONENT of objects in ANOTHER document — `{$ref: other.json#/…/Amber}`,
+     * `Amber: {oneOf: [<object>, <object>]}` — builds the member a payload matches, as the local spelling
+     * does. Runtime spelled out only a local pointer's members, so the property named the interface alone
+     * and `DtoDeserializer` refused every object: "Unsupported type: …\Amber" (metamorphic moveToOtherFile).
+     *
+     * @param array<string, mixed> $plover
+     */
+    #[DataProvider('externalUnionComponentCases')]
+    public function testAnExternalUnionComponentOfObjectsBuildsItsMember(array $plover, array $payloads): void
+    {
+        $this->siblingDocuments = ['other.json' => [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'O', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => ['Amber' => ['oneOf' => [
+                ['type' => 'object', 'properties' => ['ferret' => ['type' => 'integer', 'enum' => [9]]], 'required' => ['ferret']],
+                ['type' => 'object', 'properties' => ['gibbon' => ['type' => 'string']], 'required' => ['gibbon']],
+            ]]]],
+        ]];
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => ['Probe' => ['type' => 'object', 'properties' => ['plover' => $plover]]]],
+        ];
+
+        $this->assertSame(
+            expected: [],
+            actual: $this->payloadTableMisses(
+                spec: $spec,
+                key: 'external union component ' . md5((string)json_encode($plover)),
+                payloads: $payloads,
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, array<string, bool>}>
+     */
+    public static function externalUnionComponentCases(): iterable
+    {
+        $amber = ['$ref' => 'other.json#/components/schemas/Amber'];
+
+        yield 'the property' => [$amber, [
+            '{"plover":{"ferret":9}}' => true,
+            '{"plover":{"gibbon":"x"}}' => true,
+            '{"plover":{"ferret":8}}' => false,
+            '{"plover":5}' => false,
+        ]];
+        yield 'a list item' => [['type' => 'array', 'items' => $amber], [
+            '{"plover":[{"ferret":9},{"gibbon":"x"}]}' => true,
+            '{"plover":[{"ferret":8}]}' => false,
+            '{"plover":[5]}' => false,
+        ]];
     }
 
     /**
@@ -25443,8 +26365,6 @@ final class ValidationParityTest extends TestCase
                 '3.0.3',
                 ['Probe' => $probe(['type' => 'array', 'items' => $wrap('Cat')]), 'Cat' => $cat],
                 $payloads(['[null]' => true, '[{"ear":1}]' => true, '[{"ear":"x"}]' => false, '[2]' => false]),
-                // `#[DataCollectionOf]` of the bare nullable reference refuses a null item (README.support-matrix).
-                $spelling === 'bare' ? ['laravel-data' => ['{"fox":[null]}' => false]] : [],
             ];
             yield 'an object map value, ' . $spelling => [
                 '3.0.3',
@@ -25656,7 +26576,7 @@ final class ValidationParityTest extends TestCase
                     '--file' => 'documents/main.json',
                     '--directory' => 'Main',
                     '--namespace' => $namespace . '\Main',
-                    '--attributes' => $mode->value,
+                    '--mode' => $mode->value,
                     '--ref' => ['documents/ext.json=Ext=' . $namespace . '\Ext'],
                 ]);
                 $this->registerGeneratedAutoloader(namespace: $namespace . '\Main', target: $root . '/Main');

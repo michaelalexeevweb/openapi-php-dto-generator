@@ -21,6 +21,9 @@ use {{ import }};
  *
 {% if sourceEndpoint is defined and sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is defined and sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -56,6 +59,9 @@ interface {{ className }}
  *
 {% if sourceEndpoint is defined and sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is defined and sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -75,6 +81,26 @@ interface {{ className }}
 {% if redeclaresUnionConstraints|default(false) %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_CONSTRAINTS = [];
+
+{% endif %}
+{% if extends is null %}
+    /**
+     * The body keys this object was sent but declares no field for, with the values sent. Written by
+     * the deserializer, read when the object is validated; empty for an object built by hand.
+     *
+     * @var array<array-key, mixed>
+     */
+    {{ noteVisibility }} array ${{ receivedUndeclaredKeysName }} = [];
+
+{% endif %}
+{% if declaresEmptyJsonObjectNote %}
+    /**
+     * The fields that arrived as `{}` and hold it as `[]`, so that `toArray()` writes `{}` back.
+     * Written by the deserializer; empty for an object built by hand.
+     *
+     * @var array<string, true>
+     */
+    {{ noteVisibility }} array ${{ receivedEmptyJsonObjectsName }} = [];
 
 {% endif %}
 {% for property in privateProperties %}
@@ -107,17 +133,9 @@ interface {{ className }}
      */
 {% endif %}
     private {{ property.type }} ${{ property.name }};
-    private bool ${{ property.inRequestFlagName }} = false;
-    private bool ${{ property.inPathFlagName }} = false;
-    private bool ${{ property.inQueryFlagName }} = false;
-    private bool ${{ property.inHeaderFlagName }} = false;
-    private bool ${{ property.inCookieFlagName }} = false;
+    private bool ${{ property.providedFlagName }} = false;
 {% else %}
-    private bool ${{ property.inRequestFlagName }} = false;
-    private bool ${{ property.inPathFlagName }} = false;
-    private bool ${{ property.inQueryFlagName }} = false;
-    private bool ${{ property.inHeaderFlagName }} = false;
-    private bool ${{ property.inCookieFlagName }} = false;
+    private bool ${{ property.providedFlagName }} = false;
 {% endif %}
 {% endfor %}
 {% if privateProperties is not empty %}
@@ -217,6 +235,21 @@ interface {{ className }}
 {% endif %}
     public function {{ property.methodName }}(): {{ property.returnType }}
     {
+{% if property.getterUsesSentinel %}
+        return $this->{{ property.name }} !== {{ unsetValueRef }}::UNSET ? $this->{{ property.name }} : {{ property.unsetFallback|raw }};
+{% else %}
+        return $this->{{ property.name }};
+{% endif %}
+    }
+{% if property.hasWireFormatter %}
+
+{% if property.wireDocReturnType is not null %}
+    /**
+     * @return {{ property.wireDocReturnType }}
+     */
+{% endif %}
+    private function {{ property.wireMethodName }}(): {{ property.wireReturnType }}
+    {
 {% if property.returnKind == 'temporal' %}
 {% set subject = '$this->' ~ property.name %}
 {% if property.usesUnsetSentinel and property.unsetFallback == 'null' %}
@@ -243,7 +276,7 @@ interface {{ className }}
 {% else %}
         return {{ subject|raw }}->format('{{ property.phpDateFormat|php_string }}');
 {% endif %}
-{% elseif property.returnKind == 'temporalArray' %}
+{% else %}
 {% if property.temporalArrayNullable %}
         if ($this->{{ property.name }} === null) {
             return null;
@@ -265,62 +298,21 @@ interface {{ className }}
             $this->{{ property.name }},
         );
 {% endif %}
-{% else %}
-{% if property.getterUsesSentinel %}
-        return $this->{{ property.name }} !== {{ unsetValueRef }}::UNSET ? $this->{{ property.name }} : {{ property.unsetFallback|raw }};
-{% else %}
-        return $this->{{ property.name }};
 {% endif %}
-{% endif %}
-    }
-{% if property.hasObjectGetter %}
-
-{% if property.objectGetterDocReturnType is not null %}
-    /**
-     * @return {{ property.objectGetterDocReturnType }}
-     */
-{% endif %}
-    public function {{ property.objectGetterMethodName }}(): {{ property.objectGetterReturnType }}
-    {
-{% if property.getterUsesSentinel %}
-        if ($this->{{ property.name }} === {{ unsetValueRef }}::UNSET) {
-            return {{ property.unsetFallback|raw }};
-        }
-
-{% endif %}
-        return $this->{{ property.name }};
     }
 {% endif %}
 
-    public function is{{ property.nameSuffix }}Required(): bool
+    public function is{{ property.nameSuffix }}Provided(): bool
     {
-        return {{ property.requiredLiteral }};
+        return $this->{{ property.presenceFlagName }};
     }
+{% if property.locationMethodName is not null %}
 
-    public function is{{ property.nameSuffix }}InPath(): bool
+    public function {{ property.locationMethodName }}(): bool
     {
-        return $this->{{ property.inPathFlagName }};
+        return $this->{{ property.presenceFlagName }};
     }
-
-    public function is{{ property.nameSuffix }}InQuery(): bool
-    {
-        return $this->{{ property.inQueryFlagName }};
-    }
-
-    public function is{{ property.nameSuffix }}InHeader(): bool
-    {
-        return $this->{{ property.inHeaderFlagName }};
-    }
-
-    public function is{{ property.nameSuffix }}InCookie(): bool
-    {
-        return $this->{{ property.inCookieFlagName }};
-    }
-
-    public function is{{ property.nameSuffix }}InRequest(): bool
-    {
-        return $this->{{ property.inRequestFlagName }};
-    }
+{% endif %}
 {% if property.hasArrayAdder %}
 
 {% if property.isMap %}
@@ -338,7 +330,7 @@ interface {{ className }}
 {% endif %}
         $this->{{ property.name }}[$key] = $item;
 {% if not property.presenceAlwaysTrue %}
-        // Mark as being in request if it wasn't explicitly passed to constructor
+        // Mark as provided if it wasn't explicitly passed to constructor
         if (!$this->{{ property.presenceFlagName }}) {
             $this->{{ property.presenceFlagName }} = true;
         }
@@ -359,7 +351,7 @@ interface {{ className }}
 {% endif %}
         $this->{{ property.name }}[] = $item;
 {% if not property.presenceAlwaysTrue %}
-        // Mark as being in request if it wasn't explicitly passed to constructor
+        // Mark as provided if it wasn't explicitly passed to constructor
         if (!$this->{{ property.presenceFlagName }}) {
             $this->{{ property.presenceFlagName }} = true;
         }
@@ -411,12 +403,19 @@ interface {{ className }}
     /**
      * @param array<array-key, mixed> $values
      */
+{% if copy_result_attribute() is not empty %}
+    {{ copy_result_attribute() }}
+{% endif %}
     public function withUndeclaredProperties(array $values): static
     {
+{% if syntax('cloneWith') %}
+        return clone($this, ['undeclaredProperties' => $values]);
+{% else %}
         $copy = clone $this;
         $copy->undeclaredProperties = $values;
 
         return $copy;
+{% endif %}
     }
 
 {% endif %}
@@ -441,18 +440,20 @@ interface {{ className }}
 {% for property in serializableProperties %}
 {% if property.requiredLiteral == 'true' %}
 {% if property.returnKind == 'temporalArray' and property.isMap %}
-        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === null ? null : (object)$this->{{ property.methodName }}();
+        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === null ? null : (object)$this->{{ property.wireMethodName }}();
 {% elseif property.returnKind == 'temporalArray' and property.temporalArrayNullable %}
-        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} !== null ? array_values($this->{{ property.methodName }}()) : null;
+        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} !== null ? array_values($this->{{ property.wireMethodName }}()) : null;
 {% elseif property.returnKind == 'temporalArray' %}
-        $result['{{ property.openApiName|php_string }}'] = array_values($this->{{ property.methodName }}());
+        $result['{{ property.openApiName|php_string }}'] = array_values($this->{{ property.wireMethodName }}());
 {% elseif property.returnKind == 'temporalUnion' %}
         $result['{{ property.openApiName|php_string }}'] = {{ property.temporalUnionOutput }};
 {% elseif property.arraysAreObjects %}
         $result['{{ property.openApiName|php_string }}'] = is_array($this->{{ property.name }}) ? (object)$this->{{ property.name }} : {% if property.getterUsesSentinel %}$this->{{ property.methodName }}(){% else %}$this->{{ property.name }}{% endif %};
 {% elseif property.mayHoldEmptyJsonObject %}
-        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === [] && array_key_exists('{{ property.name|php_string }}', {{ emptyJsonObjectFieldsRef }}::emptyJsonObjectsOf($this)) ? (object)[] : {% if property.getterUsesSentinel %}$this->{{ property.methodName }}(){% else %}$this->{{ property.name }}{% endif %};
-{% elseif property.returnKind == 'temporal' or property.getterUsesSentinel %}
+        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === [] && array_key_exists('{{ property.name|php_string }}', $this->{{ receivedEmptyJsonObjectsName }}) ? (object)[] : {% if property.getterUsesSentinel %}$this->{{ property.methodName }}(){% else %}$this->{{ property.name }}{% endif %};
+{% elseif property.returnKind == 'temporal' %}
+        $result['{{ property.openApiName|php_string }}'] = $this->{{ property.wireMethodName }}();
+{% elseif property.getterUsesSentinel %}
         $result['{{ property.openApiName|php_string }}'] = $this->{{ property.methodName }}();
 {% elseif property.isMap and property.valuesAreMaps %}
         $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === null ? null : (object)array_map(static fn(?array $item): ?object => $item === null ? null : (object)$item, $this->{{ property.name }});
@@ -468,20 +469,22 @@ interface {{ className }}
         $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }};
 {% endif %}
 {% else %}
-        if ($this->{{ property.inRequestFlagName }}) {
+        if ($this->{{ property.presenceFlagName }}) {
 {% if property.returnKind == 'temporalArray' and property.isMap %}
-            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === null ? null : (object)$this->{{ property.methodName }}();
+            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === null ? null : (object)$this->{{ property.wireMethodName }}();
 {% elseif property.returnKind == 'temporalArray' and property.temporalArrayNullable %}
-            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} !== null ? array_values($this->{{ property.methodName }}()) : null;
+            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} !== null ? array_values($this->{{ property.wireMethodName }}()) : null;
 {% elseif property.returnKind == 'temporalArray' %}
-            $result['{{ property.openApiName|php_string }}'] = array_values($this->{{ property.methodName }}());
+            $result['{{ property.openApiName|php_string }}'] = array_values($this->{{ property.wireMethodName }}());
 {% elseif property.returnKind == 'temporalUnion' %}
             $result['{{ property.openApiName|php_string }}'] = {{ property.temporalUnionOutput }};
 {% elseif property.arraysAreObjects %}
             $result['{{ property.openApiName|php_string }}'] = is_array($this->{{ property.name }}) ? (object)$this->{{ property.name }} : {% if property.getterUsesSentinel %}$this->{{ property.methodName }}(){% else %}$this->{{ property.name }}{% endif %};
 {% elseif property.mayHoldEmptyJsonObject %}
-            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === [] && array_key_exists('{{ property.name|php_string }}', {{ emptyJsonObjectFieldsRef }}::emptyJsonObjectsOf($this)) ? (object)[] : {% if property.getterUsesSentinel %}$this->{{ property.methodName }}(){% else %}$this->{{ property.name }}{% endif %};
-{% elseif property.returnKind == 'temporal' or property.getterUsesSentinel %}
+            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === [] && array_key_exists('{{ property.name|php_string }}', $this->{{ receivedEmptyJsonObjectsName }}) ? (object)[] : {% if property.getterUsesSentinel %}$this->{{ property.methodName }}(){% else %}$this->{{ property.name }}{% endif %};
+{% elseif property.returnKind == 'temporal' %}
+            $result['{{ property.openApiName|php_string }}'] = $this->{{ property.wireMethodName }}();
+{% elseif property.getterUsesSentinel %}
             $result['{{ property.openApiName|php_string }}'] = $this->{{ property.methodName }}();
 {% elseif property.isMap and property.valuesAreMaps %}
             $result['{{ property.openApiName|php_string }}'] = $this->{{ property.name }} === null ? null : (object)array_map(static fn(?array $item): ?object => $item === null ? null : (object)$item, $this->{{ property.name }});
@@ -578,15 +581,11 @@ interface {{ className }}
             'metadata' => [
                 'openApiName' => '{{ property.openApiName|php_string }}',
                 'required' => {{ property.requiredLiteral }},
-                'inPathFlagGetter' => 'is{{ property.nameSuffix|php_string }}InPath',
-                'inQueryFlagGetter' => 'is{{ property.nameSuffix|php_string }}InQuery',
-                'inHeaderFlagGetter' => 'is{{ property.nameSuffix|php_string }}InHeader',
-                'inCookieFlagGetter' => 'is{{ property.nameSuffix|php_string }}InCookie',
-                'inRequestFlagGetter' => 'is{{ property.nameSuffix|php_string }}InRequest',
+                'in' => '{{ property.location|php_string }}',
+                'providedGetter' => 'is{{ property.nameSuffix|php_string }}Provided',
                 'constraints' => $constraints['{{ property.name|php_string }}'] ?? [],
                 'writeOnly' => {{ property.writeOnly ? 'true' : 'false' }},
                 'readOnly' => {{ property.readOnly ? 'true' : 'false' }},
-                'isParameter' => {{ property.isParameter ? 'true' : 'false' }},
                 'arrayItemType' => '{{ (property.docReturnType ?? '')|php_string }}',
             ],
         ];
@@ -743,39 +742,6 @@ interface {{ className }}
         // caller sent. Assigning them again was dead code in every generated class.
         return $dto;
     }
-{% endif %}
-{% if parameterSourceAssignments is not empty or extends is not null or isExtendedByAnother %}
-
-    /**
-     * Maps each parameter-bound property to its OpenAPI request source
-     * (path/query/header/cookie). Properties absent from this map are request-body
-     * fields. The deserializer reads a listed property ONLY from its declared source.
-     *
-     * @return array<string, string>
-     */
-    public static function getParameterSources(): array
-    {
-{% if parameterSourceAssignments is empty %}
-{% if extends is not null %}
-        return parent::getParameterSources();
-{% else %}
-        return [];
-{% endif %}
-{% else %}
-{% if extends is not null %}
-        $sources = parent::getParameterSources();
-{% else %}
-        $sources = [];
-{% endif %}
-{% for assignment in parameterSourceAssignments %}
-        $sources['{{ assignment.name|php_string }}'] = '{{ assignment.source|php_string }}';
-{% endfor %}
-
-        return $sources;
-{% endif %}
-    }
-{% else %}
-{# Absent rather than empty: the deserializer reads a missing method as an empty map, so emitting one is fifteen lines that say nothing. #}
 {% endif %}
 {% if parameterStyleAssignments is not empty or extends is not null or isExtendedByAnother %}
 

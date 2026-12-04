@@ -114,7 +114,7 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringContainsString('#[Assert\Length(min: 2, max: 50)]', $content);
         $this->assertStringContainsString('#[Assert\Range(min: 0, max: 120)]', $content);
         $this->assertStringContainsString('#[Assert\GreaterThan(0)]', $content);
-        $this->assertStringContainsString('#[Assert\DivisibleBy(0.5)]', $content);
+        $this->assertStringContainsString('#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(0.5)])]', $content);
         $this->assertStringContainsString('#[Assert\Count(min: 1, max: 5)]', $content);
         $this->assertStringContainsString('#[Assert\Callback]', $content);
         $this->assertStringContainsString('#[Assert\Valid]', $content);

@@ -180,7 +180,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
             'multipleOf' => [
                 'class' => 'Mult',
                 'schema' => ['type' => 'integer', 'multipleOf' => 5],
-                'attribute' => '#[Assert\DivisibleBy(5)]',
+                'attribute' => '#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(5)])]',
                 'valid' => 10,
                 'invalid' => 7,
             ],
@@ -243,7 +243,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
             'multipleOfFloat' => [
                 'class' => 'MultF',
                 'schema' => ['type' => 'number', 'multipleOf' => 0.25],
-                'attribute' => '#[Assert\DivisibleBy(0.25)]',
+                'attribute' => '#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(0.25)])]',
                 'valid' => 0.5,
                 'invalid' => 0.3,
             ],
@@ -1177,7 +1177,8 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsBoolOnly.php');
         $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsMixed.php');
-        $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsNullableText.php');
+        // A nullable enum is an enum class and null: the null member belongs to the nullability.
+        $this->assertFileExists($this->outputDirectory . '/FlagsNullableText.php');
         $this->assertStringContainsString('#[Assert\Choice(choices: [true, false])]', $content);
         $this->assertStringNotContainsString('#[Assert\Choice(choices: [1,', $content);
         $this->assertStringContainsString('#[Assert\Callback]', $content);
@@ -1188,8 +1189,8 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         $this->assertCount(0, $validator->validate(new $fqcn(boolOnly: true, mixed: 'a', nullableText: null)));
 
-        $violations = $validator->validate(new $fqcn(boolOnly: false, mixed: 'zzz', nullableText: 'c'));
-        $this->assertCount(2, $violations);
+        $violations = $validator->validate(new $fqcn(boolOnly: false, mixed: 'zzz', nullableText: null));
+        $this->assertCount(1, $violations);
     }
 
     public function testFormatRegexIsValidatedInCallback(): void

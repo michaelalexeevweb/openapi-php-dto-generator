@@ -314,13 +314,6 @@ return [
             ],
         ],
     ],
-    'items.json' => [
-        'nested items' => [
-            'nested array with invalid type' => [
-                'laravel-data' => ['diverges', 'documented: lenient scalar types in this mode — the numeric string "1" four lists down (README.support-matrix)'],
-            ],
-        ],
-    ],
     'minProperties.json' => [
         'minProperties validation' => [
             'ignores arrays' => [
@@ -393,16 +386,6 @@ return [
             'a float with zero fractional part is an integer' => [
                 'symfony' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
             ],
-            'a string is still not an integer, even if it looks like one' => [
-                'laravel-data' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-                'yii3' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-            ],
-        ],
-        'number type matches numbers' => [
-            'a string is still not a number, even if it looks like one' => [
-                'laravel-data' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-                'yii3' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-            ],
         ],
         'object type matches objects' => [
             'an array is not an object' => [
@@ -416,16 +399,6 @@ return [
             'an object is not an array' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-            ],
-        ],
-        'boolean type matches booleans' => [
-            'an integer is not a boolean' => [
-                'laravel-data' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-                'yii3' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-            ],
-            'zero is not a boolean' => [
-                'laravel-data' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
-                'yii3' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
             ],
         ],
         'type: array, object or null' => [
@@ -460,11 +433,6 @@ return [
             ],
         ],
         'unevaluatedProperties with $dynamicRef' => [
-            'with no unevaluated properties' => [
-                'runtime' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
-                'laravel' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
-                'laravel-data' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
-            ],
             'with unevaluated properties' => [
                 'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
                 'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],

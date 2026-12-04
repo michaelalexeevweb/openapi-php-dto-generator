@@ -401,7 +401,7 @@ trait RendersLaravelValidation
         foreach ($this->getSchemaProperties($nestedClass) as $nestedProperty) {
             if (--$this->laravelNestedRuleBudget < 0) {
                 throw new RuntimeException(sprintf(
-                    'Laravel rules for property "%s" expand to more than %d nested paths: the nested DTOs reach one another along too many paths to inline. Use --attributes=runtime or symfony for this document, or flatten the schema chain.',
+                    'Laravel rules for property "%s" expand to more than %d nested paths: the nested DTOs reach one another along too many paths to inline. Use --mode=runtime or symfony for this document, or flatten the schema chain.',
                     $property['openApiName'],
                     self::LARAVEL_NESTED_RULE_LIMIT,
                 ));
@@ -450,7 +450,7 @@ trait RendersLaravelValidation
     {
         $rules = $this->laravelRulesForSchema($schema);
 
-        return $rules !== [] && $this->schemaAllowsNull($schema) ? ["'nullable'", ...$rules] : $rules;
+        return $rules !== [] && $this->schemaClassifier->declaresNull($schema) ? ["'nullable'", ...$rules] : $rules;
     }
 
     /**
@@ -499,6 +499,9 @@ trait RendersLaravelValidation
         $typeRule = match ($type) {
             'string' => $isObjectValued ? null : "'string'",
             'integer' => "'integer'",
+            // Lenient on every target, never Laravel 12.21's `:strict`: a form field sends `"1"` and `"5"`,
+            // and a class another document `--ref`s may arrive as JSON in one document and as a form in
+            // the other. `withValidator()` reads the JSON types from the raw body, per request.
             'number' => "'numeric'",
             'boolean' => "'boolean'",
             // `list` alone: it is `is_array() && array_is_list()`, so `array` beside it only doubled
@@ -642,7 +645,6 @@ trait RendersLaravelValidation
         }
 
         $itemClass = $this->laravelDtoItemClass($property);
-        $unique = ($property['constraints']['uniqueItems'] ?? null) === true;
 
         // A DTO-valued item is expanded by `laravelNestedRules()` into dotted paths instead. `distinct`
         // over object items is not expressible either — Laravel compares scalars — so it is reported.
@@ -698,7 +700,6 @@ trait RendersLaravelValidation
         // The cost is the native translatable string for the scalar case, and it is the right trade here:
         // a rule that is right about WHETHER and wrong about HOW MANY breaks the invariant every
         // `InterpreterMessageParityTest` case exists to protect.
-        unset($unique);
 
         $itemPath = $this->laravelPathSegment($property['openApiName']) . '.*';
         $paths = $rules === [] ? [] : [$itemPath => $rules];
@@ -1322,7 +1323,7 @@ trait RendersLaravelValidation
         $block = $this->renderInterpreterBlock(
             constraints: $constraints,
             phpToOpenApiNameMap: [],
-            providedFlags: [],
+            providedGetters: [],
             valueKinds: ['enum' => false, 'temporal' => false],
             // No `#[Assert\Callback]`, and no object-payload view for it to feed: this mode enters
             // through `withValidator()` with the raw payload the validator already holds.
@@ -1484,10 +1485,20 @@ trait RendersLaravelValidation
             $objectLevel['required'] = $undeclaredRequired;
         }
 
+        // A reference for the keys the class does not declare is checked as what it names: the extraction
+        // leaves a reference to what hydrates it, so `{$ref: Lime}` judged nothing and `{$ref: Lime,
+        // nullable: true}` only the null.
+        $extraSchema = $schema['additionalProperties'] ?? null;
+        $extractedAdditional = is_array($extraSchema) && array_key_exists('$ref', $extraSchema)
+            ? $this->withConstraintSourceOf(
+                className: $className,
+                extraction: fn(): array => $this->extractValidationConstraints($this->inlineNestedContainerValidation(schema: $extraSchema, belowMaterialization: true)),
+            )
+            : $extracted['additionalProperties'] ?? null;
         $objectLevel = $this->laravelWithClosedObjectFlag(
             schema: $schema,
             objectLevel: $objectLevel,
-            extractedAdditional: $extracted['additionalProperties'] ?? null,
+            extractedAdditional: $extractedAdditional,
         );
 
         // Where an in-place applicator evaluates keys too, the interpreter decides `unevaluatedProperties`
@@ -3552,8 +3563,8 @@ trait RendersLaravelValidation
      * would count them twice, so such a body takes the first match as `anyOf` does. Null for any other
      * class — not a request payload, discriminated, or with a member that names no class.
      *
-     * Both laravel modes give such a body its entry point from it: laravel a FormRequest, laravel-data
-     * a resolver class, since an interface has no `rules()` or `from()` to call.
+     * Laravel mode gives such a body its FormRequest from it, since an interface has no `rules()` or
+     * `fromValidated()` to call.
      *
      * @return array{members: list<string>, exactlyOne: bool}|null
      */
@@ -3654,7 +3665,7 @@ trait RendersLaravelValidation
                 continue;
             }
             // The 3.0 `{$ref: Olive, nullable: true}`, or `{$ref: Olive, title: …}`, is still the Olive
-            // member; its null reaches the property through `componentAdmitsNull()`.
+            // member; its null reaches the property through `SchemaClassifier::componentAdmitsNull()`.
             $ref = $this->isAnnotatedReference($branch) ? $branch['$ref'] : null;
             if (is_string($ref)) {
                 $member = $this->schemaRefToClassName($ref, $this->constraintSourceFile ?? $this->rootSpecFile);

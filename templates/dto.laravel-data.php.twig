@@ -20,6 +20,9 @@ use {{ import }};
 {% if sourceEndpoint is not null %}
  *
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -216,6 +219,19 @@ interface {{ className }} extends {{ interfaceExtends|join(', ') }}
 interface {{ className }}
 {% endif %}
 {
+{% if unionMemberList|default(null) is not null %}
+    /**
+     * The members, in document order, to try a payload against — laravel-data cannot build this
+     * interface. `oneOf`: exactly one must accept it; `anyOf`: the first that does is built.
+     */
+    public const array OPENAPI_UNION_MEMBERS = [
+        '{{ unionMemberList.keyword|php_string }}' => [
+{% for member in unionMemberList.members %}
+            {{ member }}::class,
+{% endfor %}
+        ],
+    ];
+{% endif %}
 }
 {% else %}
 {% set requiredParams = params|filter(param => param.required) %}
@@ -225,6 +241,11 @@ interface {{ className }}
 final class {{ className }} extends {{ extends }}{% if implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
 
 {
+{% if redeclaresUnionMemberList|default(false) %}
+    /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
+    public const array OPENAPI_UNION_MEMBERS = [];
+
+{% endif %}
 {% if interpreterConstsBlock is not empty %}
 {{ interpreterConstsBlock|raw }}
 
@@ -518,7 +539,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% if wireNameRestore.namesLiteral is not null %}
         $wireNamesByProperty = {{ wireNameRestore.namesLiteral|raw }};
         $wireNames = [];
-        foreach ((new {{ wireNameRestore.reflectionRef }}($this))->getProperties({{ wireNameRestore.propertyRef }}::IS_PUBLIC) as $property) {
+        foreach ({{ ('new ' ~ wireNameRestore.reflectionRef ~ '($this)')|chainable_new }}->getProperties({{ wireNameRestore.propertyRef }}::IS_PUBLIC) as $property) {
             $wireName = $wireNamesByProperty[$property->getName()] ?? null;
             if ($wireName !== null && !$property->getValue($this) instanceof {{ wireNameRestore.optionalRef }}) {
                 $wireNames[] = $wireName;
@@ -757,8 +778,8 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% if scalarTypePaths|default([]) is not empty %}
 
     /**
-     * Paths whose schema is `integer` or `number`, with that type. A `*` segment matches every index of
-     * an array and every key of a map.
+     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
+     * index of an array and every key of a map.
      *
      * @var array<string, string>
      */
@@ -780,7 +801,8 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% elseif checksObjectPaths %}
      * The one shape Laravel's rules cannot check: `type: object` given a JSON array.
 {% elseif checksScalarPaths %}
-     * The one value Laravel's rules cannot refuse: a JSON boolean where the schema asks for a number.
+     * The values Laravel's rules cannot refuse in a JSON body: a string or `0` / `1` where the schema asks
+     * for a boolean, a string or a boolean where it asks for a number.
 {% else %}
      * The one shape Laravel's rules cannot check: a JSON array sent for the object this body is.
 {% endif %}
@@ -869,6 +891,12 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 
 {% endif %}
             self::assertNoBooleanNumbers($validator);
+{% if readsEmptyContainers %}
+            self::assertRawScalarTypes($validator, $rawJson);
+{% else %}
+            $rawJson = self::rawRequestBody($validator);
+            self::assertRawScalarTypes($validator, $rawJson);
+{% endif %}
 {% endif %}
 {% if readsEmptyContainers %}
 {% if interpreterMethodsBlock is not empty or checksScalarPaths %}
@@ -877,8 +905,8 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             self::assertRawEmptyLists($validator, $rawBody, '');
 {% endif %}
 {% if checksObjectPaths or rootIsObject|default(false) %}
-{% if not readsEmptyContainers %}
-{% if interpreterMethodsBlock is not empty or checksScalarPaths %}
+{% if not readsEmptyContainers and not checksScalarPaths %}
+{% if interpreterMethodsBlock is not empty %}
 
 {% endif %}
             $rawJson = self::rawRequestBody($validator);
@@ -958,7 +986,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         }
     }
 {% endif %}
-{% if checksObjectPaths or rootIsObject|default(false) or readsEmptyContainers %}
+{% if checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers %}
 
     /**
      * The undecoded request body — or null when there is no request, or when what the validator holds is
@@ -992,6 +1020,16 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         // `getData()` holds every `.` and `*` of a key as a placeholder; the body spells them literally.
         /** @var array<array-key, mixed> $data */
         $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+{% if syntax('arrayPredicates') %}
+        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
+            return null;
+        }
+        $route = $request->route();
+        $parameters = [...$request->query->all(), ...(is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : [])];
+        if (array_any(array_keys($data), fn(int|string $key): bool => !array_key_exists($key, $body) && !array_key_exists($key, $parameters))) {
+            return null;
+        }
+{% else %}
         foreach ($body as $key => $value) {
             if (!array_key_exists($key, $data) || $data[$key] != $value) {
                 return null;
@@ -1004,6 +1042,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                 return null;
             }
         }
+{% endif %}
 
         return $content;
     }
@@ -1093,6 +1132,36 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             }
         }
     }
+{% endif %}
+{% if checksScalarPaths %}
+
+    /**
+     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
+     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
+     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
+     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
+     * failed is left alone, so one mistake is reported once.
+     */
+    private static function assertRawScalarTypes({{ validatorRef }} $validator, ?string $rawJson): void
+    {
+        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+        if (!$decoded instanceof {{ stdClassRef }}) {
+            return;
+        }
+
+        foreach ({% if reachesRecursion %}[...{{ scalarPathsExpression }}, ...self::openApiRecursivePaths($decoded)['scalarPaths']]{% else %}{{ scalarPathsExpression }}{% endif %} as $path => $type) {
+            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
+                if ($lenient && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
+                }
+            }
+        }
+    }
+{% endif %}
+{% if checksObjectPaths or checksScalarPaths %}
 
     /**
      * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
@@ -1221,7 +1290,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% if readsRawJsonShapes|default(false) %}
         // Every JSON object of the raw body reached the interpreter as a `\stdClass`: an array refused for
         // `object` is the JSON array it was, and is reported the way the raw shape check reports one.
-        $leaf = $segments === [] ? $value : ($node[$segments[array_key_last($segments)]] ?? null);
+        $leaf = $segments === [] ? $value : ($node[{{ syntax('arrayFirstLast') ? 'array_last($segments)' : '$segments[array_key_last($segments)]' }}] ?? null);
         if ($claim === 'must be of type object' && is_array($leaf)) {
             $validator->errors()->add($path, sprintf('%s expects object, got array.', $path));
 

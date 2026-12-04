@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Command;
 use DateTimeImmutable;
 use Exception;
 use FilesystemIterator;
+use InvalidArgumentException;
 use JsonException;
 use OpenapiPhpDtoGenerator\Command\Rendering\GlobalFunctionImports;
 use OpenapiPhpDtoGenerator\Command\Rendering\NamesLibraryClasses;
@@ -19,6 +20,16 @@ use OpenapiPhpDtoGenerator\Command\Rendering\RendersRuntimeDto;
 use OpenapiPhpDtoGenerator\Command\Rendering\RendersSchemaInterpreter;
 use OpenapiPhpDtoGenerator\Command\Rendering\RendersSymfonyDto;
 use OpenapiPhpDtoGenerator\Command\Rendering\RendersYii3Dto;
+use OpenapiPhpDtoGenerator\Command\Target\Capabilities;
+use OpenapiPhpDtoGenerator\Command\Target\Emission\EmitterProfile;
+use OpenapiPhpDtoGenerator\Command\Target\Emission\EmitterProfileFactory;
+use OpenapiPhpDtoGenerator\Command\Target\Emission\Syntax;
+use OpenapiPhpDtoGenerator\Command\Target\Target;
+use OpenapiPhpDtoGenerator\Command\Target\TargetResolver;
+use OpenapiPhpDtoGenerator\Command\Target\Version;
+use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
@@ -33,6 +44,7 @@ use Symfony\Component\Yaml\Yaml;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\TwigFilter;
+use Twig\TwigFunction;
 
 /**
  * @phpstan-type SchemaProperty array{
@@ -72,7 +84,7 @@ use Twig\TwigFilter;
  *   abstract?: bool
  * }
  */
-#[AsCommand(name: 'openapi:generate-dto', description: 'Generate readonly DTO classes from OpenAPI components.schemas')]
+#[AsCommand(name: 'openapi:generate-dto', description: 'Generate DTO classes from an OpenAPI document: schemas, request bodies, parameters and responses')]
 final class GenerateDtoCommand extends Command
 {
     // One emitter per mode, each in its own file; everything they need (schema registries, type
@@ -89,6 +101,25 @@ final class GenerateDtoCommand extends Command
     use RendersSymfonyDto;
     use RendersYii3Dto;
 
+    /** Reads a schema node of the normalized document (`.local` 3.0 plan: one classifier for every spelling question). */
+    private readonly SchemaClassifier $schemaClassifier;
+
+    public function __construct(?string $name = null)
+    {
+        parent::__construct($name);
+        $this->useTarget(Target::minimum(self::ATTRIBUTE_MODE_RUNTIME));
+        // `nullable: true` is read in every version here, as the generator has always read it; the
+        // resolver reads a component as the generator registered it.
+        $this->schemaClassifier = new SchemaClassifier(
+            openApi30: true,
+            resolver: function (string $ref): ?array {
+                $definition = $this->localComponentDefinition($ref);
+
+                return $definition === null ? null : [$definition, null];
+            },
+        );
+    }
+
     /** OAS 3.2 `$self`: the document's own URI, used to recognise self-addressing `$ref`s. */
     private ?string $documentSelfUri = null;
 
@@ -102,7 +133,8 @@ final class GenerateDtoCommand extends Command
     /**
      * Classes that describe a REQUEST payload (a request body or the query/path parameters of an
      * operation), as opposed to a response or a plain component. Laravel mode emits a FormRequest for
-     * these and for nothing else.
+     * these and for nothing else; they are also what a body-level union is warned about for, and where
+     * the root of a payload is read as an object.
      *
      * @var array<string, true>
      */
@@ -123,9 +155,11 @@ final class GenerateDtoCommand extends Command
      * `type: object` — with the media type each is declared under. Which class such a body arrives
      * as is only known once aliases are redirected, so they are attributed then; see
      * `attributeReferencedRequestBodies()`. `sourceFile` is the document the body was written in —
-     * another file's `requestBodies` component resolves its own `$ref`s against that file.
+     * another file's `requestBodies` component resolves its own `$ref`s against that file. `document` is
+     * the one whose operation receives it, `operation` that operation, and `namesPayload` whether its
+     * `$ref` names the operation's payload class (a body reached only for its media type does not).
      *
-     * @var list<array{schema: array<mixed>, mediaType: string, sourceFile: string|null}>
+     * @var list<array{schema: array<mixed>, mediaType: string, sourceFile: string|null, operation: string, document: string|null, namesPayload: bool}>
      */
     private array $referencedRequestBodies = [];
 
@@ -302,16 +336,6 @@ final class GenerateDtoCommand extends Command
     private const array DATA_VALUED_KEYWORDS = ['enum', 'const', 'default', 'example', 'examples'];
 
     /**
-     * Keywords an inner `allOf` wrapper may carry and still be peeled into the outer one — see
-     * `peeledAllOfWrapper()`: annotations and the 3.0 `nullable`, nothing that asserts.
-     *
-     * @var list<string>
-     */
-    private const array PEELABLE_WRAPPER_KEYWORDS = [
-        'description', 'title', 'example', 'examples', 'deprecated', 'externalDocs', 'nullable', '$comment',
-    ];
-
-    /**
      * Keywords (and OpenAPI containers) whose value maps NAMES to schemas or objects — see
      * `rewriteDefsRefs()`. `responses` is among them for its `default` response.
      *
@@ -368,15 +392,6 @@ final class GenerateDtoCommand extends Command
     private const array SCALAR_BOUND_KEYWORDS = [
         'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
         'minLength', 'maxLength', 'pattern', 'format',
-    ];
-
-    /**
-     * Keywords that bound the size of a list or a map and nothing else — see `allOfWrappedReference()`.
-     *
-     * @var list<string>
-     */
-    private const array CONTAINER_BOUND_KEYWORDS = [
-        'minItems', 'maxItems', 'uniqueItems', 'minProperties', 'maxProperties',
     ];
 
     /**
@@ -442,6 +457,22 @@ final class GenerateDtoCommand extends Command
     private array $ownedOutputDirectories = [];
 
     /**
+     * Runtime services an earlier version vendored into `--dto-generator-directory` and this one no
+     * longer copies: removed from that directory, where they would otherwise stay behind and keep
+     * referencing classes that are gone.
+     *
+     * @var list<string>
+     */
+    private const array RETIRED_SERVICE_FILES = ['EmptyJsonObjectFields.php', 'JsonShapeAwareValidatorInterface.php'];
+
+    /**
+     * Vendored service files this run no longer writes, removed once the run's output is published.
+     *
+     * @var list<string>
+     */
+    private array $staleOutputFiles = [];
+
+    /**
      * Directories the user chose for this run besides `--directory` and the `--ref` targets — the
      * runtime services' `--dto-generator-directory`. The `common` convention may place classes inside
      * them, see `assertCommonTargetChosen()`.
@@ -480,6 +511,9 @@ final class GenerateDtoCommand extends Command
 
     /** @var array<string, true> */
     public array $parentClasses = [];
+
+    /** The `openapi` version of the root document, for a referenced file that names none. */
+    private ?string $rootOpenApiVersion = null;
 
     /** @var array<string, array<int, string>> */
     public array $unionInterfacesByClass = [];
@@ -540,6 +574,14 @@ final class GenerateDtoCommand extends Command
     public array $endpointByClass = [];
 
     /**
+     * The one docblock line of an `<Operation>QueryParams` class: which of the operation's parameter
+     * locations it holds, keyed by generated class name.
+     *
+     * @var array<string, string>
+     */
+    public array $parameterSummaryByClass = [];
+
+    /**
      * Classes whose schema — or the operation that produced it — is marked `deprecated`.
      *
      * Read by every renderer when it builds the class docblock, the same way `endpointByClass` is.
@@ -575,6 +617,16 @@ final class GenerateDtoCommand extends Command
     private array $externalDocuments = [];
 
     /**
+     * Every document of the run as written — its anchors resolved and its `$defs` folded, its references
+     * not yet rewritten — keyed by its file (`''` for an array document). A class's text-or-JSON reading
+     * is decided from its own document's operations, and a document reads the same here whichever run
+     * reads it, the one it is the root of or one that `--ref`s it; see `textWireComponentClasses()`.
+     *
+     * @var array<string, array<mixed>>
+     */
+    private array $preparedDocuments = [];
+
+    /**
      * The component each schema `$ref` that addresses a file whole, or a place outside its
      * `components.schemas`, was given: canonical file path => pointer ('' for the whole file) =>
      * component name. See `pointedSchemaComponent()`.
@@ -585,7 +637,8 @@ final class GenerateDtoCommand extends Command
 
     /**
      * The schemas `rewriteSchemaPointers()` lifted out of the document it is rewriting, by the
-     * pointer they were found at; merged into that document's `components.schemas` when it is done.
+     * pointer they were found at; merged into that document's `components.schemas` when it is done. A
+     * null schema: the pointed schema only named the component `name`, and nothing was lifted.
      *
      * @var array<string, array{name: string, schema: mixed}>
      */
@@ -613,21 +666,12 @@ final class GenerateDtoCommand extends Command
     private array $canonicalSourceFiles = [];
 
     /**
-     * Components that only name another one (`X: {$ref: Y}`), redirected to what they name and given
-     * no class of their own — see `redirectPureAliasReferences()`. The value is the `$ref` the chain
-     * ends at.
+     * The documents being normalized right now, innermost last: an alias chain is followed into another
+     * document through its normalized components, never back into one still being normalized.
      *
-     * @var array<string, string>
+     * @var list<string>
      */
-    private array $pureAliasClasses = [];
-
-    /**
-     * The same redirections with the `nullable` an alias on the way adds, as
-     * `withRedirectedAliases()` applies them — for a definition read RAW, before they were applied.
-     *
-     * @var array<string, array{ref: string, nullable: bool}>
-     */
-    private array $pureAliasRedirects = [];
+    private array $normalizingFiles = [];
 
     /**
      * The `$ref` union branches being spelled out right now, innermost last. Spelling one out extracts
@@ -689,6 +733,16 @@ final class GenerateDtoCommand extends Command
     public string $attributeMode = self::ATTRIBUTE_MODE_RUNTIME;
 
     /**
+     * The emission strategies the run's `Target` (`--mode=<mode>[:<version>]`, `--php`, else the
+     * consumer's composer.json) picked per slot. The minimum profile — PHP 8.3, the oldest framework —
+     * until `useTarget()` says otherwise.
+     */
+    public EmitterProfile $emitterProfile;
+
+    /** What the target turned on; read where the output is checked rather than written. */
+    private Capabilities $capabilities;
+
+    /**
      * Explicit per-external-ref placement, keyed by the canonical (realpath) ref file. When an
      * external $ref resolves to a mapped file, its schemas go to the mapped output directory /
      * namespace instead of the default spec-name-derived placement. Set via --ref / --ref-namespace.
@@ -716,6 +770,22 @@ final class GenerateDtoCommand extends Command
 
     public string $generatedDtoInterfaceImportFqcn = 'OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface';
     public string $unsetValueImportFqcn = 'OpenapiPhpDtoGenerator\Contract\UnsetValue';
+
+    /** Emit for this target from now on: the strategy of every slot is picked from its capabilities. */
+    public function useTarget(Target $target): void
+    {
+        $this->capabilities = Capabilities::of($target);
+        $this->emitterProfile = EmitterProfileFactory::create($this->capabilities);
+    }
+
+    /**
+     * Whether the PHP running the generator parses the syntax the target writes — false on 8.3 for an
+     * `--php=8.4` target. The output is the same either way; only the publisher's parse check is skipped.
+     */
+    private function runningPhpParsesTheOutput(): bool
+    {
+        return $this->capabilities->parsesOn(new Version(major: PHP_MAJOR_VERSION, minor: PHP_MINOR_VERSION));
+    }
 
     protected function configure(): void
     {
@@ -748,10 +818,20 @@ final class GenerateDtoCommand extends Command
             description: 'Custom namespace for DTO generator services',
         );
         $this->addOption(
+            name: 'mode',
+            mode: InputOption::VALUE_REQUIRED,
+            description: 'Generation mode, optionally with the lowest framework version the code must run on ("symfony:8.2"): "runtime" (default, library runtime), "symfony" (Symfony Validator/Serializer attributes), "laravel" (plain DTO + Laravel validation rules), "laravel-data" (spatie/laravel-data Data classes) or "yii3" (yiisoft/validator attributes + hydrator input). Without a version, the oldest supported one: symfony 7.4, laravel 11.1, laravel-data 4.23, yii3\'s oldest. Nothing is read from composer.json',
+            default: self::ATTRIBUTE_MODE_RUNTIME,
+        );
+        $this->addOption(
+            name: 'php',
+            mode: InputOption::VALUE_REQUIRED,
+            description: 'Lowest PHP version the generated code must run on ("8.4"). Default: 8.3. Nothing is read from composer.json',
+        );
+        $this->addOption(
             name: 'attributes',
             mode: InputOption::VALUE_REQUIRED,
-            description: 'Generation mode: "runtime" (default, library runtime), "symfony" (Symfony Validator/Serializer attributes), "laravel" (plain DTO + Laravel validation rules), "laravel-data" (spatie/laravel-data Data classes) or "yii3" (yiisoft/validator attributes + hydrator input)',
-            default: self::ATTRIBUTE_MODE_RUNTIME,
+            description: 'Removed in 3.0: use --mode (see UPGRADE-3.0.md)',
         );
         $this->addOption(
             name: 'with-psr7',
@@ -761,12 +841,12 @@ final class GenerateDtoCommand extends Command
         $this->addOption(
             name: 'symfony-path-params',
             mode: InputOption::VALUE_NONE,
-            description: 'With --attributes=symfony: also generate <Operation>PathParams DTOs of the path parameters, for a value resolver of your own (see README.symfony.md).',
+            description: 'With --mode=symfony: also generate <Operation>PathParams DTOs of the path parameters, for a value resolver of your own (see README.symfony.md).',
         );
         $this->addOption(
             name: 'laravel-form-request',
             mode: InputOption::VALUE_NEGATABLE,
-            description: 'With --attributes=laravel: generate a <Dto>FormRequest next to every request payload DTO (default). --no-laravel-form-request generates the DTOs only, for a project without laravel/framework (see README.laravel.md).',
+            description: 'With --mode=laravel: generate a <Dto>FormRequest next to every request payload DTO (default). --no-laravel-form-request generates the DTOs only, for a project without laravel/framework (see README.laravel.md).',
         );
         $this->addOption(
             name: 'ref',
@@ -801,21 +881,26 @@ final class GenerateDtoCommand extends Command
         $directory = is_string($directoryOption) ? trim($directoryOption) : '';
         $namespaceOption = $input->getOption('namespace');
         $namespaceOption = is_string($namespaceOption) ? trim($namespaceOption) : '';
-        $attributesOption = $input->getOption('attributes');
-        $mode = is_string($attributesOption) && $attributesOption !== ''
-            ? $attributesOption
-            : self::ATTRIBUTE_MODE_RUNTIME;
-
-        if (!in_array($mode, self::ATTRIBUTE_MODES, true)) {
-            $io->error(sprintf(
-                'Option --attributes must be one of: %s.',
-                implode(', ', array_map(static fn(string $known): string => '"' . $known . '"', self::ATTRIBUTE_MODES)),
-            ));
+        if ($input->getOption('attributes') !== null) {
+            $io->error('Option --attributes was removed in 3.0: use --mode=<mode>[:<version>] instead (--attributes=symfony is --mode=symfony). See UPGRADE-3.0.md.');
             return Command::FAILURE;
         }
+        $modeOption = $input->getOption('mode');
+        $phpOption = $input->getOption('php');
+        try {
+            $target = (new TargetResolver(modes: self::ATTRIBUTE_MODES))->resolve(
+                modeOption: is_string($modeOption) && $modeOption !== '' ? $modeOption : self::ATTRIBUTE_MODE_RUNTIME,
+                phpOption: is_string($phpOption) ? trim($phpOption) : null,
+            );
+        } catch (InvalidArgumentException $exception) {
+            $io->error($exception->getMessage());
+            return Command::FAILURE;
+        }
+        $mode = $target->mode;
+        $this->useTarget($target);
 
         if ($file === '') {
-            $io->error('Option --file is required. Example: --file=OpenApiExamples/test.yaml');
+            $io->error('Option --file is required. Example: --file=OpenApiExamples/example-3.0.yaml');
             return Command::FAILURE;
         }
 
@@ -874,10 +959,12 @@ final class GenerateDtoCommand extends Command
 
         $withPsr7 = $input->getOption('with-psr7') === true;
         $this->symfonyPathParams = $input->getOption('symfony-path-params') === true;
-        $this->laravelFormRequest = $input->getOption('laravel-form-request') !== false;
+        $formRequestOption = $input->getOption('laravel-form-request');
+        $this->laravelFormRequest = $formRequestOption !== false;
 
         $files = [];
         $ownedDirectories = [];
+        $staleFiles = [];
         $warnings = [];
         $readFiles = array_column($documents, 'file');
         $count = 0;
@@ -919,6 +1006,7 @@ final class GenerateDtoCommand extends Command
                     $files[$path] = $content;
                 }
                 $ownedDirectories = [...$ownedDirectories, ...$generated['ownedDirectories']];
+                $staleFiles = [...$staleFiles, ...$generated['staleFiles']];
                 $warnings = [...$warnings, ...$generated['warnings']];
                 $readFiles = [...$readFiles, ...$generated['readFiles']];
                 $count += $generated['count'];
@@ -931,19 +1019,20 @@ final class GenerateDtoCommand extends Command
             // dead code in the consumer's tree.
             if ($this->symfonyPathParams && $mode !== self::ATTRIBUTE_MODE_SYMFONY) {
                 $warnings[] = sprintf(
-                    'Option --symfony-path-params is ignored with --attributes=%s: path parameters are already part of its DTO.',
+                    'Option --symfony-path-params is ignored with --mode=%s: path parameters are already part of its DTO.',
                     $mode,
                 );
             }
-            if (!$this->laravelFormRequest && $mode !== self::ATTRIBUTE_MODE_LARAVEL) {
+            if ($formRequestOption !== null && $mode !== self::ATTRIBUTE_MODE_LARAVEL) {
                 $warnings[] = sprintf(
-                    'Option --no-laravel-form-request is ignored with --attributes=%s: only laravel mode generates a FormRequest.',
+                    'Option --%slaravel-form-request is ignored with --mode=%s: only laravel mode generates a FormRequest.',
+                    $formRequestOption === false ? 'no-' : '',
                     $mode,
                 );
             }
             if ($dtoGeneratorDirectory !== null && $mode !== self::ATTRIBUTE_MODE_RUNTIME) {
                 $warnings[] = sprintf(
-                    'Option --dto-generator-directory is ignored with --attributes=%s: those DTOs use no runtime services.',
+                    'Option --dto-generator-directory is ignored with --mode=%s: those DTOs use no runtime services.',
                     $mode,
                 );
             }
@@ -951,7 +1040,13 @@ final class GenerateDtoCommand extends Command
                 files: $files,
                 ownedDirectories: $ownedDirectories,
                 inputFiles: $readFiles,
+                checksParse: $this->runningPhpParsesTheOutput(),
             );
+            // A file another document of this run writes is not stale.
+            self::removeStaleOutputFiles(array_values(array_filter(
+                array: array_unique($staleFiles),
+                callback: static fn(string $path): bool => !array_key_exists($path, $files),
+            )));
         } catch (RuntimeException $exception) {
             $io->error($exception->getMessage());
             return Command::FAILURE;
@@ -1119,7 +1214,7 @@ final class GenerateDtoCommand extends Command
      * the next, so a mask run gives exactly what one run per document would.
      *
      * @param array{file: string, directory: string, namespace: string} $document
-     * @return array{files: array<string, string>, ownedDirectories: list<string>, warnings: list<string>, count: int, readFiles: list<string>}
+     * @return array{files: array<string, string>, ownedDirectories: list<string>, staleFiles: list<string>, warnings: list<string>, count: int, readFiles: list<string>}
      */
     private function generateDocument(
         array $document,
@@ -1175,6 +1270,7 @@ final class GenerateDtoCommand extends Command
         return [
             'files' => $worker->pendingOutputFiles,
             'ownedDirectories' => $worker->ownedOutputDirectories,
+            'staleFiles' => $worker->staleOutputFiles,
             'warnings' => array_values($worker->generationWarnings),
             'count' => $count,
             // Every document a `$ref` led to, so an output directory holding one is refused like
@@ -1216,7 +1312,8 @@ final class GenerateDtoCommand extends Command
         // Before the `$defs` fold: it rewrites pointers by their text, and an anchor or an `$id`
         // reference has to be resolved against the document as written.
         $data = (new SchemaResourceResolver())->resolve(document: $data, documentBase: $this->fileUri($realFilePath));
-        $data = $this->withNestedAllOfWrappersPeeled($this->hoistComponentSubschemas($this->foldJsonSchemaDefs($data)));
+        $this->rootOpenApiVersion = is_string($data['openapi'] ?? null) ? $data['openapi'] : null;
+        $data = $this->preparedDocument(document: $data, sourceFile: $realFilePath);
 
         $this->initializeGeneration(
             outputDirectory: $outputDirectory,
@@ -1225,6 +1322,8 @@ final class GenerateDtoCommand extends Command
         );
         // After initializeGeneration: it resets the per-run document state this reads into.
         $this->readDocumentLevelFields($data);
+        $this->preparedDocuments[$realFilePath] = $data;
+        $this->preparedDocuments[$this->rootSpecFile ?? $realFilePath] = $data;
         $data = $this->rewriteSchemaPointers(document: $data, sourceFile: $this->rootSpecFile, isRootDocument: true);
         $this->registerDocumentSchemas(openApi: $data, sourceFile: $realFilePath, includeInlineSchemas: true);
         $this->scanExternalSchemaRefs(node: $data, currentSourceFile: $realFilePath);
@@ -1422,7 +1521,7 @@ final class GenerateDtoCommand extends Command
             $openApi = is_array($rewritten) ? $rewritten : $openApi;
         }
 
-        return $this->hoistInlineDiscriminatedUnions($this->flattenNullableDiscriminatedUnions($openApi));
+        return $openApi;
     }
 
     /**
@@ -1589,7 +1688,7 @@ final class GenerateDtoCommand extends Command
                 return true;
             }
             $definition = $components[$this->componentNameInPointer($ref)] ?? null;
-            if (!is_array($definition) || $this->schemaAllowsNull($definition)) {
+            if (!is_array($definition) || $this->schemaClassifier->declaresNull($definition)) {
                 return true;
             }
         }
@@ -1751,6 +1850,10 @@ final class GenerateDtoCommand extends Command
             if ($keyword === 'nullable' && $value === true) {
                 $nullable = true;
 
+                continue;
+            }
+            // The normalizer's mark on that `nullable` ({@see SchemaNormalizer::HONOURED_NULLABLE}) goes with it.
+            if ($keyword === SchemaNormalizer::HONOURED_NULLABLE) {
                 continue;
             }
             $withoutNull[$keyword] = $keyword === $keywords[0] ? $members : $value;
@@ -2028,7 +2131,7 @@ final class GenerateDtoCommand extends Command
             }
             $components['schemas'] = $schemas;
             $openApi['components'] = $components;
-            unset($openApi['$defs']);
+            $openApi = array_diff_key($openApi, ['$defs' => true]);
         }
 
         $rewritten = $this->rewriteDefsRefs($openApi);
@@ -2037,77 +2140,55 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * A document with every nested `allOf` wrapper peeled to one layer: `{allOf: [{allOf: [X],
-     * nullable: true}]}` — the 3.0 idiom `{allOf: [X], nullable: true}` wrapped once more — is that idiom,
-     * and the inner wrapper's annotations and `nullable` move out beside the outer `allOf`
-     * (`peeledAllOfWrapper()`). Every reader of a wrapper — a reference, a list alias, an item class,
-     * a union member — unwraps one layer, so the second one hid X from all of them: a list alias was
-     * typed by its class, which is never written, and an object item lost its `null`.
+     * A loaded document as generation reads it: `$defs` folded into components, schemas named inside a
+     * component hoisted, the canonical spelling (`normalizedDocument()`), and only THEN an inline
+     * discriminated union made a component of its own — it has to be found in the canonical spelling, or
+     * the same union behind a one-member wrapper (`{allOf: [{anyOf: [<discriminated oneOf>]}]}`) stays
+     * inline and loses its discriminator.
      *
-     * The walk follows `rewriteDefsRefs()`: a data value is left as written, and below a map of names a
-     * key spelled `allOf` is a property name.
+     * @param array<array-key, mixed> $document
+     * @return array<array-key, mixed>
      */
-    private function withNestedAllOfWrappersPeeled(mixed $node, bool $namesKeys = false): mixed
+    private function preparedDocument(array $document, ?string $sourceFile = null): array
     {
-        if (!is_array($node)) {
-            return $node;
-        }
-        $result = [];
-        foreach ($node as $key => $value) {
-            $result[$key] = !$namesKeys && in_array($key, self::DATA_VALUED_KEYWORDS, true)
-                ? $value
-                : $this->withNestedAllOfWrappersPeeled(
-                    node: $value,
-                    namesKeys: !$namesKeys && in_array($key, self::NAME_KEYED_KEYWORDS, true),
-                );
-        }
-        if ($namesKeys) {
-            return $result;
-        }
-        while (($peeled = $this->peeledAllOfWrapper($result)) !== null) {
-            $result = $peeled;
-        }
+        $canonical = $this->normalizedDocument(document: $this->hoistComponentSubschemas($this->foldJsonSchemaDefs($document)), sourceFile: $sourceFile);
 
-        return $result;
+        return $this->hoistInlineDiscriminatedUnions($this->flattenNullableDiscriminatedUnions($canonical));
     }
 
     /**
-     * `{allOf: [{allOf: [X], <inner>}], <outer>}` as `{allOf: [X], <outer>, <inner>}`, when the inner
-     * wrapper says nothing but annotations and `nullable` (`PEELABLE_WRAPPER_KEYWORDS`, `x-`
-     * extensions) and the two sides share no keyword with different values; null otherwise. An `allOf`
-     * of one member holds what that member holds, so the inner layer's keywords hold beside the outer
-     * `allOf` as well — its `nullable: true` too: `allOf: [S]` with S admitting null is S.
+     * The document in the canonical spelling of `SchemaNormalizer` — the same schema written one way
+     * whatever wrapper the document put around it — under the rules the generator already reads alike
+     * (`SchemaNormalizer::GENERATION_RULES`). A referenced file without an `openapi` field is read as the
+     * root document's version.
      *
-     * @param array<mixed> $schema
-     * @return array<mixed>|null
+     * @param array<array-key, mixed> $document
+     * @return array<array-key, mixed>
      */
-    private function peeledAllOfWrapper(array $schema): ?array
+    private function normalizedDocument(array $document, ?string $sourceFile): array
     {
-        $outer = $schema['allOf'] ?? null;
-        if (!is_array($outer) || count($outer) !== 1 || !array_is_list($outer) || !is_array($outer[0])) {
-            return null;
-        }
-        $inner = $outer[0];
-        $innerAllOf = $inner['allOf'] ?? null;
-        if (!is_array($innerAllOf) || count($innerAllOf) !== 1 || !array_is_list($innerAllOf)) {
-            return null;
-        }
-        $peeled = $schema;
-        $peeled['allOf'] = $innerAllOf;
-        foreach ($inner as $keyword => $value) {
-            if ($keyword === 'allOf') {
-                continue;
-            }
-            if (!in_array($keyword, self::PEELABLE_WRAPPER_KEYWORDS, true) && !str_starts_with((string)$keyword, 'x-')) {
+        // An alias chain is followed into the files the document reads (rule 5): the normalizer reads their
+        // components as they are generated — normalized, read once — by the file a `$ref` spells.
+        $loader = $sourceFile === null ? null : function (string $file, ?string $reader) use ($sourceFile): ?array {
+            // The normalizer names a file by its path from this document's directory, a directory too.
+            $base = $reader === null ? $sourceFile : dirname($sourceFile) . DIRECTORY_SEPARATOR . $reader;
+            try {
+                $resolved = $this->resolveExternalSchemaPointer(ref: $file . '#/components/schemas/', currentSourceFile: $base);
+            } catch (RuntimeException) {
                 return null;
             }
-            if (array_key_exists($keyword, $peeled) && $peeled[$keyword] !== $value) {
+            if ($resolved === null || in_array($resolved[0], $this->normalizingFiles, true)) {
                 return null;
             }
-            $peeled[$keyword] = $value;
-        }
 
-        return $peeled;
+            return ['components' => ['schemas' => $this->externalSchemasOf($resolved[0])]];
+        };
+        $this->normalizingFiles[] = $sourceFile ?? '';
+        try {
+            return (new SchemaNormalizer(rules: SchemaNormalizer::GENERATION_RULES, documentLoader: $loader))->normalize(document: $document, assumedVersion: $this->rootOpenApiVersion);
+        } finally {
+            array_pop($this->normalizingFiles);
+        }
     }
 
     /**
@@ -2184,9 +2265,11 @@ final class GenerateDtoCommand extends Command
         $this->initializeGeneration(outputDirectory: $outputDirectory, namespace: $namespace, rootSpecFile: null);
         $this->readDocumentLevelFields($openApi);
         $openApi = (new SchemaResourceResolver())->resolve(document: $openApi, documentBase: SchemaResourceResolver::ARRAY_DOCUMENT_BASE);
-        $openApi = $this->withNestedAllOfWrappersPeeled($this->hoistComponentSubschemas($this->foldJsonSchemaDefs($openApi)));
+        $this->rootOpenApiVersion = is_string($openApi['openapi'] ?? null) ? $openApi['openapi'] : null;
+        $openApi = $this->preparedDocument($openApi);
+        $this->preparedDocuments[''] = $openApi;
         $openApi = $this->rewriteSchemaPointers(document: $openApi, sourceFile: null, isRootDocument: true);
-        $schemas = $this->withComponentBodiesNormalized($this->extractSchemas($openApi));
+        $schemas = $this->extractSchemas($openApi);
         foreach ($this->extractInlineResponseSchemas($openApi) as $name => $schema) {
             $schemas[$name] = $schema;
         }
@@ -2600,7 +2683,6 @@ final class GenerateDtoCommand extends Command
             'Contract/DtoNormalizerInterface.php',
             'Contract/DtoValidatorInterface.php',
             'Contract/DtoDeserializerInterface.php',
-            'Contract/JsonShapeAwareValidatorInterface.php',
             'Service/DtoNormalizer.php',
             'Service/DtoValidator.php',
             'Service/DtoDeserializer.php',
@@ -2662,6 +2744,57 @@ final class GenerateDtoCommand extends Command
             files: $pendingFiles,
             ownedDirectories: $dtoGeneratorDirectory === 'Common' ? [$commonDir] : [],
         );
+
+        // …but a service file this version no longer copies, found there as this generator's own copy
+        // for that namespace, is removed: left behind it named classes that are gone.
+        $retired = self::RETIRED_SERVICE_FILES;
+        if (!$withPsr7) {
+            $retired[] = 'DtoDeserializerPsr7.php';
+        }
+        $stale = [];
+        foreach ($retired as $fileName) {
+            $path = $commonDir . '/' . $fileName;
+            if (!array_key_exists($path, $pendingFiles) && $this->isVendoredServiceCopy(path: $path, targetNamespace: $targetNamespace)) {
+                $stale[] = $path;
+            }
+        }
+        if ($this->deferOutputPublication) {
+            $this->staleOutputFiles = [...$this->staleOutputFiles, ...$stale];
+
+            return;
+        }
+        self::removeStaleOutputFiles($stale);
+    }
+
+    /**
+     * Whether the file is a runtime service this generator vendored into `$targetNamespace`: it sits in
+     * that namespace and declares the class its file is named after. Anything else in the directory is
+     * the consumer's.
+     */
+    private function isVendoredServiceCopy(string $path, string $targetNamespace): bool
+    {
+        if (!is_file($path)) {
+            return false;
+        }
+        $content = file_get_contents($path);
+        if ($content === false || !str_contains($content, 'namespace ' . $targetNamespace . ';')) {
+            return false;
+        }
+        $declaration = '/^(?:final |abstract )?(?:class|interface|enum|trait) ' . preg_quote(basename($path, '.php'), '/') . '\b/m';
+
+        return preg_match($declaration, $content) === 1;
+    }
+
+    /**
+     * @param list<string> $paths
+     */
+    private static function removeStaleOutputFiles(array $paths): void
+    {
+        foreach ($paths as $path) {
+            if (is_file($path) && !unlink($path)) {
+                throw new RuntimeException(sprintf('Cannot remove a service file this version no longer copies: %s', $path));
+            }
+        }
     }
 
     /**
@@ -2692,11 +2825,15 @@ final class GenerateDtoCommand extends Command
     {
         $this->pendingOutputFiles = [];
         $this->ownedOutputDirectories = [];
+        $this->staleOutputFiles = [];
         $this->interpreterPropertyTypes = [];
         $this->laravelComposedTargetCache = null;
         $this->laravelDataMorphReachCache = null;
         $this->laravelNestedPathsCache = [];
         $this->laravelReachableCache = [];
+        $this->yii3StringWireCache = null;
+        $this->textWireComponentCache = [];
+        $this->laravelPayloadEdgesCache = [];
         $this->dtoSchemas = [];
         $this->enumSchemas = [];
         $this->foldedClassNames = [];
@@ -2727,14 +2864,14 @@ final class GenerateDtoCommand extends Command
         $this->enumOutputDirectories = [];
         $this->externalDocSchemas = [];
         $this->externalDocuments = [];
+        $this->preparedDocuments = [];
         $this->pointedSchemaComponents = [];
         $this->localPointedSchemas = [];
         $this->endpointByClass = [];
+        $this->parameterSummaryByClass = [];
         $this->deprecatedByClass = [];
         $this->relatedByClass = [];
         $this->canonicalSourceFiles = [];
-        $this->pureAliasClasses = [];
-        $this->pureAliasRedirects = [];
         $this->referencesNormalized = false;
         $this->rootSpecFile = $rootSpecFile === null ? null : $this->canonicalSourceFile($rootSpecFile);
         $this->baseOutputDirectory = $outputDirectory;
@@ -2788,7 +2925,7 @@ final class GenerateDtoCommand extends Command
         $this->constraintSourceFile = $sourceFile ?? $sourceFileBefore;
         try {
             return $this->withNormalizedMemberProperties(
-                schema: $this->symfonyArrayComponentUnionItemsUnwrapped($schema),
+                schema: $schema,
                 sourceFile: $sourceFile,
             );
         } finally {
@@ -2847,7 +2984,6 @@ final class GenerateDtoCommand extends Command
         } finally {
             $this->constraintSourceFile = $sourceFileBefore;
         }
-        $propertySchema = $this->withNullableAllOfWrappedUnionItemsFolded($propertySchema);
         $ref = $propertySchema['$ref'] ?? null;
         // A `$ref` to a component that is itself `nullable: true` (3.0) admits null like the
         // component does; the flag lived on the target, where the property never looked.
@@ -2858,7 +2994,7 @@ final class GenerateDtoCommand extends Command
         if (
             is_string($wrappedRef)
             && !array_key_exists('nullable', $propertySchema)
-            && $this->componentAdmitsNull($this->localComponentDefinition($wrappedRef) ?? [])
+            && $this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($wrappedRef) ?? [])
         ) {
             $propertySchema['nullable'] = true;
         }
@@ -2905,7 +3041,7 @@ final class GenerateDtoCommand extends Command
                 if (!$this->isAnnotatedReference($branch)) {
                     continue;
                 }
-                if ($this->arrayAliasAllowsNull($branch['$ref']) || $this->componentAdmitsNull($this->localComponentDefinition($branch['$ref']) ?? [])) {
+                if ($this->arrayAliasAllowsNull($branch['$ref']) || $this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($branch['$ref']) ?? [])) {
                     return true;
                 }
             }
@@ -2952,110 +3088,7 @@ final class GenerateDtoCommand extends Command
      */
     private function isAnnotatedReference(mixed $branch): bool
     {
-        if (!is_array($branch) || !is_string($branch['$ref'] ?? null)) {
-            return false;
-        }
-        foreach (array_keys($branch) as $keyword) {
-            if (
-                $keyword === '$ref'
-                || in_array($keyword, self::ALIAS_ANNOTATION_KEYWORDS, true)
-                || in_array($keyword, self::NON_ASSERTING_KEYWORDS, true)
-                || str_starts_with((string)$keyword, 'x-')
-            ) {
-                continue;
-            }
-
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * Whether the component a `$ref` names admits null, following a chain of bare aliases
-     * (`Azure: {$ref: Crate}`) to the component that says so.
-     *
-     * @param list<string> $visited
-     */
-    private function referenceAdmitsNull(string $ref, array $visited = []): bool
-    {
-        if (in_array($ref, $visited, true)) {
-            return false;
-        }
-        if ($this->arrayAliasAllowsNull($ref)) {
-            return true;
-        }
-        $definition = $this->localComponentDefinition($ref) ?? [];
-        if ($this->componentAdmitsNull(definition: $definition, visited: [...$visited, $ref])) {
-            return true;
-        }
-        $next = $definition['$ref'] ?? null;
-
-        return is_string($next) && $this->referenceAdmitsNull(ref: $next, visited: [...$visited, $ref]);
-    }
-
-    /**
-     * Symfony: an ARRAY COMPONENT whose items are `{allOf: [{$ref: U}]}` over a UNION component U — `Olive:
-     * {type: array, items: {allOf: [$ref Scarlet]}}` — at any depth of lists, as the list of `{$ref: U}`,
-     * which a property's own items already are (`withAllOfWrappedReferenceItemsUnwrapped()`). Left
-     * wrapped, a `$ref` to Olive was typed a bare list with no item class and no item checks: `["zzq"]`
-     * and an item that broke U passed. An object class keeps its wrapper, as on a property; the other
-     * modes judge the wrapped items already.
-     *
-     * @param array<string, mixed> $schema
-     * @return array<string, mixed>
-     */
-    private function symfonyArrayComponentUnionItemsUnwrapped(array $schema): array
-    {
-        $items = $schema['items'] ?? null;
-        if ($this->attributeMode !== self::ATTRIBUTE_MODE_SYMFONY || !is_array($items)) {
-            return $schema;
-        }
-        $unwrapped = $this->allOfWrappedReference($items);
-        $target = is_string($unwrapped['$ref'] ?? null) ? $this->localComponentDefinition($unwrapped['$ref']) : null;
-        if (
-            $unwrapped !== null
-            && is_array($target)
-            && !array_key_exists('properties', $target)
-            && (is_array($target['oneOf'] ?? null) || is_array($target['anyOf'] ?? null))
-        ) {
-            $items = $unwrapped;
-        }
-        /** @var array<string, mixed> $items */
-        $schema['items'] = $this->symfonyArrayComponentUnionItemsUnwrapped($items);
-
-        return $schema;
-    }
-
-    /**
-     * A list whose items are `{allOf: [{$ref: U}], nullable: true}` over a UNION component U, at any depth
-     * of lists, as the list of `{$ref: U, nullable: true}`. Left wrapped, symfony held the list as a bare
-     * list and an item that broke U passed. An object class keeps its wrapper: there it already worked,
-     * and laravel-data takes the bare nullable reference as a `#[DataCollectionOf]`, which refuses a
-     * `null` item (README.support-matrix).
-     *
-     * @param array<mixed> $schema
-     * @return array<mixed>
-     */
-    private function withNullableAllOfWrappedUnionItemsFolded(array $schema): array
-    {
-        $items = $schema['items'] ?? null;
-        if (!is_array($items)) {
-            return $schema;
-        }
-        $folded = $this->nullableAllOfWrappedReference($items);
-        $target = is_string($folded['$ref'] ?? null) ? $this->localComponentDefinition($folded['$ref']) : null;
-        if (
-            $folded !== null
-            && is_array($target)
-            && !array_key_exists('properties', $target)
-            && (is_array($target['oneOf'] ?? null) || is_array($target['anyOf'] ?? null))
-        ) {
-            $items = $folded;
-        }
-        $schema['items'] = $this->withNullableAllOfWrappedUnionItemsFolded($items);
-
-        return $schema;
+        return is_array($branch) && $this->schemaClassifier->annotatedReference($branch) !== null;
     }
 
     /**
@@ -3096,9 +3129,11 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * Inside a container, `anyOf` / `oneOf` of a `$ref` and `{type: null}` is the nullable reference
-     * — the same schema as `{$ref: X, nullable: true}`. Only that spelling was typed, so the union
-     * one left the items `mixed` and they stayed the decoded `stdClass`.
+     * Inside a container, a reference to a component that admits null admits null as the item or value,
+     * and `anyOf` / `oneOf` of a `$ref` and `{type: null}` is the nullable reference — the same schema as
+     * `{$ref: X, nullable: true}`. In a 3.1 document the normalizer has written that pair so already
+     * (`SchemaNormalizer::RULE_NULL_PAIRED_REFERENCE`); 3.0 defines no `{type: null}`, and a 3.0 document
+     * that writes one keeps the reading it had.
      *
      * @param array<string, mixed> $schema
      * @return array<string, mixed>
@@ -3118,30 +3153,22 @@ final class GenerateDtoCommand extends Command
                 $schema[$key] = $this->canonicalNullableRefContainers($value);
                 continue;
             }
-            foreach (['anyOf', 'oneOf'] as $unionKey) {
-                $branches = $value[$unionKey] ?? null;
-                if (!is_array($branches) || count($branches) !== 2) {
-                    continue;
-                }
-                $refs = array_values(array_filter($branches, fn(mixed $b): bool => $this->isAnnotatedReference($b)));
-                $nulls = array_values(array_filter($branches, static fn(mixed $b): bool => is_array($b) && ($b['type'] ?? null) === 'null' && count($b) === 1));
-                if (count($refs) === 1 && count($nulls) === 1) {
-                    $rest = [];
-                    foreach ($value as $keyword => $member) {
-                        if ($keyword !== $unionKey) {
-                            $rest[$keyword] = $member;
-                        }
+            $nullPair = $this->schemaClassifier->nullPairedReference($value);
+            if ($nullPair !== null) {
+                $rest = [];
+                foreach ($value as $keyword => $member) {
+                    if ($keyword !== $nullPair['keyword']) {
+                        $rest[$keyword] = $member;
                     }
-                    $value = ['$ref' => $refs[0]['$ref'], 'nullable' => true] + $rest;
-                    break;
                 }
+                $value = ['$ref' => $nullPair['ref'], 'nullable' => true] + $rest;
             }
             // A bare `$ref` item or value to a component that admits null — `nullable: true` on it,
             // `null` in its 3.1 `type`, a null branch, or any of those at the end of an alias chain —
             // admits null as the item, the way the same reference as a whole property already did.
             // Left on the target, the list was typed `array<Crate>` and every null item refused.
             $valueRef = $value['$ref'] ?? null;
-            if (is_string($valueRef) && !array_key_exists('nullable', $value) && $this->referenceAdmitsNull($valueRef)) {
+            if (is_string($valueRef) && !array_key_exists('nullable', $value) && $this->schemaClassifier->referenceAdmitsNull($valueRef)) {
                 $value['nullable'] = true;
             }
             $schema[$key] = $this->canonicalNullableRefContainers($value);
@@ -3295,6 +3322,11 @@ final class GenerateDtoCommand extends Command
      */
     private function componentWithObjectReferenceSiblings(array $schema): array
     {
+        // The component's own top as well: `Badge: {$ref: Plate, properties: {label: …}, required: [label]}`
+        // registered the keys beside the reference alone — no `Plate`, its properties neither declared nor
+        // checked — where the same schema written as a union member or a property built the class that
+        // extends `Plate`.
+        $schema = $this->objectReferenceWithItsSiblings($schema);
         $schema = $this->propertiesWithObjectReferenceSiblings($schema, depth: 0);
         // A union component's branches are value positions too: `Mix: {oneOf: [{type: string},
         // {$ref: Base, properties: {hue: …}}]}` typed the second branch as the bare `Base`, and the
@@ -3614,86 +3646,6 @@ final class GenerateDtoCommand extends Command
     ];
 
     /**
-     * A component that only names another one — `X: {$ref: Y}` — is the schema it names, and every
-     * reference to it is redirected there before anything is analyzed.
-     *
-     * Left alone it was materialized as an EMPTY class and properties were typed with it: a scalar or
-     * enum alias refused every valid value in four modes while Symfony accepted anything, an object
-     * alias validated nothing, and yii3 died calling a method the empty class did not have.
-     *
-     * `allOf: [{$ref: Y}]` is redirected the same way when Y is not an object DTO (a scalar, an enum,
-     * an array alias or a map). Around an OBJECT that spelling is inheritance — the class extends Y — and that
-     * has always worked, so it stays.
-     *
-     * A `nullable: true` on the alias is carried onto each reference it replaces.
-     */
-    private function redirectPureAliasReferences(): void
-    {
-        $prefix = '#/components/schemas/';
-        $targets = [];
-        foreach (array_keys($this->rawSchemasByClass + $this->dtoSchemas) as $className) {
-            $definition = $this->rawSchemasByClass[$className] ?? $this->dtoSchemas[$className] ?? null;
-            if (!is_array($definition)) {
-                continue;
-            }
-            $definition = $this->nullableScalarAliasUnion(
-                schema: $definition,
-                sourceFile: $this->getSchemaSourceFile($className),
-            );
-            $target = $this->pureAliasTarget($definition);
-            if ($target !== null && !str_starts_with($target, $prefix)) {
-                // An alias of another document's schema is an alias of the class that schema is
-                // registered as, read by its local pointer.
-                $target = $this->registeredComponentPointer(ref: $target, sourceFile: $this->getSchemaSourceFile($className));
-            }
-            if ($target !== null && str_starts_with($target, $prefix)) {
-                $targets[$className] = [
-                    'ref' => $target,
-                    'nullable' => ($definition['nullable'] ?? null) === true,
-                    'allOf' => array_key_exists('allOf', $definition),
-                ];
-            }
-        }
-
-        // Follow chains to the end, and drop an `allOf` alias whose end is an object DTO.
-        $resolved = [];
-        foreach ($targets as $className => $alias) {
-            $ref = $alias['ref'];
-            $nullable = $alias['nullable'];
-            $seen = [$className => true];
-            while (true) {
-                $next = $this->schemaClassName(substr($ref, strlen($prefix)));
-                if (!array_key_exists($next, $targets) || array_key_exists($next, $seen)) {
-                    break;
-                }
-                $seen[$next] = true;
-                $nullable = $nullable || $targets[$next]['nullable'];
-                $ref = $targets[$next]['ref'];
-            }
-            $endClass = $this->schemaClassName(substr($ref, strlen($prefix)));
-            if (array_key_exists($endClass, $seen) || $this->localComponentDefinition($ref) === null) {
-                continue;
-            }
-            // A MAP is typed as the map wherever it is named, never as a class to extend: wrapped, the
-            // alias became an empty class, and symfony and yii3 took any map, or a list, unchecked.
-            if ($alias['allOf'] && $this->isObjectDtoComponent($endClass) && $this->mapComponentDefinition($ref) === null) {
-                continue;
-            }
-            $resolved[$className] = ['ref' => $ref, 'nullable' => $nullable];
-            $this->pureAliasClasses[$className] = $ref;
-        }
-
-        if ($resolved === []) {
-            return;
-        }
-        $this->pureAliasRedirects = $resolved;
-
-        foreach ($this->dtoSchemas as $className => $schema) {
-            $this->dtoSchemas[$className] = $this->withRedirectedAliases($schema, $resolved);
-        }
-    }
-
-    /**
      * A `$ref` into another document's components that names a MAP, an ARRAY ALIAS or an ALIAS of
      * another component there is read by the local pointer its class is registered under — what a
      * reference of the root document to such a component is, so it is typed and redirected the same
@@ -3731,7 +3683,7 @@ final class GenerateDtoCommand extends Command
                 && (
                     $this->mapComponentDefinition($pointer) !== null
                     || $this->arrayAliasDefinition($pointer) !== null
-                    || $this->pureAliasTarget($definition) !== null
+                    || $this->isAliasComponent($definition)
                 )
             ) {
                 $node['$ref'] = $pointer;
@@ -3754,49 +3706,31 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * The `$ref` a component consists of, plain or as a single-reference `allOf`, when nothing but
-     * annotations stands beside it.
+     * Whether a component only names another one — `X: {$ref: Y}`, annotations or a `nullable` beside it
+     * (`SchemaClassifier::aliasTarget()`) — and so gets no class of its own: the normalizer has written
+     * every reference to it as the end of its chain (rule 5). Followed to that end: a chain that loops
+     * or names nothing is no alias, and its component keeps the class it always had.
      *
-     * @param array<string, mixed> $definition
+     * @param array<array-key, mixed> $definition
      */
-    private function pureAliasTarget(array $definition): ?string
+    private function isAliasComponent(array $definition): bool
     {
-        $ref = $definition['$ref'] ?? null;
-        $spelling = '$ref';
-        if (!is_string($ref) && $this->isSingleRefAllOf($definition)) {
-            /** @var array<int, array<string, mixed>> $allOf */
-            $allOf = $definition['allOf'];
-            if (array_keys($allOf[0]) !== ['$ref']) {
-                return null;
-            }
-            $ref = $allOf[0]['$ref'];
-            $spelling = 'allOf';
+        $visited = [];
+        $ref = $this->schemaClassifier->aliasTarget($definition);
+        if ($ref === null) {
+            return false;
         }
-        if (!is_string($ref)) {
-            return null;
+        while (is_string($ref) && !in_array($ref, $visited, true) && count($visited) < 64) {
+            $visited[] = $ref;
+            $target = $this->localComponentDefinition($ref);
+            if ($target === null) {
+                return false;
+            }
+            $ref = $this->schemaClassifier->aliasTarget($target);
         }
 
-        foreach (array_keys($definition) as $keyword) {
-            if (
-                $keyword !== $spelling
-                && !in_array($keyword, self::ALIAS_ANNOTATION_KEYWORDS, true)
-                && !in_array($keyword, self::RESOURCE_KEYWORDS, true)
-                && !str_starts_with($keyword, 'x-')
-            ) {
-                return null;
-            }
-        }
-
-        return $ref;
+        return $ref === null;
     }
-
-    /**
-     * The keywords that make a schema a resource or a container of definitions without asserting
-     * anything of a value. `{$id: …, $defs: {inner: …}, $ref: '#/$defs/inner'}` — how a document that is
-     * one schema names its entry point — only names `inner`; read as more than an alias, it became an
-     * empty class that validated nothing, and yii3 died calling a method that class did not have.
-     */
-    private const array RESOURCE_KEYWORDS = ['$id', '$anchor', '$schema', '$comment', '$defs'];
 
     /**
      * Whether a component is generated as an object DTO: not a scalar, enum or array alias.
@@ -3814,61 +3748,11 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * @param array<string, array{ref: string, nullable: bool}> $aliases keyed by the alias's class name
-     */
-    private function withRedirectedAliases(mixed $node, array $aliases): mixed
-    {
-        if (!is_array($node)) {
-            return $node;
-        }
-
-        $alias = $this->aliasNamedBy($node['$ref'] ?? null, $aliases);
-        if ($alias !== null) {
-            $node['$ref'] = $alias['ref'];
-            if ($alias['nullable'] && !array_key_exists('nullable', $node)) {
-                $node['nullable'] = true;
-            }
-        }
-
-        $mapping = $node['discriminator']['mapping'] ?? null;
-        if (is_array($mapping)) {
-            foreach ($mapping as $value => $target) {
-                $mapped = $this->aliasNamedBy($target, $aliases);
-                if ($mapped !== null) {
-                    $node['discriminator']['mapping'][$value] = $mapped['ref'];
-                }
-            }
-        }
-
-        foreach ($node as $key => $child) {
-            if ($key !== 'discriminator' && is_array($child)) {
-                $node[$key] = $this->withRedirectedAliases($child, $aliases);
-            }
-        }
-
-        return $node;
-    }
-
-    /**
-     * @param array<string, array{ref: string, nullable: bool}> $aliases
-     * @return array{ref: string, nullable: bool}|null
-     */
-    private function aliasNamedBy(mixed $ref, array $aliases): ?array
-    {
-        $prefix = '#/components/schemas/';
-        if (!is_string($ref) || !str_starts_with($ref, $prefix)) {
-            return null;
-        }
-
-        return $aliases[$this->schemaClassName(substr($ref, strlen($prefix)))] ?? null;
-    }
-
-    /**
      * A component that is an `allOf` around one union of values, with members that only constrain —
      * `{allOf: [{anyOf: [<map>, {type: integer}]}]}`, `{allOf: [{anyOf: [string, integer]}, {maxProperties:
      * 3}]}` — is that union with the keywords beside it (`allOfWrappedUnionWithSiblings()`), and so the
-     * value alias the union is. The same `allOf` written on a property was unwrapped this way already;
-     * as a component it was merged into a class of no properties: a number was refused as no object,
+     * value alias the union is. The same `allOf` written as a value (a property, an item, a map value, a
+     * union member) is that union already — normalizer rule 7, which leaves a component's top alone; as a component it was merged into a class of no properties: a number was refused as no object,
      * a map accepted unchecked and written back `{}`.
      *
      * Only a union that IS a value is unwrapped here; an `allOf` around a union of classes keeps the
@@ -3891,8 +3775,8 @@ final class GenerateDtoCommand extends Command
 
     private function finalizeGeneration(): int
     {
+        $this->releaseLaravelDataHeldContainerItems();
         $this->localizeExternalValueComponentReferences();
-        $this->redirectPureAliasReferences();
         $this->foldAllOfWrappedValueUnionComponents();
         $this->attributeReferencedRequestBodies();
         $this->mergeObjectReferenceSiblings();
@@ -3947,7 +3831,7 @@ final class GenerateDtoCommand extends Command
             // against the document that declares it — whether it is an alias at all included.
             $this->constraintSourceFile = $this->getSchemaSourceFile($className);
             if (
-                array_key_exists($className, $this->pureAliasClasses)
+                $this->isAliasComponent($schemaDefinition)
                 || $this->isArrayAliasComponent($schemaDefinition)
                 || $this->isScalarAliasSchema($schemaDefinition)
             ) {
@@ -3995,19 +3879,6 @@ final class GenerateDtoCommand extends Command
                 $generatedCount++;
             }
 
-            // laravel-data's counterpart for a body that is a union of classes, which it cannot build.
-            $resolverCode = $this->renderLaravelDataUnionResolverClass($namespace, $className);
-            if ($resolverCode !== null) {
-                $this->queueGeneratedClass(
-                    namespace: $namespace,
-                    className: $className . 'Resolver',
-                    filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $className . 'Resolver.php',
-                    content: $resolverCode,
-                    files: $pendingFiles,
-                    classes: $generatedClasses,
-                );
-                $generatedCount++;
-            }
             $this->warnAboutUnionBodyWithoutEntryPoint($className);
         }
         $this->warnAboutValueUnionBodies();
@@ -4070,7 +3941,7 @@ final class GenerateDtoCommand extends Command
      */
     private function registerDocumentSchemas(array $openApi, ?string $sourceFile, bool $includeInlineSchemas): void
     {
-        $schemas = $this->withComponentBodiesNormalized($this->extractSchemas($openApi));
+        $schemas = $this->extractSchemas($openApi);
         if ($includeInlineSchemas) {
             foreach ($this->extractInlineResponseSchemas($openApi) as $name => $schema) {
                 $schemas[$name] = $schema;
@@ -4115,9 +3986,9 @@ final class GenerateDtoCommand extends Command
      * A component that only names a schema of another document BY THAT SCHEMA'S OWN NAME — `Circle:
      * {$ref: other.yaml#/components/schemas/Circle}` — re-exports it: the class of that name is the
      * other document's, so the component registers nothing of its own. Under ANOTHER name (`LocalCircle:
-     * {$ref: …Circle}`) it is an alias, registered as one and redirected to its target by
-     * `redirectPureAliasReferences()`: skipped as well, the local name named no class at all and every
-     * reference to it stopped generation as unresolvable.
+     * {$ref: …Circle}`) it is an alias, registered as one, and every reference to it names its target
+     * (normalizer rule 5): skipped as well, the local name named no class at all and every reference to it
+     * stopped generation as unresolvable.
      *
      * @param array<string, mixed> $schemaDefinition
      */
@@ -4168,7 +4039,7 @@ final class GenerateDtoCommand extends Command
             return;
         }
 
-        $nullable = ($schemaDefinition['nullable'] ?? false) === true;
+        $nullable = $this->schemaClassifier->honoursNullable($schemaDefinition);
 
         foreach ($enum as $value) {
             if ($value === null && $nullable) {
@@ -4314,291 +4185,26 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * The component bodies of one document with each body that only NARROWS another schema written as
-     * the schema it narrows to, before anything classifies them — the scalar-alias, map and class
-     * predicates then read the plain spelling they already know:
-     *
-     * - `{$ref: Crimson, enum: [-0.5]}` over a scalar `Crimson: {type: number}` is the scalar
-     *   `{type: number, enum: [-0.5]}` (an `enum`, a `const` or a value bound beside the reference, the
-     *   two merged as `besideReferencedSchema()` merges them). Read as written it had no `type` and an
-     *   `enum`, so it was no untyped value either, and became an EMPTY class: every mode refused the
-     *   one valid number as "must be an object";
-     * - `{allOf: [{type: object, additionalProperties: …}]}` with at most annotations beside it is its
-     *   one member. The map predicates did not look into the `allOf`, so the map became an empty class
-     *   too, and symfony and yii3 took any map unchecked.
-     *
-     * A reference into another document is left as written.
-     *
-     * @param array<array-key, mixed> $schemas the document's components, by name
-     * @return array<array-key, mixed>
-     */
-    private function withComponentBodiesNormalized(array $schemas): array
-    {
-        $normalized = [];
-        foreach ($schemas as $name => $schema) {
-            $body = is_array($schema)
-                ? $this->normalizedComponentBody(schema: $schema, components: $schemas, visited: [(string)$name])
-                : $schema;
-            // The narrowed body is spelled as a component enum is, as `extractSchemas()` spelled the rest.
-            $normalized[$name] = $body === $schema ? $schema : $this->normalizeEnumSpelling($body);
-        }
-
-        return $normalized;
-    }
-
-    /**
-     * See `withComponentBodiesNormalized()`.
-     *
-     * @param array<mixed> $schema
-     * @param array<array-key, mixed> $components
-     * @param list<string> $visited the components already being normalized, against a cycle
-     * @return array<mixed>
-     */
-    private function normalizedComponentBody(array $schema, array $components, array $visited): array
-    {
-        $allOf = $schema['allOf'] ?? null;
-        if (
-            is_array($allOf)
-            && count($allOf) === 1
-            && is_array($allOf[0] ?? null)
-            && !array_key_exists('$ref', $allOf[0])
-            && $this->onlyAnnotates(schema: $schema, except: 'allOf')
-        ) {
-            $member = $allOf[0];
-            foreach ($schema as $keyword => $value) {
-                if ($keyword !== 'allOf' && !array_key_exists($keyword, $member)) {
-                    $member[$keyword] = $value;
-                }
-            }
-
-            return $member;
-        }
-
-        $ref = $schema['$ref'] ?? null;
-        if (!is_string($ref) || !str_starts_with($ref, '#/components/schemas/') || $this->isAnnotatedReference($schema)) {
-            return $schema;
-        }
-        $own = [];
-        foreach ($schema as $keyword => $value) {
-            if ($keyword === '$ref') {
-                continue;
-            }
-            if (
-                !in_array($keyword, ['enum', 'const'], true)
-                && !in_array($keyword, self::SCALAR_BOUND_KEYWORDS, true)
-                && !in_array($keyword, self::ALIAS_ANNOTATION_KEYWORDS, true)
-                && !in_array($keyword, self::NON_ASSERTING_KEYWORDS, true)
-                && !str_starts_with((string)$keyword, 'x-')
-            ) {
-                return $schema;
-            }
-            $own[$keyword] = $value;
-        }
-        $targetName = $this->componentNameInPointer($ref);
-        $target = $components[$targetName] ?? null;
-        if (!is_array($target) || in_array($targetName, $visited, true)) {
-            return $schema;
-        }
-        $target = $this->normalizedComponentBody(schema: $target, components: $components, visited: [...$visited, $targetName]);
-        if (!$this->isPlainScalarSchema($target)) {
-            return $schema;
-        }
-        /** @var array<string, mixed> $own */
-        /** @var array<string, mixed> $target */
-        return $this->besideReferencedSchema(own: $own, target: $target);
-    }
-
-    /**
-     * Whether every keyword of a schema but one only annotates it — `title`, `description`, a 3.0
-     * `nullable`, an `x-` extension.
-     *
-     * @param array<mixed> $schema
-     */
-    private function onlyAnnotates(array $schema, string $except): bool
-    {
-        foreach (array_keys($schema) as $keyword) {
-            if (
-                $keyword !== $except
-                && !in_array($keyword, self::ANNOTATION_ONLY_KEYWORDS, true)
-                && !in_array($keyword, self::ALIAS_ANNOTATION_KEYWORDS, true)
-                && !str_starts_with((string)$keyword, 'x-')
-            ) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * A schema of a scalar `type` (or a list of them) and nothing that names or composes another schema.
-     *
-     * @param array<mixed> $schema
-     */
-    private function isPlainScalarSchema(array $schema): bool
-    {
-        $types = $schema['type'] ?? null;
-        $types = is_array($types) ? $types : [$types];
-        foreach ($types as $type) {
-            if (!in_array($type, ['string', 'integer', 'number', 'boolean', 'null'], true)) {
-                return false;
-            }
-        }
-        if (array_key_exists('properties', $schema) || array_key_exists('items', $schema)) {
-            return false;
-        }
-        foreach (self::OBJECT_SHAPING_KEYWORDS as $keyword) {
-            if (array_key_exists($keyword, $schema)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * A component union whose branch is one schema wrapped in an `allOf` — `oneOf: [{allOf: [{$ref:
-     * Coral}]}, …]`, with at most annotations beside it — is a union of that schema, as the same union
-     * written on a property already is. Left wrapped, the branch was a member of no class: with every
-     * branch wrapped the union became an EMPTY class that accepted anything and dropped the payload,
-     * and a wrapped member beside a bare one was missing from the union, so the valid payload it alone
-     * accepts was refused as "Unsupported type". Unwrapped where the component is registered, every
-     * reader — interface linking, the owner's constraints, each mode's typing — sees the same union.
+     * laravel-data: the properties of a schema with their 3.0 nullable reference list items held
+     * (`withLaravelDataNullableReferenceItemsHeld()`). An `allOf` that wraps one union and constraints
+     * reaches here as that union with them beside it (normalizer rule 7).
      *
      * @param array<string, mixed> $schemaDefinition
      * @return array<string, mixed>
      */
-    private function withAllOfWrappedUnionMembersUnwrapped(array $schemaDefinition): array
-    {
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $branches = $schemaDefinition[$keyword] ?? null;
-            if (!is_array($branches) || !array_is_list($branches)) {
-                continue;
-            }
-            $unwrapped = [];
-            foreach ($branches as $branch) {
-                $unwrapped[] = is_array($branch)
-                    ? $this->allOfWrappedSchema($branch) ?? $this->nullableAllOfWrappedReference($branch) ?? $branch
-                    : $branch;
-            }
-            $schemaDefinition[$keyword] = $unwrapped;
-        }
-
-        return $schemaDefinition;
-    }
-
-    /**
-     * The one schema a branch `{allOf: [X]}` wraps, when nothing beside the `allOf` asserts anything —
-     * a title, a description, `deprecated` — otherwise null. A `nullable: true` beside it admits a null
-     * X does not, so that branch stays as written.
-     *
-     * @param array<mixed> $branch
-     * @return array<mixed>|null
-     */
-    private function allOfWrappedSchema(array $branch): ?array
-    {
-        $allOf = $branch['allOf'] ?? null;
-        if (!is_array($allOf) || count($allOf) !== 1) {
-            return null;
-        }
-        $wrapped = array_values($allOf)[0];
-        if (!is_array($wrapped)) {
-            return null;
-        }
-        foreach ($branch as $keyword => $value) {
-            $annotation = $keyword === 'nullable'
-                ? $value === false
-                : in_array($keyword, self::ALIAS_ANNOTATION_KEYWORDS, true)
-                    || in_array($keyword, self::NON_ASSERTING_KEYWORDS, true)
-                    || str_starts_with((string)$keyword, 'x-');
-            if ($keyword !== 'allOf' && !$annotation) {
-                return null;
-            }
-        }
-
-        return $wrapped;
-    }
-
-    /**
-     * The properties of a schema with an `allOf` that wraps one union — `vole: {allOf: [{anyOf: [{type:
-     * array}, <object>]}]}`, with or without siblings (`allOfWrappedUnionWithSiblings()`) — written as
-     * that union, and the items of a
-     * list written `{allOf: [{$ref: Pet}]}` as `{$ref: Pet}`. Both are the schema they wrap, and only some
-     * readers unwrapped them: symfony and yii3 judged the wrapped union by a fraction of its members'
-     * rules — an object member's enum dropped, a `$ref` member never built — and symfony held the wrapped
-     * list items as a bare list, so an item that was no `Pet` passed. Unwrapped where the schema is
-     * registered, every mode sees what the bare spelling already gave it.
-     *
-     * @param array<string, mixed> $schemaDefinition
-     * @return array<string, mixed>
-     */
-    private function withAllOfWrappedPropertiesUnwrapped(array $schemaDefinition): array
+    private function withLaravelDataPropertiesHeld(array $schemaDefinition): array
     {
         $properties = $schemaDefinition['properties'] ?? null;
-        if (!is_array($properties)) {
+        if ($this->attributeMode !== self::ATTRIBUTE_MODE_LARAVEL_DATA || !is_array($properties)) {
             return $schemaDefinition;
         }
-        $unwrapped = [];
+        $held = [];
         foreach ($properties as $name => $propertySchema) {
-            if (!is_array($propertySchema)) {
-                $unwrapped[$name] = $propertySchema;
-
-                continue;
-            }
-            $propertySchema = $this->withInnerAllOfUnionsMerged($this->withWrappedReferencesUnwrapped($propertySchema));
-            $unwrapped[$name] = $this->withAllOfWrappedReferenceItemsUnwrapped(
-                $this->allOfWrappedUnionWithSiblings($propertySchema) ?? $propertySchema,
-            );
+            $held[$name] = is_array($propertySchema) ? $this->withLaravelDataNullableReferenceItemsHeld($propertySchema) : $propertySchema;
         }
-        $schemaDefinition['properties'] = $unwrapped;
+        $schemaDefinition['properties'] = $held;
 
         return $schemaDefinition;
-    }
-
-    /**
-     * The list items, map values and union members below a property, at any depth, with an `allOf` of
-     * one union and members that only constrain or annotate written as that union
-     * (`allOfWrappedUnionWithSiblings()`): `items: {allOf: [{anyOf: […]}, {maxProperties: 3}]}` became
-     * an item class of no properties, as the property itself did. A one-member `allOf` stays as written
-     * there — those positions already read it as the union.
-     *
-     * @param array<mixed> $schema
-     * @return array<mixed>
-     */
-    private function withInnerAllOfUnionsMerged(array $schema): array
-    {
-        foreach (['items', 'additionalProperties'] as $keyword) {
-            if (is_array($schema[$keyword] ?? null)) {
-                $schema[$keyword] = $this->innerAllOfUnionMerged($schema[$keyword]);
-            }
-        }
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $members = $schema[$keyword] ?? null;
-            if (!is_array($members) || !array_is_list($members)) {
-                continue;
-            }
-            $schema[$keyword] = array_map(
-                callback: fn(mixed $member): mixed => is_array($member) ? $this->innerAllOfUnionMerged($member) : $member,
-                array: $members,
-            );
-        }
-
-        return $schema;
-    }
-
-    /**
-     * @param array<mixed> $schema
-     * @return array<mixed>
-     */
-    private function innerAllOfUnionMerged(array $schema): array
-    {
-        $schema = $this->withInnerAllOfUnionsMerged($schema);
-        $allOf = $schema['allOf'] ?? null;
-        if (!is_array($allOf) || count($allOf) < 2) {
-            return $schema;
-        }
-
-        return $this->allOfWrappedUnionWithSiblings($schema) ?? $schema;
     }
 
     /**
@@ -4679,23 +4285,15 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * A list whose items are `{allOf: [{$ref: X}]}`, at any depth of lists, as the list of `{$ref: X}` —
-     * with the annotations beside the wrapper kept beside the reference. A description or title beside
-     * the wrapper once kept it, and symfony held the list as a bare list: an item that was no X, or broke
-     * X's union, passed. A 3.0 `nullable: true` beside it is kept beside the reference too: left wrapped,
-     * the list was typed with no item class and runtime handed out the decoded `stdClass`. Except in
-     * laravel-data, whose `#[DataCollectionOf]` of the bare nullable reference refuses a `null` item
-     * (README.support-matrix); there the wrapped list keeps answering it, as it did — a union target is
-     * folded once every component is known, by `withNullableAllOfWrappedUnionItemsFolded()`.
-     *
-     * The lists inside the branches of a union are unwrapped the same way: `{anyOf: [{type: array, items:
-     * {allOf: [{$ref: Shape}]}}, {type: null}]}`, Shape a union component, was held by symfony as a bare
-     * nullable list, and any item — `2.5`, a member missing its required keys — passed.
+     * laravel-data: the list items below a property that are a 3.0 nullable reference, at any depth of
+     * lists and inside the branches of a union, held wrapped (`laravelDataHeldNullableReferenceItem()`).
+     * The other modes read the bare reference the normalizer writes — `{$ref: X, A}` for an item wrapped
+     * as `{allOf: [{$ref: X}], A}` — and need nothing here.
      *
      * @param array<mixed> $schema
      * @return array<mixed>
      */
-    private function withAllOfWrappedReferenceItemsUnwrapped(array $schema): array
+    private function withLaravelDataNullableReferenceItemsHeld(array $schema): array
     {
         foreach (['oneOf', 'anyOf'] as $keyword) {
             $members = $schema[$keyword] ?? null;
@@ -4703,7 +4301,7 @@ final class GenerateDtoCommand extends Command
                 continue;
             }
             $schema[$keyword] = array_map(
-                callback: fn(mixed $member): mixed => is_array($member) ? $this->withAllOfWrappedReferenceItemsUnwrapped($member) : $member,
+                callback: fn(mixed $member): mixed => is_array($member) ? $this->withLaravelDataNullableReferenceItemsHeld($member) : $member,
                 array: $members,
             );
         }
@@ -4711,141 +4309,118 @@ final class GenerateDtoCommand extends Command
         if (!is_array($items)) {
             return $schema;
         }
-        $unwrapped = $this->allOfWrappedReference($items);
-        if (($unwrapped['nullable'] ?? null) === true && $this->attributeMode === self::ATTRIBUTE_MODE_LARAVEL_DATA) {
-            $unwrapped = null;
-        }
-        $schema['items'] = $this->withAllOfWrappedReferenceItemsUnwrapped($unwrapped ?? $items);
+        $schema['items'] = $this->withLaravelDataNullableReferenceItemsHeld($this->laravelDataHeldNullableReferenceItem($items) ?? $items);
 
         return $schema;
     }
 
     /**
-     * The reference a schema consists of: `{allOf: [{$ref: X, <bounds>}], <annotations>}` as the bare
-     * `{$ref: X, <bounds>, <annotations>}` (`allOfWrappedReference()`), when a bound beside the wrapped
-     * reference asserts something; null otherwise. Without one the wrapper is the plain reference every
-     * reader already follows (`isSingleRefAllOf()`); with one — `{allOf: [{$ref: Coral, maxItems: 1}]}`
-     * — no reader saw through it, and the wrapper was typed by the class of the list or map it names,
-     * which is no class: never written, so runtime refused every list as an unsupported type and laravel
-     * died on any payload, symfony refused every list, yii3 lost the bound, and a map lost its values.
+     * laravel-data: a list item that is a 3.0 nullable reference (`{$ref: X, nullable: true}`, marked
+     * {@see SchemaNormalizer::HONOURED_NULLABLE} by the normalizer) as `{allOf: [{$ref: X}], nullable:
+     * true}` — the spelling laravel-data holds as the decoded array, checked by the interpreter, so a
+     * `null` item is accepted. As the bare reference it was a `#[DataCollectionOf(X)]`, which has no null
+     * case (README.support-matrix). A 3.1 `{$ref, nullable}` carries no marker: no keyword, null refused.
+     * A UNION target stays bare: its items have no `#[DataCollectionOf]` either way, and the bare
+     * reference is the union's typed list; a list or a map target too.
      *
-     * @param array<mixed> $schema
+     * @param array<mixed> $items
      * @return array<mixed>|null
      */
-    private function referenceThisSchemaConsistsOf(array $schema): ?array
+    private function laravelDataHeldNullableReferenceItem(array $items): ?array
     {
-        $allOf = $schema['allOf'] ?? null;
-        $reference = $this->allOfWrappedReference($schema);
-        if ($reference === null || !is_array($allOf) || $this->isAnnotatedReference(array_values($allOf)[0] ?? null)) {
+        $ref = $items['$ref'] ?? null;
+        // A 3.1 "X or null" item (`anyOf: [{$ref: X}, {type: null}]`) is marked the same way by the normalizer
+        // and held the same way: it stayed the `#[DataCollectionOf]` 2.x wrote, its null refused, while the
+        // 3.0 spelling of the same list took the null.
+        if (($items[SchemaNormalizer::HONOURED_NULLABLE] ?? null) !== true || !is_string($ref)) {
             return null;
         }
+        $target = $this->localComponentDefinition($ref);
+        if (is_array($target) && !array_key_exists('properties', $target) && (is_array($target['oneOf'] ?? null) || is_array($target['anyOf'] ?? null))) {
+            return null;
+        }
+        // A list or a map is no DTO: there is no `#[DataCollectionOf]` to escape, the bare reference is
+        // typed as the container it names, a null item included. One registered after this class is
+        // released before generation (`releaseLaravelDataHeldContainerItems()`).
+        if ($this->namesAContainerComponent($ref)) {
+            return null;
+        }
+        $wrapper = ['allOf' => [['$ref' => $items['$ref']]]];
+        foreach ($items as $keyword => $value) {
+            if ($keyword !== '$ref' && $keyword !== SchemaNormalizer::HONOURED_NULLABLE) {
+                $wrapper[$keyword] = $value;
+            }
+        }
 
-        return $reference;
+        return $wrapper;
     }
 
     /**
-     * A property's schema with every reference it consists of unwrapped (`referenceThisSchemaConsistsOf()`):
-     * the property itself, its union branches, its list items and its map values, at any depth of them.
+     * Whether a `$ref` names a list or a map component — in either spelling, through aliases.
+     */
+    private function namesAContainerComponent(string $ref): bool
+    {
+        return $this->arrayAliasDefinition($ref) !== null || $this->mapComponentDefinition($ref) !== null;
+    }
+
+    /**
+     * laravel-data: an item held by `laravelDataHeldNullableReferenceItem()` before the component it names
+     * was registered, back to the bare reference the normalizer wrote, where that component turned out a
+     * list or a map — typed as that container, as every other mode types it.
+     */
+    private function releaseLaravelDataHeldContainerItems(): void
+    {
+        if ($this->attributeMode !== self::ATTRIBUTE_MODE_LARAVEL_DATA) {
+            return;
+        }
+        foreach ($this->dtoSchemas as $className => $schema) {
+            $properties = $schema['properties'] ?? null;
+            if (!is_array($properties)) {
+                continue;
+            }
+            $released = [];
+            foreach ($properties as $name => $propertySchema) {
+                $released[$name] = is_array($propertySchema) ? $this->withHeldContainerItemsReleased($propertySchema) : $propertySchema;
+            }
+            $schema['properties'] = $released;
+            $this->dtoSchemas[$className] = $schema;
+        }
+    }
+
+    /**
+     * See `releaseLaravelDataHeldContainerItems()`; the walk of `withLaravelDataNullableReferenceItemsHeld()`.
      *
      * @param array<mixed> $schema
      * @return array<mixed>
      */
-    private function withWrappedReferencesUnwrapped(array $schema): array
+    private function withHeldContainerItemsReleased(array $schema): array
     {
-        $schema = $this->referenceThisSchemaConsistsOf($schema) ?? $schema;
-        foreach (['items', 'additionalProperties'] as $keyword) {
-            if (is_array($schema[$keyword] ?? null)) {
-                $schema[$keyword] = $this->withWrappedReferencesUnwrapped($schema[$keyword]);
-            }
-        }
         foreach (['oneOf', 'anyOf'] as $keyword) {
             $members = $schema[$keyword] ?? null;
-            if (!is_array($members) || !array_is_list($members)) {
-                continue;
+            if (is_array($members) && array_is_list($members)) {
+                $schema[$keyword] = array_map(
+                    callback: fn(mixed $member): mixed => is_array($member) ? $this->withHeldContainerItemsReleased($member) : $member,
+                    array: $members,
+                );
             }
-            $schema[$keyword] = array_map(
-                callback: fn(mixed $member): mixed => is_array($member) ? $this->withWrappedReferencesUnwrapped($member) : $member,
-                array: $members,
-            );
         }
+        $items = $schema['items'] ?? null;
+        if (!is_array($items)) {
+            return $schema;
+        }
+        $ref = $this->schemaClassifier->wrappedReference($items);
+        if ($ref !== null && ($items['nullable'] ?? null) === true && count($items['allOf'] ?? []) === 1 && $this->namesAContainerComponent($ref)) {
+            $bare = ['$ref' => $ref];
+            foreach ($items as $keyword => $value) {
+                if ($keyword !== 'allOf') {
+                    $bare[$keyword] = $value;
+                }
+            }
+            $items = $bare + [SchemaNormalizer::HONOURED_NULLABLE => true];
+        }
+        $schema['items'] = $this->withHeldContainerItemsReleased($items);
 
         return $schema;
-    }
-
-    /**
-     * `{allOf: [{$ref: X, <bounds>}], <annotations>}` as `{$ref: X, <bounds>, <annotations>}`, a 3.0
-     * `nullable: true` beside the `allOf` included; null when the `allOf` wraps anything else,
-     * something beside it asserts, or the two sides name one keyword. The bounds beside the wrapped
-     * reference — of a value (`{$ref: Mauve, multipleOf: 2}`) or of a container (`{$ref: Coral,
-     * maxItems: 1}`) — are the reference's as they are bare; required to be a bare reference, the list
-     * items `{allOf: [{$ref: Nonnull}], nullable: true}` lost their class.
-     *
-     * @param array<mixed> $schema
-     * @return array<mixed>|null
-     */
-    private function allOfWrappedReference(array $schema): ?array
-    {
-        $withoutNullable = [];
-        foreach ($schema as $keyword => $value) {
-            if ($keyword !== 'nullable' || $value !== true) {
-                $withoutNullable[$keyword] = $value;
-            }
-        }
-        $wrapped = $this->allOfWrappedSchema($withoutNullable);
-        if ($wrapped === null || !is_string($wrapped['$ref'] ?? null)) {
-            return null;
-        }
-        $valueBounds = [];
-        foreach ($wrapped as $keyword => $value) {
-            if (!in_array($keyword, self::CONTAINER_BOUND_KEYWORDS, true)) {
-                $valueBounds[$keyword] = $value;
-            }
-        }
-        if (!$this->isValueBoundReference($valueBounds)) {
-            return null;
-        }
-        $reference = $wrapped;
-        foreach ($schema as $keyword => $value) {
-            if ($keyword === 'allOf') {
-                continue;
-            }
-            if (array_key_exists($keyword, $reference)) {
-                return null;
-            }
-            $reference[$keyword] = $value;
-        }
-
-        return $reference;
-    }
-
-    /**
-     * `{allOf: [{$ref: Amber}], nullable: true}` — one reference wrapped, the 3.0 `nullable` and at most
-     * annotations beside it — as the reference with its `nullable`: `{$ref: Amber, nullable: true}`,
-     * which every reader takes as Amber or null (README.validation: a keyword beside a 3.0 `$ref` is
-     * honoured). Left wrapped, the branch was a member of no class, so the union lost Amber: an object
-     * only Amber describes was refused as "Unsupported type", one both members match passed a `oneOf`.
-     * Null otherwise.
-     *
-     * @param array<mixed> $branch
-     * @return array<string, mixed>|null
-     */
-    private function nullableAllOfWrappedReference(array $branch): ?array
-    {
-        if (($branch['nullable'] ?? null) !== true) {
-            return null;
-        }
-        $withoutNullable = [];
-        foreach ($branch as $keyword => $value) {
-            if ($keyword !== 'nullable') {
-                $withoutNullable[$keyword] = $value;
-            }
-        }
-        $wrapped = $this->allOfWrappedSchema($withoutNullable);
-        if ($wrapped === null || array_keys($wrapped) !== ['$ref'] || !is_string($wrapped['$ref'])) {
-            return null;
-        }
-
-        return ['$ref' => $wrapped['$ref'], 'nullable' => true];
     }
 
     /**
@@ -4855,13 +4430,7 @@ final class GenerateDtoCommand extends Command
      */
     private function registerSchema(string $className, array $schemaDefinition, ?string $sourceFile, ?string $componentName = null): void
     {
-        if ($componentName !== null) {
-            // A component alias with a bound, `Kiwi: {allOf: [{$ref: Coral, maxItems: 1}]}`, is the bare
-            // alias `Kiwi: {$ref: Coral, maxItems: 1}`, which every reader already follows.
-            $schemaDefinition = $this->referenceThisSchemaConsistsOf($schemaDefinition) ?? $schemaDefinition;
-            $schemaDefinition = $this->withAllOfWrappedUnionMembersUnwrapped($schemaDefinition);
-        }
-        $schemaDefinition = $this->withAllOfWrappedPropertiesUnwrapped($schemaDefinition);
+        $schemaDefinition = $this->withLaravelDataPropertiesHeld($schemaDefinition);
         $namespace = $this->resolveNamespaceForSourceFile($sourceFile);
         $outputDirectory = $this->resolveOutputDirectoryForSourceFile($sourceFile);
         if (in_array($this->attributeMode, [self::ATTRIBUTE_MODE_LARAVEL, self::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
@@ -4902,7 +4471,7 @@ final class GenerateDtoCommand extends Command
         if ($this->isEnumSchema($schemaDefinition)) {
             $type = $this->resolveEnumBackingType($schemaDefinition);
             /** @var array<int, string|int> $values */
-            $values = $schemaDefinition['enum'];
+            $values = $this->enumClassSpelling($schemaDefinition)['enum'];
             $this->registerEnum(
                 enumName: $className,
                 type: $type,
@@ -5464,7 +5033,8 @@ final class GenerateDtoCommand extends Command
         $data = (new SchemaResourceResolver())->resolve(document: $data, documentBase: $this->fileUri($filePath));
         // Fold this external document's own `$defs` into its components.schemas (and rewrite
         // its internal `#/$defs/` pointers) so cross-file `file#/$defs/X` references resolve.
-        $data = $this->withNestedAllOfWrappersPeeled($this->hoistComponentSubschemas($this->foldJsonSchemaDefs($data)));
+        $data = $this->preparedDocument(document: $data, sourceFile: $filePath);
+        $this->preparedDocuments[$filePath] = $data;
         // Cached before its references are rewritten: a file they lead to may point back here, and
         // finds the components it declares.
         $this->externalDocuments[$filePath] = $data;
@@ -5513,7 +5083,10 @@ final class GenerateDtoCommand extends Command
             $components = is_array($rewritten['components'] ?? null) ? $rewritten['components'] : [];
             $schemas = is_array($components['schemas'] ?? null) ? $components['schemas'] : [];
             foreach ($liftedSchemas as $lifted) {
-                $schemas[$lifted['name']] = $lifted['schema'];
+                // A pointer at a schema that only named a component was spelled with that name: nothing lifted.
+                if ($lifted['schema'] !== null) {
+                    $schemas[$lifted['name']] = $lifted['schema'];
+                }
             }
             $components['schemas'] = $schemas;
             $rewritten['components'] = $components;
@@ -5681,9 +5254,37 @@ final class GenerateDtoCommand extends Command
         $name = $this->pointedSchemaName(pointer: $pointer, file: null, taken: $taken);
         // Named before its own references are rewritten, so one that leads back here terminates.
         $this->localPointedSchemas[$pointer] = ['name' => $name, 'schema' => $schema];
-        $this->localPointedSchemas[$pointer]['schema'] = $this->rewriteSchemaNodePointers(node: $schema, context: $context);
+        $rewritten = $this->rewriteSchemaNodePointers(node: $schema, context: $context);
+        $aliased = $this->pointedAliasTarget($rewritten);
+        if ($aliased !== null && $aliased !== $name) {
+            // A pointer at a schema that only names a component is that component: lifted, it was an
+            // alias every reference had to be redirected from.
+            $kept = [];
+            foreach ($this->localPointedSchemas as $keptPointer => $lifted) {
+                $kept[$keptPointer] = $keptPointer === $pointer ? ['name' => $aliased, 'schema' => null] : $lifted;
+            }
+            $this->localPointedSchemas = $kept;
+
+            return $aliased;
+        }
+        $this->localPointedSchemas[$pointer]['schema'] = $rewritten;
 
         return $name;
+    }
+
+    /**
+     * The component a pointed schema only names — `{$ref: '#/components/schemas/X'}`, annotations at most
+     * beside it, in the document it is read from — whose name a pointer at it is then spelled with; null
+     * for anything else (a `nullable` beside it included: that is no longer only X).
+     *
+     * @param mixed $schema the pointed schema, its own references rewritten
+     */
+    private function pointedAliasTarget(mixed $schema): ?string
+    {
+        $ref = is_array($schema) && !array_key_exists('nullable', $schema) ? $this->schemaClassifier->aliasTarget($schema) : null;
+        $prefix = '#/components/schemas/';
+
+        return $ref !== null && str_starts_with($ref, $prefix) ? substr($ref, strlen($prefix)) : null;
     }
 
     /**
@@ -5725,6 +5326,13 @@ final class GenerateDtoCommand extends Command
         $this->pointedSchemaComponents[$file][$pointer] = $name;
         $context = ['document' => $document, 'sourceFile' => $file, 'isRootDocument' => false];
         $schema = $this->normalizeEnumSpelling($this->rewriteSchemaNodePointers(node: $schema, context: $context));
+        // A pointer at a schema there that only names one of its components is that component.
+        $aliased = $this->pointedAliasTarget($schema);
+        if ($aliased !== null && $aliased !== $name && array_key_exists($aliased, $this->externalDocSchemas[$file] ?? [])) {
+            $this->pointedSchemaComponents[$file][$pointer] = $aliased;
+
+            return $aliased;
+        }
 
         $this->externalDocSchemas[$file][$name] = $schema;
         $components = is_array($this->externalDocuments[$file]['components'] ?? null) ? $this->externalDocuments[$file]['components'] : [];
@@ -7203,11 +6811,6 @@ final class GenerateDtoCommand extends Command
      */
     private function withAliasesInlined(array $propertySchema, string $ownerClassName): array
     {
-        // `allOf: [{$ref: Alias}]` is unwrapped FIRST, so every inlining below reads the plain `$ref` it
-        // is: a map component behind it was unwrapped only after the map had been inlined for the bare
-        // spelling, so the wrapped one stayed a `$ref` — typed `array<string, mixed>`, its values
-        // unchecked, no value class, no value enum.
-        $propertySchema = $this->unwrapArrayAliasAllOf($propertySchema);
         $propertySchema = $this->withoutNullTheReferenceRefuses($propertySchema);
         $propertySchema = $this->inlineFreeFormObjectRef($propertySchema);
         $propertySchema = $this->inlineSharedMemberUnionRef($propertySchema);
@@ -7507,8 +7110,6 @@ final class GenerateDtoCommand extends Command
      */
     private function unionAdmitsNonListShape(array $propertySchema): bool
     {
-        $propertySchema = $this->unwrapSingleUnionAllOf($propertySchema);
-
         foreach (['oneOf', 'anyOf'] as $keyword) {
             $variants = $propertySchema[$keyword] ?? null;
             if (!is_array($variants)) {
@@ -7539,8 +7140,6 @@ final class GenerateDtoCommand extends Command
      */
     private function unionBranchIsList(array $branch, array $visitedRefs): bool
     {
-        $branch = $this->unwrapSingleUnionAllOf($branch);
-
         $isNestedUnion = false;
         foreach (['oneOf', 'anyOf'] as $keyword) {
             $variants = $branch[$keyword] ?? null;
@@ -7610,29 +7209,7 @@ final class GenerateDtoCommand extends Command
             return true;
         }
 
-        return ($variant['nullable'] ?? false) === true && $this->isNullOnlyBranch($variant);
-    }
-
-    /**
-     * `allOf: [{oneOf: [...]}]` is the union itself, wrapped — the same unwrapping
-     * `resolvePropertyType()` does before it resolves the composed type.
-     *
-     * @param array<string, mixed> $schema
-     * @return array<string, mixed>
-     */
-    private function unwrapSingleUnionAllOf(array $schema): array
-    {
-        $allOf = $schema['allOf'] ?? null;
-        if (!is_array($allOf) || count($allOf) !== 1 || !is_array($allOf[0] ?? null)) {
-            return $schema;
-        }
-
-        $only = $allOf[0];
-        if (is_array($only['oneOf'] ?? null) || is_array($only['anyOf'] ?? null)) {
-            return $only;
-        }
-
-        return $schema;
+        return $this->schemaClassifier->honoursNullable($variant) && $this->isNullOnlyBranch($variant);
     }
 
     /**
@@ -7653,6 +7230,67 @@ final class GenerateDtoCommand extends Command
         $definition = $this->dtoSchemas[$this->schemaClassName($schemaName)] ?? null;
 
         return is_array($definition) ? $definition : null;
+    }
+
+    /**
+     * A union Symfony holds as the decoded array: a `$ref` to an enum component as a BRANCH of a union
+     * below it — `gibbon: {anyOf: [{$ref: Rank, multipleOf: 2}, {type: null}]}` on an inline object
+     * branch — spelled as the enum's members, the keywords beside the reference kept, at any depth.
+     * The array never holds the PHP enum, so "is a Rank" refused every valid `-10`; and a property that
+     * only names the enum was left unchecked where the class it sits on is held decoded.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function withEnumReferencesSpelledOut(array $schema, int $depth = 0): array
+    {
+        if ($depth >= 16) {
+            return $schema;
+        }
+        $ref = $schema['$ref'] ?? null;
+        if (is_string($ref)) {
+            $enum = $this->enumSchemas[$this->schemaRefToClassName($ref, $this->constraintSourceFile ?? $this->rootSpecFile)] ?? null;
+            if (!is_array($enum) || (is_array($schema['enum'] ?? null) && $schema['enum'] !== [])) {
+                return $schema;
+            }
+            $spelled = [];
+            foreach ($schema as $keyword => $value) {
+                if ($keyword !== '$ref') {
+                    $spelled[$keyword] = $value;
+                }
+            }
+            $spelled['type'] = $enum['type'] === 'int' ? 'integer' : 'string';
+            $spelled['enum'] = array_values($enum['values']);
+            $spelled['x-php-inline-enum'] = true;
+            if ($this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($ref) ?? [])) {
+                $spelled['nullable'] = true;
+            }
+
+            return $spelled;
+        }
+        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null)) {
+                $schema[$keyword] = array_map(
+                    callback: fn(mixed $branch): mixed => is_array($branch) ? $this->withEnumReferencesSpelledOut($branch, $depth + 1) : $branch,
+                    array: $schema[$keyword],
+                );
+            }
+        }
+        foreach (['properties', 'patternProperties'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null)) {
+                $schema[$keyword] = array_map(
+                    callback: fn(mixed $property): mixed => is_array($property) ? $this->withEnumReferencesSpelledOut($property, $depth + 1) : $property,
+                    array: $schema[$keyword],
+                );
+            }
+        }
+        foreach (['items', 'additionalProperties'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null)) {
+                $schema[$keyword] = $this->withEnumReferencesSpelledOut($schema[$keyword], $depth + 1);
+            }
+        }
+
+        return $schema;
     }
 
     /**
@@ -7701,7 +7339,7 @@ final class GenerateDtoCommand extends Command
                         'type' => $enum['type'] === 'int' ? 'integer' : 'string',
                         'enum' => array_values($enum['values']),
                         'x-php-inline-enum' => true,
-                        ...($this->componentAdmitsNull($this->localComponentDefinition($ref) ?? []) ? ['nullable' => true] : []),
+                        ...($this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($ref) ?? []) ? ['nullable' => true] : []),
                     ]
                     : $property;
                 // A `$ref` with an `enum` beside it (an OpenAPI 3.1 sibling, which asserts) is a PHP enum
@@ -7731,14 +7369,20 @@ final class GenerateDtoCommand extends Command
      * same `anyOf` accept matched "more than one oneOf branch", and the valid payload was refused. A
      * nested `oneOf` is left alone: two of its members accepting a payload is a refusal there too.
      *
+     * The other way round, an `anyOf` branch that is itself a `oneOf` lists its classes in
+     * `x-php-one-of-members`: under the `anyOf` the deserializer took the first class that accepted the
+     * payload, and a payload two of that `oneOf`'s classes accept passed.
+     *
      * @param array<string, mixed> $constraints
      * @param array<string, mixed> $propertySchema
      * @return array<string, mixed>
      */
     private function withUnionBranchMembersGrouped(array $constraints, array $propertySchema, string $type, string $ownerClassName): array
     {
-        $variants = $propertySchema['oneOf'] ?? null;
-        $branches = $constraints['oneOf'] ?? null;
+        $outer = is_array($propertySchema['oneOf'] ?? null) ? 'oneOf' : 'anyOf';
+        [$inner, $marker] = $outer === 'oneOf' ? ['anyOf', 'x-php-union-members'] : ['oneOf', 'x-php-one-of-members'];
+        $variants = $propertySchema[$outer] ?? null;
+        $branches = $constraints[$outer] ?? null;
         if (
             $this->attributeMode !== self::ATTRIBUTE_MODE_RUNTIME
             || !is_array($variants)
@@ -7755,7 +7399,11 @@ final class GenerateDtoCommand extends Command
         ));
         $membersByBranch = $this->unionMembersByBranch[$ownerClassName . '|' . implode('|', $typeMembers)] ?? [];
         foreach ($variants as $index => $variant) {
-            if (!is_array($variant) || !is_array($variant['anyOf'] ?? null) || !is_array($branches[$index])) {
+            if (!is_array($variant) || !is_array($variant[$inner] ?? null) || !is_array($branches[$index])) {
+                continue;
+            }
+            // A discriminated `oneOf` picks its member by the tag: two members are no second match.
+            if ($inner === 'oneOf' && array_key_exists('discriminator', $variant)) {
                 continue;
             }
             $classes = [];
@@ -7765,10 +7413,10 @@ final class GenerateDtoCommand extends Command
                 }
             }
             if (count($classes) > 1) {
-                $branches[$index]['x-php-union-members'] = $classes;
+                $branches[$index][$marker] = $classes;
             }
         }
-        $constraints['oneOf'] = $branches;
+        $constraints[$outer] = $branches;
 
         return $constraints;
     }
@@ -7866,7 +7514,7 @@ final class GenerateDtoCommand extends Command
                     $marker['required'] = $undeclaredRequired;
                 }
                 $branch = $branches[$branchIndex];
-                if (is_array($branch) && ($branch['nullable'] ?? null) === true) {
+                if (is_array($branch) && $this->schemaClassifier->honoursNullable($branch)) {
                     $marker['nullable'] = true;
                 }
                 $branches[$branchIndex] = $marker;
@@ -8089,7 +7737,7 @@ final class GenerateDtoCommand extends Command
      */
     private function withNestedNullableEnumRelaxed(array $node, bool $isRoot = false): array
     {
-        if (!$isRoot && ($node['nullable'] ?? null) === true) {
+        if (!$isRoot && $this->schemaClassifier->honoursNullable($node)) {
             // `{$ref: Kind, nullable: true}`: the members arrive with the reference, later. Brought in
             // here, beside the `$ref`, they win over the referenced ones when that is inlined.
             $ref = $node['$ref'] ?? null;
@@ -8106,7 +7754,7 @@ final class GenerateDtoCommand extends Command
             }
             if (array_key_exists('const', $node) && $node['const'] !== null) {
                 $node['enum'] = [$node['const'], null];
-                unset($node['const']);
+                $node = array_diff_key($node, ['const' => true]);
             }
         }
 
@@ -8205,7 +7853,14 @@ final class GenerateDtoCommand extends Command
     private function runtimeClassUnionSpelledOut(array $propertySchema): array
     {
         $ref = $propertySchema['$ref'] ?? null;
-        if ($this->attributeMode !== self::ATTRIBUTE_MODE_RUNTIME || !is_string($ref) || !str_starts_with($ref, '#/components/schemas/')) {
+        if ($this->attributeMode !== self::ATTRIBUTE_MODE_RUNTIME || !is_string($ref)) {
+            return $propertySchema;
+        }
+        // A union component of another document is the interface its schema is registered as, read by
+        // its local pointer (`registeredComponentPointer()`): left as written, the property named the
+        // interface alone and `DtoDeserializer` refused every object as "Unsupported type".
+        $ref = str_starts_with($ref, '#/components/schemas/') ? $ref : $this->registeredComponentPointer(ref: $ref, sourceFile: $this->constraintSourceFile);
+        if ($ref === null || !str_starts_with($ref, '#/components/schemas/')) {
             return $propertySchema;
         }
         $interface = $this->schemaClassName($this->componentNameInPointer($ref));
@@ -8228,7 +7883,7 @@ final class GenerateDtoCommand extends Command
             if ($names !== []) {
                 $undeclaredByMember[$interface . ($unionKeyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1)] = $names;
             }
-            if (is_array($variant) && is_string($variant['$ref'] ?? null) && ($variant['nullable'] ?? null) === true) {
+            if (is_array($variant) && is_string($variant['$ref'] ?? null) && $this->schemaClassifier->honoursNullable($variant)) {
                 $nullableMembers[] = $this->schemaRefToClassName($variant['$ref'], $this->getSchemaSourceFile($interface) ?? $this->rootSpecFile);
             }
         }
@@ -8284,10 +7939,9 @@ final class GenerateDtoCommand extends Command
         // `nullable: true` keeps its documented meaning (README.validation: it admits null even where
         // the enum does not list it), so beside it the one member left is null.
         if (($propertySchema['enum'] ?? null) === []) {
-            return ($propertySchema['nullable'] ?? null) === true ? ['enum' => [null]] : ['not' => true];
+            return $this->schemaClassifier->honoursNullable($propertySchema) ? ['enum' => [null]] : ['not' => true];
         }
 
-        $propertySchema = $this->normalizeNullableBranchInAllOf($propertySchema);
         $propertySchema = $this->runtimeClassUnionSpelledOut($propertySchema);
         // A discriminated union one of whose members does not extend it is checked — at every level, a
         // list item and a map value as much as the property — as the same union written inline: the
@@ -8378,7 +8032,7 @@ final class GenerateDtoCommand extends Command
         if (
             (
                 ($propertySchema['x-php-inline-enum'] ?? false) === true
-                || $this->schemaAllowsNull($propertySchema)
+                || $this->schemaClassifier->declaresNull($propertySchema)
                 || !$this->canGenerateBackedEnumFromSchema($propertySchema)
             )
             && is_array($propertySchema['enum'] ?? null)
@@ -8392,7 +8046,7 @@ final class GenerateDtoCommand extends Command
         // refuse null, but a document writing `nullable` next to them means "or null" — and 2.15.48
         // read it that way. Only the 3.0 KEYWORD: the 3.1 spelling `type: [x, "null"]` is JSON Schema,
         // where `enum` decides on its own, so the member has to be listed there.
-        if (($propertySchema['nullable'] ?? null) === true) {
+        if ($this->schemaClassifier->honoursNullable($propertySchema)) {
             $constraints = $this->withNullAdmittedBesideEnum($constraints);
         }
 
@@ -8401,7 +8055,7 @@ final class GenerateDtoCommand extends Command
         // ("param must be of type string") at deserialization time; the file is validated by its
         // PHP type instead. Drop the string type/format so no string constraint applies.
         if (($propertySchema['type'] ?? null) === 'string' && ($propertySchema['format'] ?? null) === 'binary') {
-            unset($constraints['type'], $constraints['format']);
+            $constraints = array_diff_key($constraints, ['type' => true, 'format' => true]);
         }
 
         foreach (['oneOf', 'anyOf'] as $unionKey) {
@@ -8479,7 +8133,7 @@ final class GenerateDtoCommand extends Command
                     // The 3.0 deviation once more, for `{allOf: [{$ref: Kind}], nullable: true}` as a
                     // branch: the members arrive with the reference, AFTER the branch's own extraction
                     // relaxed what it had, so the null its `nullable` admits was refused by the enum.
-                    if (($variant['nullable'] ?? null) === true && $extracted !== [] && !array_key_exists('allOf', $extracted)) {
+                    if ($this->schemaClassifier->honoursNullable($variant) && $extracted !== [] && !array_key_exists('allOf', $extracted)) {
                         $extracted = $this->withNullAdmittedBesideEnum([...$extracted, 'nullable' => true]);
                     }
                 }
@@ -8504,7 +8158,7 @@ final class GenerateDtoCommand extends Command
                 // branch (expected integer or string, got null)" — in every mode but runtime, which reads
                 // the schema directly and always accepted it. Normalising the one spelling into the other
                 // is what closes that, and it reuses the branch matching that already worked.
-                if ($this->schemaAllowsNull($propertySchema) && !$this->unionBranchesAcceptNull($branchConstraints)) {
+                if ($this->schemaClassifier->declaresNull($propertySchema) && !$this->unionBranchesAcceptNull($branchConstraints)) {
                     $branchConstraints[] = ['type' => 'null'];
                 }
 
@@ -8800,7 +8454,7 @@ final class GenerateDtoCommand extends Command
                 $siblingType = $asserting['type'] ?? null;
                 if (
                     $siblingType !== null
-                    && ($beside['nullable'] ?? null) !== true
+                    && !$this->schemaClassifier->honoursNullable($beside)
                     && $siblingType !== 'null'
                     && !(is_array($siblingType) && in_array('null', $siblingType, true))
                 ) {
@@ -8901,34 +8555,12 @@ final class GenerateDtoCommand extends Command
      */
     private function unionRefTarget(string $ref): array
     {
-        // A branch naming an alias (`Alias: {$ref: Hen}`) is the class the alias names: the alias gets
-        // no class of its own, and a marker naming it refused every payload (symfony).
-        $target = $this->unionRefTargetChecks($this->pureAliasEndRef($ref));
-        if (
-            $target === []
-            || (
-                !$this->componentAdmitsNull($this->localComponentDefinition($ref) ?? [])
-                && !$this->componentAdmitsNull($this->localComponentDefinition($this->pureAliasEndRef($ref)) ?? [])
-            )
-        ) {
+        $target = $this->unionRefTargetChecks($ref);
+        if ($target === [] || !$this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($ref) ?? [])) {
             return $target;
         }
 
         return [...$target, 'nullable' => true];
-    }
-
-    /**
-     * The `$ref` a local alias component's chain ends at (`redirectPureAliasReferences()`); any other
-     * `$ref` as it is.
-     */
-    private function pureAliasEndRef(string $ref): string
-    {
-        $prefix = '#/components/schemas/';
-        if (!str_starts_with($ref, $prefix)) {
-            return $ref;
-        }
-
-        return $this->pureAliasClasses[$this->schemaClassName(substr($ref, strlen($prefix)))] ?? $ref;
     }
 
     /**
@@ -9011,7 +8643,7 @@ final class GenerateDtoCommand extends Command
                 if ($type === 'null' || $type === ['null']) {
                     return true;
                 }
-                if (($branch['nullable'] ?? null) === true && $this->isNullOnlyBranch($branch)) {
+                if ($this->schemaClassifier->honoursNullable($branch) && $this->isNullOnlyBranch($branch)) {
                     return true;
                 }
             }
@@ -9092,7 +8724,7 @@ final class GenerateDtoCommand extends Command
             return $schema;
         }
         $refs = [];
-        $nullable = ($schema['nullable'] ?? null) === true;
+        $nullable = $this->schemaClassifier->honoursNullable($schema);
         foreach ($schema[$keywords[0]] as $member) {
             if (is_array($member) && array_keys($member) === ['type'] && $member['type'] === 'null') {
                 $nullable = true;
@@ -9113,12 +8745,15 @@ final class GenerateDtoCommand extends Command
         // class that gets built, so a value without it is refused at the tag even where a member does
         // not require it: the hydration has nothing to dispatch on. Asked of an object only: what else
         // the value may be is the `type` below — a `nullable` written beside the whole (a container's
-        // null item) must not meet the tag.
+        // null item) must not meet the tag. The `then` names `object` again: where a decoded list cannot be
+        // told from a map keyed 0, 1, … (yii3, symfony) the `if` takes a list for an object, and a `required`
+        // with no `type: object` beside it lets a list through — `anyOf: [$ref Shape, $ref Plain]` took `[1, 2]`.
         $allOf = [
             ...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []),
             [
                 'if' => ['type' => 'object'],
                 'then' => [
+                    'type' => 'object',
                     'required' => [$tag],
                     'properties' => [$tag => ['enum' => array_map('strval', array_keys($mapping)), 'x-php-inline-enum' => true]],
                 ],
@@ -9181,6 +8816,17 @@ final class GenerateDtoCommand extends Command
         // alone said otherwise: a property of an inlined object read as depth 0, so its own `$ref`
         // was left for the scrubber to drop and the values under it went unchecked again.
         $belowMaterialization = $belowMaterialization || $depth >= 2;
+
+        // A nullable reference spelled as the wrapper — `{allOf: [{$ref: X}], nullable: true, A}`, how
+        // laravel-data holds a nullable reference item (`laravelDataHeldNullableReferenceItem()`) — is
+        // inlined as the bare reference it is wherever its member would be: the target's keywords beside
+        // the `nullable`, which relaxes them. Inlined inside the wrapper, the `nullable` stood one level
+        // above the `type: object` it relaxes, and the member refused the null.
+        $bared = $belowMaterialization || $depth >= 1 ? $this->nullableWrappedReferenceBared($schema) : null;
+        if ($bared !== null) {
+            $schema = $bared;
+            $belowMaterialization = true;
+        }
 
         // A `$ref` is an in-place applicator like an `allOf` branch: what its target evaluates counts for
         // an `unevaluated*` written beside it. The reference itself is the PHP type — a class or a list
@@ -9261,7 +8907,7 @@ final class GenerateDtoCommand extends Command
                     // 2.15.8, and never at D. Now it is checked as deep as the document is named.
                     $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
                     $refInlineBudget--;
-                    unset($schema['$ref']);
+                    $schema = array_diff_key($schema, ['$ref' => true]);
                     $schema += $definition;
                     // Symfony checks an inlined member of a discriminated union by the tag, which names
                     // the member by its class: the branch keeps that name, as the extraction reads it.
@@ -9289,6 +8935,19 @@ final class GenerateDtoCommand extends Command
                         } finally {
                             $this->constraintSourceFile = $sourceFileBefore;
                         }
+                    }
+                    // A component that is itself the nullable wrapper (`Teala: {allOf: [{$ref: X}], nullable:
+                    // true}`) is inlined as the bare reference it is, as above. (Written in another document,
+                    // the call above read it so already.)
+                    $bared = $this->nullableWrappedReferenceBared($schema);
+                    if ($bared !== null) {
+                        return $this->inlineNestedContainerValidation(
+                            schema: $bared,
+                            depth: $depth,
+                            belowMaterialization: true,
+                            refInlineBudget: $refInlineBudget,
+                            seenRefs: $seenRefs,
+                        );
                     }
                 }
             }
@@ -9450,7 +9109,30 @@ final class GenerateDtoCommand extends Command
             }
         }
 
-        return $this->scalarAllOfFlattened($this->foldNullableReferenceAllOf($schema));
+        return $this->scalarAllOfFlattened($schema);
+    }
+
+    /**
+     * `{allOf: [{$ref: X}], nullable: true, A}` — the wrapper of a bare reference with a `nullable` the
+     * classifier honours beside it — as `{$ref: X, nullable: true, A}`; null for anything else.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>|null
+     */
+    private function nullableWrappedReferenceBared(array $schema): ?array
+    {
+        $ref = $this->schemaClassifier->wrappedReference($schema);
+        if ($ref === null || $schema['allOf'] !== [['$ref' => $ref]] || !$this->schemaClassifier->honoursNullable($schema)) {
+            return null;
+        }
+        $bare = ['$ref' => $ref];
+        foreach ($schema as $keyword => $value) {
+            if ($keyword !== 'allOf') {
+                $bare[$keyword] = $value;
+            }
+        }
+
+        return $bare;
     }
 
     /**
@@ -9529,37 +9211,6 @@ final class GenerateDtoCommand extends Command
     private function withInlineEnumMarked(array $merged): array
     {
         return is_array($merged['enum'] ?? null) && $merged['enum'] !== [] ? [...$merged, 'x-php-inline-enum' => true] : $merged;
-    }
-
-    /**
-     * OpenAPI 3.0 has no nullable `$ref`, so a document writes one as `nullable: true` beside a
-     * one-branch `allOf` — and the generator reads it that way, declaring the property `?Person`. Once
-     * the branch is inlined, though, `nullable` sat one level above the `type: object` it was meant to
-     * relax: the null passed the outer schema and failed the branch, "must be of type object". The
-     * branch is lifted next to its `nullable`, where it means what the document meant. Only an inlined
-     * branch, and only when no keyword appears on both levels — anything else stays as written.
-     *
-     * @param array<string, mixed> $schema
-     * @return array<string, mixed>
-     */
-    private function foldNullableReferenceAllOf(array $schema): array
-    {
-        $allOf = $schema['allOf'] ?? null;
-        if (($schema['nullable'] ?? false) !== true || !is_array($allOf) || count($allOf) !== 1) {
-            return $schema;
-        }
-        $branch = $allOf[array_key_first($allOf)];
-        if (!is_array($branch) || array_key_exists('$ref', $branch)) {
-            return $schema;
-        }
-        $outer = [];
-        foreach ($schema as $keyword => $value) {
-            if ($keyword !== 'allOf') {
-                $outer[$keyword] = $value;
-            }
-        }
-
-        return array_intersect_key($branch, $outer) === [] ? [...$outer, ...$branch] : $schema;
     }
 
     /**
@@ -9646,6 +9297,26 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
+     * Symfony mode: whether a `$ref` two containers deep names a discriminated union component the
+     * serializer builds — an interface whose `#[DiscriminatorMap]` names every member, none of them
+     * written by another document. See `nestedContainerValueBaseDocType()`.
+     */
+    private function symfonyBuildsNestedUnionRef(string $ref, ?string $currentSourceFile): bool
+    {
+        if ($this->attributeMode !== self::ATTRIBUTE_MODE_SYMFONY) {
+            return false;
+        }
+        $className = $this->nestedRefClassName($ref, $currentSourceFile);
+        $definition = $className === null ? null : $this->dtoSchemas[$className] ?? null;
+
+        return $className !== null
+            && array_key_exists($className, $this->discriminatorSchemas)
+            && is_array($definition)
+            && $this->rendersAsUnion($definition)
+            && !$this->symfonyUnionClassHasMemberWrittenElsewhere($className);
+    }
+
+    /**
      * The definition behind a `$ref` to an OBJECT-shaped component, for a position where no class is
      * generated for it.
      *
@@ -9669,13 +9340,6 @@ final class GenerateDtoCommand extends Command
         $className = $this->nestedRefClassName($ref, $currentSourceFile);
         if ($className === null) {
             return null;
-        }
-        // An alias (`Amber: {$ref: Azure}`) is the component it names: its own definition is only the
-        // reference, so nothing was inlined, and a Symfony union branch naming it stayed "is that
-        // class" against a value that is never hydrated.
-        $aliasEnd = $this->pureAliasClasses[$className] ?? null;
-        if (is_string($aliasEnd)) {
-            $className = $this->schemaClassName(substr($aliasEnd, strlen('#/components/schemas/')));
         }
 
         $definition = $this->dtoSchemas[$className] ?? null;
@@ -9753,7 +9417,16 @@ final class GenerateDtoCommand extends Command
         ) {
             // A registered enum carries its PHP backing type: `int`, not the schema's `integer`. Only
             // `string` was recognised, so an integer enum two containers down was validated by nothing.
-            return ['type' => $enum['type'] === 'int' ? 'integer' : $enum['type'], 'enum' => $enum['values']];
+            $inlined = ['type' => $enum['type'] === 'int' ? 'integer' : $enum['type'], 'enum' => $enum['values']];
+            // The registered enum keeps its members, not its null: a nullable enum named where nothing
+            // materializes (a `prefixItems` slot) refused the `null` it admits, in every mode.
+            $raw = $this->rawSchemasByClass[$className] ?? null;
+            if (is_array($raw) && $this->schemaClassifier->declaresNull($raw)) {
+                $inlined['nullable'] = true;
+                $inlined['enum'][] = null;
+            }
+
+            return $inlined;
         }
 
         return null;
@@ -9884,7 +9557,7 @@ final class GenerateDtoCommand extends Command
                 $extracted = $this->withItemEnumMembers($extracted, $constraints[$key]);
             }
             if ($extracted === []) {
-                unset($constraints[$key]);
+                $constraints = array_diff_key($constraints, [$key => true]);
             } else {
                 $constraints[$key] = $extracted;
             }
@@ -9908,7 +9581,7 @@ final class GenerateDtoCommand extends Command
                 $extracted = $this->withItemEnumMembers($extracted, $constraints[$boolOrSchemaKey]);
             }
             if ($extracted === []) {
-                unset($constraints[$boolOrSchemaKey]);
+                $constraints = array_diff_key($constraints, [$boolOrSchemaKey => true]);
             } else {
                 $constraints[$boolOrSchemaKey] = $extracted;
             }
@@ -9959,7 +9632,7 @@ final class GenerateDtoCommand extends Command
                 }
             }
             if ($scrubbed === []) {
-                unset($constraints[$key]);
+                $constraints = array_diff_key($constraints, [$key => true]);
             } else {
                 $constraints[$key] = $scrubbed;
             }
@@ -10028,13 +9701,65 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
+     * The type the values of a schema with no `type` name: `{const: tint}` admits the string `tint` and
+     * nothing else, so the property is a `string`, as a typeless `enum` of strings is a string enum. It was
+     * `mixed`, the one declaration that says nothing. The same holds for the `enum` no enum class can carry
+     * — booleans and fractions, which is also how a 3.1 `const: true` or `const: 0.5` arrives here
+     * ({@see SchemaNormalizer}). Values of different kinds, a `null` among them, a list or an object leave
+     * the property untyped; so do an integer alone and, in yii3, any non-string value (below).
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function typeOfTypelessValues(array $schema): ?string
+    {
+        if (array_key_exists('const', $schema)) {
+            $values = [$schema['const']];
+        } elseif (is_array($schema['enum'] ?? null) && $schema['enum'] !== []) {
+            $values = $schema['enum'];
+        } else {
+            return null;
+        }
+
+        $types = array_values(array_unique(array_map(
+            callback: static fn(mixed $value): ?string => match (true) {
+                is_string($value) => 'string',
+                is_int($value), is_float($value) => is_int($value) ? 'integer' : 'number',
+                is_bool($value) => 'boolean',
+                default => null,
+            },
+            array: array_values($values),
+        )));
+        if (in_array(null, $types, true)) {
+            return null;
+        }
+        sort($types);
+        // An integer alone stays untyped: `const: 1` admits the JSON `1.0` (2020-12 §6.1.1), and the
+        // Symfony serializer refuses a float for an `int` property before any constraint runs. Beside a
+        // fraction it is a `float`, which takes both.
+        $type = match (true) {
+            $types === ['integer', 'number'] => 'number',
+            $types === ['integer'] => null,
+            count($types) === 1 => $types[0],
+            default => null,
+        };
+
+        // The yii3 hydrator casts a value to the property's scalar type before any rule runs: typed
+        // `int`, `"4"` arrives as `4` and meets `const: 4` (README.support-matrix, "a numeric string for
+        // `type: integer`"). Untyped, the value is held as sent and refused. A string type casts nothing.
+        if ($type !== 'string' && $this->attributeMode === self::ATTRIBUTE_MODE_YII3) {
+            return null;
+        }
+
+        return $type;
+    }
+
+    /**
      * @param array<string, mixed> $propertySchema
      * @return array{0: string, 1: bool}
      */
     private function resolvePropertyTypeOfOwner(array $propertySchema, string $ownerClassName, string $propertyName): array
     {
-        $propertySchema = $this->normalizeNullableBranchInAllOf($propertySchema);
-        $nullable = $this->schemaAllowsNull($propertySchema);
+        $nullable = $this->schemaClassifier->declaresNull($propertySchema);
 
         // B: a $ref pointing to a scalar property of an external schema is inlined as that scalar,
         // so we neither emit a bogus class name nor pull in the whole external document.
@@ -10099,24 +9824,6 @@ final class GenerateDtoCommand extends Command
                 $temporalType = $this->resolveTemporalRefType((string)$propertySchema['allOf'][0]['$ref'], $this->getSchemaSourceFile($ownerClassName));
                 if ($temporalType !== null) {
                     return [$temporalType, $nullable];
-                }
-
-                // A scalar alias has no class: the wrapped member itself, with what stands beside the
-                // `allOf` merged into it (`{allOf: [{$ref: Mauve, multipleOf: 2}], nullable: true}`), is
-                // the value. Typed by the alias's name, the property named a class never written.
-                $member = $this->allOfWrappedReference($propertySchema);
-                if (
-                    is_string($member['$ref'] ?? null)
-                    && $this->scalarAliasDefinition($member['$ref'], $this->getSchemaSourceFile($ownerClassName)) !== null
-                ) {
-                    /** @var array<string, mixed> $member */
-                    [$memberType, $memberNullable] = $this->resolvePropertyType(
-                        propertySchema: $this->inlineScalarAliasRef($member, $ownerClassName),
-                        ownerClassName: $ownerClassName,
-                        propertyName: $propertyName,
-                    );
-
-                    return [$memberType, $nullable || $memberNullable];
                 }
 
                 $refType = $this->schemaRefToClassName(
@@ -10245,7 +9952,7 @@ final class GenerateDtoCommand extends Command
             $enumName = $ownerClassName . $this->normalizeClassName($propertyName);
             $type = $this->resolveEnumBackingType($propertySchema);
             /** @var array<int, string|int> $values */
-            $values = $propertySchema['enum'];
+            $values = $this->enumClassSpelling($propertySchema)['enum'];
             $this->registerEnum(
                 enumName: $enumName,
                 type: $type,
@@ -10258,7 +9965,7 @@ final class GenerateDtoCommand extends Command
             return [$enumName, $nullable];
         }
 
-        $type = $propertySchema['type'] ?? null;
+        $type = $propertySchema['type'] ?? $this->typeOfTypelessValues($propertySchema);
 
         if (is_array($type)) {
             $nonNullTypes = array_values(
@@ -10350,7 +10057,7 @@ final class GenerateDtoCommand extends Command
             }
 
             // An item that names a nullable array alias admits null like the alias does.
-            $itemNullable = $this->schemaAllowsNull($items) || $this->arrayAliasAllowsNull(
+            $itemNullable = $this->schemaClassifier->declaresNull($items) || $this->arrayAliasAllowsNull(
                 ref: is_string($items['$ref'] ?? null) ? $items['$ref'] : null,
             );
             $itemPrefix = $itemNullable ? '?' : '';
@@ -10402,7 +10109,7 @@ final class GenerateDtoCommand extends Command
                     $enumName = $ownerClassName . $this->normalizeClassName($propertyName) . 'Item';
                     $enumType = $this->resolveEnumBackingType($items);
                     /** @var array<int, string|int> $values */
-                    $values = $items['enum'];
+                    $values = $this->enumClassSpelling($items)['enum'];
                     $this->registerEnum(
                         enumName: $enumName,
                         type: $enumType,
@@ -10434,6 +10141,28 @@ final class GenerateDtoCommand extends Command
                 [$itemClassName, $itemClassNullable] = $composedItemClass;
 
                 return ['array<' . $this->composePhpTypeHint($itemClassName, $itemNullable || $itemClassNullable) . '>', $nullable];
+            }
+
+            // A temporal ITEM behind a composition — `items: {allOf: [{format: date}]}`, `{oneOf:
+            // [{format: date}]}`, `{anyOf: [{format: date}, {type: null}]}` — is a date, as the plain
+            // `items: {format: date}` is and as the same schema is as a property or a map value. Left
+            // to the mapping below the list stayed one of wire strings while every other spelling
+            // held DateTimeImmutable objects.
+            if ($itemsType === null && $this->unionBranchTemporalFormats(branch: $items, depth: 0) !== []) {
+                [$composedItemType, $composedItemNullable] = $this->resolvePropertyType(
+                    propertySchema: $items,
+                    ownerClassName: $ownerClassName,
+                    propertyName: $propertyName . 'Item',
+                );
+                // Not in Symfony mode when the item admits null: its `ArrayDenormalizer` hands a null
+                // element to `DateTimeNormalizer`, which refuses it — the boundary the plain
+                // `items: {type: [string, null], format: date}` hits (README.support-matrix). Held as
+                // the strings it arrives as, the null the document allows stays accepted.
+                $symfonyRefusesNullItem = $this->attributeMode === self::ATTRIBUTE_MODE_SYMFONY
+                    && ($itemNullable || $composedItemNullable);
+                if ($composedItemType === 'DateTimeImmutable' && !$symfonyRefusesNullItem) {
+                    return ['array<' . $this->composePhpTypeHint('DateTimeImmutable', $itemNullable || $composedItemNullable) . '>', $nullable];
+                }
             }
 
             // A list of lists. Left to the scalar mapping below it landed on `default => 'mixed'`, so
@@ -10557,42 +10286,7 @@ final class GenerateDtoCommand extends Command
     private function isNullBranch(array $branch): bool
     {
         return ($branch['type'] ?? null) === 'null'
-            || (($branch['nullable'] ?? false) === true && $this->isNullOnlyBranch($branch));
-    }
-
-    /**
-     * @param array<string, mixed> $propertySchema
-     * @return array<string, mixed>
-     */
-    private function normalizeNullableBranchInAllOf(array $propertySchema): array
-    {
-        if (!array_key_exists('allOf', $propertySchema) || !is_array($propertySchema['allOf'])) {
-            return $propertySchema;
-        }
-
-        $nullable = (bool)($propertySchema['nullable'] ?? false);
-        $filteredAllOf = [];
-        $hadNullableBranch = false;
-
-        foreach ($propertySchema['allOf'] as $item) {
-            if (is_array($item) && count($item) === 1 && ($item['nullable'] ?? null) === true) {
-                $nullable = true;
-                $hadNullableBranch = true;
-                continue;
-            }
-
-            $filteredAllOf[] = $item;
-        }
-
-        if (!$hadNullableBranch) {
-            return $propertySchema;
-        }
-
-        $normalized = $propertySchema;
-        $normalized['allOf'] = $filteredAllOf;
-        $normalized['nullable'] = $nullable;
-
-        return $normalized;
+            || ($this->schemaClassifier->honoursNullable($branch) && $this->isNullOnlyBranch($branch));
     }
 
     /**
@@ -10756,7 +10450,7 @@ final class GenerateDtoCommand extends Command
         }
 
         $topLevel = $propertySchema;
-        unset($topLevel['allOf']);
+        $topLevel = array_diff_key($topLevel, ['allOf' => true]);
         $resolved = array_replace_recursive($resolved, $topLevel);
 
         // Only a merge that ends up describing a concrete value is usable here: a branch set of
@@ -10838,10 +10532,10 @@ final class GenerateDtoCommand extends Command
     ): array {
         $variants = $propertySchema[$keyword] ?? null;
         if (!is_array($variants)) {
-            return ['mixed', (bool)($propertySchema['nullable'] ?? false)];
+            return ['mixed', $this->schemaClassifier->honoursNullable($propertySchema)];
         }
 
-        $nullable = (bool)($propertySchema['nullable'] ?? false);
+        $nullable = $this->schemaClassifier->honoursNullable($propertySchema);
         $types = [];
         $membersByBranch = [];
         $branchKinds = [];
@@ -10876,7 +10570,7 @@ final class GenerateDtoCommand extends Command
             // OpenAPI 3.0 idiom for "X or null": a bare `{nullable: true}` branch (no type/$ref/
             // composition) just adds null to the union. Treat it as the null branch instead of
             // letting it resolve to `mixed` and collapse the whole union to mixed.
-            if (($variant['nullable'] ?? false) === true && $this->isNullOnlyBranch($variant)) {
+            if ($this->schemaClassifier->honoursNullable($variant) && $this->isNullOnlyBranch($variant)) {
                 $nullable = true;
                 continue;
             }
@@ -11085,7 +10779,7 @@ final class GenerateDtoCommand extends Command
         }
         $definition = $this->localSchemaDefinitionForRef($ref);
         $referencedType = $definition['type'] ?? null;
-        if ($definition === null || $referencedType === null || $this->schemaAllowsNull($definition) || $this->componentAdmitsNull($definition)) {
+        if ($definition === null || $referencedType === null || $this->schemaClassifier->declaresNull($definition) || $this->schemaClassifier->componentAdmitsNull($definition)) {
             return $propertySchema;
         }
 
@@ -11123,7 +10817,7 @@ final class GenerateDtoCommand extends Command
             return $propertySchema;
         }
 
-        unset($propertySchema['$ref']);
+        $propertySchema = array_diff_key($propertySchema, ['$ref' => true]);
 
         // Its values read as the type reads them, as for a list alias (`inlineArrayAliasForConstraints()`):
         // a value `$ref` to a class component that admits null — `type: [object, null]`, 3.0 `nullable:
@@ -11152,6 +10846,75 @@ final class GenerateDtoCommand extends Command
      * @return array<string, mixed>
      */
     private function inlineSharedMemberUnionRef(array $propertySchema): array
+    {
+        $inlined = $this->sharedMemberUnionRefInlined($propertySchema);
+        if ($inlined !== $propertySchema) {
+            return $inlined;
+        }
+
+        return $this->sharedMemberUnionBranchesInlined($propertySchema);
+    }
+
+    /**
+     * The same union as a BRANCH of another, undiscriminated union — written on the property
+     * (`oneOf: [$ref Pet, {type: integer}]`) or a component the property names (`$ref PetOrTag`): the
+     * branch is the union inline, so the property is typed by the members (`Cat|Dog|int`) and the tag
+     * picks one. Kept as the base, a member placed by `--ref` was refused by runtime ("must extend or
+     * implement Pet") and a `TypeError` in laravel and laravel-data, as the bare reference was.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    private function sharedMemberUnionBranchesInlined(array $propertySchema): array
+    {
+        if (!in_array($this->attributeMode, [self::ATTRIBUTE_MODE_RUNTIME, self::ATTRIBUTE_MODE_LARAVEL, self::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
+            return $propertySchema;
+        }
+        $union = $propertySchema;
+        $siblings = [];
+        $ref = $propertySchema['$ref'] ?? null;
+        if (is_string($ref)) {
+            $definition = str_starts_with($ref, '#/components/schemas/') ? $this->localComponentDefinition($ref) : null;
+            if ($definition === null || array_key_exists('discriminator', $definition)) {
+                return $propertySchema;
+            }
+            $union = $definition;
+            foreach ($propertySchema as $keyword => $value) {
+                if ($keyword !== '$ref') {
+                    $siblings[$keyword] = $value;
+                }
+            }
+        }
+        if (array_key_exists('discriminator', $union)) {
+            return $propertySchema;
+        }
+        $changed = false;
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $union[$keyword] ?? null;
+            if (!is_array($branches) || !array_is_list($branches)) {
+                continue;
+            }
+            foreach ($branches as $index => $branch) {
+                if (!is_array($branch) || !is_string($branch['$ref'] ?? null)) {
+                    continue;
+                }
+                $inlinedBranch = $this->sharedMemberUnionRefInlined($branch);
+                if ($inlinedBranch !== $branch) {
+                    $branches[$index] = $inlinedBranch;
+                    $changed = true;
+                }
+            }
+            $union[$keyword] = $branches;
+        }
+
+        return $changed ? $siblings + $union : $propertySchema;
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    private function sharedMemberUnionRefInlined(array $propertySchema): array
     {
         $reference = $this->unionReferenceTheSchemaConsistsOf($propertySchema);
         if (!in_array($this->attributeMode, [self::ATTRIBUTE_MODE_RUNTIME, self::ATTRIBUTE_MODE_LARAVEL, self::ATTRIBUTE_MODE_LARAVEL_DATA], true) || $reference === null || !str_starts_with($reference['ref'], '#/components/schemas/')) {
@@ -11288,7 +11051,7 @@ final class GenerateDtoCommand extends Command
             $allOf = $propertySchema['allOf'];
             $onlyRef = $allOf[0]['$ref'] ?? null;
             if (is_string($onlyRef) && $this->scalarAliasDefinition($onlyRef, $sourceFile) !== null) {
-                unset($propertySchema['allOf']);
+                $propertySchema = array_diff_key($propertySchema, ['allOf' => true]);
                 $propertySchema['$ref'] = $onlyRef;
                 $ref = $onlyRef;
             }
@@ -11303,7 +11066,7 @@ final class GenerateDtoCommand extends Command
             return $propertySchema;
         }
 
-        unset($propertySchema['$ref']);
+        $propertySchema = array_diff_key($propertySchema, ['$ref' => true]);
 
         return $this->besideReferencedSchema(
             own: $propertySchema,
@@ -11397,13 +11160,9 @@ final class GenerateDtoCommand extends Command
         if (!is_string($schema['$ref'] ?? null) && !$this->isSingleRefAllOf($schema)) {
             // A bare `oneOf` / `anyOf` one level down — a union inside a union, a union as a map value
             // — names its aliases one level further down still: `anyOf: [{oneOf: [$ref Word, bool]},
-            // null]` was typed `Word|bool|null`, `additionalProperties: {anyOf: [$ref Count]}` was
-            // `array<string, Count>`, and neither class is ever written.
+            // null]` was typed `Word|bool|null`, and its class is never written.
             if ($this->isBareUnionSchema($schema)) {
-                return $this->unwrapSingleBranchUnion(
-                    inlined: $this->inlineScalarAliasBranches(propertySchema: $schema, ownerClassName: $ownerClassName, depth: $depth + 1),
-                    original: $schema,
-                );
+                return $this->inlineScalarAliasBranches(propertySchema: $schema, ownerClassName: $ownerClassName, depth: $depth + 1);
             }
 
             // A list one level down names its items' alias the way the property's own list does
@@ -11445,10 +11204,6 @@ final class GenerateDtoCommand extends Command
             // longer be the same schema — the two collide on the class name.
             return $schema;
         }
-        // `allOf: [{$ref: Alias}]` is the reference spelled longer — 3.0's way to put keywords beside
-        // it. Left wrapped, a branch or map value naming a scalar or array alias was typed by the
-        // alias's class, which is never written: `Weight|string`, `array<string, Num>`.
-        $schema = $this->unwrapArrayAliasAllOf($schema);
         $inlined = $this->inlineScalarAliasRef($schema, $ownerClassName);
         if (array_key_exists('$ref', $inlined)) {
             return $inlined;
@@ -11478,35 +11233,6 @@ final class GenerateDtoCommand extends Command
             && !array_key_exists('additionalProperties', $schema)
             && !array_key_exists('items', $schema)
             && !array_key_exists('type', $schema);
-    }
-
-    /**
-     * `anyOf: [$ref Count]` with nothing beside it is the reference spelled longer. Once the alias is
-     * inlined the one branch IS the value schema, and a map typed by it reads `array<string, int>` the
-     * way `additionalProperties: {$ref: Count}` always did.
-     *
-     * @param array<mixed> $inlined
-     * @param array<mixed> $original
-     * @return array<mixed>
-     */
-    private function unwrapSingleBranchUnion(array $inlined, array $original): array
-    {
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $branches = $original[$keyword] ?? null;
-            if (
-                array_keys($original) === [$keyword]
-                && is_array($branches)
-                && count($branches) === 1
-                && is_array($branches[0] ?? null)
-                && is_string($branches[0]['$ref'] ?? null)
-                && is_array($inlined[$keyword][0] ?? null)
-                && !array_key_exists('$ref', $inlined[$keyword][0])
-            ) {
-                return $inlined[$keyword][0];
-            }
-        }
-
-        return $inlined;
     }
 
     /**
@@ -11595,11 +11321,7 @@ final class GenerateDtoCommand extends Command
      */
     private function isSingleRefAllOf(array $schema): bool
     {
-        $allOf = $schema['allOf'] ?? null;
-
-        return is_array($allOf)
-            && count($allOf) === 1
-            && $this->isAnnotatedReference($allOf[0] ?? null);
+        return $this->schemaClassifier->wrappedReference($schema) !== null;
     }
 
     /**
@@ -12131,6 +11853,23 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
+     * Whether a reference names a backed-enum component — a scalar value, though its own class. An
+     * `allOf` fragment naming one (`allOf: [{type: string}, {$ref: Hue}]`) folds to that scalar like a
+     * fragment naming a plain alias: read as no scalar, a union of it and two object branches became a
+     * union interface of the objects only, and every enum value was refused as no object.
+     */
+    private function isEnumComponentReference(string $ref): bool
+    {
+        $pointer = $this->componentPointer($ref);
+        if ($pointer === null) {
+            return false;
+        }
+        $enum = $this->enumSchemas[$this->schemaClassName($this->componentNameInPointer($pointer))] ?? null;
+
+        return is_array($enum) && $this->hasScalarValues($enum);
+    }
+
+    /**
      * Whether an `allOf` branch merges into a scalar: every member a scalar fragment — `{type:
      * integer}`, `{multipleOf: 5}` — or the one member a reference to a scalar alias (3.0's way to put
      * `nullable` beside it), and at least one of them naming the scalar type. Read as no scalar, a union
@@ -12167,7 +11906,10 @@ final class GenerateDtoCommand extends Command
                     !is_string($fragment['$ref'])
                     || !$this->isValueBoundReference($fragment)
                     || !$this->hasScalarValues($fragment)
-                    || !$this->isScalarUnionBranch(branch: ['$ref' => $fragment['$ref']], depth: $depth)
+                    || (
+                        !$this->isScalarUnionBranch(branch: ['$ref' => $fragment['$ref']], depth: $depth)
+                        && !$this->isEnumComponentReference($fragment['$ref'])
+                    )
                 ) {
                     return false;
                 }
@@ -12403,7 +12145,7 @@ final class GenerateDtoCommand extends Command
 
         return $this->composePhpTypeHint(
             type: $this->nestedContainerValueBaseDocType($schema, $remainingDepth, $currentSourceFile),
-            nullable: $this->schemaAllowsNull($schema) || (is_array($referenced) && $this->componentAdmitsNull($referenced)),
+            nullable: $this->schemaClassifier->declaresNull($schema) || (is_array($referenced) && $this->schemaClassifier->componentAdmitsNull($referenced)),
         );
     }
 
@@ -12437,7 +12179,15 @@ final class GenerateDtoCommand extends Command
             // deserializer now hydrates. Naming the class here used to be exactly the lie 2.15.4
             // removed, because the value was the `stdClass` `json_decode()` produced; it is the DTO
             // now, so the name is what is true. Deeper the hydration stops and so does the name.
-            if ($remainingDepth === self::NESTED_CONTAINER_DOC_DEPTH && $this->nestedObjectRefDefinition($ref, $currentSourceFile) !== null) {
+            //
+            // A discriminated union component there is named in Symfony mode too, where the definition
+            // above leaves its branches out: the serializer builds it through the interface's
+            // `#[DiscriminatorMap]` at this depth as it does one container up. Read as `mixed`, the
+            // items of `array<array<Shape>>` stayed the decoded arrays and the getter promised nothing.
+            if (
+                $remainingDepth === self::NESTED_CONTAINER_DOC_DEPTH
+                && ($this->nestedObjectRefDefinition($ref, $currentSourceFile) !== null || $this->symfonyBuildsNestedUnionRef($ref, $currentSourceFile))
+            ) {
                 return $this->schemaRefToClassName(ref: $ref, currentSourceFile: $currentSourceFile);
             }
 
@@ -12490,13 +12240,13 @@ final class GenerateDtoCommand extends Command
         // map declared `array<string, string>` for a schema that permits nulls, and the declaration is
         // what `DtoNormalizer::validate()` reads: the null the document allows was reported as one the
         // type forbids. The list spelling of the same schema had always been honest here.
-        $valueNullable = $this->schemaAllowsNull($additionalProperties);
+        $valueNullable = $this->schemaClassifier->declaresNull($additionalProperties);
         // A `$ref` to a component that admits null (`Mauve: {type: object, nullable: true}`) admits it as
         // a value too: declared non-null, `{"ka": null}` was refused for a map of them.
         $valueRef = $additionalProperties['$ref'] ?? null;
         if (!$valueNullable && is_string($valueRef) && str_starts_with($valueRef, '#/components/schemas/')) {
             $valueComponent = $this->dtoSchemas[$this->schemaClassName($this->componentNameInPointer($valueRef))] ?? null;
-            $valueNullable = is_array($valueComponent) && $this->componentAdmitsNull($valueComponent);
+            $valueNullable = is_array($valueComponent) && $this->schemaClassifier->componentAdmitsNull($valueComponent);
         }
 
         // A map whose values are themselves containers. Resolved WITHOUT the general resolver, which
@@ -13006,9 +12756,9 @@ final class GenerateDtoCommand extends Command
             $alias = $this->scalarAliasDefinition($ref, $sourceFile);
             if ($alias !== null) {
                 if (array_key_exists('$ref', $schema)) {
-                    unset($schema['$ref']);
+                    $schema = array_diff_key($schema, ['$ref' => true]);
                 } else {
-                    unset($schema['allOf']);
+                    $schema = array_diff_key($schema, ['allOf' => true]);
                 }
 
                 return $this->besideReferencedSchema(
@@ -13022,9 +12772,9 @@ final class GenerateDtoCommand extends Command
         }
 
         if (array_key_exists('$ref', $schema)) {
-            unset($schema['$ref']);
+            $schema = array_diff_key($schema, ['$ref' => true]);
         } else {
-            unset($schema['allOf']);
+            $schema = array_diff_key($schema, ['allOf' => true]);
         }
 
         // Its items read as the type reads them: `anyOf: [{$ref: Shape}, {type: null}]` is the nullable
@@ -13050,40 +12800,6 @@ final class GenerateDtoCommand extends Command
         return $this->isMapLikeObjectSchema($definition) || $this->isPatternPropertiesOnlyObjectSchema($definition)
             ? $definition
             : null;
-    }
-
-    /**
-     * `allOf: [{$ref: ArrayAlias}]` rewritten to the plain `$ref`, so the property is typed and validated
-     * through the alias exactly as the short spelling is. Left wrapped, a required property never learned
-     * that the alias is nullable: it was typed `array`, the rules lacked `nullable`, and a valid `null`
-     * was refused.
-     *
-     * @param array<string, mixed> $propertySchema
-     * @return array<string, mixed>
-     */
-    private function unwrapArrayAliasAllOf(array $propertySchema): array
-    {
-        if (array_key_exists('$ref', $propertySchema) || !$this->isSingleRefAllOf($propertySchema)) {
-            return $propertySchema;
-        }
-
-        $ref = $this->referenceOrSingleRefAllOf($propertySchema);
-        // A map component the same: a plain `$ref` to it is typed as the map, while the `allOf`
-        // spelling — 3.0's way to write a nullable one — named an empty class of that name, which
-        // dropped every value: `{"a": "x"}` passed a map of integers in symfony and yii3.
-        $definition = $ref === null ? null : ($this->arrayAliasDefinition($ref) ?? $this->mapComponentDefinition($ref));
-        if ($ref === null || $definition === null) {
-            return $propertySchema;
-        }
-
-        unset($propertySchema['allOf']);
-        $propertySchema['$ref'] = $ref;
-        // `withNormalizedReferences()` marks only a plain `$ref`, so the unwrapped one is marked here.
-        if (!array_key_exists('nullable', $propertySchema) && $this->schemaAllowsNull($definition)) {
-            $propertySchema['nullable'] = true;
-        }
-
-        return $propertySchema;
     }
 
     /**
@@ -13187,7 +12903,7 @@ final class GenerateDtoCommand extends Command
     {
         $definition = $ref === null ? null : $this->arrayAliasDefinition($ref);
 
-        return $definition !== null && $this->schemaAllowsNull($definition);
+        return $definition !== null && $this->schemaClassifier->declaresNull($definition);
     }
 
     /**
@@ -13209,14 +12925,7 @@ final class GenerateDtoCommand extends Command
      */
     private function referenceOrSingleRefAllOf(array $schema): ?string
     {
-        $ref = $schema['$ref'] ?? null;
-        if (!is_string($ref) && $this->isSingleRefAllOf($schema)) {
-            /** @var array<int, array<string, mixed>> $allOf */
-            $allOf = $schema['allOf'];
-            $ref = $allOf[0]['$ref'];
-        }
-
-        return is_string($ref) ? $ref : null;
+        return $this->schemaClassifier->consistsOfReference($schema);
     }
 
     private function resolveBinaryRefType(string $ref, ?string $currentSourceFile = null): ?string
@@ -13326,12 +13035,6 @@ final class GenerateDtoCommand extends Command
 
         $this->registerExternalSchema(externalFile: $externalFile, schemaName: $schemaName);
         $className = $this->schemaClassName($schemaName);
-        // An alias of another component there names the class its chain ends at — see
-        // `redirectPureAliasReferences()`; the alias itself is never written.
-        $aliasEnd = $this->pureAliasRedirects[$className]['ref'] ?? null;
-        if (is_string($aliasEnd)) {
-            return $this->schemaRefToClassName($aliasEnd);
-        }
         $this->externalSchemaReferences[$className] ??= $ref;
 
         return $className;
@@ -13684,6 +13387,28 @@ final class GenerateDtoCommand extends Command
         $this->twig->addFilter(new TwigFilter(
             name: 'php_doc',
             callable: fn(string $value): string => $this->docBlockText($value),
+        ));
+
+        // The emitted syntax is the run's target's: `syntax('arrayPredicates')` asks the profile's slot by
+        // name, and `|chainable_new` spells an instantiation a member is read off — `(new Foo($x))`, or
+        // `new Foo($x)` where the target has PHP 8.4. Read at render time, so every run gets its own.
+        $this->twig->addFunction(new TwigFunction(
+            name: 'syntax',
+            callable: fn(string $feature): bool => $this->emitterProfile->syntax->uses($feature),
+        ));
+
+        // The attribute line above a method that returns a changed copy: `#[\NoDiscard]` where the target
+        // has PHP 8.5, otherwise nothing.
+        $this->twig->addFunction(new TwigFunction(
+            name: 'copy_result_attribute',
+            callable: fn(): string => $this->emitterProfile->copyResult->attribute(),
+        ));
+
+        $this->twig->addFilter(new TwigFilter(
+            name: 'chainable_new',
+            callable: fn(string $instantiation): string => $this->emitterProfile->syntax->uses(Syntax::NEW_WITHOUT_PARENTHESES)
+                ? $instantiation
+                : '(' . $instantiation . ')',
         ));
 
         return $this->twig;
@@ -14597,7 +14322,7 @@ final class GenerateDtoCommand extends Command
                             $properties[$property['name']] = $property['openApiName'];
                         }
                     } finally {
-                        unset($this->allOfPropertiesInProgress[$refClassName]);
+                        $this->allOfPropertiesInProgress = array_diff_key($this->allOfPropertiesInProgress, [$refClassName => true]);
                     }
                     continue;
                 }
@@ -14612,8 +14337,8 @@ final class GenerateDtoCommand extends Command
 
     /**
      * The names the emitted class takes for itself beside the document's properties: `$this`, which
-     * no parameter may be called; runtime's bag of undeclared keys and its `<property>InPath`-style
-     * source flags; Laravel's presence bookkeeping;
+     * no parameter may be called; runtime's bag of undeclared keys, its notes of the body it was sent
+     * and its `<property>Provided` flags; Laravel's presence bookkeeping;
      * Symfony's `<property>Provided` flag for each property. A document property spelled like one of them generated a class PHP refused
      * to compile — "Cannot redeclare", "Cannot use $this as parameter".
      *
@@ -14625,6 +14350,8 @@ final class GenerateDtoCommand extends Command
         $reserved = ['this' => true];
         if ($this->attributeMode === self::ATTRIBUTE_MODE_RUNTIME) {
             $reserved['undeclaredproperties'] = true;
+            $reserved[strtolower(DtoServiceSupport::RECEIVED_UNDECLARED_KEYS)] = true;
+            $reserved[strtolower(DtoServiceSupport::RECEIVED_EMPTY_JSON_OBJECTS)] = true;
         }
         if ($this->attributeMode === self::ATTRIBUTE_MODE_LARAVEL) {
             $reserved['providedopenapikeys'] = true;
@@ -14640,18 +14367,15 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * The members the emitted class declares for ONE property beside the property itself: runtime's
-     * source flags, Symfony's `<property>Provided`.
+     * The members the emitted class declares for ONE property beside the property itself: the
+     * `<property>Provided` flag of runtime and Symfony mode.
      *
      * @return list<string> lower-cased
      */
     private function memberNamesOfProperty(string $propertyName): array
     {
         return match ($this->attributeMode) {
-            self::ATTRIBUTE_MODE_RUNTIME => array_map(
-                callback: fn(string $source): string => strtolower($this->normalizeTrackingFlagName($propertyName, $source)),
-                array: ['InRequest', 'InPath', 'InQuery', 'InHeader', 'InCookie'],
-            ),
+            self::ATTRIBUTE_MODE_RUNTIME => [strtolower($this->normalizeTrackingFlagName($propertyName, 'Provided'))],
             self::ATTRIBUTE_MODE_SYMFONY => [strtolower($propertyName . 'Provided')],
             default => [],
         };
@@ -14683,8 +14407,8 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * The new name and the members it brings along: `this` renamed to `this2` declares `$this2InPath`,
-     * and a real `this2InPath` beside it was "Cannot redeclare".
+     * The new name and the members it brings along: `this` renamed to `this2` declares `$this2Provided`,
+     * and a real `this2Provided` beside it was "Cannot redeclare".
      *
      * @param array<string, true> $reserved
      * @param array<string, int> $takenLower
@@ -14829,7 +14553,7 @@ final class GenerateDtoCommand extends Command
             }
             $reported[$directory] = true;
             $this->generationWarnings[] = sprintf(
-                '%s holds DTOs generated with --attributes=%s; they are being replaced by %s ones. '
+                '%s holds DTOs generated with --mode=%s; they are being replaced by %s ones. '
                 . 'Every spec that shares this directory (e.g. through --ref) must be generated in one mode.',
                 $directory,
                 $previousMode,
@@ -14867,7 +14591,11 @@ final class GenerateDtoCommand extends Command
     {
         $this->warnAboutReplacedModes($files);
         if (!$this->deferOutputPublication) {
-            (new GeneratedFilePublisher())->publish($files, $ownedDirectories);
+            (new GeneratedFilePublisher())->publish(
+                files: $files,
+                ownedDirectories: $ownedDirectories,
+                checksParse: $this->runningPhpParsesTheOutput(),
+            );
             return;
         }
         foreach ($files as $path => $content) {
@@ -14965,22 +14693,6 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * Whether the DOCUMENT allows null for this schema — either spelling.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private function schemaAllowsNull(array $schema): bool
-    {
-        if (($schema['nullable'] ?? null) === true) {
-            return true;
-        }
-
-        $type = $schema['type'] ?? null;
-
-        return $type === 'null' || (is_array($type) && in_array('null', $type, true));
-    }
-
-    /**
      * Whether a `oneOf`/`anyOf` branch list has a branch that is the null schema and nothing else.
      *
      * @param array<mixed> $branches
@@ -14997,78 +14709,9 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * A component admits null as a whole: `nullable: true` on it, `null` in its 3.1 `type` list, or a
-     * `oneOf`/`anyOf` with a branch that is the null schema and nothing else — or a branch that is a
-     * `$ref` to a component admitting null (`Teal: {anyOf: [$ref Maroon]}`, `Maroon: {type: array,
-     * nullable: true}`), or the 3.0 `{$ref: Amber, nullable: true}`. Only the literal null branch was
-     * read, so a property `$ref Teal` refused the null its member takes, in every mode but runtime.
-     * An inline branch that admits null counts too (`{type: object, nullable: true, …}`, the 3.1
-     * `type: [object, 'null']`), unless its `enum` / `const` leaves null out: a property `$ref Shape`
-     * to such a union was typed without null — a `TypeError` in laravel-data, a refusal elsewhere. And
-     * a one-member `allOf` of a reference admits what that reference admits.
-     *
-     * @param array<mixed> $definition
-     * @param list<string> $visited the references already followed, against a cycle
-     */
-    private function componentAdmitsNull(array $definition, array $visited = []): bool
-    {
-        if (($definition['nullable'] ?? null) === true) {
-            return true;
-        }
-        if (is_array($definition['type'] ?? null) && in_array('null', $definition['type'], true)) {
-            return true;
-        }
-        // `Teal: {allOf: [{$ref: Ochre}]}` is Ochre, its null included; only a `$ref` was followed, so a
-        // valid null was refused for a nullable Ochre spelled through the wrapper.
-        $wrapped = $this->allOfWrappedReference($definition);
-        if (is_string($wrapped['$ref'] ?? null) && $this->referenceAdmitsNull(ref: $wrapped['$ref'], visited: $visited)) {
-            return true;
-        }
-        foreach (['oneOf', 'anyOf'] as $unionKey) {
-            foreach (is_array($definition[$unionKey] ?? null) ? $definition[$unionKey] : [] as $branch) {
-                if (is_array($branch) && in_array($branch['type'] ?? null, ['null', ['null']], true) && count($branch) === 1) {
-                    return true;
-                }
-                if (
-                    is_array($branch)
-                    && $this->isAnnotatedReference($branch)
-                    && (($branch['nullable'] ?? null) === true || $this->referenceAdmitsNull(ref: $branch['$ref'], visited: $visited))
-                ) {
-                    return true;
-                }
-                if (
-                    is_array($branch)
-                    && !array_key_exists('$ref', $branch)
-                    && $this->branchValuesLeaveNullIn($branch)
-                    && $this->componentAdmitsNull($branch, $visited)
-                ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether an inline union branch's `enum` / `const`, if it has one, still lets null through — a
-     * `{type: string, nullable: true, enum: [alpha]}` branch matches no null, whatever `nullable` says.
-     *
-     * @param array<mixed> $branch
-     */
-    private function branchValuesLeaveNullIn(array $branch): bool
-    {
-        if (array_key_exists('const', $branch) && $branch['const'] !== null) {
-            return false;
-        }
-
-        return !is_array($branch['enum'] ?? null) || in_array(null, $branch['enum'], true);
-    }
-
-    /**
      * The 3.1 spelling of a nullable container value, `type: [string, "null"]`, read as the 3.0 one.
      *
-     * `schemaAllowsNull()` above already answers the permission half for both spellings. This answers
+     * `SchemaClassifier::declaresNull()` already answers the permission half for both spellings. This answers
      * the other half: what the value IS once the permission is set aside. Without it a list under 3.1
      * declared a bare `array` — the item type gone, so `DtoNormalizer::validate()` skipped the items
      * altogether — and a map declared `array<string, string>`, which forbade the very null the
@@ -15107,7 +14750,7 @@ final class GenerateDtoCommand extends Command
             }
             // A branch carrying `nullable` — an inline one, or a `$ref` to a component that admits
             // null — lets the null through itself; a `{type: null}` beside it matched it twice.
-            if (($branch['nullable'] ?? null) === true) {
+            if ($this->schemaClassifier->honoursNullable($branch)) {
                 return true;
             }
         }
@@ -15279,13 +14922,13 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * Reports a request body that is an undiscriminated union with no entry point in this mode. Each mode
-     * reaches such a body through something the union interface names or comes with — runtime its
-     * `OPENAPI_UNION_CONSTRAINTS`, laravel `<Union>FormRequest`, laravel-data `<Union>Resolver`
-     * (`laravelUnionBodyMembers()`), symfony and yii3 the `OPENAPI_UNION_MEMBERS` an application tries
-     * the payload against itself — and none has it when a member is not a plain class (`oneOf: [$ref
-     * Circle, $ref Pet]`, `Pet` itself a discriminated union): the interface is all there is, and nothing
-     * validates or builds the payload.
+     * Reports a request body that is an undiscriminated union with no entry point in this mode. Runtime
+     * reaches such a body through the union's `OPENAPI_UNION_CONSTRAINTS`, laravel through the generated
+     * `<Union>FormRequest` (`laravelUnionBodyMembers()`); the other framework modes generate DTOs only,
+     * and the README recipe each gives ("A body that is a union …") tries the payload against the
+     * members the interface names in `OPENAPI_UNION_MEMBERS`. Neither exists when a member
+     * is not a plain class (`oneOf: [$ref Circle, $ref Pet]`, `Pet` itself a discriminated union): the
+     * interface is all there is, and nothing validates or builds the payload.
      *
      * Symfony is told even with the member list: the serializer cannot build an interface, so under
      * `#[MapRequestPayload]` every payload is a 500 until the application tries the members itself.
@@ -15297,32 +14940,44 @@ final class GenerateDtoCommand extends Command
         }
 
         $hasMemberList = $this->undiscriminatedUnionMemberList($className, $this->unionInterfaceMembers($className)) !== null;
-        $missing = match ($this->attributeMode) {
-            self::ATTRIBUTE_MODE_LARAVEL => $this->laravelFormRequest && $this->laravelUnionBodyMembers($className) === null
-                ? $className . 'FormRequest'
-                : null,
-            self::ATTRIBUTE_MODE_LARAVEL_DATA => $this->laravelUnionBodyMembers($className) === null ? $className . 'Resolver' : null,
-            self::ATTRIBUTE_MODE_RUNTIME => $hasMemberList ? null : 'OPENAPI_UNION_CONSTRAINTS',
-            default => $hasMemberList ? null : 'OPENAPI_UNION_MEMBERS',
+        $recipe = match ($this->attributeMode) {
+            self::ATTRIBUTE_MODE_RUNTIME => null,
+            self::ATTRIBUTE_MODE_YII3 => 'README.yii3.md, "A body that is a union"',
+            // Reached only with --no-laravel-form-request: the generated FormRequest is the entry point otherwise.
+            self::ATTRIBUTE_MODE_LARAVEL => 'README.laravel.md, "One FormRequest base class instead of the generated ones"',
+            default => sprintf('README.%s.md, "A body that is a union without a discriminator"', $this->attributeMode),
         };
 
         $warning = null;
-        if ($missing !== null) {
+        if ($this->attributeMode === self::ATTRIBUTE_MODE_LARAVEL && $this->laravelFormRequest) {
+            if ($this->laravelUnionBodyMembers($className) === null) {
+                $warning = sprintf(
+                    'The request body %s is an undiscriminated union whose members are not all plain classes: %s mode '
+                        . 'generates no entry point for it (no %sFormRequest), so nothing validates or builds the payload. '
+                        . 'Add a discriminator, or make every member an object schema.',
+                    $className,
+                    $this->attributeMode,
+                    $className,
+                );
+            }
+        } elseif (!$hasMemberList) {
             $warning = sprintf(
                 'The request body %s is an undiscriminated union whose members are not all plain classes: %s mode '
-                    . 'generates no entry point for it (no %s), so nothing validates or builds the payload. '
+                    . 'generates no entry point for it (no %s), so nothing validates or builds the payload%s. '
                     . 'Add a discriminator, or make every member an object schema.',
                 $className,
                 $this->attributeMode,
-                $missing,
+                $recipe === null ? 'OPENAPI_UNION_CONSTRAINTS' : 'OPENAPI_UNION_MEMBERS',
+                $recipe === null ? '' : ' — the recipe (' . $recipe . ') has no members to try',
             );
         } elseif ($this->attributeMode === self::ATTRIBUTE_MODE_SYMFONY) {
             $warning = sprintf(
                 'The request body %s is an undiscriminated union: the Symfony serializer cannot build the '
                     . 'interface, so #[MapRequestPayload] answers every payload with a 500. Try the members in '
-                    . '%s::OPENAPI_UNION_MEMBERS yourself (README.symfony.md), or add a discriminator.',
+                    . '%s::OPENAPI_UNION_MEMBERS yourself (%s), or add a discriminator.',
                 $className,
                 $className,
+                $recipe,
             );
         }
         if ($warning !== null && !in_array($warning, $this->generationWarnings, true)) {
@@ -15333,7 +14988,7 @@ final class GenerateDtoCommand extends Command
     /**
      * Reports a request body that is a union of a class and a value — `oneOf: [$ref Circle, {type:
      * string}]`, written in the body or as a component it `$ref`s. Such a union is a value alias: no
-     * class stands for it in any mode, so there is no FormRequest, resolver, input class or DTO to
+     * class stands for it in any mode, so there is no payload class, input class or DTO to
      * type-hint, and generation used to report success with only `Circle` written. A union of classes
      * gets an interface instead (`warnAboutUnionBodyWithoutEntryPoint()`), and a plain value body — a
      * string, a list — is not a union of a class and a value.
@@ -15361,15 +15016,12 @@ final class GenerateDtoCommand extends Command
             }
 
             $entryPoint = match ($this->attributeMode) {
-                self::ATTRIBUTE_MODE_LARAVEL => $this->laravelFormRequest ? 'FormRequest' : null,
-                self::ATTRIBUTE_MODE_LARAVEL_DATA => 'Data class or resolver',
+                self::ATTRIBUTE_MODE_LARAVEL => $this->laravelFormRequest ? 'FormRequest' : 'DTO',
+                self::ATTRIBUTE_MODE_LARAVEL_DATA => 'DTO',
                 self::ATTRIBUTE_MODE_SYMFONY => 'payload class',
                 self::ATTRIBUTE_MODE_YII3 => 'input class',
                 default => 'DTO',
             };
-            if ($entryPoint === null) {
-                continue;
-            }
             $warning = sprintf(
                 'The request body of %s%s is a union of a class and a value (%s): %s mode generates no %s for it, '
                     . 'so nothing validates or builds the payload%s. Make the body an object schema, or wrap the '
@@ -15658,7 +15310,7 @@ final class GenerateDtoCommand extends Command
             ));
         }
 
-        unset($pathItem['$ref']);
+        $pathItem = array_diff_key($pathItem, ['$ref' => true]);
 
         return $pathItem + $target;
     }
@@ -15750,7 +15402,7 @@ final class GenerateDtoCommand extends Command
     private function foldAdditionalOperations(array $pathItem): array
     {
         $additional = $pathItem['additionalOperations'] ?? null;
-        unset($pathItem['additionalOperations']);
+        $pathItem = array_diff_key($pathItem, ['additionalOperations' => true]);
 
         if (!is_array($additional)) {
             return $pathItem;
@@ -15988,15 +15640,22 @@ final class GenerateDtoCommand extends Command
                             && is_string($mediaType)
                             && $mediaType !== ''
                         ) {
-                            $this->referencedRequestBodies[] = ['schema' => $schema, 'mediaType' => $mediaType, 'sourceFile' => $schemaSourceFile];
+                            $this->referencedRequestBodies[] = [
+                                'schema' => $schema,
+                                'mediaType' => $mediaType,
+                                'sourceFile' => $schemaSourceFile,
+                                'operation' => strtoupper($method) . ' ' . $path,
+                                'document' => $this->rootSpecFile,
+                                'namesPayload' => false,
+                            ];
                         }
                         continue;
                     }
 
                     // A body that points at a named component declares no NEW class — the component
                     // already has one — but it is still a request payload, and that is what decides
-                    // whether the class gets a FormRequest. Only a LOCAL pointer: a component in an
-                    // external file belongs to whichever run generates that file.
+                    // whether the class gets a FormRequest. A LOCAL pointer here; one into another file
+                    // names a class whose place is known only later (`attributeReferencedRequestBodies()`).
                     $bodyRef = $schema['$ref'] ?? null;
                     if (is_string($bodyRef)) {
                         $referencedSchema = $this->externalPointerSchemaName($bodyRef);
@@ -16021,7 +15680,14 @@ final class GenerateDtoCommand extends Command
                     }
                     if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
                         if (is_string($mediaType) && $mediaType !== '') {
-                            $this->referencedRequestBodies[] = ['schema' => $schema, 'mediaType' => $mediaType, 'sourceFile' => $this->rootSpecFile];
+                            $this->referencedRequestBodies[] = [
+                                'schema' => $schema,
+                                'mediaType' => $mediaType,
+                                'sourceFile' => $this->rootSpecFile,
+                                'operation' => strtoupper($method) . ' ' . $path,
+                                'document' => $this->rootSpecFile,
+                                'namesPayload' => true,
+                            ];
                         }
                         if (!$isInlineUnion) {
                             continue;
@@ -16095,33 +15761,75 @@ final class GenerateDtoCommand extends Command
      *
      * A body declared under a form or multipart type that cannot be pinned to ONE class — a union of
      * several, a reference that leads nowhere generated — takes the JSON-only mark off every class it
-     * may arrive as, and when even those are unknown, off every class: wrongly refusing a request the
-     * document allows breaks valid traffic, while a missing mark only keeps the permissive lookup every
-     * class had before the mark existed. A JSON body needs no such care: it adds only a JSON type,
-     * which cannot make a class look JSON-only that is not.
+     * may arrive as, and when even those are unknown, off every class of its document: wrongly refusing
+     * a request the document allows breaks valid traffic, while a missing mark only keeps the permissive
+     * lookup every class had before the mark existed. A JSON body needs no such care: it adds only a JSON
+     * type, which cannot make a class look JSON-only that is not.
      *
      * A body naming a union component arrives as one of its members, never as the abstract base or
      * the interface generated for the union itself, which nothing can deserialize — so the members
      * are what its media type is attributed to.
      *
-     * Last, a class generated into a place several documents share — a `--ref` target, the `common`
-     * convention — gives the mark up: each document sees only its own operations, so the mark would
-     * differ by document, a mask run refuses the second one for writing the shared file differently,
-     * and with one run per document the last one decides what every other accepts. Unmarked, the
-     * class keeps the permissive lookup it had before the mark existed, whichever document writes it.
+     * A body `$ref` into another file names that class as the operation's payload, as a local one does
+     * — when this run owns the class. A class generated into a place several documents share — a
+     * `--ref` target, the `common` convention — is written by every run that reaches it, so what it is
+     * as a payload (a FormRequest, `#[FromBody]`, the root-array check, the media-type mark) is decided
+     * by its OWN document's operations alone, read off that document (`ownRequestBodiesOf()`), in
+     * every run: the run of its document and a run that references it write the same file. An operation
+     * of this document posting such a class uses it as its own document reads it, and is reported when
+     * that document never receives it as a body, or not under this media type.
      */
     private function attributeReferencedRequestBodies(): void
     {
+        $sharedDocuments = [];
+        foreach (array_keys($this->dtoSchemas) as $className) {
+            $sourceFile = $this->schemaSourceFiles[$className] ?? null;
+            if ($sourceFile !== null && $this->isGeneratedIntoASharedPlace($className)) {
+                $sharedDocuments[$sourceFile] = true;
+            }
+        }
+
+        $payloads = [];
+        foreach (array_keys($this->requestPayloadClasses) as $className) {
+            if ($this->requestBodyOwnerDocument($className) === $this->rootSpecFile) {
+                $payloads[$className] = true;
+            }
+        }
+        $bodies = $this->referencedRequestBodies;
+        foreach (array_keys($sharedDocuments) as $document) {
+            $own = $this->ownRequestBodiesOf($document);
+            foreach ($own['payloads'] as $className) {
+                if ($this->requestBodyOwnerDocument($className) === $document) {
+                    $payloads[$className] = true;
+                }
+            }
+            $bodies = [...$bodies, ...$own['bodies']];
+        }
+
         $uncertain = [];
-        foreach ($this->referencedRequestBodies as $body) {
+        $unmarkedDocuments = [];
+        $foreignBodies = [];
+        foreach ($bodies as $body) {
             $mediaType = $body['mediaType'];
+            $document = $body['document'];
             $wrapped = $this->singleReferenceOfBody($body['schema']);
             $classNames = $wrapped === null
                 ? null
                 : $this->requestBodyArrivalClasses(ref: $wrapped, sourceFile: $body['sourceFile']);
             if ($classNames !== null) {
                 foreach ($classNames as $className) {
-                    $this->recordRequestBodyMediaType(className: $className, mediaType: $mediaType);
+                    if ($this->requestBodyOwnerDocument($className) === $document) {
+                        $this->recordRequestBodyMediaType(className: $className, mediaType: $mediaType);
+                    }
+                }
+                $directRef = $body['schema']['$ref'] ?? null;
+                if ($body['namesPayload'] && is_string($directRef) && !str_starts_with($this->stripDocumentSelfPrefix($directRef), '#')) {
+                    $named = $classNames[0];
+                    if ($this->requestBodyOwnerDocument($named) === $document) {
+                        $payloads[$named] = true;
+                    } else {
+                        $foreignBodies[] = ['operation' => $body['operation'], 'className' => $named, 'mediaType' => $mediaType];
+                    }
                 }
                 continue;
             }
@@ -16131,23 +15839,166 @@ final class GenerateDtoCommand extends Command
             foreach ($this->composedReferencesOfBody($body['schema']) as $reference) {
                 $candidates = $this->requestBodyArrivalClasses(ref: $reference, sourceFile: $body['sourceFile']);
                 if ($candidates === null) {
-                    $this->requestBodyMediaTypes = [];
+                    $unmarkedDocuments[(string)$document] = true;
 
-                    return;
+                    break;
                 }
                 foreach ($candidates as $candidate) {
-                    $uncertain[$candidate] = true;
+                    if ($this->requestBodyOwnerDocument($candidate) === $document) {
+                        $uncertain[$candidate] = true;
+                    }
                 }
             }
         }
 
         $attributed = [];
         foreach ($this->requestBodyMediaTypes as $className => $mediaTypes) {
-            if (!array_key_exists($className, $uncertain) && !$this->isGeneratedIntoASharedPlace($className)) {
+            $owner = (string)$this->requestBodyOwnerDocument($className);
+            if (!array_key_exists($className, $uncertain) && !array_key_exists($owner, $unmarkedDocuments)) {
                 $attributed[$className] = $mediaTypes;
             }
         }
         $this->requestBodyMediaTypes = $attributed;
+        $this->requestPayloadClasses = $payloads;
+
+        foreach ($foreignBodies as $foreign) {
+            $this->warnAboutForeignRequestBody(
+                operation: $foreign['operation'],
+                className: $foreign['className'],
+                mediaType: $foreign['mediaType'],
+            );
+        }
+    }
+
+    /**
+     * Reports an operation whose body is a class of another document that its own document does not
+     * receive as a body under this media type: the class is written as that document reads it, so
+     * nothing makes it this operation's payload (no FormRequest, no `#[FromBody]`, no media-type mark).
+     */
+    private function warnAboutForeignRequestBody(string $operation, string $className, string $mediaType): void
+    {
+        $mediaTypes = $this->requestBodyMediaTypes[$className] ?? [];
+        $isPayload = array_key_exists($className, $this->requestPayloadClasses);
+        if ($isPayload && ($mediaTypes === [] || in_array($mediaType, $mediaTypes, true))) {
+            return;
+        }
+
+        $document = basename((string)$this->requestBodyOwnerDocument($className));
+        $warning = sprintf(
+            'The request body of %s is %s, a class of %s that %s: the class is shared, and is written as its '
+                . 'own document reads it, so %s mode treats it as no request payload of %s. Declare the body '
+                . 'in %s too, or give the operation a schema of its own.',
+            $operation,
+            $className,
+            $document,
+            $isPayload
+                ? sprintf('its operations receive as %s only, not as %s', implode(', ', $mediaTypes), $mediaType)
+                : 'no operation of that document receives as a body',
+            $this->attributeMode,
+            $operation,
+            $document,
+        );
+        if (!in_array($warning, $this->generationWarnings, true)) {
+            $this->generationWarnings[] = $warning;
+        }
+    }
+
+    /**
+     * The document whose operations decide what a class is as a request body: its own document when
+     * it is generated into a place other runs write too, this run's root document otherwise.
+     */
+    private function requestBodyOwnerDocument(string $className): ?string
+    {
+        return $this->isGeneratedIntoASharedPlace($className)
+            ? $this->schemaSourceFiles[$className] ?? null
+            : $this->rootSpecFile;
+    }
+
+    /**
+     * The request bodies a document's OWN operations receive, read off the document as written — what
+     * the run of that document records for them in `extractInlineRequestSchemas()`: each class a body
+     * `$ref`s locally as a payload, and each body that names no class of its own with its media type,
+     * for `attributeReferencedRequestBodies()` to attribute. An inline object body is a class of that
+     * run alone, and is left out.
+     *
+     * @return array{payloads: list<string>, bodies: list<array{schema: array<mixed>, mediaType: string, sourceFile: string|null, operation: string, document: string|null, namesPayload: bool}>}
+     */
+    private function ownRequestBodiesOf(string $document): array
+    {
+        $openApi = $this->preparedDocuments[$document] ?? null;
+        if (!is_array($openApi)) {
+            return ['payloads' => [], 'bodies' => []];
+        }
+
+        $payloads = [];
+        $bodies = [];
+        foreach ($this->collectPathItems($openApi) as $path => $pathItem) {
+            foreach ($pathItem as $method => $operation) {
+                if (!is_string($method) || !$this->isHttpMethod($method) || !is_array($operation)) {
+                    continue;
+                }
+
+                $requestBody = $this->resolveComponentRef($operation['requestBody'] ?? null, 'requestBodies', $openApi);
+                $bodySourceFile = $document;
+                $attributionOnly = false;
+                if (!is_array($requestBody)) {
+                    $reached = $this->resolveComponentAcrossFiles(
+                        node: $operation['requestBody'] ?? null,
+                        section: 'requestBodies',
+                        openApi: $openApi,
+                        sourceFile: $document,
+                    );
+                    if ($reached === null) {
+                        continue;
+                    }
+                    [$requestBody, $bodySourceFile] = $reached;
+                    $attributionOnly = true;
+                }
+                $content = is_array($requestBody['content'] ?? null) ? $requestBody['content'] : [];
+
+                foreach ($content as $mediaType => $mediaTypeObject) {
+                    $schemaSourceFile = $bodySourceFile;
+                    $mediaTypeAttributionOnly = $attributionOnly;
+                    $resolvedMediaType = $attributionOnly ? null : $this->resolveComponentRef($mediaTypeObject, 'mediaTypes', $openApi);
+                    if (!is_array($resolvedMediaType)) {
+                        $reached = $this->resolveComponentAcrossFiles(
+                            node: $mediaTypeObject,
+                            section: 'mediaTypes',
+                            openApi: $openApi,
+                            sourceFile: $bodySourceFile,
+                        );
+                        if ($reached === null) {
+                            continue;
+                        }
+                        [$resolvedMediaType, $schemaSourceFile] = $reached;
+                        $mediaTypeAttributionOnly = true;
+                    }
+                    $schema = $resolvedMediaType['schema'] ?? null;
+                    if (!is_array($schema) || !is_string($mediaType) || $mediaType === '') {
+                        continue;
+                    }
+
+                    $bodyRef = $schema['$ref'] ?? null;
+                    $localName = is_string($bodyRef) ? $this->externalPointerSchemaName($bodyRef) : null;
+                    if (!$mediaTypeAttributionOnly && $localName !== null) {
+                        $payloads[] = $this->schemaClassName($localName);
+                    }
+                    if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
+                        $bodies[] = [
+                            'schema' => $schema,
+                            'mediaType' => $mediaType,
+                            'sourceFile' => $schemaSourceFile,
+                            'operation' => strtoupper($method) . ' ' . $path,
+                            'document' => $document,
+                            // Its own run names a payload by a local `$ref` alone, collected above.
+                            'namesPayload' => false,
+                        ];
+                    }
+                }
+            }
+        }
+
+        return ['payloads' => $payloads, 'bodies' => $bodies];
     }
 
     /**
@@ -16273,7 +16124,7 @@ final class GenerateDtoCommand extends Command
 
     /**
      * The generated class a body `$ref` arrives as, followed through every alias that gets no class
-     * of its own: a local one (`redirectPureAliasReferences()`) and one that only points into another
+     * of its own: a local one (`isAliasComponent()`) and one that only points into another
      * file — with the definition it was generated from and the file that declares it, against which
      * that definition's own `$ref`s resolve. `$sourceFile` is the document the `$ref` is written in.
      * Null when the chain ends anywhere but at a registered component.
@@ -16308,8 +16159,8 @@ final class GenerateDtoCommand extends Command
             $next = null;
             if ($this->isPureExternalSchemaAlias($definition)) {
                 $next = $definition['$ref'];
-            } elseif (array_key_exists($className, $this->pureAliasClasses)) {
-                $next = $this->pureAliasTarget($definition);
+            } elseif ($this->isAliasComponent($definition)) {
+                $next = $this->schemaClassifier->aliasTarget($definition);
             }
             if (!is_string($next)) {
                 return array_key_exists($className, $this->dtoSchemas) || array_key_exists($className, $this->enumSchemas)
@@ -16554,10 +16405,52 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
+     * A nullable enum as the enum class reads it: its members without null, its one non-null `type`.
+     *
+     * The canonical spelling of a nullable enum lists null among the members — the normalizer adds it
+     * beside a 3.0 `nullable: true`, and 3.1 writes `type: [string, "null"], enum: [red, green, null]`
+     * (also what `oneOf: [{enum: …}, {type: null}]` becomes). A backed enum carries strings or integers
+     * only, so the null member made every such schema "not an enum class": the property, item, map value
+     * and component lost their class and fell back to the scalar. The null belongs to the NULLABILITY,
+     * which the schema declares on its own (`declaresNull()`) and the PHP type carries as `?Enum`; the
+     * class is made of the rest. The schema itself is left as written — its validation still reads the
+     * null member.
+     *
+     * Unchanged where nothing but the member admits null (`enum: [red, null]` under `type: string`
+     * refuses null by its type), or where null is the only member.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function enumClassSpelling(array $schema): array
+    {
+        $enum = $schema['enum'] ?? null;
+        if (!is_array($enum) || !in_array(null, $enum, true) || !$this->schemaClassifier->declaresNull($schema)) {
+            return $schema;
+        }
+        $members = array_values(array_filter($enum, static fn(mixed $member): bool => $member !== null));
+        if ($members === []) {
+            return $schema;
+        }
+        $schema['enum'] = $members;
+        $type = $schema['type'] ?? null;
+        if (is_array($type)) {
+            $nonNullTypes = array_values(array_filter($type, static fn(mixed $name): bool => $name !== 'null'));
+            if (count($nonNullTypes) === 1) {
+                $schema['type'] = $nonNullTypes[0];
+            }
+        }
+
+        return $schema;
+    }
+
+    /**
      * @param array<string, mixed> $schema
      */
     private function isEnumSchema(array $schema): bool
     {
+        $schema = $this->enumClassSpelling($schema);
+
         return array_key_exists('enum', $schema)
             && is_array($schema['enum'])
             && $schema['enum'] !== []
@@ -16574,6 +16467,7 @@ final class GenerateDtoCommand extends Command
      */
     private function canGenerateBackedEnumFromSchema(array $schema, bool $requireExplicitType = false): bool
     {
+        $schema = $this->enumClassSpelling($schema);
         $enum = $schema['enum'] ?? null;
         if (!is_array($enum) || $enum === []) {
             return false;
@@ -16621,6 +16515,7 @@ final class GenerateDtoCommand extends Command
      */
     private function resolveEnumBackingType(array $schema): string
     {
+        $schema = $this->enumClassSpelling($schema);
         $type = $schema['type'] ?? null;
         if ($type === null && is_array($schema['enum'] ?? null)) {
             return $this->untypedEnumBackingType($schema['enum']) ?? 'string';
@@ -17415,12 +17310,75 @@ final class GenerateDtoCommand extends Command
                 );
                 $parameterOwners[$schemaName] = $ownerKey;
                 $this->endpointByClass[$this->schemaClassName($schemaName)] = $ownerKey;
+                $this->parameterSummaryByClass[$this->schemaClassName($schemaName)] = $this->parameterSummary(
+                    ownerKey: $ownerKey,
+                    heldParameters: $pathAndQueryParameters,
+                    allParameters: $resolvedParameters,
+                );
                 $this->requestPayloadClasses[$this->schemaClassName($schemaName)] = true;
                 $this->parameterPayloadClasses[$this->schemaClassName($schemaName)] = true;
             }
         }
 
         return $parameterSchemas;
+    }
+
+    /**
+     * The docblock line naming the parameter locations an `<Operation>QueryParams` class holds — only
+     * the ones the operation has. Symfony mode holds the query alone: its other locations reach the
+     * controller apart from the class, and the line says so.
+     *
+     * @param array<mixed> $heldParameters
+     * @param array<mixed> $allParameters
+     */
+    private function parameterSummary(string $ownerKey, array $heldParameters, array $allParameters): string
+    {
+        $held = $this->parameterLocationLabels($heldParameters);
+        $operation = '`' . $ownerKey . '`';
+        if ($this->attributeMode !== self::ATTRIBUTE_MODE_SYMFONY) {
+            return sprintf('All parameters of %s: %s.', $operation, $this->joinLabels($held));
+        }
+        $elsewhere = array_values(array_diff($this->parameterLocationLabels($allParameters), $held));
+        if ($elsewhere === []) {
+            return sprintf('The query parameters of %s.', $operation);
+        }
+
+        return sprintf('The query parameters of %s; its %s parameters are bound apart from this class.', $operation, $this->joinLabels($elsewhere));
+    }
+
+    /**
+     * The locations the parameters sit in, in a fixed order, each once.
+     *
+     * @param array<mixed> $parameters
+     * @return list<string>
+     */
+    private function parameterLocationLabels(array $parameters): array
+    {
+        $present = [];
+        foreach ($parameters as $parameter) {
+            $location = is_array($parameter) ? $parameter['in'] ?? null : null;
+            if (is_string($location)) {
+                $present[$location] = true;
+            }
+        }
+        $labels = [];
+        foreach (['path' => 'path', 'query' => 'query', 'querystring' => 'query string', 'header' => 'header', 'cookie' => 'cookie'] as $location => $label) {
+            if (array_key_exists($location, $present)) {
+                $labels[] = $label;
+            }
+        }
+
+        return $labels;
+    }
+
+    /**
+     * @param list<string> $labels
+     */
+    private function joinLabels(array $labels): string
+    {
+        $last = array_pop($labels);
+
+        return $labels === [] ? (string)$last : implode(', ', $labels) . ' and ' . $last;
     }
 
     /**

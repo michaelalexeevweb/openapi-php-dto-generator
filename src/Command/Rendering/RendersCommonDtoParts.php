@@ -19,6 +19,13 @@ namespace OpenapiPhpDtoGenerator\Command\Rendering;
 trait RendersCommonDtoParts
 {
     /**
+     * What `textWireComponentClasses()` answered per document, reset with every generation.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $textWireComponentCache = [];
+
+    /**
      * The params in the order the schema declares the properties, which is the order `toArray()` writes
      * the keys in. The constructor needs required parameters first, so `$params` is in that order
      * instead — and `toArray()` followed it, writing `{success, payload, message}` for a schema that
@@ -83,6 +90,27 @@ trait RendersCommonDtoParts
         }
 
         return ['keyword' => $keyword, 'members' => array_values($unionTypes)];
+    }
+
+    /**
+     * `undiscriminatedUnionMemberList()` as the template writes it: the member classes spelled for the
+     * namespace the interface is rendered in. Null for a discriminated union.
+     *
+     * @param array<string> $unionTypes
+     * @param array<string, mixed>|null $discriminator
+     * @return array{keyword: string, members: list<string>}|null
+     */
+    private function unionMemberListFor(string $className, array $unionTypes, ?array $discriminator, string $namespace): ?array
+    {
+        $memberList = $discriminator === null ? $this->undiscriminatedUnionMemberList($className, $unionTypes) : null;
+
+        return $memberList === null ? null : [
+            'keyword' => $memberList['keyword'],
+            'members' => array_map(
+                callback: fn(string $member): string => $this->formatClassNameForNamespace($member, $namespace),
+                array: $memberList['members'],
+            ),
+        ];
     }
 
     /**
@@ -1407,5 +1435,174 @@ trait RendersCommonDtoParts
         return !str_contains($type, '|') && array_key_exists($this->shortClassName($type), $this->dtoSchemas)
             ? 'object'
             : null;
+    }
+
+    /**
+     * The classes a value reaches as TEXT, not as JSON, decided by ONE document: the components its own
+     * operations send as a query, path, header or cookie parameter, or in a request body under a media
+     * type that is not JSON — a form, a multipart body — and every component those reach in the same
+     * document. `"1"` is a boolean there and `"5"` an integer; in a JSON body neither is.
+     *
+     * Read off the document as written (`$preparedDocuments`), not off the operations this run builds
+     * classes for: a class of a document that another one `--ref`s is written by both runs, and the run
+     * that references it sees none of its document's operations. Each run reads the same document the
+     * same way, so the two runs write the same file. Another document's operations count for nothing
+     * here — they decide its own classes.
+     *
+     * @return array<string, true> class names
+     */
+    private function textWireComponentClasses(string $document): array
+    {
+        if (array_key_exists($document, $this->textWireComponentCache)) {
+            return $this->textWireComponentCache[$document];
+        }
+
+        $openApi = $this->preparedDocuments[$document] ?? [];
+        $schemas = [];
+        foreach (['paths', 'webhooks'] as $section) {
+            $pathItems = is_array($openApi[$section] ?? null) ? $openApi[$section] : [];
+            foreach ($pathItems as $pathItem) {
+                $this->collectTextWireSchemas(openApi: $openApi, pathItem: $pathItem, schemas: $schemas, depth: 0);
+            }
+        }
+
+        $reached = [];
+        $visited = [];
+        while ($schemas !== []) {
+            $node = array_pop($schemas);
+            if (!is_array($node)) {
+                continue;
+            }
+            $refs = [];
+            if (is_string($node['$ref'] ?? null)) {
+                $refs[] = $node['$ref'];
+            }
+            $discriminator = $node['discriminator'] ?? null;
+            $mapping = is_array($discriminator) && is_array($discriminator['mapping'] ?? null) ? $discriminator['mapping'] : [];
+            foreach ($mapping as $target) {
+                // A mapping value is a reference or, without a `/`, a bare component name.
+                if (is_string($target)) {
+                    $refs[] = str_contains($target, '/') ? $target : '#/components/schemas/' . $target;
+                }
+            }
+            foreach ($refs as $ref) {
+                // A reference into another file names a class its own document decides.
+                if (!str_starts_with($ref, '#') || array_key_exists($ref, $visited)) {
+                    continue;
+                }
+                $visited[$ref] = true;
+                if (str_starts_with($ref, '#/components/schemas/') && !str_contains($this->componentNameInPointer($ref), '/')) {
+                    $reached[$this->schemaClassName($this->componentNameInPointer($ref))] = true;
+                }
+                $schemas[] = $this->textWireLocalTarget(openApi: $openApi, ref: $ref);
+            }
+            foreach ($node as $value) {
+                if (is_array($value)) {
+                    $schemas[] = $value;
+                }
+            }
+        }
+
+        return $this->textWireComponentCache[$document] = $reached;
+    }
+
+    /**
+     * Adds the schemas a path item's operations receive as text to `$schemas`: every parameter's, and
+     * a request body's under each media type that is not JSON. Callbacks are path items too.
+     *
+     * @param array<mixed> $openApi
+     * @param list<mixed> $schemas
+     */
+    private function collectTextWireSchemas(array $openApi, mixed $pathItem, array &$schemas, int $depth): void
+    {
+        $pathItem = $this->textWireResolved(openApi: $openApi, node: $pathItem);
+        if ($pathItem === null || $depth > 8) {
+            return;
+        }
+
+        $operations = [];
+        foreach ($pathItem as $method => $operation) {
+            if (is_string($method) && $this->isHttpMethod($method) && is_array($operation)) {
+                $operations[] = $operation;
+            }
+        }
+        $additional = is_array($pathItem['additionalOperations'] ?? null) ? $pathItem['additionalOperations'] : [];
+        foreach ($additional as $operation) {
+            if (is_array($operation)) {
+                $operations[] = $operation;
+            }
+        }
+
+        $parameters = is_array($pathItem['parameters'] ?? null) ? $pathItem['parameters'] : [];
+        foreach ($operations as $operation) {
+            $parameters = [...$parameters, ...(is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [])];
+            $body = $this->textWireResolved(openApi: $openApi, node: $operation['requestBody'] ?? null);
+            $content = $body !== null && is_array($body['content'] ?? null) ? $body['content'] : [];
+            foreach ($content as $mediaType => $media) {
+                if (is_string($mediaType) && !$this->isJsonMediaTypeName($mediaType) && is_array($media)) {
+                    $schemas[] = $media['schema'] ?? null;
+                }
+            }
+            $callbacks = is_array($operation['callbacks'] ?? null) ? $operation['callbacks'] : [];
+            foreach ($callbacks as $callback) {
+                $callback = $this->textWireResolved(openApi: $openApi, node: $callback) ?? [];
+                foreach ($callback as $callbackPathItem) {
+                    $this->collectTextWireSchemas(openApi: $openApi, pathItem: $callbackPathItem, schemas: $schemas, depth: $depth + 1);
+                }
+            }
+        }
+        foreach ($parameters as $parameter) {
+            $parameter = $this->textWireResolved(openApi: $openApi, node: $parameter);
+            if ($parameter === null) {
+                continue;
+            }
+            $schemas[] = $parameter['schema'] ?? null;
+            $content = is_array($parameter['content'] ?? null) ? $parameter['content'] : [];
+            foreach ($content as $media) {
+                $schemas[] = is_array($media) ? $media['schema'] ?? null : null;
+            }
+        }
+    }
+
+    /**
+     * A node, or what its local `$ref` points at — a parameter, a request body or a path item kept
+     * among the components. Null for anything that is no object.
+     *
+     * @param array<mixed> $openApi
+     * @return array<mixed>|null
+     */
+    private function textWireResolved(array $openApi, mixed $node): ?array
+    {
+        for ($hops = 0; is_array($node) && is_string($node['$ref'] ?? null) && $hops < 8; $hops++) {
+            $node = $this->textWireLocalTarget(openApi: $openApi, ref: $node['$ref']);
+        }
+
+        return is_array($node) ? $node : null;
+    }
+
+    /**
+     * What a local JSON pointer (`#/components/schemas/Toy`) points at in the document, or null.
+     *
+     * @param array<mixed> $openApi
+     */
+    private function textWireLocalTarget(array $openApi, string $ref): mixed
+    {
+        if (!str_starts_with($ref, '#')) {
+            return null;
+        }
+
+        $node = $openApi;
+        foreach (explode('/', substr($ref, 1)) as $index => $segment) {
+            if ($index === 0 && $segment === '') {
+                continue;
+            }
+            $key = str_replace(['~1', '~0'], ['/', '~'], rawurldecode($segment));
+            if (!is_array($node) || !array_key_exists($key, $node)) {
+                return null;
+            }
+            $node = $node[$key];
+        }
+
+        return $node;
     }
 }

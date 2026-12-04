@@ -250,6 +250,12 @@ trait RendersSymfonyDto
                 ) {
                     return true;
                 }
+                // A branch naming a discriminated union one of whose members another document's own run
+                // writes: the serializer built that member through the union's map, and it is no
+                // instance of the union the property is typed with — a 500 for `{"kind": "dog"}`.
+                if (is_array($branch) && $this->symfonyUnionHasMemberWrittenElsewhere($branch)) {
+                    return true;
+                }
                 // One level further down: `anyOf: [{anyOf: [{type: string}, <discriminated union>]},
                 // {type: null}]` spreads the inner union into `string|Amber|Indigo|null` as much as the
                 // one-level spelling does, and the serializer built Amber for a valid `circle` the same.
@@ -373,7 +379,11 @@ trait RendersSymfonyDto
             $schema = is_array($schemaProperties) ? ($schemaProperties[$property['openApiName']] ?? null) : null;
             if (
                 $this->symfonyUndiscriminatedUnionHeldType($property['type']) !== $property['type']
-                || (is_array($schema) && $this->symfonyContainerHoldsUndiscriminatedUnion(schema: $schema, className: $className))
+                || (is_array($schema) && $this->symfonyContainerHoldsUndiscriminatedUnion(
+                    schema: $schema,
+                    className: $className,
+                    builtTwoDeep: $this->classesTwoContainersDeep($property['type']),
+                ))
             ) {
                 $held[$property['openApiName']] = true;
             }
@@ -394,11 +404,22 @@ trait RendersSymfonyDto
      * nothing there, and `{"newt": [1, {"vole": "g"}]}` — no tag, a wrong-typed field, a bare string —
      * was accepted. Such a property is written out like the undiscriminated one: members and tag check.
      *
+     * A list of lists or a map of lists of one is the exception two containers down: its type names the
+     * union (`array<array<Shape>>`, see `nestedContainerValueBaseDocType()`), the serializer builds each
+     * item through the discriminator map, and `#[Assert\Valid]` cascades into it — `$builtTwoDeep` lists
+     * the classes the property's type names there.
+     *
      * @param array<mixed> $schema
      * @param bool $unbuilt whether nothing is built at `$schema` itself already
+     * @param list<string> $builtTwoDeep the classes the property's type names two containers deep
      */
-    private function symfonyContainerHoldsUndiscriminatedUnion(array $schema, string $className, int $depth = 0, bool $unbuilt = false): bool
-    {
+    private function symfonyContainerHoldsUndiscriminatedUnion(
+        array $schema,
+        string $className,
+        int $depth = 0,
+        bool $unbuilt = false,
+        array $builtTwoDeep = [],
+    ): bool {
         if ($depth >= 8) {
             return false;
         }
@@ -421,9 +442,12 @@ trait RendersSymfonyDto
             if (is_array($schema[$containerKey] ?? null)) {
                 // One container down the serializer builds the item; past that, and in a tuple tail, it
                 // builds nothing.
+                $inTuple = $containerKey === 'items' && array_key_exists('prefixItems', $schema);
                 $positions[] = [
                     $schema[$containerKey],
-                    $unbuilt || $depth >= 1 || ($containerKey === 'items' && array_key_exists('prefixItems', $schema)),
+                    $unbuilt || $inTuple || ($depth >= 1 && !(
+                        $depth === 1 && $this->symfonyRefNamesOneOf(schema: $schema[$containerKey], classes: $builtTwoDeep, className: $className)
+                    )),
                 ];
             }
         }
@@ -436,13 +460,59 @@ trait RendersSymfonyDto
             if (
                 $this->symfonyNamesUnbuiltUnionComponent(schema: $inner, className: $className, unbuilt: $innerUnbuilt)
                 || $this->symfonyUnionComponentBranchUnbuilt(union: $inner, className: $className)
-                || $this->symfonyContainerHoldsUndiscriminatedUnion(schema: $inner, className: $className, depth: $depth + 1, unbuilt: $innerUnbuilt)
+                || $this->symfonyContainerHoldsUndiscriminatedUnion(
+                    schema: $inner,
+                    className: $className,
+                    depth: $depth + 1,
+                    unbuilt: $innerUnbuilt,
+                    builtTwoDeep: $builtTwoDeep,
+                )
             ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a schema is a `$ref` to one of `$classes`.
+     *
+     * @param array<mixed> $schema
+     * @param list<string> $classes
+     */
+    private function symfonyRefNamesOneOf(array $schema, array $classes, string $className): bool
+    {
+        $ref = $schema['$ref'] ?? null;
+
+        return is_string($ref)
+            && in_array($this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->getSchemaSourceFile($className)), $classes, true);
+    }
+
+    /**
+     * The class names a PHP type names two generics deep — `Shape` of `?array<array<Shape>>` and of
+     * `array<string, array<?Shape>>`.
+     *
+     * @return list<string>
+     */
+    private function classesTwoContainersDeep(string $type): array
+    {
+        $classes = [];
+        $depth = 0;
+        $length = strlen($type);
+        for ($i = 0; $i < $length;) {
+            if (preg_match('/\G\\\?[A-Z][A-Za-z0-9_\\\]*/', $type, $match, 0, $i) === 1) {
+                if ($depth === 2) {
+                    $classes[] = $this->shortClassName(ltrim($match[0], '\\'));
+                }
+                $i += strlen($match[0]);
+                continue;
+            }
+            $depth += $type[$i] === '<' ? 1 : ($type[$i] === '>' ? -1 : 0);
+            $i++;
+        }
+
+        return $classes;
     }
 
     /**
@@ -554,7 +624,7 @@ trait RendersSymfonyDto
     private function symfonyUnionHoldsOnlyObjects(string $class, int $depth = 0): bool
     {
         $schema = $this->dtoSchemas[$class] ?? null;
-        if (!is_array($schema) || $depth >= 8 || ($schema['nullable'] ?? false) === true) {
+        if (!is_array($schema) || $depth >= 8 || $this->schemaClassifier->honoursNullable($schema)) {
             return false;
         }
 
@@ -587,7 +657,7 @@ trait RendersSymfonyDto
                     !is_array($definition)
                     || array_key_exists($target, $this->enumSchemas)
                     || $this->isScalarAliasSchema($definition)
-                    || ($definition['nullable'] ?? false) === true
+                    || $this->schemaClassifier->honoursNullable($definition)
                 ) {
                     return false;
                 }
@@ -597,7 +667,7 @@ trait RendersSymfonyDto
 
                 continue;
             }
-            if ($this->isInlineObjectVariant($branch) && ($branch['nullable'] ?? false) !== true) {
+            if ($this->isInlineObjectVariant($branch) && !$this->schemaClassifier->honoursNullable($branch)) {
                 continue;
             }
             if ($this->symfonyAllOfBranchIsAnObject(branch: $branch, sourceClass: $sourceClass)) {
@@ -630,13 +700,13 @@ trait RendersSymfonyDto
     {
         if (
             !is_array($branch['allOf'] ?? null)
-            || ($branch['nullable'] ?? false) === true
+            || $this->schemaClassifier->honoursNullable($branch)
             || !$this->isObjectUnionMemberOfItsOwn($branch, $sourceClass)
         ) {
             return false;
         }
         foreach ($branch['allOf'] as $part) {
-            if (!is_array($part) || ($part['nullable'] ?? false) === true) {
+            if (!is_array($part) || $this->schemaClassifier->honoursNullable($part)) {
                 continue;
             }
             $type = $part['type'] ?? null;
@@ -654,7 +724,7 @@ trait RendersSymfonyDto
                 && !array_key_exists($target, $this->enumSchemas)
                 && !$this->isScalarAliasSchema($definition)
                 && !$this->rendersAsUnion($definition)
-                && !$this->componentAdmitsNull($definition)
+                && !$this->schemaClassifier->componentAdmitsNull($definition)
             ) {
                 return true;
             }
@@ -672,6 +742,10 @@ trait RendersSymfonyDto
      * document allows it. The inline enum that lists `null` itself is a string already; a nullable list
      * of enums one container deep moved the same way in 2.15.159 (`symfonyAliasInAContainerType()`).
      *
+     * A nullable DATE item or value — `items: {type: [string, null], format: date}`, the canonical
+     * spelling of `anyOf: [{format: date}, {type: null}]` — is held as the string for the same reason:
+     * `DateTimeNormalizer` refuses null too.
+     *
      * @param array<int, SchemaProperty> $properties
      * @return array<int, SchemaProperty>
      */
@@ -681,8 +755,11 @@ trait RendersSymfonyDto
             if (preg_match('/^(\??array<(?:(?:string|int), )?)\?([\\\\\w]+)>$/', $property['type'], $matches) !== 1) {
                 continue;
             }
-            // The backing type is what the case arrives as: `string`, or `int` for an integer enum.
-            $backing = $this->enumSchemas[$this->shortClassName($matches[2])]['type'] ?? null;
+            // A date arrives as a string, the callback checking its format; the backing type is what an
+            // enum case arrives as: `string`, or `int` for an integer enum.
+            $backing = $matches[2] === 'DateTimeImmutable'
+                ? 'string'
+                : $this->enumSchemas[$this->shortClassName($matches[2])]['type'] ?? null;
             if (!in_array($backing, ['string', 'int'], true)) {
                 continue;
             }
@@ -732,6 +809,126 @@ trait RendersSymfonyDto
         }
 
         return $properties;
+    }
+
+    /**
+     * A list or map whose item is a `oneOf` / `anyOf` of ONE discriminated union component beside scalar
+     * members — `items: {oneOf: [$ref Shape, {type: string}]}` — typed with that union, `array<Shape|string>`,
+     * where the emitter profile builds such items (`UnionCollectionItems`, symfony/serializer 8.2).
+     *
+     * Typed a bare `array`, the item stays the decoded JSON, which is all a serializer before 8.2 can
+     * give: it does not denormalize the items of a union collection. 8.2 does, and builds `Shape` through
+     * its `#[DiscriminatorMap]`, so a getter hands out the member objects; `#[Assert\Valid]` cascades into
+     * them and steps over the strings. The callback still judges every item against the schema, built or
+     * not, so a verdict is the decoded reading's.
+     *
+     * Only one container deep: 8.2 leaves a list of lists of a union (`array<array<Shape|string>>`) the
+     * decoded arrays, so a nested container keeps its decoded type.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<int, SchemaProperty>
+     */
+    private function symfonyWithDiscriminatedUnionItemsTyped(string $className, array $properties): array
+    {
+        $schemaProperties = $this->dtoSchemas[$className]['properties'] ?? null;
+        if (!$this->emitterProfile->unionCollectionItems->buildsDiscriminatedUnionItems() || !is_array($schemaProperties)) {
+            return $properties;
+        }
+        foreach ($properties as $index => $property) {
+            $schema = $schemaProperties[$property['openApiName']] ?? null;
+            // Only a container held decoded — one whose type names no class yet.
+            if (!is_array($schema) || preg_match('/^\??array(?:<[^A-Z\\\]*>)?$/', $property['type']) !== 1) {
+                continue;
+            }
+            $typed = $this->symfonyDiscriminatedUnionContainerType($schema, $className);
+            if ($typed !== null) {
+                $properties[$index]['type'] = (str_starts_with($property['type'], '?') ? '?' : '') . $typed;
+            }
+        }
+
+        return $properties;
+    }
+
+    /**
+     * `array<Shape|string>` for a list, `array<string, Shape|string>` for a map, whose item
+     * `symfonyDiscriminatedUnionItemType()` types; null for anything else.
+     *
+     * @param array<mixed> $schema
+     */
+    private function symfonyDiscriminatedUnionContainerType(array $schema, string $className): ?string
+    {
+        $type = $schema['type'] ?? null;
+        $types = is_array($type) ? array_values(array_diff($type, ['null'])) : [$type];
+        if ($types === ['array'] && is_array($schema['items'] ?? null) && !$this->hasPrefixItems($schema)) {
+            $item = $this->symfonyDiscriminatedUnionItemType($schema['items'], $className);
+
+            return $item === null ? null : 'array<' . $item . '>';
+        }
+        $keyed = false;
+        foreach (['properties', 'patternProperties', 'propertyNames'] as $keysKeyword) {
+            $keyed = $keyed || array_key_exists($keysKeyword, $schema);
+        }
+        if ($types === ['object'] && !$keyed && is_array($schema['additionalProperties'] ?? null)) {
+            $item = $this->symfonyDiscriminatedUnionItemType($schema['additionalProperties'], $className);
+
+            return $item === null ? null : 'array<string, ' . $item . '>';
+        }
+
+        return null;
+    }
+
+    /**
+     * `Shape|string` for an item that is exactly a `oneOf` / `anyOf` of a `$ref` to ONE discriminated
+     * union component — an interface with a `#[DiscriminatorMap]` the serializer builds through — and
+     * one or more `string` / `boolean` members, which the serializer takes as sent. Null otherwise: a
+     * second class would be tried in order rather than by the tag, an integer or number member would
+     * meet `42.0`, and a member another document writes implements no interface of this one.
+     *
+     * @param array<mixed> $item
+     */
+    private function symfonyDiscriminatedUnionItemType(array $item, string $className): ?string
+    {
+        $keys = array_keys($item);
+        if ($keys !== ['oneOf'] && $keys !== ['anyOf']) {
+            return null;
+        }
+        $branches = $item[$keys[0]];
+        if (!is_array($branches)) {
+            return null;
+        }
+        $union = null;
+        $members = [];
+        foreach ($branches as $branch) {
+            if (!is_array($branch)) {
+                return null;
+            }
+            $ref = $branch['$ref'] ?? null;
+            if (is_string($ref) && array_keys($branch) === ['$ref']) {
+                $refClass = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->getSchemaSourceFile($className));
+                if (
+                    $union !== null
+                    || !$this->isOneOfDiscriminatorBase($refClass)
+                    || ($this->discriminatorSchemas[$refClass]['mapping'] ?? []) === []
+                    || $this->symfonyUnionClassHasMemberWrittenElsewhere($refClass)
+                ) {
+                    return null;
+                }
+                $union = $refClass;
+                $members[] = $refClass;
+                continue;
+            }
+            $scalar = match ($branch['type'] ?? null) {
+                'string' => 'string',
+                'boolean' => 'bool',
+                default => null,
+            };
+            if ($scalar === null || array_diff(array_keys($branch), self::SYMFONY_BUILT_UNION_SCALAR_KEYWORDS) !== []) {
+                return null;
+            }
+            $members[] = $scalar;
+        }
+
+        return $union === null || count($members) < 2 ? null : implode('|', array_values(array_unique($members)));
     }
 
     /**
@@ -829,6 +1026,7 @@ trait RendersSymfonyDto
         }
 
         $properties = $this->symfonyWithUnionListsTyped($className, $properties);
+        $properties = $this->symfonyWithDiscriminatedUnionItemsTyped($className, $properties);
         $properties = $this->symfonyWithNullableEnumMembersHeldAsStrings($properties);
         $heldAsArray = $this->symfonyFreeFormObjectUnionsHeldAsArray($className, $properties);
         $properties = $this->symfonyWithFreeFormObjectUnionsHeldAsArray($className, $properties);
@@ -861,7 +1059,6 @@ trait RendersSymfonyDto
             }
             $params[] = $param;
         }
-
         $schemaDefinition = $this->dtoSchemas[$className] ?? [];
         $forceRootCallbackBounds = [];
         $schemaProperties = is_array($schemaDefinition['properties'] ?? null) ? $schemaDefinition['properties'] : [];
@@ -908,12 +1105,12 @@ trait RendersSymfonyDto
 
         // Map php name -> openapi name for constraints matching
         $phpToOpenApiNameMap = [];
-        $providedFlags = [];
+        $providedGetters = [];
         foreach ($params as $param) {
             $phpName = $param['name'];
             $phpToOpenApiNameMap[$phpName] = $param['serializedName'] ?? $phpName;
             if ($param['required'] !== true) {
-                $providedFlags[$phpName] = $param['providedFlag'];
+                $providedGetters[$phpName] = $param['providedGetter'];
             }
         }
 
@@ -946,7 +1143,7 @@ trait RendersSymfonyDto
         $validationParts = $this->renderInterpreterBlock(
             constraints: $validationConstraints,
             phpToOpenApiNameMap: $phpToOpenApiNameMap,
-            providedFlags: $providedFlags,
+            providedGetters: $providedGetters,
             valueKinds: $this->interpreterValueKinds($className, $params),
         );
 
@@ -1038,6 +1235,7 @@ trait RendersSymfonyDto
             'interfaceExtends' => [],
             'discriminatorMap' => null,
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'extends' => null,
@@ -1509,7 +1707,7 @@ trait RendersSymfonyDto
         $properties = [];
         foreach ($classSchema['properties'] as $name => $propertySchema) {
             if (is_array($propertySchema) && array_key_exists((string)$name, $heldDecoded)) {
-                $properties[$name] = $this->symfonyNullableLifted($this->symfonyRawContainerInlined($propertySchema));
+                $properties[$name] = $this->symfonyNullableLifted($this->symfonyRawContainerInlined($this->symfonyHeldEnumReferencesSpelledOut($propertySchema)));
 
                 continue;
             }
@@ -1525,6 +1723,33 @@ trait RendersSymfonyDto
         }
 
         return ['properties' => $properties] + $classSchema;
+    }
+
+    /**
+     * The enum references below the inline object branches of a held union, spelled as their members
+     * (`withEnumReferencesSpelledOut()`); a `$ref` branch of the union itself is left to the branch
+     * handling, which writes out what the held type does not name.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function symfonyHeldEnumReferencesSpelledOut(array $schema): array
+    {
+        if (array_key_exists('$ref', $schema)) {
+            return $schema;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $index => $branch) {
+                if (is_array($branch) && !array_key_exists('$ref', $branch)) {
+                    $schema[$keyword][$index] = $this->symfonyHeldEnumReferencesSpelledOut($branch);
+                }
+            }
+        }
+        if (is_array($schema['properties'] ?? null)) {
+            $schema = $this->withEnumReferencesSpelledOut($schema);
+        }
+
+        return $schema;
     }
 
     /**
@@ -1569,7 +1794,7 @@ trait RendersSymfonyDto
                     continue;
                 }
                 if ($holdsNoClass) {
-                    $branch = $this->withPropertyEnumsSpelledOut($branch);
+                    $branch = $this->symfonyHeldEnumReferencesSpelledOut($this->withPropertyEnumsSpelledOut($branch));
                 }
                 $branch = $this->symfonyHeldUnionBranchesInlined(
                     schema: $branch,
@@ -1663,11 +1888,6 @@ trait RendersSymfonyDto
         if (!is_array($definition)) {
             return $propertySchema;
         }
-        // The definition is read RAW, so an alias inside it (`items: {$ref: Amber}`, `Amber: {$ref:
-        // Azure}`) still names the component that has no class and no schema of its own: the item was
-        // written out as nothing, and `[true]` passed a list of objects.
-        $redirected = $this->withRedirectedAliases($definition, $this->pureAliasRedirects);
-        $definition = is_array($redirected) ? $redirected : $definition;
         $hasContainerBranch = false;
         foreach (['oneOf', 'anyOf'] as $keyword) {
             foreach (is_array($definition[$keyword] ?? null) ? $definition[$keyword] : [] as $branch) {
@@ -1722,7 +1942,7 @@ trait RendersSymfonyDto
      */
     private function symfonyNullableLifted(array $schema): array
     {
-        if (($schema['nullable'] ?? null) !== true) {
+        if (!$this->schemaClassifier->honoursNullable($schema)) {
             return $schema;
         }
         $rest = [];
@@ -1978,10 +2198,30 @@ trait RendersSymfonyDto
     }
 
     /**
+     * The expression that is true once an optional property holds something other than its initial
+     * value: what tells a key `PropertyNormalizer` wrote, since it bypasses the setter. A temporal
+     * default is a fresh object per instance, so it is compared by value.
+     */
+    private function symfonyPresenceFallback(string $name, string $phpType, string $defaultLiteral, ?string $temporalDefault): string
+    {
+        if ($temporalDefault !== null) {
+            return sprintf('$this->%s != %s', $name, $temporalDefault);
+        }
+
+        $literal = ltrim($defaultLiteral, ' =');
+        // A `float` property coerces an integer default on assignment: `= 5` holds `5.0`, which `!== 5`.
+        if (ltrim($phpType, '?') === 'float' && preg_match('/^-?\d+$/', $literal) === 1) {
+            $literal .= '.0';
+        }
+
+        return sprintf('$this->%s !== %s', $name, $literal);
+    }
+
+    /**
      * The payload view for a DTO that has no generated `#[Assert\Callback]` — same contract as the
      * one the callback block emits, written out property by property so it needs no constants.
      *
-     * @param array<int, array{name: string, required: bool, serializedName: ?string, providedFlag: string}> $params
+     * @param array<int, array{name: string, required: bool, serializedName: ?string, providedGetter: string}> $params
      */
     private function renderSymfonyStandalonePayloadMethod(array $params): string
     {
@@ -1993,7 +2233,7 @@ trait RendersSymfonyDto
                 $lines[] = sprintf('        $payload[%s] = $this->%s;', $key, $param['name']);
                 continue;
             }
-            $lines[] = sprintf('        if ($this->%s) {', $param['providedFlag']);
+            $lines[] = sprintf('        if ($this->%s()) {', $param['providedGetter']);
             $lines[] = sprintf('            $payload[%s] = $this->%s;', $key, $param['name']);
             $lines[] = '        }';
         }
@@ -2100,7 +2340,7 @@ PHP;
             && !array_key_exists('additionalProperties', $constraints)
             && !array_key_exists('unevaluatedProperties', $constraints)
         ) {
-            unset($constraints['properties']);
+            $constraints = array_diff_key($constraints, ['properties' => true]);
         }
 
         return $constraints;
@@ -2117,10 +2357,10 @@ PHP;
 
         if ($short === 'DateTimeImmutable') {
             if (in_array($propertySchema['format'] ?? null, ['date', 'date-time', 'datetime'], true)) {
-                unset($propertySchema['format']);
+                $propertySchema = array_diff_key($propertySchema, ['format' => true]);
             }
             if (($propertySchema['type'] ?? null) === 'string') {
-                unset($propertySchema['type']);
+                $propertySchema = array_diff_key($propertySchema, ['type' => true]);
             }
 
             return $propertySchema;
@@ -2137,7 +2377,7 @@ PHP;
 
         if (array_key_exists($short, $this->dtoSchemas)) {
             if (($propertySchema['type'] ?? null) === 'object') {
-                unset($propertySchema['type']);
+                $propertySchema = array_diff_key($propertySchema, ['type' => true]);
             }
 
             return $propertySchema;
@@ -2145,7 +2385,7 @@ PHP;
 
         $scalarByPhpType = ['int' => 'integer', 'float' => 'number', 'string' => 'string', 'bool' => 'boolean'];
         if (array_key_exists($type, $scalarByPhpType) && ($propertySchema['type'] ?? null) === $scalarByPhpType[$type]) {
-            unset($propertySchema['type']);
+            $propertySchema = array_diff_key($propertySchema, ['type' => true]);
         }
 
         return $propertySchema;
@@ -2215,8 +2455,8 @@ PHP;
 
         // The serializer cannot build an interface with no `#[DiscriminatorMap]`, so a body that IS the
         // union is a 500 under `#[MapRequestPayload]`; the members it names are what an application
-        // tries the payload against itself (README.symfony, "A body that is a union without a discriminator").
-        $memberList = $discriminator === null ? $this->undiscriminatedUnionMemberList($className, $unionTypes) : null;
+        // tries the payload against itself (README.symfony, "A body that is a union without a discriminator"):
+        // `unionMemberList` below.
 
         $imports = array_values(array_unique($imports));
         sort($imports);
@@ -2225,14 +2465,9 @@ PHP;
             'namespace' => $namespace,
             'imports' => $imports,
             'className' => $className,
-            'unionMemberList' => $memberList === null ? null : [
-                'keyword' => $memberList['keyword'],
-                'members' => array_map(
-                    callback: fn(string $member): string => $this->formatClassNameForNamespace($member, $namespace),
-                    array: $memberList['members'],
-                ),
-            ],
+            'unionMemberList' => $this->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'extends' => null,
@@ -2306,6 +2541,24 @@ PHP;
     ];
 
     /**
+     * What a scalar member beside a discriminated union may say and still be typed as the bare scalar in
+     * `array<Shape|string>` (`symfonyDiscriminatedUnionItemType()`): its own keywords stay the callback's.
+     *
+     * @var list<string>
+     */
+    private const array SYMFONY_BUILT_UNION_SCALAR_KEYWORDS = [
+        'type',
+        'minLength',
+        'maxLength',
+        'pattern',
+        'format',
+        'enum',
+        'const',
+        'title',
+        'description',
+    ];
+
+    /**
      * Keywords that grant permission rather than assert anything. They survive the filter so the
      * callback knows a null is allowed, but they cannot make a schema worth entering.
      *
@@ -2361,6 +2614,7 @@ PHP;
      *     setter: string,
      *     providedFlag: string,
      *     providedGetter: string,
+     *     presenceFallback: string,
      *     contextAttribute: ?string,
      *     factoryType: string,
      *     factoryDefault: string,
@@ -2453,6 +2707,8 @@ PHP;
             $defaultLiteral = ' = null';
         }
         $declaredType = $this->composePhpTypeHint($phpType, $declaredNullable);
+        // An optional property whose null is a VALUE: the schema lets it be null, or it has no type.
+        $nullIsAValue = $schemaNullable || ($phpType === 'mixed' && !$this->symfonyUntypedValueRefusesNull($property));
 
         // `#[MapQueryString]` casts a single query value to the declared scalar, but leaves the items
         // of a list as the strings the URL carried, so `?ids[]=1` reached the property as `['1']` and
@@ -2581,17 +2837,38 @@ PHP;
             'setter' => 'set' . ucfirst($property['name']),
             'providedFlag' => $property['name'] . 'Provided',
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
+            // Symfony's PropertyNormalizer writes the private property by reflection and never calls
+            // the setter, so the flag alone missed every key it filled. The property starts at a known
+            // value — null, the schema default, or the temporal default the constructor builds — and
+            // one that differs from it was written by someone, the setter or a normalizer.
+            'presenceFallback' => $this->symfonyPresenceFallback(
+                name: $property['name'],
+                phpType: $phpType,
+                defaultLiteral: $defaultLiteral,
+                temporalDefault: $temporalDefault,
+            ),
             // Symfony writes every property it can read; whether a null belongs in the output is set per
             // property, since a parent's context reaches its children. Null on an optional property the
             // schema does not let be null can only mean "never set", so it is dropped; a nullable one
             // keeps its null even under a parent, or a global, that skips them.
-            // `create()` takes an optional property as nullable, null standing for "not set".
+            // `create()` takes an optional property as nullable. Where the schema lets the property be
+            // null, the argument is written as passed — `null` included — and its default is the
+            // property's own, so leaving it out keeps the schema default. Anywhere else null means "not
+            // set": the setter refuses it, or (an untyped property) the schema never said null is a value
+            // — `{}`, `false` and `not: true` alike, where writing null for every argument left out made
+            // the DTO `create()` built invalid.
             'factoryType' => $required ? $declaredType : $this->composePhpTypeHint(ltrim($declaredType, '?'), true),
+            'factoryWritesNull' => !$required && $schemaNullable,
+            'factoryOptionalDefault' => match (true) {
+                !$required && $schemaNullable && $temporalDefault !== null => ' = ' . $temporalDefault,
+                !$required && $schemaNullable && $defaultLiteral !== '' => $defaultLiteral,
+                default => ' = null',
+            },
             'factoryDefault' => $factoryDefault,
             'factoryDocType' => $factoryDocType,
             'contextAttribute' => $this->symfonyContextAttribute(
                 name: $property['name'],
-                skipNullValues: $schemaNullable || ($phpType === 'mixed' && !$this->symfonyUntypedValueRefusesNull($property)) ? false : ($declaredNullable ? true : null),
+                skipNullValues: $nullIsAValue ? false : ($declaredNullable ? true : null),
                 temporalFormatter: $this->symfonyTemporalFormatter($property),
                 writesEmptyObjects: $wireShape !== null,
                 strictDate: $this->symfonyDateParsedStrictly($property),
@@ -2600,8 +2877,25 @@ PHP;
                     && str_contains($property['type'], 'DateTimeImmutable'),
                 refuseExtraAttributes: $this->unionClassBesideScalars($property['type']) !== null
                     && $this->unionHasArrayMember($property['type']),
+                holdsGeneratedObjects: $this->symfonyHoldsGeneratedObjects($property['type']),
             ),
         ];
+    }
+
+    /**
+     * Whether a property's PHP type names a generated class anywhere — itself, a list or map of it, a
+     * union member — so that an object of ours is what the serializer writes there.
+     */
+    private function symfonyHoldsGeneratedObjects(string $type): bool
+    {
+        preg_match_all('/[A-Za-z_\\\][A-Za-z0-9_\\\]*/', $type, $matches);
+        foreach ($matches[0] as $name) {
+            if (array_key_exists($this->shortClassName(ltrim($name, '\\')), $this->dtoSchemas)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2615,7 +2909,7 @@ PHP;
     private function symfonySchemaPinsObject(array $schema, int $depth = 0): bool
     {
         // The class's own `nullable` is the property's to answer (`$schemaNullable`), as before.
-        if ($depth > 0 && ($schema['nullable'] ?? false) === true) {
+        if ($depth > 0 && $this->schemaClassifier->honoursNullable($schema)) {
             return false;
         }
         $type = $schema['type'] ?? null;
@@ -2770,6 +3064,7 @@ PHP;
         bool $strictDate,
         bool $freeDate,
         bool $refuseExtraAttributes,
+        bool $holdsGeneratedObjects,
     ): ?string {
         $entries = [];
         if ($skipNullValues !== null) {
@@ -2784,8 +3079,11 @@ PHP;
                 var_export($callback, true),
             );
         }
-        if ($writesEmptyObjects) {
-            // The callback hands back an empty `ArrayObject`, which the serializer keeps only with this set.
+        // The callback hands back an empty `ArrayObject`, which the serializer keeps only with this set.
+        // A generated object with nothing to write leaves as `[]` without it too; the context reaches
+        // the object below — an item of a list, a value of a map, a union member — and everything
+        // beneath it, so a nested empty DTO is written `{}`.
+        if ($writesEmptyObjects || $holdsGeneratedObjects) {
             $entries[] = '\Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true';
         }
         $denormalizationEntries = [];
@@ -3011,6 +3309,11 @@ PHP;
             }
         }
 
+        $finiteGuard = $this->symfonyFiniteGuard(property: $property, constraints: $constraints);
+        if ($finiteGuard !== null) {
+            $attributes[] = $finiteGuard;
+        }
+
         // Array/map size — minItems/maxItems (lists) and minProperties/maxProperties (inline maps)
         // both count elements of the backing PHP array, so they share a single Count attribute.
         $count = [];
@@ -3106,6 +3409,42 @@ PHP;
         }
 
         return $attributes;
+    }
+
+    /**
+     * A JSON number past the float range (`1e400`) decodes to INF, which the serializer hands to a
+     * `float` property and no JSON encoder writes back. Only a bound on each side refuses it there, so a
+     * property short of one gets a finite `Range` for the missing side alone, which leaves the messages
+     * of its own bounds as they were. A `multipleOf` carries the guard already, in its `Sequentially`.
+     * List items and map values are the callback's, whose `number` type check asks `is_finite()`.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $constraints
+     */
+    private function symfonyFiniteGuard(array $property, array $constraints): ?string
+    {
+        $members = array_diff(explode('|', ltrim($property['type'], '?')), ['null']);
+        if (!in_array('float', $members, true) || array_diff($members, ['int', 'float']) !== []) {
+            return null;
+        }
+
+        $range = [];
+        if (!$this->shouldSkipSymfonyScalarAttributesForProperty($property)) {
+            if (is_int($constraints['multipleOf'] ?? null) || is_float($constraints['multipleOf'] ?? null)) {
+                return null;
+            }
+            $isNumber = static fn(mixed $bound): bool => is_int($bound) || is_float($bound);
+            if (!$isNumber($constraints['minimum'] ?? null) && !$isNumber($constraints['exclusiveMinimum'] ?? null)) {
+                $range[] = 'min: -\PHP_FLOAT_MAX';
+            }
+            if (!$isNumber($constraints['maximum'] ?? null) && !$isNumber($constraints['exclusiveMaximum'] ?? null)) {
+                $range[] = 'max: \PHP_FLOAT_MAX';
+            }
+        } else {
+            $range = ['min: -\PHP_FLOAT_MAX', 'max: \PHP_FLOAT_MAX'];
+        }
+
+        return $range === [] ? null : '#[Assert\Range(' . implode(', ', $range) . ')]';
     }
 
     /**
@@ -3232,7 +3571,16 @@ PHP;
         }
 
         if (is_int($constraints['multipleOf'] ?? null) || is_float($constraints['multipleOf'] ?? null)) {
-            $specs[] = ['name' => 'DivisibleBy', 'args' => $this->numericLiteral($constraints['multipleOf'])];
+            // A JSON number past the float range decodes to INF, and `DivisibleBy` takes `fmod(INF, …)`,
+            // a NAN that PHP 8.5 warns about coercing to bool: a 500 where a warning is an error. A
+            // finite value is asked for first, which also refuses the INF the check let through.
+            $specs[] = [
+                'name' => 'Sequentially',
+                'args' => sprintf(
+                    '[new Assert\Range(min: -\PHP_FLOAT_MAX, max: \PHP_FLOAT_MAX), new Assert\DivisibleBy(%s)]',
+                    $this->numericLiteral($constraints['multipleOf']),
+                ),
+            ];
             $covered[] = 'multipleOf';
         }
 
@@ -3250,7 +3598,7 @@ PHP;
             }
         }
 
-        if (!$this->schemaAllowsNull($constraints) && !$this->enumRequiresJsonEquality($constraints) && is_array($constraints['enum'] ?? null) && $constraints['enum'] !== []) {
+        if (!$this->schemaClassifier->declaresNull($constraints) && !$this->enumRequiresJsonEquality($constraints) && is_array($constraints['enum'] ?? null) && $constraints['enum'] !== []) {
             $choices = [];
             $allLiteralizable = true;
             foreach ($constraints['enum'] as $enumValue) {
@@ -3404,6 +3752,14 @@ PHP;
             $expressions[] = "new Assert\\Type('" . $symfonyType . "')";
         }
 
+        // A JSON number past the float range decodes to INF, which `Type('float')` takes and no JSON
+        // encoder writes back. A finite `Range` right after the type refuses it alone: a finite value
+        // passes it and meets the branch's own bounds next, worded as before, and a `DivisibleBy` after
+        // it never sees the INF `fmod()` turns into a NAN.
+        if ($symfonyType === 'float') {
+            $expressions[] = 'new Assert\Range(min: -\PHP_FLOAT_MAX, max: \PHP_FLOAT_MAX)';
+        }
+
         foreach ($this->scalarConstraintSpecs($schema, inAnyOfBranch: true) as $spec) {
             $expressions[] = 'new Assert\\' . $spec['name'] . '(' . $spec['args'] . ')';
         }
@@ -3422,7 +3778,7 @@ PHP;
             $itemExpressions = $this->valueConstraintExpressions(schema: $items, isItem: true);
             // `Type` takes null for valid, so inside `All` it let `[null]` through as a list of
             // booleans. An item the schema does not let be null is refused it first.
-            if (($items['nullable'] ?? null) !== true) {
+            if (!$this->schemaClassifier->honoursNullable($items)) {
                 $itemExpressions = ['new Assert\NotNull()', ...$itemExpressions];
             }
             $expressions[] = 'new Assert\All([' . implode(', ', $itemExpressions) . '])';
@@ -4039,12 +4395,18 @@ PHP;
      * `anyOf: [{type: number, enum: [5]}, {type: string}]` took `6` as "a number". Such an `anyOf` is the
      * callback's, which reads the branch's `enum` the way every other mode does.
      *
+     * A `const` branch the same: no expression spells it, and `anyOf: [{type: string, const: violet},
+     * {type: null}]` — the canonical spelling of the `oneOf` pair — took `"red"` as "a string".
+     *
      * @param SchemaProperty $property
      * @param array<mixed> $branches
      */
     private function anyOfBranchCarriesUnspelledEnum(array $property, array $branches): bool
     {
         foreach ($branches as $branch) {
+            if (is_array($branch) && array_key_exists('const', $branch) && !is_string($branch['x-php-instanceof'] ?? null)) {
+                return true;
+            }
             if (!is_array($branch) || !is_array($branch['enum'] ?? null) || $branch['enum'] === []) {
                 continue;
             }

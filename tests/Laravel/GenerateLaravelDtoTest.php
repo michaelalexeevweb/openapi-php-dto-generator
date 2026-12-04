@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * Laravel mode (`--attributes=laravel`) — first increment.
+ * Laravel mode (`--mode=laravel`) — first increment.
  *
  * The mode emits a plain DTO carrying `rules()` for the framework's own validator plus
  * `fromValidated()` to build the object from `$request->validated()`. Nothing to install: no
@@ -380,6 +380,25 @@ final class GenerateLaravelDtoTest extends TestCase
 
         $this->assertNull($this->lintError($target . '/ArticlesPostRequestFormRequest.php'));
         $this->assertNull($this->lintError($target . '/ArticlesGetQueryParamsFormRequest.php'));
+    }
+
+    /**
+     * The DTO's docblock names the FormRequest generated for it and its `toDto()`, instead of a recipe
+     * for writing one by hand; a DTO with no FormRequest (a response) shows the validator route.
+     */
+    public function testTheDocblockPointsToTheGeneratedFormRequest(): void
+    {
+        $target = $this->generateEndpointSpec('LvFormDoc');
+
+        $request = (string)file_get_contents($target . '/ArticlesPostRequest.php');
+        $this->assertStringContainsString('public function store(ArticlesPostRequestFormRequest $request)', $request);
+        $this->assertStringContainsString('$dto = $request->toDto();', $request);
+        $this->assertStringNotContainsString('final class StoreRequest extends FormRequest', $request);
+        $this->assertStringNotContainsString('Hook it up once, in the FormRequest', $request);
+
+        $response = (string)file_get_contents($target . '/Articles200.php');
+        $this->assertStringNotContainsString('FormRequest', $response);
+        $this->assertStringContainsString('Articles200::fromValidated($validator->validate());', $response);
     }
 
     /**

@@ -20,6 +20,9 @@ use {{ import }};
 {% if sourceEndpoint is not null %}
  *
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -29,19 +32,15 @@ use {{ import }};
 {% endif %}
 {% if unionMembers is null %}
  *
-{% if laravelFormRequest %}
- * Laravel mode: the class needs nothing installed — `rules()` is fed to the framework's own
- * validator, and `fromValidated()` builds this object from `$request->validated()`:
+{% if generatedFormRequest is not null %}
+ * Laravel mode: the class needs nothing installed. The request it describes has a generated
+ * `{{ generatedFormRequest }}` — type-hint it, and Laravel validates the payload before the action
+ * runs; `toDto()` hands back this object:
  *
- *     final class StoreRequest extends FormRequest
+ *     public function store({{ generatedFormRequest }} $request)
  *     {
- *         public function rules(): array
- *         {
- *             return {{ className }}::rules();
- *         }
+ *         $dto = $request->toDto();
  *     }
- *
- *     $dto = {{ className }}::fromValidated($request->validated());
 {% else %}
  * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
  * validator, and `fromValidated()` builds this object from what it validated:
@@ -54,6 +53,15 @@ use {{ import }};
  *
  * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
  * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+{% endif %}
+{% if payloadAlias|default(null) is not null %}
+ *
+ * `{{ payloadAlias }}` is the payload in wire form, as `fromValidated()` takes it.
+ *
+{% for importedAlias, importedClass in payloadImports %}
+ * @phpstan-import-type {{ importedAlias }} from {{ importedClass }}
+{% endfor %}
+ * @phpstan-type {{ payloadAlias }} {{ payloadShape|raw }}
 {% endif %}
 {% endif %}
  */
@@ -80,6 +88,20 @@ interface {{ className }}
 {% for variant in discriminatorVariants %}
         '{{ variant.value|php_string }}' => {{ variant.className }}::class,
 {% endfor %}
+    ];
+
+{% endif %}
+{% if unionMemberList|default(null) is not null %}
+    /**
+     * The members, in document order, to try a payload against — nothing builds this interface on its
+     * own. `oneOf`: exactly one must accept it; `anyOf`: the first that does is built.
+     */
+    public const array OPENAPI_UNION_MEMBERS = [
+        '{{ unionMemberList.keyword|php_string }}' => [
+{% for member in unionMemberList.members %}
+            {{ member }}::class,
+{% endfor %}
+        ],
     ];
 
 {% endif %}
@@ -127,6 +149,24 @@ interface {{ className }}
 final class {{ className }}{% if implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
 
 {
+{% if redeclaresUnionMemberList|default(false) %}
+    /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
+    public const array OPENAPI_UNION_MEMBERS = [];
+
+{% endif %}
+{% if parameterLocations|default([]) is not empty %}
+    /**
+     * The parameters Laravel's validation data does not hold — path, header, cookie — by OpenAPI name,
+     * for code that validates the request without the generated FormRequest to bring in (README.laravel,
+     * "Path, header and cookie parameters"). The query string is in the validation data already.
+     */
+    public const array OPENAPI_PARAMETER_LOCATIONS = [
+{% for name, location in parameterLocations %}
+        '{{ name|php_string }}' => '{{ location|php_string }}',
+{% endfor %}
+    ];
+
+{% endif %}
 {% if ownDiscriminatorProperty|default(null) is not null %}
     /**
      * Restated here because this class is a variant of {{ ownDiscriminatorUnions|join(' and ') }}, and PHP refuses
@@ -152,11 +192,12 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% if optionalParams is not empty %}
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
-     * reads. `fromValidated()` sets it from the payload exactly. A hand-built instance gets every
-     * optional argument that differs from its default: a response built in code must not lose a field
-     * it was given, and every one with a schema default — the value is known either way. A property
-     * the schema lets be null is written by `toArray()` either way; `withProvided()` names any other
-     * key the output needs.
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
      *
      * @var array<int, string>
      */
@@ -164,14 +205,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
 {% set createParams = optionalParams|filter(param => param.schemaNullable and not param.readOnly) %}
-{% if createParams is not empty %}
-    /**
-     * Set by `create()`: a nullable optional property left null was not given, and `toArray()` omits it
-     * instead of writing `null`.
-     */
-    private bool $omitsUnsetNulls = false;
-
-{% endif %}
 {% set docParams = params|filter(param => param.docType is not null or param.docDescription is not null) %}
 {% if docParams is not empty %}
     /**
@@ -194,10 +227,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% endfor %}
     ) {
 {% for param in optionalParams %}
-{% if param.defaultExpression is not null and param.defaultExpression != 'null' and not param.readOnly %}
+{% if ((param.defaultExpression is not null and param.defaultExpression != 'null') or param.schemaNullable) and not param.readOnly %}
 {# A schema default makes the value known either way, and the constructor cannot tell an explicit
-   default from an omitted one — so a hand-built instance writes it. `fromValidated()` replaces the
-   list with the payload's own keys, so a request keeps its exact presence. #}
+   default — or an explicit null the schema allows — from an omitted one, so a hand-built instance
+   writes it. `fromValidated()` replaces the list with the payload's own keys, so a request keeps its
+   exact presence. #}
         $this->providedOpenApiKeys[] = '{{ param.openApiName|php_string }}';
 {% elseif param.defaultExpression is not null %}
         if (${{ param.name }} !== {{ param.defaultExpression|raw }}) {
@@ -210,9 +244,9 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% if createParams is not empty %}
     /**
-     * The constructor for a response built in code: a nullable optional argument left `null` means "not
-     * given", and `toArray()` leaves its key out. The constructor cannot tell that `null` from an
-     * explicit one, so it writes every such key; use it where `null` has to reach the wire.
+     * The constructor by name, as in every mode: each argument is written as passed, a `null` as `null`.
+     * A response that leaves a key out is built from an array instead — `fromValidated()` writes the
+     * keys the array carries and no other.
      *
 {% for param in docParams %}
      * @param {{ param.docType ?? param.declaredType }} ${{ param.name }}{{ param.docDescription is not null ? ' ' ~ (param.docDescription|php_doc) : '' }}
@@ -223,21 +257,14 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         {{ param.declaredType }} ${{ param.name }},
 {% endfor %}
 {% for param in optionalParams %}
-        {{ param.declaredType }} ${{ param.name }}{{ param in createParams ? ' = null' : param.default }},
+        {{ param.declaredType }} ${{ param.name }}{{ param.default }},
 {% endfor %}
     ): self {
-        $dto = new self(
+        return new self(
 {% for param in params %}
-{% if param in createParams and param.defaultExpression is not null and param.defaultExpression != 'null' %}
-            {{ param.name }}: ${{ param.name }} ?? {{ param.defaultExpression|raw }},
-{% else %}
             {{ param.name }}: ${{ param.name }},
-{% endif %}
 {% endfor %}
         );
-        $dto->omitsUnsetNulls = true;
-
-        return $dto;
     }
 
 {% endif %}
@@ -349,13 +376,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      * Keeps every container `validated()` returns whole, in the order it was sent.
 {% endif %}
      *
-{% if laravelFormRequest %}
-     * Hook it up once, in the FormRequest:
+{% if generatedFormRequest is not null %}
+     * The generated `{{ generatedFormRequest }}` already calls it. Anywhere else, call it on the
+     * validator before it runs:
      *
-     *     public function withValidator(Validator $validator): void
-     *     {
-     *         {{ className }}::withValidator($validator, $this->getContent());
-     *     }
+     *     {{ className }}::withValidator($validator, $rawBody);
 {% else %}
      * Call it on the validator before it runs:
      *
@@ -714,7 +739,10 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
     /**
-     * @param array<{{ rulesKeyType|default('string') }}, mixed> $data the output of `$request->validated()`
+     * The object from its payload — the output of `$request->validated()`, or an array built in code: a
+     * key the array carries is written by `toArray()`, `null` included, and a key it leaves out is not.
+     *
+     * @param {{ payloadAlias }} $data
      */
     public static function fromValidated(array $data): self
     {
@@ -784,12 +812,19 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      * A copy that reports these OpenAPI keys as provided — for an optional argument the constructor
      * could not tell from an omitted one, such as an explicit `null` where the default is `null`.
      */
+{% if copy_result_attribute() is not empty %}
+    {{ copy_result_attribute() }}
+{% endif %}
     public function withProvided(string ...$openApiNames): static
     {
+{% if syntax('cloneWith') %}
+        return clone($this, ['providedOpenApiKeys' => array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]))]);
+{% else %}
         $copy = clone $this;
         $copy->providedOpenApiKeys = array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]));
 
         return $copy;
+{% endif %}
     }
 {% endif %}
 
@@ -862,7 +897,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% if readsRawJsonShapes|default(false) %}
         // Every JSON object of the raw body reached the interpreter as a `\stdClass`: an array refused for
         // `object` is the JSON array it was, and is reported the way the raw shape check reports one.
-        $leaf = $segments === [] ? $value : ($node[$segments[array_key_last($segments)]] ?? null);
+        $leaf = $segments === [] ? $value : ($node[{{ syntax('arrayFirstLast') ? 'array_last($segments)' : '$segments[array_key_last($segments)]' }}] ?? null);
         if ($claim === 'must be of type object' && is_array($leaf)) {
             $validator->errors()->add($path, sprintf('%s expects object, got array.', $path));
 
@@ -1019,12 +1054,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 #}
 
         if ($this->{{ param.name }} !== null) {
-            $result['{{ param.openApiName|php_string }}'] = {{ param.toArrayExpression|raw }};
-        }
-
-{% elseif param.schemaNullable %}
-
-        if (!$this->omitsUnsetNulls || $this->{{ param.providedGetter }}()) {
             $result['{{ param.openApiName|php_string }}'] = {{ param.toArrayExpression|raw }};
         }
 

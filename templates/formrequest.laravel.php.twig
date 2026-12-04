@@ -29,6 +29,8 @@ use {{ import }};
  *
  * **Authorization is not generated.** An OpenAPI document describes payload shape, not policy, so this
  * class defines no `authorize()` — add one if the route needs it.
+ *
+ * @phpstan-import-type {{ payloadAlias }} from {{ dtoClassName }}
  */
 final class {{ className }} extends \Illuminate\Foundation\Http\FormRequest
 {
@@ -104,7 +106,8 @@ final class {{ className }} extends \Illuminate\Foundation\Http\FormRequest
      */
     public function toDto(): {{ dtoClassName }}
     {
-        /** @var array<string, mixed> $validated */
+        // The rules above have checked the payload against the schema, so it is the DTO's payload shape.
+        /** @var {{ payloadAlias }} $validated */
         $validated = $this->validated();
 
         return {{ dtoClassName }}::fromValidated($validated);

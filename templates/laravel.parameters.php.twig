@@ -13,15 +13,15 @@
 
     /**
      * A list parameter as its `style` sends it: joined by the delimiter — `?ids=1,2` — or, for `form`
-     * exploded, one value per key, where a lone `?ids=1` is a list of one. Each item is then read as
-     * {@see openApiParameterValue()} reads a value.
+     * exploded, one value per key, where a lone `?ids=1` is a list of one. An empty value (`?ids=`) is no
+     * item, in either form. Each item is then read as {@see openApiParameterValue()} reads a value.
      */
     private static function openApiParameterList(mixed $value, ?string $delimiter, string $kind): mixed
     {
         if (is_string($value)) {
             $value = match (true) {
-                $delimiter === null => [$value],
                 $value === '' => [],
+                $delimiter === null => [$value],
                 default => explode($delimiter, $value),
             };
         }

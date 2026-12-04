@@ -2,7 +2,7 @@
 
 [← back to the main README](README.md) · other modes: [runtime](README.runtime.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [yii3](README.yii3.md) · [support matrix](README.support-matrix.md) · [performance](README.performance.md)
 
-Generated with `--attributes=symfony`. DTOs are plain data classes decorated with **Symfony
+Generated with `--mode=symfony`. DTOs are plain data classes decorated with **Symfony
 Validator / Serializer attributes**. There is no library runtime: `symfony/validator` validates them
 and `symfony/serializer` (de)serializes them — or a controller maps them automatically with
 `#[MapRequestPayload]` / `#[MapQueryString]`.
@@ -10,6 +10,12 @@ and `symfony/serializer` (de)serializes them — or a controller maps them autom
 **Symfony 7.4.6 or newer, or 8.x** for `symfony/serializer` and `symfony/property-info`. On 7.4.0–7.4.5
 a `DateTimeImmutable` constructor argument is handed the raw string and `#[MapRequestPayload]` answers
 with other status codes — measured by installing the lowest versions; CI keeps that floor installed.
+
+With a Symfony 8.2 target (`--mode=symfony:8.2`; a `symfony/serializer: ^8.2` in composer.json alone does
+not turn it on), a list or map whose item is one discriminated union component beside `string` / `boolean`
+members — `items: {oneOf: [$ref Shape, {type: string}]}` — is typed `array<Shape|string>` and the serializer builds the `Circle` /
+`Square` items through the discriminator, where an older serializer leaves each item the decoded array. The
+verdicts are the same either way; see [Target versions](README.cli.md#target-versions).
 
 Required properties are constructor arguments and stay `readonly`. Optional ones are set by the
 serializer through a setter, and that setter records that the payload carried the key — which is
@@ -21,10 +27,10 @@ keys in.
 
 ```bash
 composer openapi:generate-dto -- \
-  --file=OpenApiExamples/test.yaml \
+  --file=OpenApiExamples/example-3.0.yaml \
   --directory=generated/test \
   --namespace=Generated\\Test \
-  --attributes=symfony
+  --mode=symfony
 ```
 
 ```php
@@ -68,15 +74,19 @@ final class User
     #[Ignore]
     public function isNameProvided(): bool
     {
-        return $this->nameProvided;
+        return $this->nameProvided || $this->name !== null;
     }
 }
 ```
 
 Building one by hand: a class with an optional field, or a required one with a schema `default`, also
 gets `create()`, which takes every field in one expression — required ones as in the constructor,
-optional ones by name. An optional argument left out or passed as `null` is not set; to send an
-explicit `null`, call the setter. A class whose fields are all required is built with `new`.
+optional ones by name. It writes what it is passed: `null` for a field the schema lets be null is
+`"field": null`, and a left-out argument of such a field is its default — `null`, or the schema
+`default` — written the same way. `null` for any other optional field means "not set". Before 3.0 a null
+argument always meant "not set"; a response that leaves a key out is built from an array (see [A
+response that leaves a key out](#a-response-that-leaves-a-key-out)). A class whose fields are all
+required is built with `new`.
 
 A required property with a schema `default` may be left out of `create()`, which fills the default.
 The constructor still demands it: that is what the serializer calls, so a request that omits the
@@ -327,6 +337,16 @@ nested DTOs and on arrays of DTOs alike. `#[Ignore]` keeps the flags out of the 
 A DTO you build yourself behaves the same way — a field counts as provided once its setter has been
 called.
 
+**Any object normalizer.** `ObjectNormalizer` (the default, what `#[MapRequestPayload]` uses) and
+`GetSetMethodNormalizer` fill an optional field through its setter. `PropertyNormalizer` writes the
+private property by reflection and never calls the setter, so `isXxxProvided()` also answers true once
+the property holds something other than its initial value — `null`, or the schema `default`. The flags,
+the getters and the generated OpenAPI checks then read the same under all three. One boundary is left
+under `PropertyNormalizer` alone: a key it writes with the initial value itself reads as not sent — a
+`null` for a field without a default (`{"name":null}`, which `ObjectNormalizer` refuses at the field
+since the setter takes no null), or the schema default spelled out. Use `ObjectNormalizer` where that
+difference matters.
+
 ### Why not the approaches Symfony suggests
 
 Symfony has no notion of "which keys were in the payload" for objects: `#[Assert\Optional]` /
@@ -343,29 +363,209 @@ routes were measured and rejected:
 
 ## Absent optional fields in the response
 
-Each property tells the stock serializer what to do with its own null, through Symfony's
-`#[Context]` attribute — nothing to register:
+The generator writes DTOs only. Out of the box an optional field nobody set goes out as the `null` its
+getter answers — except an optional property the schema does not let be null, which carries
+`SKIP_NULL_VALUES => true` through `#[Context]` and is left out either way (its null can only mean "never
+set"). A property the schema lets be null carries `SKIP_NULL_VALUES => false`, so a null that IS set is
+kept even under a parent property that skips nulls, or a caller that passes `SKIP_NULL_VALUES => true` for
+the whole call. A property with a `default` goes out with it.
 
-- an optional property the schema does **not** let be null can only hold `null` when it was never
-  set, so it carries `SKIP_NULL_VALUES => true` and is left out of the output, as in runtime mode;
-- a property the schema **does** let be null carries `SKIP_NULL_VALUES => false`, so its null is
-  written even under a parent property that skips nulls, or a caller that passes
-  `SKIP_NULL_VALUES => true` for the whole call;
-- an optional property with a `default` is never null unless the schema allows it, and is written
-  with its default.
+To leave every optional field nobody set out of the response, as runtime and laravel-data mode do, copy
+this normalizer into the application. It depends on `symfony/serializer` alone and applies to every
+generated DTO under the namespace it is given, wherever the DTO sits — the root, a nested object, a list
+item, a map value. A field set to `null` is still written as `null`.
 
-```json
-{"id": 1}
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Serializer;
+
+use ArrayObject;
+use ReflectionClass;
+use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
+use Symfony\Component\Serializer\Normalizer\NormalizerAwareInterface;
+use Symfony\Component\Serializer\Normalizer\NormalizerAwareTrait;
+use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
+
+/**
+ * Leaves an optional field nobody set out of a generated DTO's output: the fields whose
+ * `isXxxProvided()` answers false are added to `ignored_attributes` (on top of any the caller passed),
+ * and the object goes on to the next normalizer — the ObjectNormalizer — which does everything else.
+ */
+final class OmitUnsetFieldsNormalizer implements NormalizerInterface, NormalizerAwareInterface
+{
+    use NormalizerAwareTrait;
+
+    /** The caller's own `ignored_attributes`, carried down to the nested objects. */
+    private const string CALLER_IGNORED = 'omit_unset_fields_caller_ignored_attributes';
+
+    /** @var array<class-string, array<string, string>> class => property => its `isXxxProvided()` */
+    private array $presenceGetters = [];
+
+    /** @var list<object> the objects handed on to the next normalizer, which must not come back here */
+    private array $normalizing = [];
+
+    /**
+     * @param string $dtoNamespace the namespace the DTOs were generated into, e.g. `App\Dto\`
+     */
+    public function __construct(private readonly string $dtoNamespace)
+    {
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    public function normalize(mixed $data, ?string $format = null, array $context = []): array|string|int|float|bool|ArrayObject|null
+    {
+        $callerIgnored = $context[self::CALLER_IGNORED] ?? $context[AbstractNormalizer::IGNORED_ATTRIBUTES] ?? [];
+        $unset = [];
+        foreach ($this->presenceGetters($data::class) as $property => $presenceGetter) {
+            if (!$data->{$presenceGetter}()) {
+                $unset[] = $property;
+            }
+        }
+        // The attribute cache key an outer object handed down does not know about the fields left out
+        // here; without it the next normalizer computes one from this context.
+        $context = array_filter($context, static fn(int|string $key): bool => $key !== 'cache_key', ARRAY_FILTER_USE_KEY);
+        $context[self::CALLER_IGNORED] = $callerIgnored;
+        $context[AbstractNormalizer::IGNORED_ATTRIBUTES] = array_merge(is_array($callerIgnored) ? $callerIgnored : [], $unset);
+
+        $this->normalizing[] = $data;
+        try {
+            return $this->normalizer->normalize($data, $format, $context);
+        } finally {
+            array_pop($this->normalizing);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    public function supportsNormalization(mixed $data, ?string $format = null, array $context = []): bool
+    {
+        return is_object($data)
+            && str_starts_with($data::class, ltrim($this->dtoNamespace, '\\'))
+            && $this->presenceGetters($data::class) !== []
+            && !in_array($data, $this->normalizing, true);
+    }
+
+    /**
+     * @return array<class-string|'*', bool>
+     */
+    public function getSupportedTypes(?string $format): array
+    {
+        // Not cacheable: the same object is the next normalizer's once it is handed on.
+        return ['object' => false];
+    }
+
+    /**
+     * Every property with a presence getter — `note` and `isNoteProvided()` — which is what an optional
+     * property of a generated DTO has.
+     *
+     * @param class-string $class
+     * @return array<string, string>
+     */
+    private function presenceGetters(string $class): array
+    {
+        if (!array_key_exists($class, $this->presenceGetters)) {
+            $getters = [];
+            $reflection = new ReflectionClass($class);
+            foreach ($reflection->getProperties() as $property) {
+                $getter = 'is' . ucfirst($property->getName()) . 'Provided';
+                if ($reflection->hasMethod($getter) && $reflection->getMethod($getter)->isPublic()) {
+                    $getters[$property->getName()] = $getter;
+                }
+            }
+            $this->presenceGetters[$class] = $getters;
+        }
+
+        return $this->presenceGetters[$class];
+    }
+}
 ```
 
-One case stays apart from runtime mode: an optional **and** nullable property that was never set is
-written as the `null` the schema allows (`{"id": 1, "note": null}`). The DTO knows the difference
-(`isNoteProvided()`), but normalization goes through the getter, which answers `null` either way;
-telling the two apart on the wire would need a normalizer of the application's own.
+Register it in front of the `ObjectNormalizer`. With `autoconfigure: true` a `NormalizerInterface`
+service is tagged as a serializer normalizer already; only the namespace argument is left to say:
 
-An object with nothing to write leaves as `[]`, not `{}`, unless the call passes
-`AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true` — the serializer has no notion of the
-schema's shape there.
+```yaml
+services:
+    App\Serializer\OmitUnsetFieldsNormalizer:
+        arguments: { $dtoNamespace: 'App\Dto\' }
+```
+
+Standalone (see [the wiring above](#serializer-wiring-the-generated-dtos-rely-on)):
+
+```php
+$serializer = new Serializer([new OmitUnsetFieldsNormalizer('App\Dto\\'), new BackedEnumNormalizer(), /* … */], [new JsonEncoder()]);
+```
+
+```php
+$dto = new User(id: 1);
+$serializer->serialize($dto, 'json');   // {"id":1}
+$dto->setNote(null);
+$serializer->serialize($dto, 'json');   // {"id":1,"note":null}
+```
+
+Groups, `#[SerializedName]`, `#[Context]` and the rest work as before, since the `ObjectNormalizer`
+still writes the object. An optional property with a schema `default` nobody set is left out too, as in
+runtime mode; its getter still answers the default. The recipe is exercised against the real serializer
+by `tests/Symfony/SymfonyWireShapeTest.php`.
+
+**Getters never throw.** The getter of an optional property without a default answers its value once it
+was set and `null` otherwise (`isNoteProvided() ? value : null`). To tell "never sent" from "sent as
+null", ask `isNoteProvided()`:
+
+```php
+if ($dto->isNoteProvided()) {
+    $entity->setNote($dto->getNote());   // string or null, as sent
+}
+```
+
+An object with nothing to write is `{}` wherever it sits below another generated object — a property,
+a list item, a map value — since 3.0: the property carries `PRESERVE_EMPTY_OBJECTS`, and the context
+reaches the object. The ROOT object is the caller's to say, because the serializer reads that flag from
+the call alone: an all-optional DTO with nothing set, serialized on its own, is `[]` unless the call
+passes `AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true` — or set it once for the application:
+
+```yaml
+framework:
+    serializer:
+        default_context:
+            preserve_empty_objects: true
+```
+
+## A response that leaves a key out
+
+Build the DTO from an ARRAY with the serializer's own `denormalize()`: the constructor takes the
+required fields, and the setter of each optional key the array carries is called — so what the array
+holds is what was set. With the `OmitUnsetFieldsNormalizer` above registered, an absent key is left out
+of the response and a key set to `null` is written as `null`:
+
+```php
+use Symfony\Component\Serializer\Normalizer\AbstractNormalizer;
+
+$dto = $denormalizer->denormalize(
+    ['id' => 1, 'note' => null],
+    User::class,
+    null,
+    [AbstractNormalizer::ALLOW_EXTRA_ATTRIBUTES => false],
+);
+$serializer->serialize($dto, 'json');   // {"id":1,"note":null} — `name` absent, so not written
+```
+
+`ALLOW_EXTRA_ATTRIBUTES => false` makes the array as strict as a request:
+
+- a key the class does not declare — a typo — throws `ExtraAttributesException`;
+- a missing required field throws `MissingConstructorArgumentsException`;
+- an absent optional key is fine: its setter is simply not called.
+
+The keys are the WIRE names (`#[SerializedName]` applies), and the values the wire form too — an enum as
+its value, a date as its string, a nested object as an array.
+
+To set one key on a DTO already built, call its setter: `$dto->setNote(null)` writes `"note": null`.
+The recipe is exercised against the real serializer by `tests/Symfony/SymfonyWireShapeTest.php`.
 
 ## File uploads (`multipart/form-data`)
 
@@ -406,6 +606,14 @@ such a list itself, in its constructor and setter, with `filter_var` — as `#[M
 does — so `getIds()` returns `[1, 22]`. An item that does not read as the type (`?ids[]=x`) is kept
 as the string and refused by validation at its index, `ids[1]`, never turned into a silent `0`.
 
+A single integer is the exception, and a framework boundary: `#[MapQueryString]` reads
+`?perPage=99999999999999999999` into the `int` property with `(int)`, which saturates, and the DTO
+receives `PHP_INT_MAX` — a legal value, so nothing after it can tell. The serializer gives the DTO no
+way to take the string instead (an `int|string` argument is tried as `int` first), so an integer past
+PHP's range is accepted there, and in the path DTO below; the items of a list, which the DTO reads
+itself, are refused. Where that matters, bind the parameter with `#[MapQueryParameter]`, which reads
+with `FILTER_VALIDATE_INT` and refuses it — see [the support matrix](README.support-matrix.md#divergences).
+
 ### A query list binds in the form its `style` names
 
 A list in the query binds from PHP's bracket form, `?ids[]=1&ids[]=22`, and from the form the
@@ -417,6 +625,7 @@ parameter's `style` and `explode` give it:
 | `?ids=1,22` | `style: form`, `explode: false` | ✅ `[1, 22]` |
 | `?ids=1%2022`, `?ids=1\|22` | `spaceDelimited`, `pipeDelimited` | ✅ `[1, 22]` |
 | `?ids=1` | `style: form`, `explode: true` — the default | ✅ `[1]` |
+| `?ids=` | any `style` | ✅ `[]`: an empty value is no item |
 | `?ids=1&ids=22` | `style: form`, `explode: true` — the default | ❌ PHP keeps only the last value: `[22]` |
 
 The serializer reads a setter by the property's type, a list, and refuses a string before the setter
@@ -584,7 +793,8 @@ of a map and as the item of a list. Nothing for the caller to pass:
 A map with keys stays the PHP array it is (the JSON is the same), so `normalize()` gives an array for it
 and an empty `ArrayObject` for an empty one. Two differences from runtime mode remain: a map whose keys
 are `"0"`, `"1"`, … is a PHP list and encodes as one (runtime keeps the object), and an empty generated
-OBJECT still leaves as `[]` unless the call passes `PRESERVE_EMPTY_OBJECTS` (above).
+object at the ROOT still leaves as `[]` unless the call passes `PRESERVE_EMPTY_OBJECTS` (above); below
+another generated object it is `{}`.
 
 ## A body that is a union without a discriminator
 
@@ -648,6 +858,124 @@ and gets a generator warning instead; add a `discriminator` and the union become
 `#[DiscriminatorMap]` above. A union of a class and a VALUE (`oneOf: [$ref Circle, {type: string}]`)
 has no class at all — the generator warns about that body too.
 
+## An inline union without a discriminator
+
+A property typed by an UNDISCRIMINATED union of classes (`pet: {oneOf: [$ref Zebra, $ref Ant]}`) is
+declared `Zebra|Ant`. The serializer tries the classes in the order PropertyInfo reports them — sorted by
+class NAME — and under `#[MapRequestPayload]` it collects the first class's missing properties rather than
+trying the next: `{"pet": {"stripe": 1}}` is refused for `Ant`'s missing `leg`, though `Zebra` takes it.
+
+The generator writes DTOs only, so the fix is a denormalizer of the application. Copy this one: it builds
+each member strictly and validates it, and a member that fails is reported as "not this type", which makes
+the serializer go on to the next class of the union.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Serializer;
+
+use Symfony\Component\Serializer\Exception\ExceptionInterface;
+use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
+use Symfony\Component\Serializer\Normalizer\DenormalizerAwareInterface;
+use Symfony\Component\Serializer\Normalizer\DenormalizerAwareTrait;
+use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
+use Symfony\Component\Validator\Validator\ValidatorInterface;
+
+/**
+ * Lets the serializer move on to the next member of an undiscriminated union of generated classes
+ * (`Zebra|Ant`) when the payload does not fit the member it is trying. The member is built strictly —
+ * no collected errors — and validated; a member that fails either way is reported as "not this type",
+ * which is what makes the ObjectNormalizer try the next class of the union.
+ */
+final class UnionMemberDenormalizer implements DenormalizerInterface, DenormalizerAwareInterface
+{
+    use DenormalizerAwareTrait;
+
+    /** The member being tried, so its own build goes on to the next denormalizer. */
+    private const string TRYING = 'union_member_denormalizer_trying';
+
+    /**
+     * @param list<class-string> $memberClasses the classes of the unions to read this way
+     */
+    public function __construct(
+        private readonly ValidatorInterface $validator,
+        private readonly array $memberClasses,
+    ) {
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    public function denormalize(mixed $data, string $type, ?string $format = null, array $context = []): mixed
+    {
+        // Strict: an error is thrown, not collected — and not into the caller's list, which a member
+        // that does not fit would otherwise fill for a payload the next member takes.
+        $strict = array_diff_key($context, [
+            DenormalizerInterface::COLLECT_DENORMALIZATION_ERRORS => true,
+            'not_normalizable_value_exceptions' => true,
+        ]);
+        $strict[self::TRYING] = $type;
+        try {
+            $member = $this->denormalizer->denormalize($data, $type, $format, $strict);
+        } catch (ExceptionInterface $notThisOne) {
+            throw $this->notThisMember($data, $type, $context, $notThisOne->getMessage());
+        }
+        $violations = $this->validator->validate($member);
+        if (count($violations) > 0) {
+            throw $this->notThisMember($data, $type, $context, (string)$violations);
+        }
+
+        return $member;
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    public function supportsDenormalization(mixed $data, string $type, ?string $format = null, array $context = []): bool
+    {
+        return is_array($data)
+            && in_array($type, $this->memberClasses, true)
+            && ($context[self::TRYING] ?? null) !== $type;
+    }
+
+    /**
+     * @return array<class-string, bool>
+     */
+    public function getSupportedTypes(?string $format): array
+    {
+        return array_fill_keys($this->memberClasses, false);
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    private function notThisMember(mixed $data, string $type, array $context, string $why): NotNormalizableValueException
+    {
+        return NotNormalizableValueException::createForUnexpectedDataType(
+            message: sprintf('The value is not a %s: %s', $type, $why),
+            data: $data,
+            expectedTypes: [$type],
+            path: is_string($context['deserialization_path'] ?? null) ? $context['deserialization_path'] : null,
+            useMessageForUser: false,
+        );
+    }
+}
+```
+
+Register it in front of the `ObjectNormalizer`, naming the member classes of the unions to read this way:
+
+```yaml
+services:
+    App\Serializer\UnionMemberDenormalizer:
+        arguments: { $memberClasses: ['App\Dto\Zebra', 'App\Dto\Ant'] }
+```
+
+The classes are still tried in name order, so for a `oneOf` a payload both members take is built as the
+first; the `#[Assert\Callback]` on the owning DTO refuses it then, as it refuses one that matches none.
+The recipe is driven through the real serializer by `tests/Symfony/SymfonyInlineUnionRecipeTest.php`.
+
 ## What runtime mode does that this mode does not
 
 | | |
@@ -688,9 +1016,9 @@ An UNDISCRIMINATED inline union of classes (`anyOf: [$ref Olive, $ref Teal]`, or
 sorted by class NAME, not as declared: `ProbeFox|Green` is tried as `Green` first, and an inline member's
 generated name (`ProbeFox`) takes part. Under `#[MapRequestPayload]` it collects the first class's missing
 properties rather than trying the next, so an object only a member whose class name does not sort first
-accepts is refused (`oneOf: [$ref Zebra, $ref Ant]` refuses `{"stripe": 1}` for `Ant`'s missing `leg`), and
-a value the first class also builds is held as that class — see the
-[support matrix](README.support-matrix.md#divergences). Add a `discriminator` and the union becomes the
+accepts is refused (`oneOf: [$ref Zebra, $ref Ant]` refuses `{"stripe": 1}` for `Ant`'s missing `leg`) unless
+the application registers [the denormalizer recipe](#an-inline-union-without-a-discriminator), and a value
+the first class also builds is held as that class — see the [support matrix](README.support-matrix.md#divergences). Add a `discriminator` and the union becomes the
 interface above.
 
 An undiscriminated union COMPONENT of classes (`shade: {$ref: Shade}`, `Shade: {anyOf: [$ref Zebra, $ref

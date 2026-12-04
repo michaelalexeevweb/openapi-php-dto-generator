@@ -2,7 +2,7 @@
 
 [← back to the main README](README.md) · other modes: [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [yii3](README.yii3.md) · [support matrix](README.support-matrix.md) · [performance](README.performance.md)
 
-The default mode (`--attributes=runtime`, or simply omitted). DTOs implement `GeneratedDtoInterface`
+The default mode (`--mode=runtime`, or simply omitted). DTOs implement `GeneratedDtoInterface`
 and carry metadata methods; **this library's own services** do the work:
 
 | Service | Job |
@@ -13,17 +13,17 @@ and carry metadata methods; **this library's own services** do the work:
 
 ```bash
 composer openapi:generate-dto -- \
-  --file=OpenApiExamples/test.yaml \
+  --file=OpenApiExamples/example-3.0.yaml \
   --directory=generated/test \
   --namespace=Generated\\Test
-  # --attributes=runtime is the default
+  # --mode=runtime is the default
 ```
 
 ```php
-// generated in runtime mode (illustrative excerpt, not a class from test.yaml)
+// generated in runtime mode (illustrative excerpt, not a class from example-3.0.yaml)
 final class User implements GeneratedDtoInterface, Stringable
 {
-    // presence flags per property and source: $emailInRequest, $emailInQuery, $emailInPath, … (what was actually sent)
+    // one presence flag per property: $nameProvided, $emailProvided, … (what was actually sent)
 
     /**
      * @param string $name
@@ -36,7 +36,7 @@ final class User implements GeneratedDtoInterface, Stringable
         private readonly string|UnsetValue|null $email = UnsetValue::UNSET,
         private readonly Address|UnsetValue|null $address = UnsetValue::UNSET,
     ) {
-        $this->emailInRequest = $email !== UnsetValue::UNSET; // presence tracking (PATCH-friendly)
+        $this->emailProvided = $email !== UnsetValue::UNSET; // presence tracking (PATCH-friendly)
         // …
     }
 
@@ -50,7 +50,7 @@ final class User implements GeneratedDtoInterface, Stringable
         return $this->email !== UnsetValue::UNSET ? $this->email : null;
     }
 
-    // + isNameInRequest()/isNameRequired()/…, toArray(), jsonSerialize(),
+    // + isNameProvided()/isEmailProvided()/…, toArray(), jsonSerialize(),
     //   getNormalizationMap(), getAliases(), getConstraints() — consumed by the runtime services
 }
 ```
@@ -177,7 +177,7 @@ An optional property defaults to the `UnsetValue::UNSET` sentinel, so the DTO di
 "the client did not send this key" from "the client sent `null`":
 
 ```php
-if ($dto->isEmailInRequest()) {
+if ($dto->isEmailProvided()) {
     $user->setEmail($dto->getEmail()); // only touch what was actually sent
 }
 ```
@@ -188,12 +188,15 @@ default instead, and admits no null: `int|UnsetValue $page = 1`, `getPage(): int
 reads as the default. With `nullable: true` it stays `int|UnsetValue|null` and `?int`. A parameter with
 such a default is `int $limit = 10`, `getLimit(): int`.
 
-A parameter records where it came from instead: ask `isPageInQuery()` (or `…InPath()`, `…InHeader()`,
-`…InCookie()`) for a parameter, `isXInRequest()` for a body field.
+A parameter answers the same `isPageProvided()`: its location is fixed by the document, so "was it
+sent" is the whole question. Whether a property is `required`, and where a request carries it, live in
+`getNormalizationMap()` (`'required' => true`, `'in' => 'query'`). Only a name the document declares in
+SEVERAL locations — `id` in the path and in a cookie, emitted as `$id` and `$idCookie` — also gets one
+`is<Name>In<Location>()` per location, named after the wire name: `isIdInPath()`, `isIdInCookie()`.
 
 Symfony mode answers the same question with
 [`isXxxProvided()`](README.symfony.md#presence-tracking-patch--partial-updates), recorded by the
-setter; here it is a property of the object itself, and the DTO stays immutable.
+setter (or read off the value a `PropertyNormalizer` wrote); here it is a property of the object itself, and the DTO stays immutable.
 
 ### Binding parameters the way the spec says
 
@@ -202,7 +205,7 @@ serialization rules before casting:
 
 | Spec | Behaviour |
 |---|---|
-| `in: path` / `query` / `header` / `cookie` | the property is read ONLY from that source (`getParameterSources()`) |
+| `in: path` / `query` / `header` / `cookie` | the property is read ONLY from that source (the `in` of its `getNormalizationMap()` row) |
 | `deprecated` on a schema or an operation | the generated CLASS carries `@deprecated`, not only the property that declares it: a deprecated schema marks its own class, and a deprecated operation marks the request, parameter and response classes it produces (since 2.15.33) |
 | a parameter's `content` in a media type the runtime cannot decode | generation warns. Only JSON media types are decoded for a parameter, plus `application/x-www-form-urlencoded` for `in: querystring`; anything else emits a class the deserializer cannot fill |
 | a Path Item written as `$ref` | resolved from `#/components/pathItems/<name>` or `#/paths/<escaped path>`; keys the referencing item declares itself win. An EXTERNAL path item reference is refused with a message saying so — valid OpenAPI, not implemented here (since 2.15.32) |
@@ -234,7 +237,7 @@ OpenAPI puts that requirement on the response alone, so a request may omit it. I
 parameter therefore carries the `UnsetValue` sentinel and sits after the required ones, which means
 **construct these DTOs with named arguments**: a `readOnly` property declared before a required one
 moves behind it, and positional code binds different arguments than it used to (since 2.15.29 — before
-it, such a class could not be deserialized at all). `isXRequired()`, the key in `toArray()` and the
+it, such a class could not be deserialized at all). `'required'` in `getNormalizationMap()`, the key in `toArray()` and the
 `validate()` verdict are unchanged: the requirement still holds, on the response.
 
 Since 2.15.36 **every mode reads it this way.** Until then the rule was runtime-only, and the other
@@ -245,31 +248,27 @@ laravel and yii3 type it nullable, laravel-data types it `int|Optional`.
 
 ### Dates, and containers of dates
 
-`format: date` / `date-time` becomes a `DateTimeImmutable` property, and the reader gets two getters:
-the primary one formats the value the way the schema declares it, the `AsDateTime` twin hands back the
-object.
+`format: date` / `date-time` is a `DateTimeImmutable` — wherever it sits and however the document
+spells it: a plain property, `allOf: [{format: date}]`, a `oneOf` / `anyOf` branch, `type: [string,
+null]`, an item of a list or a value of a map. The getter hands back the object (since 3.0; before it the
+plain spelling's getter returned the formatted string and a `getXAsDateTime()` twin returned the object,
+while a wrapped spelling of the same schema already returned the object):
 
 ```php
-$dto->getOn();               // "2026-03-10"  — a `format: date` stays a date
-$dto->getAt();               // "2026-03-10T12:00:00.123456+03:00" — precision preserved
-$dto->getAtAsDateTime();     // the DateTimeImmutable
-```
+$dto->getOn();               // DateTimeImmutable — `format: date`
+$dto->getAt();               // DateTimeImmutable — `format: date-time`, sub-seconds kept
 
-A CONTAINER of dates gets the same pair, per item, and a map keeps its keys:
-
-```php
 // items: {type: string, format: date}
-$dto->getDates();            // ["2026-03-10", "2026-03-11"]
-$dto->getDatesAsDateTime();  // [DateTimeImmutable, DateTimeImmutable]
+$dto->getDates();            // [DateTimeImmutable, DateTimeImmutable]
 
 // additionalProperties: {type: string, format: date}
-$dto->getDatesByDay();       // ["mon" => "2026-03-09"]
-$dto->getDatesByDayAsDateTime();
+$dto->getDatesByDay();       // ["mon" => DateTimeImmutable]
 ```
 
-Serialization goes through the formatting getter, so `toArray()`, `toJson()` and `DtoNormalizer` all
-write what the schema asked for rather than the objects the property holds. Whether the items really
-are dates depends on the mode — see
+The wire form is the schema's: `toArray()`, `toJson()` and `DtoNormalizer` write `"2026-03-10"` for a
+`date` and `"2026-03-10T12:00:00.123456+03:00"` for a `date-time` (precision preserved), per item for a
+container, keys kept for a map. Reading stays as lenient as before. Whether the items of a container
+really are dates depends on the mode — see
 [Temporal container items](README.support-matrix.md#temporal-container-items).
 
 ### Containers inside containers

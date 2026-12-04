@@ -8,8 +8,24 @@ Back to the [README](README.md).
 
 A few behaviours worth knowing when validating against the schema:
 
+- **`format: date-time` is read leniently, on purpose.** OpenAPI and JSON Schema define `date-time` as
+  RFC 3339 `date-time`: `2026-03-10T12:00:00Z` or `2026-03-10T12:00:00.5+02:00` — the offset is
+  REQUIRED, and the note in RFC 3339 §5.6 lets an application write a space in place of the `T` and
+  `t` / `z` in lower case. This generator is deliberately more lenient: it accepts a missing offset,
+  with a `T` or a space (`2026-03-10T12:00:00`, `2026-03-10 12:00:00`), because clients send both and
+  a strict reading would refuse requests that work today. The space is taken in that offset-less
+  spelling only: `2026-03-10 12:00:00Z` is refused in every mode but symfony. A value without an offset is read in the server's
+  timezone (`date_default_timezone_get()`), so send an offset where the instant matters. Refused
+  everywhere: an offset out of range (`+25:00`, `+02:60`) or without its colon (`+0200`), a calendar
+  overflow (`2026-02-30`), a fraction without an offset, and anything else PHP's parser would merely
+  guess at (`now`, `yesterday`). In runtime mode one reader (`DtoServiceSupport::parseDateTime()`) answers for
+  every position — a typed `DateTimeImmutable` property, a list item, a union branch, a value held as
+  decoded data and `DtoValidator` — so a value is never accepted in one place and refused in another
+  (`DateTimeAgreementTest`). 3.0 keeps this reading; the per-mode details (lowercase `t`, Symfony's
+  free-form parser) are in the [support matrix](README.support-matrix.md).
 - **`const`, `enum` and `uniqueItems` compare JSON values.** Numbers `1` and `1.0` are equal; strings and booleans are distinct from numbers. Object key order is ignored, list order is preserved. Integer identity remains exact beyond 2^53 while values fit PHP integers. Equality traversal that exceeds its depth limit is rejected.
 - **Numeric bounds are independent.** In OpenAPI 3.1, `minimum: 10` together with `exclusiveMinimum: 1` requires both `>= 10` and `> 1`; the same applies to maximum bounds. The boolean OpenAPI 3.0 spelling still modifies its matching inclusive bound. Integer format bounds also remain active beside explicit bounds.
+- **Equivalent plain spellings generate the same code (3.0).** Before generation the document is read in one spelling: `type: [integer]` is `type: integer`; a `type` list is written in the order `string`, `integer`, `number`, `boolean`, `array`, `object`, `null` (so `type: [integer, string]` declares `string|int`); a 3.0 `minimum: 2, exclusiveMinimum: true` is the numeric `exclusiveMinimum: 2`, and a 3.0 boolean flag without its bound in the same schema is ignored, as 3.0 says; an `integer`'s bound written `1.0` is `1`, and its `multipleOf: 1` is dropped; a 3.1 `const` whose value cannot be an enum case (a boolean, null, a fraction) is the one-value `enum` — a string or integer `const` stays a scalar, while a one-value `enum` of a string or integer stays an enum class; `items: true` / `{}` and `required: []` are dropped, and so is `additionalProperties: true` beside named `properties` (on an object without them it still makes the field a map) — unless the document uses `unevaluatedProperties` / `unevaluatedItems` (or, for `additionalProperties`, `minProperties`); a string format (`date`, `email`, `uuid`, …) beside a `type` that admits no string is dropped; a 3.1 `examples: [x]` with one value is the docblock's `example`.
 - **Nullable values still satisfy every independent assertion.** `type: [string, "null"]` permits null for the type check; `const`, `enum`, `not`, conditionals and composition still apply, so `type: [string, "null"], enum: [a, b]` rejects null — list `null` among the members to allow it. String and numeric keywords such as `minLength` and `minimum` do not apply to null. The 3.0 `nullable: true` keyword is the exception for `enum` and `const`, below.
 - **`allOf` keeps each branch independently.** Repeating `minimum: 10` and `minimum: 1` means both must hold, regardless of branch order. Folding must not replace the stricter branch or spread `nullable` into another branch.
 - **Null is a collection member.** `[null, null]` has two items and violates `uniqueItems: true`; `{ "x": null }` has one property. Missing DTO fields are distinguished through presence metadata.
@@ -66,7 +82,12 @@ A few behaviours worth knowing when validating against the schema:
   non-nullable type. It produces a nullable one here, because that spelling is the standard workaround
   for a nullable reference in 3.0, the ecosystem's tools read it the same way, and obeying the letter
   would quietly change the type of a property thousands of documents describe correctly. In 3.1 the
-  siblings are permitted by the specification itself, so there the behaviour needs no defence.
+  siblings are permitted by the specification itself, so there the behaviour needs no defence. The
+  same reading covers the fragment spelling `allOf: [{$ref: …}, {nullable: true}]` (either order): a
+  3.0 `nullable` fragment beside a lone reference makes the reference nullable, as
+  `{allOf: [{$ref: …}], nullable: true}` does — strictly, a `nullable` without a `type` beside it says
+  nothing. Every spelling of a 3.0 reference with keywords beside it reads as
+  `{allOf: [{$ref: …}], <keywords>}`.
 - **In 3.0, `nullable: true` admits null beside an `enum` or `const` that does not list it — a
   deliberate deviation.** OpenAPI 3.0.3 says `nullable` only adds null to `type` and that other
   keywords "may disallow the use of null", so `nullable: true, type: string, enum: [a, b]` would refuse
