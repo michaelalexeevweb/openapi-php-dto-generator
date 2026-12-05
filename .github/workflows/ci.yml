@@ -5,56 +5,18 @@ on:
     branches:
       - master
       - main
+      - '3.0' # TEMP: remove before the 3.0.0 release
   pull_request:
 
-# The job only reads the repository. Least privilege for the token, whatever the org default.
+# The jobs only read the repository. Least privilege for the token, whatever the org default.
 permissions:
   contents: read
 
 jobs:
-  tests:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        php-version:
-          - '8.3'
-          - '8.4'
-        symfony:
-          - '7'
-        dependencies:
-          - 'highest'
-        os:
-          - 'ubuntu-latest'
-        include:
-          # `config.platform.php` pins resolution to 8.3, which keeps Symfony on 7.x everywhere.
-          # Symfony 8 needs PHP >= 8.4.1, so it is exercised by lifting the pin on this job only.
-          - php-version: '8.4'
-            symfony: '8'
-            dependencies: 'highest'
-            os: 'ubuntu-latest'
-            platform: '8.4.1'
-          # The newest PHP: the only job that runs the `--php=8.5` parity test and lints the maximum
-          # profile's output (clone-with), which every older PHP skips.
-          - php-version: '8.5'
-            symfony: '8'
-            dependencies: 'highest'
-            os: 'ubuntu-latest'
-            platform: '8.5.0'
-          # The declared FLOORS, installed for real: a constraint nobody resolves is a guess. This
-          # found `list` missing from Laravel 11.0 and dates hydrating wrong on serializer 7.4.0-7.4.5.
-          - php-version: '8.3'
-            symfony: '7'
-            dependencies: 'lowest'
-            os: 'ubuntu-latest'
-          # A filesystem that folds case, as macOS and Windows have by default: the tests that a
-          # `SPECS/` must be the `specs/` directory skip themselves on Linux, and run here.
-          - php-version: '8.4'
-            symfony: '7'
-            dependencies: 'highest'
-            os: 'macos-latest'
-
-    name: tests (PHP ${{ matrix.php-version }}, Symfony ${{ matrix.symfony }}, ${{ matrix.dependencies }}, ${{ matrix.os }})
+  # Static analysis and style judge the source, not the PHP it runs on: once, not once per test shard.
+  lint:
+    runs-on: ubuntu-latest
+    name: lint (PHPStan, PHPCS, PHP CS Fixer, audit)
 
     steps:
       - name: Checkout
@@ -63,40 +25,79 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: ${{ matrix.php-version }}
+          php-version: '8.4'
           tools: composer:v2
           coverage: none
 
       - name: Validate composer.json
         run: composer validate --strict --no-check-lock
 
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-progress
+
+      - name: Audit dependencies
+        run: composer audit --no-interaction
+
+      - name: Run PHPStan
+        run: composer phpstan
+
+      - name: Run PHP CodeSniffer
+        run: composer cs
+
+      - name: Run PHP CS Fixer
+        run: composer cs-fixer
+
+  tests:
+    runs-on: ${{ matrix.env.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every environment runs every suite of phpunit.xml as a job of its own: the suites partition
+        # `tests/` (tests/Docs/PhpunitSuitesPartitionTest) and are cut for equal wall time, so a job
+        # needs a quarter of the time and of the memory the whole run does.
+        suite:
+          - 'validation-parity'
+          - 'validation-parity-continued'
+          - 'parity-laravel'
+          - 'core'
+        env:
+          # `config.platform.php` pins resolution to 8.3, which keeps Symfony on 7.x everywhere.
+          - { php: '8.3', symfony: '7', dependencies: 'highest', os: 'ubuntu-latest' }
+          - { php: '8.4', symfony: '7', dependencies: 'highest', os: 'ubuntu-latest' }
+          # Symfony 8 needs PHP >= 8.4.1, so it is exercised by lifting the pin on this job only.
+          - { php: '8.4', symfony: '8', dependencies: 'highest', os: 'ubuntu-latest', platform: '8.4.1' }
+          # The newest PHP: the only job that runs the `--php=8.5` parity test and lints the maximum
+          # profile's output (clone-with), which every older PHP skips.
+          - { php: '8.5', symfony: '8', dependencies: 'highest', os: 'ubuntu-latest', platform: '8.5.0' }
+          # The declared FLOORS, installed for real: a constraint nobody resolves is a guess. This
+          # found `list` missing from Laravel 11.0 and dates hydrating wrong on serializer 7.4.0-7.4.5.
+          - { php: '8.3', symfony: '7', dependencies: 'lowest', os: 'ubuntu-latest' }
+          # A filesystem that folds case, as macOS and Windows have by default: the tests that a
+          # `SPECS/` must be the `specs/` directory skip themselves on Linux, and run here.
+          - { php: '8.4', symfony: '7', dependencies: 'highest', os: 'macos-latest' }
+
+    name: tests (${{ matrix.suite }}, PHP ${{ matrix.env.php }}, Symfony ${{ matrix.env.symfony }}, ${{ matrix.env.dependencies }}, ${{ matrix.env.os }})
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.env.php }}
+          tools: composer:v2
+          coverage: none
+
       - name: Resolve for the job's PHP
-        if: matrix.platform
-        run: composer config platform.php ${{ matrix.platform }}
+        if: matrix.env.platform
+        run: composer config platform.php ${{ matrix.env.platform }}
 
       - name: Install dependencies
-        run: composer update --prefer-dist --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest --prefer-stable' || '' }}
+        run: composer update --prefer-dist --no-progress ${{ matrix.env.dependencies == 'lowest' && '--prefer-lowest --prefer-stable' || '' }}
 
       - name: Show the resolved Symfony
         run: composer show symfony/console | grep -E '^versions'
 
-      - name: Audit dependencies
-        # The lowest set is there to prove the floors, not to be audited or style-checked.
-        if: matrix.dependencies == 'highest'
-        run: composer audit --no-interaction
-
-      - name: Run PHPStan
-        if: matrix.dependencies == 'highest'
-        run: composer phpstan
-
-      - name: Run PHP CodeSniffer
-        if: matrix.dependencies == 'highest'
-        run: composer cs
-
-      - name: Run PHP CS Fixer
-        if: matrix.dependencies == 'highest'
-        run: composer cs-fixer
-
       - name: Run PHPUnit
-        run: vendor/bin/phpunit --no-coverage --display-skipped
-
+        run: vendor/bin/phpunit --no-coverage --display-skipped --testsuite ${{ matrix.suite }}

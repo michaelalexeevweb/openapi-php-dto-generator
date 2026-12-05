@@ -5,9 +5,9 @@
 What each generation mode enforces, and the handful of places where they differ.
 
 **This table is measured, not maintained by hand.** Every row in the vocabulary section is a case in
-`tests/Parity/ValidationParityTest`, which generates the same spec in EVERY mode, feeds each one a VALID
-and an INVALID payload, and fails unless all verdicts are identical *and* the two payloads get different
-answers — a keyword that accepted everything would otherwise pass unnoticed. The mode list is data
+`tests/Parity/ValidationParityTest` (or its second half, `ValidationParityContinuedTest`), which
+generates the same spec in EVERY mode, feeds each one a VALID and an INVALID payload, and fails unless all
+verdicts are identical *and* the two payloads get different answers — a keyword that accepted everything would otherwise pass unnoticed. The mode list is data
 (`tests/GenerationMode`), so a mode is either measured in every case or it does not exist; a `match` with
 no arm for it fails loudly rather than skipping. Every divergence below is pinned by a named test that
 also states the reason; `NormalizationParityTest` additionally fails if a divergence exists without a

@@ -14,12 +14,37 @@
              1G at 5400 tests. The suite writes most specs into a namespace of their own, and each such
              namespace loads its own copy of the validation trait (~370 KB compiled), which an application
              loads once per namespace. Pinned so a plain `vendor/bin/phpunit` behaves the same on every
-             machine and in CI. -->
+             machine: the whole run peaks near 4G. CI runs one suite per job, and none of them passes 1.7G. -->
         <ini name="memory_limit" value="5G"/>
     </php>
+    <!-- CI runs each suite as a job of its own (one `testsuite` per job), so the suites PARTITION `tests/`:
+         every test file in exactly one of them, held by `tests/Docs/PhpunitSuitesPartitionTest`. A plain
+         `vendor/bin/phpunit` runs them all, one after another. They are cut for equal wall time: the two
+         halves of the validation parity cases take about as long as each of the other two suites. -->
     <testsuites>
-        <testsuite name="OpenAPI Generator Test Suite">
-            <directory>tests</directory>
+        <testsuite name="validation-parity">
+            <file>tests/Parity/ValidationParityTest.php</file>
+        </testsuite>
+        <testsuite name="validation-parity-continued">
+            <file>tests/Parity/ValidationParityContinuedTest.php</file>
+        </testsuite>
+        <testsuite name="parity-laravel">
+            <directory>tests/Parity</directory>
+            <directory>tests/Laravel</directory>
+            <exclude>tests/Parity/ValidationParityTest.php</exclude>
+            <exclude>tests/Parity/ValidationParityContinuedTest.php</exclude>
+        </testsuite>
+        <testsuite name="core">
+            <directory>tests/Cli</directory>
+            <directory>tests/Docs</directory>
+            <directory>tests/Fuzz</directory>
+            <directory>tests/Golden</directory>
+            <directory>tests/LaravelData</directory>
+            <directory>tests/Runtime</directory>
+            <directory>tests/Schema</directory>
+            <directory>tests/Symfony</directory>
+            <directory>tests/Target</directory>
+            <directory>tests/Yii3</directory>
         </testsuite>
     </testsuites>
     <!-- `failOnDeprecation` judges OUR code: a deprecation raised inside vendor (an old transitive
