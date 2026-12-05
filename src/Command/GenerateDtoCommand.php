@@ -110,14 +110,19 @@ final class GenerateDtoCommand extends Command
         $this->useTarget(Target::minimum(self::ATTRIBUTE_MODE_RUNTIME));
         // `nullable: true` is read in every version here, as the generator has always read it; the
         // resolver reads a component as the generator registered it.
-        $this->schemaClassifier = new SchemaClassifier(
-            openApi30: true,
-            resolver: function (string $ref): ?array {
-                $definition = $this->localComponentDefinition($ref);
+        $this->schemaClassifier = new SchemaClassifier(openApi30: true, resolver: $this->classifiedComponent(...));
+    }
 
-                return $definition === null ? null : [$definition, null];
-            },
-        );
+    /**
+     * The classifier's resolver: the component a local `$ref` names, as the generator registered it.
+     *
+     * @return array{0: array<array-key, mixed>, 1: null}|null
+     */
+    private function classifiedComponent(string $ref): ?array
+    {
+        $definition = $this->localComponentDefinition($ref);
+
+        return $definition === null ? null : [$definition, null];
     }
 
     /** OAS 3.2 `$self`: the document's own URI, used to recognise self-addressing `$ref`s. */

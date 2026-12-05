@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Laravel;
 
+use Composer\InstalledVersions;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
@@ -48,7 +49,17 @@ final class LaravelPayloadShapeTest extends TestCase
         Widget::fromValidated(['status' => 'red', 'first-name' => 'a', 'shade' => ['teal' => 1]]);
         Widget::fromValidated(['status' => 'red', 'first-name' => 'a', 'count' => null]);
 
+        /** @param array{a: int} $value */
+        function sealedShapeProbe(array $value): void {}
+        sealedShapeProbe(['a' => 1, 'b' => 2]);
+
         PHP;
+
+    /** The line of the probe that tells whether the PHPStan at hand seals an array shape at all. */
+    private const int SEALED_PROBE_LINE = 19;
+
+    /** The oldest PHPStan known to seal shapes under bleeding edge; 2.1.35 (the lowest set) does not. */
+    private const string SEALING_PHPSTAN = '2.3.7';
 
     private string $directory;
 
@@ -84,14 +95,24 @@ final class LaravelPayloadShapeTest extends TestCase
         $this->assertStringContainsString('owner?: array<string, mixed>', (string)file_get_contents($this->directory . '/generated/Gadget.php'));
 
         $sealed = $this->analyse(bleedingEdge: true);
-        $this->assertSame(array_keys(self::WRONG_CALLS), array_keys($sealed['caller']), 'reported caller lines (sealed shapes): ' . json_encode($sealed['caller']));
+        // A PHPStan that does not seal shapes even under bleeding edge cannot see the typo key, whatever the
+        // generator writes: the probe beside the calls says which kind is installed.
+        $seals = array_key_exists(self::SEALED_PROBE_LINE, $sealed['caller']);
+        if (version_compare((string)InstalledVersions::getVersion('phpstan/phpstan'), self::SEALING_PHPSTAN, '>=')) {
+            $this->assertTrue($seals, 'this PHPStan seals array shapes under bleeding edge: ' . json_encode($sealed['caller']));
+        }
+        $this->assertSame(
+            expected: $seals ? [...array_keys(self::WRONG_CALLS), self::SEALED_PROBE_LINE] : array_values(array_diff(array_keys(self::WRONG_CALLS), [10])),
+            actual: array_keys($sealed['caller']),
+            message: 'reported caller lines (sealed shapes): ' . json_encode($sealed['caller']),
+        );
         $this->assertSame([], $sealed['aliasErrors'], 'a generated alias PHPStan refuses');
 
         // Stable PHPStan 2 reads an array shape as unsealed: everything but the typo key is still caught.
         $stable = $this->analyse(bleedingEdge: false);
         $this->assertSame(
             expected: array_values(array_diff(array_keys(self::WRONG_CALLS), [10])),
-            actual: array_values(array_diff(array_keys($stable['caller']), [10])),
+            actual: array_values(array_diff(array_keys($stable['caller']), [10, self::SEALED_PROBE_LINE])),
             message: 'reported caller lines (stable): ' . json_encode($stable['caller']),
         );
     }

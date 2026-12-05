@@ -1571,10 +1571,11 @@ final class SchemaNormalizer
         if ($type === 'array' || ($type === null && (array_key_exists('items', $body) || array_key_exists('prefixItems', $body)))) {
             return self::KIND_LIST;
         }
-        if ($type === 'object' || ($type === null && array_key_exists('additionalProperties', $body))) {
-            $additional = $body['additionalProperties'] ?? null;
-
-            return $additional === false || ($type === null && $additional === null) ? null : self::KIND_MAP;
+        if ($type === 'object') {
+            return ($body['additionalProperties'] ?? null) === false ? null : self::KIND_MAP;
+        }
+        if ($type === null && array_key_exists('additionalProperties', $body)) {
+            return in_array($body['additionalProperties'], [false, null], true) ? null : self::KIND_MAP;
         }
         if ($type === null && (array_key_exists('enum', $body) || array_key_exists('const', $body))) {
             return self::KIND_SCALAR;
