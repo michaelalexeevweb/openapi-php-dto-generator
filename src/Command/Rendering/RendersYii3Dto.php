@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Rendering;
 
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
-use RuntimeException;
 
 /**
  * yii3-mode emitter: one `yiisoft/input-http` input class per schema, decorated with
@@ -309,11 +308,6 @@ trait RendersYii3Dto
             $parameters[$index]['getter'] = $getter;
         }
 
-        $phpToOpenApiNameMap = [];
-        foreach ($properties as $property) {
-            $phpToOpenApiNameMap[$property['name']] = $property['openApiName'];
-        }
-
         // `allowScalarKeywords: true`, unlike Symfony mode. That mode passes false because it has a
         // native `#[Assert\*]` for every scalar keyword; this one does not — `multipleOf`, `const` and
         // most `format` values have no yiisoft rule at all, and with false they were dropped from the
@@ -356,29 +350,13 @@ trait RendersYii3Dto
                 constraints: $this->withUnevaluatedPropertiesEvaluated(constraints: $interpreterConstraints, className: $className),
                 properties: $properties,
             ),
-            phpToOpenApiNameMap: $phpToOpenApiNameMap,
-            // NOT hardcoded to false. The payload view hands the interpreter what the object HOLDS —
-            // a generated backed enum, a DateTimeImmutable — not the scalar the client sent, and
-            // without these flags the interpreter compares an enum instance against `enum: ['a','b']`
-            // and rejects a perfectly valid member. Measured: `{"f":"a"}` came back invalid.
-            valueKinds: $this->interpreterValueKinds($className, array_map(
-                callback: static fn(array $parameter): array => [
-                    'name' => $parameter['name'],
-                    'declaredType' => $parameter['propertyType'],
-                    'docType' => $parameter['docType'],
-                ],
-                array: $parameters,
-            )),
-            parameters: $parameters,
         );
 
-        // ALWAYS emitted when the interpreter does not already carry one: `getData()` and
-        // `getPropertyValue()` read through it, and an enclosing DTO's callback reads a nested one
-        // through it too. A class of no properties as well: `getData()` called it all the same, and an
-        // object composed of nothing the class could hold died on the undefined method — a 500.
-        $standalonePayload = $interpreter['entered']
-            ? ''
-            : $this->renderYii3StandalonePayloadMethod($parameters);
+        // ALWAYS emitted: the interpreter reads it, `getData()` and `getPropertyValue()` read through it,
+        // and an enclosing DTO's callback reads a nested one through it too. A class of no properties as
+        // well: `getData()` called it all the same, and an object composed of nothing the class could hold
+        // died on the undefined method — a 500.
+        $standalonePayload = $this->renderYii3StandalonePayloadMethod($parameters);
 
         $classAttributes = $this->yii3ClassAttributes(
             className: $className,
@@ -460,6 +438,7 @@ trait RendersYii3Dto
             'params' => $parameters,
             'temporalParams' => $temporalParams,
             'shapedParams' => $shapedParams,
+            'interpreterTraitUse' => $this->interpreterTraitUse($interpreter['consts']),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
             'interpreterMethodsBlock' => $interpreter['entered'] ? rtrim($interpreter['methods'], "\n") : '',
             // The payload view is a BLOCK rather than markup in the template, because the interpreter
@@ -2746,152 +2725,92 @@ trait RendersYii3Dto
     }
 
     /**
-     * The interpreter, packaged for Yii3 — the THIRD packaging of the one implementation emitted by
-     * {@see RendersSchemaInterpreter::renderInterpreterBlock()}.
-     *
-     * Yii3 validates an OBJECT, so this takes the Symfony packaging (`payloadIsHydratedObject: true`,
-     * one entry per object, `toOpenApiValidationPayload()` as the view) and changes only the failure
-     * reporter and the attribute that enters it:
+     * The interpreter, packaged for Yii3: this class's schema constant and the entry the class-level
+     * `#[Callback(method:)]` calls. The walker is the shared trait ({@see renderYii3ValidationTrait()}),
+     * which reports through `Result::addErrorWithoutPostProcessing()`:
      *
      *     Symfony   #[Assert\Callback]      $context->buildViolation($error)->addViolation()
      *     Laravel   withValidator(), static $validator->errors()->add(...)
      *     Yii3      #[Callback(method:)]    $result->addErrorWithoutPostProcessing($error)
      *
-     * The interpreter itself is untouched: it yields error STRINGS, which is exactly the seam that
-     * lets three packagings share one implementation.
-     *
      * @param array<string, mixed> $constraints
-     * @param array<string, string> $phpToOpenApiNameMap
-     * @param array{enum: bool, temporal: bool} $valueKinds
-     * @param array<int, array{name: string, openApiName: string, tracksPresence: bool, propertyType: string, docType: string|null, getter: string, getterType: string, payloadValue: string, getterValue: string, providedGetter: string, writeOnly: bool, temporalFormat: string|null}> $parameters
      * @return array{consts: string, methods: string, entered: bool}
      */
-    private function renderYii3InterpreterBlock(
-        array $constraints,
-        array $phpToOpenApiNameMap,
-        array $valueKinds,
-        array $parameters,
-    ): array {
-        if ($constraints === []) {
+    private function renderYii3InterpreterBlock(array $constraints): array
+    {
+        $consts = $this->renderInterpreterConstants(constraints: $constraints);
+        if ($consts === '') {
             return ['consts' => '', 'methods' => '', 'entered' => false];
         }
-
-        $block = $this->renderInterpreterBlock(
-            constraints: $constraints,
-            phpToOpenApiNameMap: $phpToOpenApiNameMap,
-            // No presence flags: Symfony records presence in a boolean property, this mode reads it
-            // off an uninitialised one. The payload view written below asks `hasProperty()` instead.
-            providedGetters: [],
-            valueKinds: $valueKinds,
-            // This mode swaps in its own payload view below, so the name map and the presence flags
-            // the Symfony one reads are dead the moment it is written. They were emitted into every
-            // generated class and read by nothing.
-            ownsPayloadView: true,
-            // The union around a nested class is not judged on its payload view here: see the parameter.
-            judgesUnionsAroundNestedDtos: false,
-        );
-
-        if ($block['methods'] === '') {
-            return ['consts' => '', 'methods' => '', 'entered' => false];
-        }
-
-        return [
-            'consts' => $block['consts'],
-            'methods' => $this->yii3RepackageInterpreterEntry($block['methods'], $parameters),
-            'entered' => true,
-        ];
-    }
-
-    /**
-     * Swaps the Symfony entry method for the Yii3 one.
-     *
-     * A string rewrite rather than a parameter on the shared renderer: with two callers a seam did not
-     * pay (which is why `EmitsOpenApiInterpreter` was folded away), and with three the entry point is
-     * still the ONLY difference — the interpreter body below it is identical, character for character.
-     *
-     * @param array<int, array{name: string, openApiName: string, tracksPresence: bool, propertyType: string, docType: string|null, getter: string, getterType: string, payloadValue: string, getterValue: string, providedGetter: string, writeOnly: bool, temporalFormat: string|null}> $parameters
-     */
-    private function yii3RepackageInterpreterEntry(string $methods, array $parameters): string
-    {
-        $symfonyEntry = <<<'PHP'
-    #[Assert\Callback]
-    public function validateOpenApiConstraints(\Symfony\Component\Validator\Context\ExecutionContextInterface $context): void
-    {
-        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), self::OPENAPI_VALIDATION_CONSTRAINTS, 'payload', 0) as $error) {
-            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
-            $path = self::openApiViolationPath($error);
-            if ($path !== null) {
-                $violation->atPath($path);
-            }
-            $violation->addViolation();
-        }
-    }
-PHP;
 
         // The three framework classes named in this signature go through yii3Lib() like every other,
         // so a document that owns `Result`, `Callback` or `ValidationContext` still gets a file that
         // loads. {@see NamesLibraryClasses}
-        $yii3Entry = <<<PHP
+        $entry = <<<PHP
     /**
-     * Entered once per object by the class-level #[Callback]: `\$value` IS this DTO, and the paths are
-     * set by the interpreter rather than by a property label.
+     * Entered once per object by the class-level #[Callback]: `\$value` IS this DTO.
      */
     private function validateOpenApiConstraints(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
     {
-        \$result = new {$this->yii3Lib('Result')}();
-        foreach (\$this->validateOpenApiNode(\$this->toOpenApiValidationPayload(), self::OPENAPI_VALIDATION_CONSTRAINTS, 'payload', 0) as \$error) {
-            \$path = self::openApiViolationPath(\$error);
+        return \$this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+PHP;
+
+        return ['consts' => $consts, 'methods' => $entry, 'entered' => true];
+    }
+
+    /**
+     * The validation trait of yii3 mode: the interpreter every DTO of a namespace shares, plus the
+     * result builder its `#[Callback]` entry returns.
+     */
+    private function renderYii3ValidationTrait(string $namespace): string
+    {
+        $reporter = <<<'PHP'
+    /**
+     * Judges this DTO's payload view against `$schema`; the paths are set by the interpreter rather
+     * than by a property label.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function openApiValidationResult(array $schema): \Yiisoft\Validator\Result
+    {
+        $result = new \Yiisoft\Validator\Result();
+        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
+            $path = self::openApiViolationPath($error);
             // `ids[0].name` is the keys `ids`, 0, `name` — the value path `Each` writes for an item.
             // The sentence is final text: it quotes the schema (`must equal {"a":1}`, a `^a{2}$`) and
             // the payload's own keys, and the validator's formatters read every `{…}` as a placeholder
             // — the one picked without ext-intl threw on it, mid-validation.
-            \$result->addErrorWithoutPostProcessing(
-                message: str_ends_with(\$error, '.') ? \$error : \$error . '.',
-                valuePath: \$path === null ? [] : array_map(
-                    callback: static fn (string \$key): int|string => ctype_digit(\$key) ? (int)\$key : \$key,
-                    array: preg_split('/[.\\[\\]]+/', \$path, -1, \\PREG_SPLIT_NO_EMPTY) ?: [],
+            $result->addErrorWithoutPostProcessing(
+                message: str_ends_with($error, '.') ? $error : $error . '.',
+                valuePath: $path === null ? [] : array_map(
+                    callback: static fn (string $key): int|string => ctype_digit($key) ? (int)$key : $key,
+                    array: preg_split('/[.\[\]]+/', $path, -1, \PREG_SPLIT_NO_EMPTY) ?: [],
                 ),
             );
         }
 
-        return \$result;
+        return $result;
     }
 PHP;
 
-        // A string rewrite has one failure mode, and it is silent: edit the Symfony entry over there
-        // and the needle stops matching here, so the Yii3 class keeps Symfony's `#[Assert\Callback]`
-        // and its `ExecutionContextInterface` — a file that does not even load. That happened, and the
-        // parity suite caught it two steps later. Say so at the source instead.
-        if (!str_contains($methods, $symfonyEntry)) {
-            throw new RuntimeException(
-                message: 'The Symfony interpreter entry this mode swaps out has changed shape. Update the '
-                . '`$symfonyEntry` heredoc in ' . __METHOD__ . ' to match '
-                . 'RendersSchemaInterpreter::renderInterpreterBlock() again.',
-            );
-        }
-
-        $methods = str_replace($symfonyEntry, $yii3Entry, $methods);
-
-        // Symfony's payload view reads BOOLEAN presence flags (`self::OPENAPI_PROVIDED_FLAGS`), which
-        // this mode does not emit — presence here is an uninitialised property. Left in place it put
-        // an absent optional into the payload anyway, and the interpreter then reported nonsense like
-        // `field "children" must be of type array` for a payload that simply omitted `children`.
-        // Measured; it broke every recursive-schema case at every depth.
-        $start = strpos($methods, '    /**');
-        $payloadAt = strpos($methods, 'public function toOpenApiValidationPayload(): array');
-        if ($payloadAt === false || $start === false) {
-            return $methods;
-        }
-
-        $docStart = strrpos(substr($methods, 0, $payloadAt), '    /**');
-        $bodyEnd = strpos($methods, "\n    }", $payloadAt);
-        if ($docStart === false || $bodyEnd === false) {
-            return $methods;
-        }
-
-        return substr($methods, 0, $docStart)
-            . $this->renderYii3StandalonePayloadMethod($parameters)
-            . substr($methods, $bodyEnd + strlen("\n    }"));
+        return $this->renderInterpreterTraitFile(
+            namespace: $namespace,
+            purpose: ' * The OpenAPI schema interpreter of the yii3-mode DTOs: it checks what the rule attributes cannot'
+                . "\n * say — `oneOf`, `not`, `if`, a discriminator — through the DTO's class-level `#[Callback]`.",
+            methods: $reporter . "\n\n" . $this->renderEveryInterpreterBranch(
+                // The payload view hands the interpreter what the object HOLDS — a generated backed enum,
+                // a DateTimeImmutable — not the scalar the client sent.
+                valueKinds: ['enum' => true, 'temporal' => true],
+                payloadIsHydratedObject: true,
+                resolvesRecursiveRefs: false,
+                // A union of classes is held as the decoded array here, and its native rules read the
+                // keys the payload view does not hold.
+                judgesUnionsAroundNestedDtos: false,
+                readsDateTimeLeniently: false,
+                readsRawJsonShapes: false,
+            ),
+        );
     }
 
     /**

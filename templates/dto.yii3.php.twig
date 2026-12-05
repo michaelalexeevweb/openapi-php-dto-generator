@@ -114,6 +114,10 @@ use {{ import }};
 {% endfor %}
 final class {{ className }} extends {{ libAbstractInput }} implements {{ implements|join(', ') }}
 {
+{% if interpreterTraitUse|default('') is not empty %}
+{{ interpreterTraitUse }}
+
+{% endif %}
 {% if redeclaresUnionMemberList %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
@@ -182,7 +186,6 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
     }
 {% if param.tracksPresence %}
 
-    /** Whether the payload carried `{{ param.openApiName|php_doc }}` at all. */
     public function {{ param.providedGetter }}(): bool
     {
         return $this->hasProperty('{{ param.openApiName|php_string }}');

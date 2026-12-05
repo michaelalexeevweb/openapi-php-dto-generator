@@ -424,7 +424,7 @@ trait RendersLaravelDataDto
         // A request body is an object, and only the raw body still says whether `[]` was sent for it.
         $rootIsObject = array_key_exists($className, $this->requestPayloadClasses)
             && !array_key_exists($className, $this->parameterPayloadClasses);
-        $hasWithValidator = $interpreter['methods'] !== ''
+        $hasWithValidator = $interpreter['consts'] !== ''
             || $nestedVars['checksObjectPaths']
             || $nestedVars['checksScalarPaths']
             || $rootIsObject
@@ -491,7 +491,8 @@ trait RendersLaravelDataDto
             'interpreterConstsBlock' => $interpreter['consts'],
             'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
             'inputAliasesLiteral' => $inputAliases === [] ? null : $this->renderPhpArrayLiteral($inputAliases, 3),
-            'interpreterMethodsBlock' => $interpreter['methods'],
+            'usesInterpreter' => $interpreter['consts'] !== '',
+            'interpreterTraitUse' => $this->interpreterTraitUse($interpreter['consts']),
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
             'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
@@ -665,7 +666,6 @@ trait RendersLaravelDataDto
             'implementedInterfaces' => [],
             'interpreterConstsBlock' => '',
             'hasObjectConstraints' => false,
-            'interpreterMethodsBlock' => '',
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
             'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
@@ -1033,7 +1033,6 @@ trait RendersLaravelDataDto
             'morphBase' => null,
             'implementedInterfaces' => [],
             'interpreterConstsBlock' => '',
-            'interpreterMethodsBlock' => '',
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
             'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),

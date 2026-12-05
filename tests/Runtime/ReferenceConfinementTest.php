@@ -206,13 +206,18 @@ final class ReferenceConfinementTest extends TestCase
             return;
         }
 
-        $this->assertSame(expected: ['.', '..', 'Tint.php'], actual: scandir($this->root . '/gen/Shared'));
+        // The validation trait a DTO there uses is written beside it; it is no class of the document.
+        $withoutTrait = static fn(array|false $listed): array => array_values(array_filter(
+            array: $listed === false ? [] : $listed,
+            callback: static fn(string $file): bool => preg_match('/^OpenApi\w+Validation\.php$/', $file) !== 1,
+        ));
+        $this->assertSame(expected: ['.', '..', 'Tint.php'], actual: $withoutTrait(scandir($this->root . '/gen/Shared')));
         $this->assertStringContainsString(
             needle: 'namespace ' . $namespace . '\Shared;',
             haystack: (string)file_get_contents($this->root . '/gen/Shared/Tint.php'),
         );
-        // DTOs only, in every mode: nothing beside the root document's classes.
-        $this->assertSame(expected: ['.', '..', 'Holder.php'], actual: scandir($this->root . '/out'));
+        // DTOs only, in every mode: nothing beside the root document's classes (and their validation trait).
+        $this->assertSame(expected: ['.', '..', 'Holder.php'], actual: $withoutTrait(scandir($this->root . '/out')));
     }
 
     /**

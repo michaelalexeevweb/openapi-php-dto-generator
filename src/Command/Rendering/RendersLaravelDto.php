@@ -172,7 +172,7 @@ trait RendersLaravelDto
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
-        $hasWithValidator = $interpreter['methods'] !== '' || $checksPaths;
+        $hasWithValidator = $interpreter['consts'] !== '' || $checksPaths;
         $this->laravelClassesWithInterpreter[$className] = $hasWithValidator;
         // `withValidator()` is emitted for every class now (it keeps `validated()` containers whole). The
         // template names the validator, the FormRequest base and PHP's own classes in full, so a schema
@@ -231,7 +231,8 @@ trait RendersLaravelDto
             // Emit the object-level pass only where the document actually states something about the
             // object: otherwise every class with an interpreter would carry three inert lines.
             'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
-            'interpreterMethodsBlock' => $interpreter['methods'],
+            'usesInterpreter' => $interpreter['consts'] !== '',
+            'interpreterTraitUse' => $this->interpreterTraitUse($interpreter['consts']),
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
             'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
@@ -432,7 +433,6 @@ trait RendersLaravelDto
             'rawPathsEscapeDots' => false,
             'interpreterConstsBlock' => '',
             'hasObjectConstraints' => false,
-            'interpreterMethodsBlock' => '',
             // What code validating without the generated FormRequest tries a body that IS this union against
             // (README.laravel, "One FormRequest base class instead of the generated ones"); a member of two
             // such unions redeclares the constant.

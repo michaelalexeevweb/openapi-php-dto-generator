@@ -79,7 +79,7 @@ final class QuotedDocumentStringsTest extends TestCase
         foreach (glob($directory . '/*.php') as $file) {
             $class = $namespace . '\\' . basename($file, '.php');
             try {
-                if (!class_exists($class) && !interface_exists($class) && !enum_exists($class)) {
+                if (!class_exists($class) && !interface_exists($class) && !enum_exists($class) && !trait_exists($class)) {
                     $unloadable[basename($file)] = 'declares no class of its name';
                     continue;
                 }
@@ -160,7 +160,7 @@ final class QuotedDocumentStringsTest extends TestCase
             '%s %s %s %s %s 2>&1',
             escapeshellarg(PHP_BINARY),
             escapeshellarg($loader),
-            escapeshellarg(dirname(__DIR__, 2) . '/vendor/autoload.php'),
+            escapeshellarg(dirname(__DIR__) . '/bootstrap.php'),
             escapeshellarg($directory),
             escapeshellarg($namespace),
         );

@@ -292,7 +292,7 @@ final class CompositionClassesLoadTest extends TestCase
             'log_errors=0',
             '-r',
             $script,
-            dirname(__DIR__, 2) . '/vendor/autoload.php',
+            dirname(__DIR__) . '/bootstrap.php',
             $directory,
         ];
         $process = proc_open(

@@ -86,6 +86,10 @@ interface {{ className }}
 final class {{ className }}{% if implementedInterfaces is defined and implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
 
 {
+{% if interpreterTraitUse|default('') is not empty %}
+{{ interpreterTraitUse }}
+
+{% endif %}
 {% if redeclaresUnionMemberList|default(false) %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
@@ -212,11 +216,6 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         $this->{{ param.providedFlag }} = true;
     }
 
-    /**
-     * Whether the payload carried this key — true even when its value was null. The setter records
-     * it; a normalizer that writes the property itself (PropertyNormalizer) shows as a value other
-     * than the initial one. So it answers for any serializer setup and a DTO assembled by hand alike.
-     */
     #[\Symfony\Component\Serializer\Attribute\Ignore]
     public function {{ param.providedGetter }}(): bool
     {

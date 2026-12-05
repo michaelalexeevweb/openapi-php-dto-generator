@@ -220,8 +220,8 @@ final class SymfonyWireShapeTest extends TestCase
         ], $target, $namespace, 'symfony');
         $listed = scandir($target);
         $this->assertIsArray($listed);
-        // DTOs only: the normalizer is the application's copy of the recipe.
-        $this->assertSame(['.', '..', 'Crate.php', 'Lid.php'], $listed);
+        // DTOs and the validation trait they share only: the normalizer is the application's copy of the recipe.
+        $this->assertSame(['.', '..', 'Crate.php', 'Lid.php', 'OpenApiSymfonyValidation.php'], $listed);
         foreach (['Lid', 'Crate'] as $class) {
             require_once $target . '/' . $class . '.php';
         }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
-         bootstrap="vendor/autoload.php"
+         bootstrap="tests/bootstrap.php"
          colors="true"
          failOnDeprecation="true"
          failOnNotice="true"
@@ -11,9 +11,11 @@
          cacheDirectory=".phpunit.cache">
     <php>
         <!-- Every generated class the suite loads stays loaded, so the peak grows with the suite: past
-             1G at 5400 tests. Pinned so a plain `vendor/bin/phpunit` behaves the same on every machine
-             and in CI. -->
-        <ini name="memory_limit" value="2G"/>
+             1G at 5400 tests. The suite writes most specs into a namespace of their own, and each such
+             namespace loads its own copy of the validation trait (~370 KB compiled), which an application
+             loads once per namespace. Pinned so a plain `vendor/bin/phpunit` behaves the same on every
+             machine and in CI. -->
+        <ini name="memory_limit" value="5G"/>
     </php>
     <testsuites>
         <testsuite name="OpenAPI Generator Test Suite">

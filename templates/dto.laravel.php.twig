@@ -149,6 +149,10 @@ interface {{ className }}
 final class {{ className }}{% if implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
 
 {
+{% if interpreterTraitUse|default('') is not empty %}
+{{ interpreterTraitUse }}
+
+{% endif %}
 {% if redeclaresUnionMemberList|default(false) %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
@@ -360,7 +364,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
     /**
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
      * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
      * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
      * raw payload the validator already holds.
@@ -405,10 +409,10 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         $validator->excludeUnvalidatedArrayKeys = false;
 {% set readsEmptyContainers = readsEmptyContainers|default(false) %}
 {% set restoresFreeForm = freeFormPaths|default([]) is not empty or recursiveFreeForm|default(false) %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm %}
 
         $validator->after(static function (\Illuminate\Validation\Validator $validator) use ($rawJson): void {
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
             // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
             // literally, so `required: [a.b]` failed against the very key it asks for.
             /** @var array<string, mixed> $payload */
@@ -492,7 +496,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% endif %}
 {% endif %}
 {% if checksObjectPaths or checksScalarPaths %}
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
 
 {% endif %}
             if ($rawJson !== null && $rawJson !== '') {
@@ -500,7 +504,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
 {% endif %}
 {% if readsEmptyContainers %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths %}
 
 {% endif %}
             if ($rawJson !== null && $rawJson !== '') {
@@ -508,7 +512,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
 {% endif %}
 {% if rootIsObject|default(false) %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths or readsEmptyContainers %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or readsEmptyContainers %}
 
 {% endif %}
             // The body is an object: a non-empty JSON array at the root is refused — it decodes to the PHP
@@ -522,7 +526,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
 {% endif %}
 {% if restoresFreeForm %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths or readsEmptyContainers or rootIsObject|default(false) %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or readsEmptyContainers or rootIsObject|default(false) %}
 
 {% endif %}
             // Last, once nothing failed: what `validated()` hands `fromValidated()` keeps the JSON objects
@@ -800,14 +804,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% for param in params %}
 
 {% if param.temporalGetterBody is not null %}
-    /**
-     * Formatted as the schema declares it — a date stays a date, and a date-time keeps the
-     * sub-second precision the payload carried.
 {% if param.temporalGetterDocType is not null %}
-     *
+    /**
      * @return {{ param.temporalGetterDocType }}
-{% endif %}
      */
+{% endif %}
     public function {{ param.getter }}(): {{ param.temporalGetterReturnType }}
     {
         return {{ param.temporalGetterBody|raw }};
@@ -863,7 +864,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 {% endif %}
 
-{% if hasObjectConstraints and interpreterMethodsBlock is not empty %}
+{% if hasObjectConstraints and usesInterpreter|default(false) %}
     /**
      * The error-bag key for a message about the object itself. An undeclared key, or a key a dependency
      * requires, is the field the client got wrong, so it is named; anything else (`minProperties`, `not`,
@@ -881,7 +882,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 
 {% endif %}
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
     /**
      * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
      * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
@@ -959,8 +960,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
         $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
     }
-
-{{ interpreterMethodsBlock|raw }}
 
 {% endif %}
 {% if needsIntCoercionHelper %}

@@ -1318,27 +1318,52 @@ trait RendersLaravelValidation
             strict: true,
         );
 
-        // No enum/temporal normalization: the validator runs on the raw request payload, where those
-        // values are still the scalars the client sent.
-        $block = $this->renderInterpreterBlock(
-            constraints: $constraints,
-            phpToOpenApiNameMap: [],
-            providedGetters: [],
-            valueKinds: ['enum' => false, 'temporal' => false],
-            // No `#[Assert\Callback]`, and no object-payload view for it to feed: this mode enters
-            // through `withValidator()` with the raw payload the validator already holds.
-            payloadIsHydratedObject: false,
-            // Only this mode needs them: Symfony cascades into each nested DTO's own constraints, so a
-            // recursive schema never has to be written down in one piece there.
-            recursiveSchemas: $recursiveSchemas,
-            readsRawJsonShapes: $readsRawJsonShapes,
-        );
+        $consts = $this->renderInterpreterConstants(constraints: $constraints, recursiveSchemas: $recursiveSchemas);
+        if ($readsRawJsonShapes) {
+            // The DTO's own: the shared trait declares no static state, and reads this one only where a
+            // DTO declares it. Set by `withValidator()` on every run.
+            $consts .= <<<'PHP'
+
+
+    /**
+     * Whether the payload being judged holds every JSON object of the raw body as a `\stdClass`: a PHP
+     * array is then a JSON array, and no `type: object`. Set by `withValidator()` on every run.
+     */
+    private static bool $openApiJsonShapesKnown = false;
+PHP;
+        }
 
         return [
-            'consts' => $this->laravelStaticizeEmittedInterpreter($block['consts']),
-            'methods' => $this->laravelStaticizeEmittedInterpreter($block['methods']),
+            'consts' => $consts,
+            'methods' => '',
             'readsRawJsonShapes' => $readsRawJsonShapes,
         ];
+    }
+
+    /**
+     * The validation trait of the two Laravel modes: the interpreter in STATIC form, entered from
+     * `withValidator()` with the raw payload the validator already holds. No enum or temporal
+     * normalization — those values are still the scalars the client sent — and the one mode whose
+     * recursive schemas are re-entered from a stored copy.
+     */
+    private function renderLaravelValidationTrait(string $namespace): string
+    {
+        return $this->renderInterpreterTraitFile(
+            namespace: $namespace,
+            // Mode-neutral text: laravel and laravel-data share this file byte for byte.
+            purpose: ' * The OpenAPI schema interpreter of the laravel- and laravel-data-mode DTOs: it checks what Laravel\'s'
+                . "\n * rule vocabulary cannot express — composition, conditionals, `contains`, `unevaluated*`,"
+                . "\n * `content*`, `propertyNames`, `discriminator` — from the DTO's `withValidator()`.",
+            methods: $this->laravelStaticizeEmittedInterpreter($this->renderEveryInterpreterBranch(
+                valueKinds: ['enum' => false, 'temporal' => false],
+                // No `#[Assert\Callback]`, and no object-payload view for it to feed.
+                payloadIsHydratedObject: false,
+                resolvesRecursiveRefs: true,
+                judgesUnionsAroundNestedDtos: true,
+                readsDateTimeLeniently: false,
+                readsRawJsonShapes: true,
+            )),
+        );
     }
 
     /**

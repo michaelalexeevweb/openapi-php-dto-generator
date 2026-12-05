@@ -1365,7 +1365,8 @@ final class Yii3RequestShapeTest extends TestCase
     }
 
     /**
-     * Nothing but the DTOs is generated: no sentinel type, no marker class, no helper of ours.
+     * Nothing but the DTOs is generated: no sentinel type, no marker class, no helper of ours — save the
+     * validation trait the DTOs of a namespace share, which is part of their output.
      */
     public function testNoHelperTypesAreGeneratedBesideTheDtos(): void
     {
@@ -1382,6 +1383,6 @@ final class Yii3RequestShapeTest extends TestCase
             array: (array)glob($this->outputDirectory . '/' . $namespace . '/*.php'),
         );
 
-        self::assertSame(['Probe.php'], $files);
+        self::assertSame(['OpenApiYii3Validation.php', 'Probe.php'], $files);
     }
 }

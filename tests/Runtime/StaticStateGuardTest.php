@@ -47,6 +47,15 @@ final class StaticStateGuardTest extends TestCase
      */
     private const array RUNTIME_SOURCE_GLOBS = ['src/Service/*.php', 'src/Contract/*.php'];
 
+    /**
+     * The traits generated per namespace, each scanned out of the snapshots like any generated class.
+     */
+    private const array GENERATED_TRAIT_FILES = [
+        'OpenApiSymfonyValidation.php',
+        'OpenApiLaravelValidation.php',
+        'OpenApiYii3Validation.php',
+    ];
+
     public function testNoStaticStateOutsideTheAllowList(): void
     {
         $found = self::staticsIn(self::sources());
@@ -66,6 +75,12 @@ final class StaticStateGuardTest extends TestCase
             $this->assertContains(dirname(__DIR__) . '/Golden/snapshots/' . $mode . '.max.snapshot.txt', $snapshots);
         }
         $this->assertGreaterThan(400, count(self::sources()), 'generated files split out of the snapshots');
+        // The per-namespace traits generated DTOs `use` are generated code too: a static declared there is
+        // one per using class, and it is scanned like the class itself.
+        $scanned = array_map(static fn(string $key): string => basename(substr($key, (int)strrpos($key, ':') + 1)), array_keys(self::sources()));
+        foreach (self::GENERATED_TRAIT_FILES as $traitFile) {
+            $this->assertContains($traitFile, $scanned, 'generated trait file scanned');
+        }
     }
 
     /**

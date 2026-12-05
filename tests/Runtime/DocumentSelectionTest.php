@@ -255,7 +255,11 @@ final class DocumentSelectionTest extends TestCase
         $this->assertSame($needed, $this->generatedFiles(['--mode' => $mode->value, '--exclude' => ['unrelated*']]));
         $this->assertSame(
             expected: ['Unrelated.php', 'UnrelatedChild.php'],
-            actual: $this->generatedFiles(['--mode' => $mode->value, '--only' => ['Unrelated']]),
+            // The validation trait goes wherever a kept DTO uses it; it is no class of the document.
+            actual: array_values(array_filter(
+                array: $this->generatedFiles(['--mode' => $mode->value, '--only' => ['Unrelated']]),
+                callback: static fn(string $file): bool => preg_match('/^OpenApi\w+Validation\.php$/', $file) !== 1,
+            )),
         );
     }
 

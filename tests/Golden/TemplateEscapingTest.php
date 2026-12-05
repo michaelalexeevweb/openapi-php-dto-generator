@@ -66,7 +66,6 @@ final class TemplateEscapingTest extends TestCase
         ],
         'dto.laravel.php.twig' => [
             'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
-            'interpreterMethodsBlock|raw' => 'the emitted interpreter methods (RendersSchemaInterpreter), fixed code around sanitized names',
             'rule.rules|raw' => 'a Laravel rules array literal from laravelRulesLiteral(), strings via phpStringLiteral()',
             'param.defaultExpression|raw' => 'the default literal from the shared default-literal builder (escapeSingleQuoted())',
             'param.temporalGetterBody|raw' => 'the temporal getter body from temporalGetterBody(): fixed code, formats via phpStringLiteral()',
@@ -90,14 +89,13 @@ final class TemplateEscapingTest extends TestCase
             'emptyObjectWrite.itemsLiteral|raw' => 'PHP property name => wire name as an array literal from renderPhpArrayLiteral()',
             'emptyObjectWrite.shapesLiteral|raw' => 'wire name => empty-object shape as an array literal from renderPhpArrayLiteral()',
             'rule.rules|raw' => 'a Laravel rules array literal from laravelRulesLiteral(), strings via phpStringLiteral()',
-            'interpreterMethodsBlock|raw' => 'the emitted interpreter methods (RendersSchemaInterpreter), fixed code around sanitized names',
         ],
         'dto.yii3.php.twig' => [
             'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
             'param.getterValue|raw' => 'the getter expression from the yii3 renderer: sanitized property names and fixed code',
             "(param.default ?? 'null')|raw" => 'the schema default as a PHP literal from the shared default-literal builder',
             'param.createValue|raw' => 'the create() assignment expression: sanitized parameter names and fixed code',
-            'interpreterMethodsBlock|raw' => 'the emitted interpreter methods (RendersSchemaInterpreter), fixed code around sanitized names',
+            'interpreterMethodsBlock|raw' => 'the interpreter entry the class-level #[Callback] calls (RendersYii3Dto), fixed code around library class names',
             'standalonePayloadBlock|raw' => 'the standalone payload methods: fixed code around sanitized names',
             'listShapeBlock|raw' => 'the list-shape check method: fixed code, library names via yii3Lib()',
         ],

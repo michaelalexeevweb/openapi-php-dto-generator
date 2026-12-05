@@ -538,7 +538,8 @@ final class SymfonyConstraintMatrixTest extends TestCase
         [$content, $fqcn] = $this->generateSingleFieldDto($class, ['type' => 'string', 'format' => $format]);
 
         $this->assertStringContainsString('#[Assert\Callback]', $content);
-        $this->assertStringContainsString(sprintf("'%s' =>", $format), $content, 'format arm not emitted');
+        // The walker is the shared trait; the class hands it the format through its constant.
+        $this->assertStringContainsString(sprintf("'format' => '%s'", $format), $content, 'format not in the interpreter constant');
 
         $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
 

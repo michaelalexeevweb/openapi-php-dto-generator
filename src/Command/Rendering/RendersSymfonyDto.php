@@ -1053,7 +1053,9 @@ trait RendersSymfonyDto
 
         $params = [];
         $needsGroups = false;
+        $coveredByAttributes = [];
         foreach ($properties as $property) {
+            $coveredByAttributes[$property['openApiName']] = $this->symfonyKeywordsCoveredByAttributes($property);
             $param = $this->resolveSymfonyParam(
                 property: $property,
                 namespace: $namespace,
@@ -1110,17 +1112,6 @@ trait RendersSymfonyDto
             className: $className,
         );
 
-        // Map php name -> openapi name for constraints matching
-        $phpToOpenApiNameMap = [];
-        $providedGetters = [];
-        foreach ($params as $param) {
-            $phpName = $param['name'];
-            $phpToOpenApiNameMap[$phpName] = $param['serializedName'] ?? $phpName;
-            if ($param['required'] !== true) {
-                $providedGetters[$phpName] = $param['providedGetter'];
-            }
-        }
-
         $validationConstraints = $this->withUnevaluatedPropertiesEvaluated(
             constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
             className: $className,
@@ -1143,34 +1134,44 @@ trait RendersSymfonyDto
                 $validationConstraints['properties'][$openApiName] = ['type' => 'object'] + $existing;
             }
         }
+        $validationConstraints = $this->withoutKeywordsAttributesCover(
+            constraints: $validationConstraints,
+            coveredByAttributes: $coveredByAttributes,
+        );
         if (self::constraintsAreInert($validationConstraints)) {
             $validationConstraints = [];
         }
 
         $receivedUndeclared = $this->symfonyReceivedUndeclaredSetters(className: $className, params: $params);
-        $validationParts = $this->renderInterpreterBlock(
-            constraints: $validationConstraints,
-            phpToOpenApiNameMap: $phpToOpenApiNameMap,
-            providedGetters: $providedGetters,
-            valueKinds: $this->interpreterValueKinds($className, $params),
-            receivedUndeclaredKeysProperty: $receivedUndeclared['property'] ?? null,
-        );
+        $receivedUndeclaredKeysProperty = $receivedUndeclared['property'] ?? null;
+        $validationParts = [
+            'consts' => $this->renderInterpreterConstants(constraints: $validationConstraints),
+            'methods' => '',
+        ];
+        if ($validationParts['consts'] !== '') {
+            $validationParts['methods'] = $this->renderSymfonyInterpreterEntry();
+        }
 
-        // A DTO without callback-validated keywords has no payload method of its own, yet an
-        // enclosing DTO may still need to see it as a payload (`uniqueItems` over DTO items,
-        // `const`, a subschema applied to the nested object). Its properties are private, so
-        // reading it from outside is impossible without this — hence the compact version. Every
-        // class with properties carries it: a class is read by documents other than its own (a
-        // `--ref`ed component file), so whether some callback reads it is not knowable from one run,
-        // and a file that depended on it changed with whichever run wrote it last.
-        if ($validationParts['methods'] === '' && $params !== []) {
-            $validationParts['methods'] = $this->renderSymfonyStandalonePayloadMethod(
+        // Every class with properties carries its payload view, the interpreter's or not: an enclosing
+        // DTO may still need to see it as a payload (`uniqueItems` over DTO items, `const`, a subschema
+        // applied to the nested object), and its properties are private. A class is read by documents
+        // other than its own (a `--ref`ed component file), so whether some callback reads it is not
+        // knowable from one run, and a file that depended on it changed with whichever run wrote it last.
+        // A class without properties needs it too when the interpreter judges it (`{}` against a closed
+        // or a `$ref`'d schema): the entry reads it.
+        if ($params !== [] || $validationParts['consts'] !== '' || $receivedUndeclaredKeysProperty !== null) {
+            $payloadView = $this->renderSymfonyStandalonePayloadMethod(
                 params: $params,
-                receivedUndeclaredKeysProperty: $receivedUndeclared['property'] ?? null,
+                receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty,
             );
+            $validationParts['methods'] = $validationParts['methods'] === ''
+                ? $payloadView
+                : $validationParts['methods'] . '
+
+' . $payloadView;
         }
         $cascade = $this->renderSymfonyScalarUnionCascade($properties);
-        // After the interpreter's methods, which end on their closing brace: a blank line between them.
+        // After the methods, which end on their closing brace: a blank line between them.
         $validationParts['methods'] = $validationParts['methods'] !== '' && $cascade !== ''
             ? rtrim($validationParts['methods']) . "\n" . $cascade
             : $validationParts['methods'] . $cascade;
@@ -1257,6 +1258,7 @@ trait RendersSymfonyDto
             'queryReaders' => array_values($queryReaders),
             'queryListReaders' => array_values($queryListReaders),
             'factoryLocal' => $this->symfonyFactoryLocalName($params),
+            'interpreterTraitUse' => $this->interpreterTraitUse($validationParts['consts']),
             'validationConstsBlock' => $validationParts['consts'],
             'validationMethodsBlock' => $validationParts['methods'],
             'serializationGroups' => $needsGroups,
@@ -2232,6 +2234,123 @@ trait RendersSymfonyDto
     }
 
     /**
+     * The keywords a property's own attributes enforce — `Length`, `Range`, `Regex`, `Choice`, `Count`, …
+     * — read from the same decisions `resolveSymfonyAttributes()` makes, so the two cannot drift apart.
+     * The interpreter must not check them again: a property whose `format` the interpreter owns (`uuid`,
+     * `int64`) took ALL of its keywords there, and `{"mane": -1}` came back twice, once worded by
+     * `Assert\Range` and once by the interpreter.
+     *
+     * @param SchemaProperty $property
+     * @return array<int, string>
+     */
+    private function symfonyKeywordsCoveredByAttributes(array $property): array
+    {
+        $constraints = $this->symfonyAttributeConstraints($property);
+        $covered = $this->shouldSkipSymfonyScalarAttributesForProperty($property)
+            ? []
+            : $this->scalarConstraintSpecList($constraints)['covered'];
+        // The `Count` attribute, with the conditions it is emitted under.
+        if (!$this->symfonyDefaultBreaksItsKeywords($property)) {
+            $countsProperties = !$this->shouldCallbackValidateObjectPropertyBounds($property);
+            foreach (['min' => ['minItems', 'minProperties'], 'max' => ['maxItems', 'maxProperties']] as [$itemsKeyword, $propertiesKeyword]) {
+                if ($this->symfonyIntegralCount($constraints[$itemsKeyword] ?? null) !== null) {
+                    $covered[] = $itemsKeyword;
+                } elseif ($countsProperties && ($constraints[$itemsKeyword] ?? null) === null && $this->symfonyIntegralCount($constraints[$propertiesKeyword] ?? null) !== null) {
+                    $covered[] = $propertiesKeyword;
+                }
+            }
+        }
+
+        return $covered;
+    }
+
+    /**
+     * The interpreter's constraints without what a property's attributes already check — see
+     * `symfonyKeywordsCoveredByAttributes()`. Only a property's top-level keywords: an attribute speaks
+     * for the property's value, never for an item or a branch below it.
+     *
+     * @param array<string, mixed> $constraints
+     * @param array<string, array<int, string>> $coveredByAttributes keywords by OpenAPI property name
+     * @return array<string, mixed>
+     */
+    private function withoutKeywordsAttributesCover(array $constraints, array $coveredByAttributes): array
+    {
+        if (!is_array($constraints['properties'] ?? null)) {
+            return $constraints;
+        }
+        foreach ($constraints['properties'] as $name => $schema) {
+            $covered = $coveredByAttributes[(string)$name] ?? [];
+            if (!is_array($schema) || $covered === []) {
+                continue;
+            }
+            $constraints['properties'][$name] = array_diff_key($schema, array_flip($covered));
+        }
+
+        return $constraints;
+    }
+
+    /**
+     * The DTO's entry into the interpreter: Symfony calls it through the class's `#[Assert\Callback]`,
+     * and it hands the shared trait this class's own schema literal.
+     */
+    private function renderSymfonyInterpreterEntry(): string
+    {
+        return <<<'PHP'
+    #[Assert\Callback]
+    public function validateOpenApiConstraints(\Symfony\Component\Validator\Context\ExecutionContextInterface $context): void
+    {
+        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+PHP;
+    }
+
+    /**
+     * The validation trait of Symfony mode: the interpreter every DTO of a namespace shares, plus the
+     * reporter its `#[Assert\Callback]` entry calls.
+     */
+    private function renderSymfonyValidationTrait(string $namespace): string
+    {
+        $reporter = <<<'PHP'
+    /**
+     * Judges this DTO's payload view against `$schema` and reports every message as a violation, at the
+     * field the message names.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function reportOpenApiViolations(\Symfony\Component\Validator\Context\ExecutionContextInterface $context, array $schema): void
+    {
+        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
+            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
+            $path = self::openApiViolationPath($error);
+            if ($path !== null) {
+                $violation->atPath($path);
+            }
+            $violation->addViolation();
+        }
+    }
+PHP;
+
+        return $this->renderInterpreterTraitFile(
+            namespace: $namespace,
+            purpose: ' * The OpenAPI schema interpreter of the Symfony-mode DTOs: it checks what the constraint attributes'
+                . "\n * cannot say — `oneOf`, `not`, `if`, a `format` Symfony words differently — through the DTO's"
+                . "\n * `#[Assert\\Callback]`.",
+            methods: $reporter . "\n\n" . $this->renderEveryInterpreterBranch(
+                valueKinds: ['enum' => true, 'temporal' => true],
+                payloadIsHydratedObject: true,
+                // Symfony cascades into each nested DTO's own constraints: a recursive schema is never
+                // written down in one piece here.
+                resolvesRecursiveRefs: false,
+                judgesUnionsAroundNestedDtos: true,
+                // Its serializer reads every `DateTimeImmutable` property with PHP's free-form parser, so a
+                // date-time the interpreter meets as a string is judged as leniently as the one beside it.
+                readsDateTimeLeniently: true,
+                readsRawJsonShapes: false,
+            ),
+        );
+    }
+
+    /**
      * The payload view for a DTO that has no generated `#[Assert\Callback]` — same contract as the
      * one the callback block emits, written out property by property so it needs no constants.
      *
@@ -2259,12 +2378,7 @@ trait RendersSymfonyDto
 
         return <<<PHP
     /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call — an enclosing DTO reads a nested
-     * one through here, because the properties themselves are private. For output, use the Symfony
-     * serializer.
-     *
-     * @internal
+     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
      *
      * @return array<string, mixed>
      */
@@ -2489,6 +2603,7 @@ PHP;
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'extends' => null,
             'params' => [],
+            'interpreterTraitUse' => '',
             'validationConstsBlock' => '',
             'validationMethodsBlock' => '',
             'implementedInterfaces' => [],
