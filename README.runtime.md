@@ -377,6 +377,59 @@ class UserController
 }
 ```
 
+## Long-running servers (FrankenPHP worker, RoadRunner, Swoole)
+
+A worker serves request after request from one PHP process, and Swoole runs several requests of one
+process as coroutines, so whatever a request leaves in static state the next one — or a concurrent one —
+sees. 3.0 keeps nothing of a request there.
+
+**What is static: metadata caches, nothing else.** The runtime services hold fourteen static caches
+(`DtoDeserializer`, `DtoNormalizer`, `DtoValidator`, `DtoServiceSupport`). Each is keyed by a class, an
+enum, a declared type name, a DTO source file or a `pattern` the document wrote, and holds what is derived
+from it alone: reflection, field maps, the emitted constraint literals, enum cases, compiled regexes. None
+is keyed by or holds a request value, so they stop growing once every class and pattern has been seen —
+their size is bounded by your API, not by traffic. The decoded body, the errors and the DTO being built
+are local to each call.
+
+**Why that is safe in a sequential worker.** The same class gives the same entry whichever request
+asked first, so a warm cache answers exactly as a cold one. One `DtoDeserializer` / `DtoNormalizer` from
+the container serves every request: what a call keeps while it runs (whether it decoded the body itself,
+the open union trials) lives on a private copy of the deserializer made for that call, and the
+validator's own per-call record is saved and restored in a `finally`.
+
+**Why it is safe in coroutines.** A coroutine switches only at I/O. The services read the request they
+are handed and do one file read of their own: a generated class's source, for its `use` imports, the
+first time a class whose docblock names an item class is met — once per class per process. A cache entry
+is computed and stored without a switch in between, and two coroutines that both miss compute and store
+the same value, so there is no lost update and no lock. The per-call copy above is what makes the one
+read harmless: before 3.0 the call state sat on the shared instance, so a request that started while
+another waited on that read and outlived it went on with the state the other one put back — a JSON `[]`
+for an object was taken for `{}`. `tests/Runtime/CoroutineInterleavingTest` replays that with fibers.
+
+**Request notes live in the DTO.** What the deserializer learns about a body that the typed fields cannot
+hold — a `{}` that a list-or-object field holds as `[]`, the undeclared keys a use-site `required` asks
+for — is kept on the DTO itself (`receivedEmptyJsonObjects`, `receivedUndeclaredKeys`) since 3.0. 2.x kept
+them in static `WeakMap`s keyed by the DTO: freed with it, but process-wide state all the same. A `clone`
+carries the notes along now.
+
+**The generated classes.** A DTO of any mode declares no static property — with one exception: a Laravel or
+laravel-data DTO whose `withValidator()` reads the raw JSON body has a `private static bool
+$openApiJsonShapesKnown`. It is raised only around the interpreter's pure-CPU pass — no I/O, no callback
+— lowered in a `finally`, and the errors are reported after it is down (reporting reaches the
+translator, which may load a file). Before 3.0 it stayed up while the errors were reported, so a
+coroutine switch there let another request lower it and the first one judge the rest of its payload with
+the shapes unknown. Symfony and yii3 DTOs are plain data; their framework's services do the rest.
+
+**Enforced by two tests.** `tests/Runtime/StaticStateGuardTest` reads the runtime services and contracts
+and the generated output of every golden snapshot (every mode, corpus and profile) and fails on a static
+property or a function-local `static $x` that its allow-list does not name, each entry with its one-line
+reason. `tests/Runtime/LongRunningProcessTest` serves 1500 interleaved requests — valid and refused, `{}`
+and `[]`, `null` and absent, undeclared keys, a discriminated union, dates, an enum, a map of objects,
+query and path parameters — in one process through the runtime services, the real Symfony serializer and
+validator, and Laravel's validator, with the services built once; every outcome must equal a fresh
+process's answer to the same request, the caches must not grow after the first pass, and the heap must
+stay within 128 KB.
+
 ## Trade-offs
 
 - The DTOs depend on this package at runtime (or on a vendored copy of the services — see
@@ -398,11 +451,8 @@ class UserController
   object from the empty array. `toArray()` keeps the honest PHP view and still returns `[]`; every
   JSON exit casts. `DtoNormalizer::toJson()` and `validateAndNormalizeToJson()` since 2.15.27, the
   DTO's own exits from the start.
-- The per-class caches are static and populated without locking, which is safe in a long-running
-  runtime (Swoole / RoadRunner / FrankenPHP): every entry is derived from the class alone, so two
-  coroutines racing on the first request for one class compute and store the same value. Nothing
-  request-scoped is cached — the decoded body is local to each deserialization call, including when
-  the same service handles identical request bodies.
+- The per-class caches are static and filled without locking — safe on a long-running server, see
+  [Long-running servers](#long-running-servers-frankenphp-worker-roadrunner-swoole).
 
 The schema semantics every mode shares (list vs object, branch order in `oneOf`/`anyOf`,
 `unevaluated*`, `content*`, `$defs`, extended formats) are in

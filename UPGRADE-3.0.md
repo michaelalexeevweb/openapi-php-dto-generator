@@ -29,7 +29,11 @@ are on an older 2.x, read the [CHANGELOG](CHANGELOG.md) entries between your ver
    - [yii3](#yii3-mode): mostly additive; check the type changes listed there.
    See [Framework services are recipes](#framework-services-are-recipes) for the rule behind the
    symfony and laravel-data changes.
-5. Read [Every mode](#every-mode) if your documents use the spellings it lists. The verdicts do not change,
+5. **Search your code for `get_object_vars(`, `(array)` casts, `->{$…}`, `property_exists()` and reflection
+   reads of generated DTOs, and switch them to the getters.** A symfony DTO keeps its fields private behind
+   getters; such a read returns nothing — no error, no static-analysis finding — and `json_encode($dto)`
+   without the Serializer gives `{}`. See [Read a DTO through its getters](#warning-read-a-dto-through-its-getters).
+6. Read [Every mode](#every-mode) if your documents use the spellings it lists. The verdicts do not change,
    but some PHP types and docblocks do.
 
 ## Every mode
@@ -382,6 +386,35 @@ and laravel-data accept `[]` there (the framework decodes `{}` and `[]` alike), 
 reading. A value handed to `deserializeValue()` already decoded still reads `[]` as `{}`.
 
 ## Symfony mode
+
+### WARNING: read a DTO through its getters
+
+**Silent data loss if you skip this.** A symfony-mode DTO holds its fields in `private` properties behind
+getters (2.8 and earlier generated `public readonly` properties; listed here for anyone upgrading from
+such a 2.x). Code that reads the fields any other way gets nothing back, and nothing reports it:
+
+- `get_object_vars($dto)` outside the class and an `(array)` cast see no public field — an empty array, or
+  keys mangled with `\0` for the private ones;
+- `$dto->{$name} ?? null` and `$dto->name ?? null` are `null` for a private property: `??` swallows the
+  access error;
+- `property_exists($dto, $name)` is still true, so a guard built on it lets the empty read through;
+- reflection reads the stored value, but the private layout is not API: an unset field reads `null` with
+  no way to tell it from a sent `null` (that is `isXProvided()`), and names may change between releases;
+- `json_encode($dto)` without the Serializer gives `{}`: the class is plain data and implements no
+  `JsonSerializable`. Normalize with the Serializer.
+
+Static analysis does not see the dynamic forms. Search for `get_object_vars(`, `(array)`, `->{$`,
+`property_exists(` and `ReflectionProperty` near your DTOs and switch to `getX()` / `isXProvided()`, or to
+`$serializer->normalize($dto)` for the whole object.
+
+The other modes:
+
+| Mode | Fields | `get_object_vars()` / `->{$name}` from outside | `json_encode($dto)` |
+|---|---|---|---|
+| runtime | `private readonly` (constructor) | nothing — use the getters, `toArray()` | full payload (`JsonSerializable`) |
+| laravel | `private readonly` (constructor) | nothing — use the getters, `toArray()` | full payload (`JsonSerializable`) |
+| laravel-data | `public readonly` | works; an absent optional field is an `Optional` object, not `null` | full payload (`Data`) |
+| yii3 | `public readonly` | works; a field the payload left out may be uninitialized and is skipped | full payload (`JsonSerializable`) |
 
 ### Unset optional fields: a normalizer to copy
 

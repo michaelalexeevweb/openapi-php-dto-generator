@@ -1,4 +1,4 @@
-# laravel-data mode — 33 files, 15014 lines
+# laravel-data mode — 33 files, 15047 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -4372,19 +4372,30 @@ final class Gauge extends Data
             // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
             self::$openApiJsonShapesKnown = $rawBody !== null;
 
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
+            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
+            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
+            // again even when a check throws. The errors are reported after: reporting one reaches the
+            // translator.
+            $fieldErrors = [];
+            try {
+                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
+                    if (!array_key_exists($property, $payload)) {
+                        continue;
+                    }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
+                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    }
                 }
+            } finally {
+                // Hydration asks the interpreter too (which class a union value builds), over the decoded
+                // arrays: there a PHP array is an object again.
+                self::$openApiJsonShapesKnown = false;
             }
 
-            // Hydration asks the interpreter too (which class a union value builds), over the decoded
-            // arrays: there a PHP array is an object again.
-            self::$openApiJsonShapesKnown = false;
+            foreach ($fieldErrors as [$property, $value, $error]) {
+                self::addOpenApiFieldError($validator, $property, $value, $error);
+            }
 
             self::assertRawEmptyLists($validator, $rawBody, '');
 
@@ -6920,19 +6931,30 @@ final class Gradient extends Data
             // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
             self::$openApiJsonShapesKnown = $rawBody !== null;
 
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
+            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
+            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
+            // again even when a check throws. The errors are reported after: reporting one reaches the
+            // translator.
+            $fieldErrors = [];
+            try {
+                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
+                    if (!array_key_exists($property, $payload)) {
+                        continue;
+                    }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
+                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    }
                 }
+            } finally {
+                // Hydration asks the interpreter too (which class a union value builds), over the decoded
+                // arrays: there a PHP array is an object again.
+                self::$openApiJsonShapesKnown = false;
             }
 
-            // Hydration asks the interpreter too (which class a union value builds), over the decoded
-            // arrays: there a PHP array is an object again.
-            self::$openApiJsonShapesKnown = false;
+            foreach ($fieldErrors as [$property, $value, $error]) {
+                self::addOpenApiFieldError($validator, $property, $value, $error);
+            }
 
             self::assertRawEmptyLists($validator, $rawBody, '');
 
@@ -9225,19 +9247,30 @@ final class Mount extends Data
             // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
             self::$openApiJsonShapesKnown = $rawBody !== null;
 
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
+            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
+            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
+            // again even when a check throws. The errors are reported after: reporting one reaches the
+            // translator.
+            $fieldErrors = [];
+            try {
+                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
+                    if (!array_key_exists($property, $payload)) {
+                        continue;
+                    }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
+                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    }
                 }
+            } finally {
+                // Hydration asks the interpreter too (which class a union value builds), over the decoded
+                // arrays: there a PHP array is an object again.
+                self::$openApiJsonShapesKnown = false;
             }
 
-            // Hydration asks the interpreter too (which class a union value builds), over the decoded
-            // arrays: there a PHP array is an object again.
-            self::$openApiJsonShapesKnown = false;
+            foreach ($fieldErrors as [$property, $value, $error]) {
+                self::addOpenApiFieldError($validator, $property, $value, $error);
+            }
 
             self::assertRawEmptyLists($validator, $rawBody, '');
 

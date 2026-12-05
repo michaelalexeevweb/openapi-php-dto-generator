@@ -303,10 +303,38 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     private ?DtoValidatorInterface $jsonShapesValidator = null;
 
+    /**
+     * Whether this is the copy one public call runs on — see {@see forOneCall()}.
+     */
+    private bool $servingOneCall = false;
+
     public function __construct(
         ?DtoValidatorInterface $constraintValidator = null,
     ) {
         $this->constraintValidator = $constraintValidator ?? new DtoValidator();
+    }
+
+    /**
+     * The copy of this service one public call runs on, so the state a call keeps while it runs — the
+     * flags and union-trial memory above — is that call's alone.
+     *
+     * A container hands one instance to every request, and in Swoole two of them run as coroutines that
+     * switch at I/O. The deserializer does one read: a class's source, for its `use` imports, the first
+     * time a nested class is met. A request that started while another waited on that read and outlived
+     * it went on with the state the other one put back: a JSON `[]` for an object was taken for `{}`.
+     * The caches stay shared: they are static, and the validators are shared by the copy.
+     */
+    private function forOneCall(): self
+    {
+        if ($this->servingOneCall) {
+            return $this;
+        }
+        // Built once on the shared instance, so every copy shares it and the rule caches it keeps.
+        $this->jsonShapesValidator ??= $this->constraintValidator->readingEmptyArraysAsJsonArrays();
+        $call = clone $this;
+        $call->servingOneCall = true;
+
+        return $call;
     }
 
     /**
@@ -316,6 +344,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     public function deserialize(Request $request, string $dtoClass): object
     {
+        if (!$this->servingOneCall) {
+            return $this->forOneCall()->deserialize(request: $request, dtoClass: $dtoClass);
+        }
         $this->convertParametersToAttributes($request);
 
         $reflection = self::$reflectionCache[$dtoClass] ??= new ReflectionClass($dtoClass);
@@ -548,6 +579,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
         bool $itemsNullable = false,
         ?string $itemTemporalFormat = null,
     ): array {
+        if (!$this->servingOneCall) {
+            return $this->forOneCall()->deserializeCollection(
+                request: $request,
+                itemType: $itemType,
+                itemsNullable: $itemsNullable,
+                itemTemporalFormat: $itemTemporalFormat,
+            );
+        }
         $content = $request->getContent();
         if ($content === '') {
             return [];
@@ -651,6 +690,16 @@ final class DtoDeserializer implements DtoDeserializerInterface
         bool $nullable = false,
         ?string $temporalFormat = null,
     ): mixed {
+        if (!$this->servingOneCall) {
+            return $this->forOneCall()->deserializeValue(
+                data: $data,
+                type: $type,
+                path: $path,
+                nullable: $nullable,
+                temporalFormat: $temporalFormat,
+            );
+        }
+
         return $this->castArrayItemValue(
             itemValue: $data,
             arrayItemType: $type,

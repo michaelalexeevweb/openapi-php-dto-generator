@@ -422,6 +422,52 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             self::$openApiJsonShapesKnown = $rawJson !== null && $rawJson !== '';
 {% endif %}
 {% endif %}
+{% if readsRawJsonShapes|default(false) %}
+
+            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
+            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
+            // again even when a check throws. The errors are reported after: reporting one reaches the
+            // translator.
+            $fieldErrors = [];
+{% if hasObjectConstraints %}
+            $objectErrors = [];
+{% endif %}
+            try {
+                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
+                    if (!array_key_exists($property, $payload)) {
+                        continue;
+                    }
+
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
+                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    }
+                }
+{% if hasObjectConstraints %}
+
+                // What the document states about the OBJECT rather than about one property:
+                // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
+                // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
+                // `required` are not in this schema — the rule map owns them — so
+                // nothing here is reported twice.
+                // The body is a JSON object: with the shapes known, a PHP array is no object any more.
+                $root = self::$openApiJsonShapesKnown ? (object)$payload : $payload;
+                $objectErrors = self::validateOpenApiNode($root, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0);
+{% endif %}
+            } finally {
+                // Hydration asks the interpreter too (which class a union value builds), over the decoded
+                // arrays: there a PHP array is an object again.
+                self::$openApiJsonShapesKnown = false;
+            }
+
+            foreach ($fieldErrors as [$property, $value, $error]) {
+                self::addOpenApiFieldError($validator, $property, $value, $error);
+            }
+{% if hasObjectConstraints %}
+            foreach ($objectErrors as $error) {
+                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            }
+{% endif %}
+{% else %}
 
             foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
                 if (!array_key_exists($property, $payload)) {
@@ -439,21 +485,10 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
             // `required` are not in this schema — the rule map owns them — so
             // nothing here is reported twice.
-{% if readsRawJsonShapes|default(false) %}
-            // The body is a JSON object: with the shapes known, a PHP array is no object any more.
-            $root = self::$openApiJsonShapesKnown ? (object)$payload : $payload;
-            foreach (self::validateOpenApiNode($root, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-{% else %}
             foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-{% endif %}
                 $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
             }
 {% endif %}
-{% if readsRawJsonShapes|default(false) %}
-
-            // Hydration asks the interpreter too (which class a union value builds), over the decoded
-            // arrays: there a PHP array is an object again.
-            self::$openApiJsonShapesKnown = false;
 {% endif %}
 {% endif %}
 {% if checksObjectPaths or checksScalarPaths %}

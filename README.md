@@ -280,6 +280,14 @@ PHP 8.3+ and the Symfony 7.4 or 8.x components `console`, `http-foundation`, `mi
 needs PHP 8.4.1+). Each mode's own
 dependencies are in its guide.
 
+## Long-running servers
+
+Safe under FrankenPHP worker mode, RoadRunner and Swoole coroutines: the only static state is metadata
+caches keyed by class or document pattern — bounded by your API, never by traffic, with no request data —
+and since 3.0 the per-request notes live in the DTO, not in a static map. A test guards every static
+against an allow-list, and another serves 1500 mixed requests in one process against fresh-process
+answers — [details](README.runtime.md#long-running-servers-frankenphp-worker-roadrunner-swoole).
+
 ## What it does not do
 
 It generates the **server** side: the classes an incoming request becomes, and the checks that request must

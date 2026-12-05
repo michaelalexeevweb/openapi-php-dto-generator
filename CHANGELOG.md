@@ -69,6 +69,8 @@ This file starts at 2.9.0. Notes for every earlier tag are the
 - nullable inline union, one form
 - nullable union with siblings too
 - runtime: union key count
+- long-running servers: statics guarded
+- UPGRADE: private-field reads warned
 
 **Major release — regenerate every output directory, in every mode.** Every change, with before/after
 code and what to change in your own code, is in **[UPGRADE-3.0.md](UPGRADE-3.0.md)**.
@@ -103,6 +105,15 @@ code and what to change in your own code, is in **[UPGRADE-3.0.md](UPGRADE-3.0.m
   gone; `JsonShapeAwareValidatorInterface` is merged into `DtoValidatorInterface`; the `DtoValidator` static
   wrappers kept since 2.15.150 are removed (use `DtoServiceSupport`); the `{}` and undeclared-key notes live
   in the DTO, not in static WeakMaps;
+- long-running servers (FrankenPHP worker, RoadRunner, Swoole): the only static state is class- and
+  pattern-keyed metadata, guarded by a test against an allow-list and proven by a worker test that serves
+  1500 mixed requests in one process against fresh-process answers. runtime: each public
+  `DtoDeserializer` call runs on its own copy of the service, so a coroutine switch at the one file read
+  (a class's `use` imports, on first use) cannot hand a request another one's call state — a JSON `[]`
+  for an object went through. laravel, laravel-data: the one static
+  of a generated DTO, the raw-JSON-shapes flag of `withValidator()`, is up only while the interpreter runs
+  and lowered in a `finally`; it stayed up while the errors were reported, where a coroutine switch let
+  another request lower it and a JSON array below a union pass as an object;
 - symfony, laravel-data, yii3: the generator writes DTOs only — no framework service of any kind. What a
   mode needs around them is a recipe in its README, ready to copy and driven through the real framework by
   the test suite; runtime mode keeps shipping its services, laravel its thin `<Dto>FormRequest`, which
