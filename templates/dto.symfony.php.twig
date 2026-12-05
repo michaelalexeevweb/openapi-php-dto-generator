@@ -91,7 +91,7 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     public const array OPENAPI_UNION_MEMBERS = [];
 
 {% endif %}
-{% if usesWireFormat|default(false) %}
+{% if writesWireShapes|default(false) %}
 {% if wireShapes is empty %}
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
@@ -103,6 +103,10 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% endfor %}
     ];
 {% endif %}
+
+{% endif %}
+{% if payloadConstBlock|default('') is not empty %}
+{{ payloadConstBlock|raw }}
 
 {% endif %}
 {% if validationConstsBlock is not empty %}

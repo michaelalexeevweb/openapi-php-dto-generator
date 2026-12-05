@@ -120,23 +120,6 @@ trait RendersSchemaInterpreter
     private const string AROUND_NESTED_DTO_MARKER = 'x-php-around-dto';
 
     /**
-     * The lines of a payload view that add the keys a hydrated DTO kept beside its properties — the
-     * names a schema using the class requires and the class does not declare
-     * (`hood: {allOf: [$ref Hood], required: [fin]}`). Without them the enclosing class's callback reads
-     * Hood's view, finds no `fin` and refuses the payload that sent it.
-     */
-    private function receivedUndeclaredKeysIntoPayload(string $property): string
-    {
-        return <<<PHP
-        // The keys a schema using this class requires and none of its properties declares, as received.
-        foreach (\$this->{$property} as \$openApiName => \$value) {
-            \$payload[\$openApiName] = \$value;
-        }
-
-PHP;
-    }
-
-    /**
      * This DTO's half of the interpreter: the schema literal it is judged against. The walker that reads
      * it is not written into the class — it is the mode's validation trait
      * ({@see renderInterpreterTraitFile()}), one copy per namespace, which every DTO that needs it `use`s.

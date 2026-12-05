@@ -1,4 +1,4 @@
-# yii3 mode — 38 files, 6534 lines
+# yii3 mode — 38 files, 6136 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -59,7 +59,6 @@ use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -86,6 +85,11 @@ final class Badge extends AbstractInput implements DataSetInterface, RulesProvid
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'size' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -144,27 +148,6 @@ final class Badge extends AbstractInput implements DataSetInterface, RulesProvid
             label: $label,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('size')) {
-            $payload['size'] = (is_float($this->size) && abs($this->size) < 9.2E+18 ? (int)$this->size : $this->size);
-        }
-        if ($this->hasProperty('label')) {
-            $payload['label'] = $this->label;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Beacon.php =====
@@ -216,7 +199,6 @@ use Yiisoft\Validator\Rule\In;
 use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 
-use function abs;
 use function is_float;
 
 /**
@@ -243,6 +225,11 @@ final class Brush extends AbstractInput implements DataSetInterface, RulesProvid
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'width' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -317,27 +304,6 @@ final class Brush extends AbstractInput implements DataSetInterface, RulesProvid
             unit: $unit,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('width')) {
-            $payload['width'] = (is_float($this->width) && abs($this->width) < 9.2E+18 ? (int)$this->width : $this->width);
-        }
-        if ($this->hasProperty('unit')) {
-            $payload['unit'] = $this->unit;
-        }
-
-        return $payload;
-    }
 }
 
 ===== BrushUnit.php =====
@@ -402,6 +368,9 @@ final class Crate extends AbstractInput implements DataSetInterface, RulesProvid
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
     ];
@@ -441,24 +410,6 @@ final class Crate extends AbstractInput implements DataSetInterface, RulesProvid
             hood: $hood,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('hood')) {
-            $payload['hood'] = $this->hood;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Cube.php =====
@@ -480,7 +431,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -507,6 +457,11 @@ final class Cube extends AbstractInput implements DataSetInterface, RulesProvide
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'edge' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -572,27 +527,6 @@ final class Cube extends AbstractInput implements DataSetInterface, RulesProvide
             edge: $edge,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('kind')) {
-            $payload['kind'] = $this->kind;
-        }
-        if ($this->hasProperty('edge')) {
-            $payload['edge'] = (is_float($this->edge) && abs($this->edge) < 9.2E+18 ? (int)$this->edge : $this->edge);
-        }
-
-        return $payload;
-    }
 }
 
 ===== CubeKind.php =====
@@ -632,7 +566,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -659,6 +592,11 @@ final class Disc extends AbstractInput implements DataSetInterface, RulesProvide
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'radius' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -724,27 +662,6 @@ final class Disc extends AbstractInput implements DataSetInterface, RulesProvide
             radius: $radius,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('kind')) {
-            $payload['kind'] = $this->kind;
-        }
-        if ($this->hasProperty('radius')) {
-            $payload['radius'] = (is_float($this->radius) && abs($this->radius) < 9.2E+18 ? (int)$this->radius : $this->radius);
-        }
-
-        return $payload;
-    }
 }
 
 ===== DiscKind.php =====
@@ -805,6 +722,9 @@ final class Easel extends AbstractInput implements DataSetInterface, RulesProvid
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'properties' => [
@@ -848,24 +768,6 @@ final class Easel extends AbstractInput implements DataSetInterface, RulesProvid
         return new self(
             label: $label,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('label')) {
-            $payload['label'] = $this->label;
-        }
-
-        return $payload;
     }
 }
 
@@ -941,6 +843,11 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
     private const array OPENAPI_WIRE_SHAPES = [
         'tally' => 'object',
         'figureOrNothing' => 'object',
+    ];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'figureOrNothing' => 'data',
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -1269,33 +1176,6 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
             figureOrPlate: $figureOrPlate,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('tally')) {
-            $payload['tally'] = $this->tally;
-        }
-        if ($this->hasProperty('badge')) {
-            $payload['badge'] = $this->badge;
-        }
-        if ($this->hasProperty('figureOrNothing')) {
-            $payload['figureOrNothing'] = $this->figureOrNothing instanceof DataSetInterface ? $this->figureOrNothing->getData() : $this->figureOrNothing;
-        }
-        if ($this->hasProperty('figureOrPlate')) {
-            $payload['figureOrPlate'] = $this->figureOrPlate;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Gauge.php =====
@@ -1349,6 +1229,11 @@ final class Gauge extends AbstractInput implements DataSetInterface, RulesProvid
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [
         'beacon' => 'object',
+    ];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'beacon' => 'data',
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -1619,36 +1504,6 @@ final class Gauge extends AbstractInput implements DataSetInterface, RulesProvid
             beacon: $beacon,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('reading')) {
-            $payload['reading'] = $this->reading;
-        }
-        if ($this->hasProperty('readings')) {
-            $payload['readings'] = $this->readings;
-        }
-        if ($this->hasProperty('dial')) {
-            $payload['dial'] = $this->dial;
-        }
-        if ($this->hasProperty('vane')) {
-            $payload['vane'] = $this->vane;
-        }
-        if ($this->hasProperty('beacon')) {
-            $payload['beacon'] = $this->beacon instanceof DataSetInterface ? $this->beacon->getData() : $this->beacon;
-        }
-
-        return $payload;
-    }
 }
 
 ===== GaugeDial.php =====
@@ -1667,7 +1522,6 @@ use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 
-use function abs;
 use function is_float;
 
 /**
@@ -1695,6 +1549,11 @@ final class GaugeDial extends AbstractInput implements DataSetInterface, RulesPr
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'size' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -1739,24 +1598,6 @@ final class GaugeDial extends AbstractInput implements DataSetInterface, RulesPr
         return new self(
             size: $size,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('size')) {
-            $payload['size'] = (is_float($this->size) && abs($this->size) < 9.2E+18 ? (int)$this->size : $this->size);
-        }
-
-        return $payload;
     }
 }
 
@@ -1809,6 +1650,9 @@ final class GaugeVane extends AbstractInput implements DataSetInterface, RulesPr
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -1880,27 +1724,6 @@ final class GaugeVane extends AbstractInput implements DataSetInterface, RulesPr
             notch: $notch,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('lit')) {
-            $payload['lit'] = $this->lit;
-        }
-        if ($this->hasProperty('notch')) {
-            $payload['notch'] = $this->notch;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Gradient.php =====
@@ -1950,6 +1773,9 @@ final class Gradient extends AbstractInput implements DataSetInterface, RulesPro
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -2072,33 +1898,6 @@ final class Gradient extends AbstractInput implements DataSetInterface, RulesPro
             stops: $stops,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('start')) {
-            $payload['start'] = $this->start;
-        }
-        if ($this->hasProperty('shade')) {
-            $payload['shade'] = $this->shade;
-        }
-        if ($this->hasProperty('tint')) {
-            $payload['tint'] = $this->tint;
-        }
-        if ($this->hasProperty('stops')) {
-            $payload['stops'] = $this->stops;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Hood.php =====
@@ -2140,6 +1939,9 @@ final class Hood extends AbstractInput implements DataSetInterface, RulesProvide
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -2185,24 +1987,6 @@ final class Hood extends AbstractInput implements DataSetInterface, RulesProvide
             hue: $hue,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('hue')) {
-            $payload['hue'] = $this->hue;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Lantern.php =====
@@ -2247,6 +2031,9 @@ final class Lantern extends AbstractInput implements Beacon, DataSetInterface, R
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'required' => [
@@ -2287,24 +2074,6 @@ final class Lantern extends AbstractInput implements Beacon, DataSetInterface, R
         return new self(
             lit: $lit,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('lit')) {
-            $payload['lit'] = $this->lit;
-        }
-
-        return $payload;
     }
 }
 
@@ -2347,6 +2116,9 @@ final class Mosaic extends AbstractInput implements DataSetInterface, RulesProvi
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -2406,24 +2178,6 @@ final class Mosaic extends AbstractInput implements DataSetInterface, RulesProvi
             title: $title,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('title')) {
-            $payload['title'] = $this->title;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Mount.php =====
@@ -2474,6 +2228,11 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
     private const array OPENAPI_WIRE_SHAPES = [
         'figure' => 'object',
         'marks' => 'object',
+    ];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'figure' => 'data',
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -2822,36 +2581,6 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
             slabs: $slabs,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('figure')) {
-            $payload['figure'] = $this->figure instanceof DataSetInterface ? $this->figure->getData() : $this->figure;
-        }
-        if ($this->hasProperty('pieces')) {
-            $payload['pieces'] = $this->pieces;
-        }
-        if ($this->hasProperty('marks')) {
-            $payload['marks'] = $this->marks;
-        }
-        if ($this->hasProperty('tile')) {
-            $payload['tile'] = $this->tile;
-        }
-        if ($this->hasProperty('slabs')) {
-            $payload['slabs'] = $this->slabs;
-        }
-
-        return $payload;
-    }
 }
 
 ===== MountFigure.php =====
@@ -2896,7 +2625,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -2925,6 +2653,11 @@ final class MountMarksValueOneOf1 extends AbstractInput implements DataSetInterf
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'width' => 'int',
+    ];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'required' => [
@@ -2965,24 +2698,6 @@ final class MountMarksValueOneOf1 extends AbstractInput implements DataSetInterf
             width: $width,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('width')) {
-            $payload['width'] = (is_float($this->width) && abs($this->width) < 9.2E+18 ? (int)$this->width : $this->width);
-        }
-
-        return $payload;
-    }
 }
 
 ===== MountMarksValueOneOf2.php =====
@@ -3003,7 +2718,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -3032,6 +2746,11 @@ final class MountMarksValueOneOf2 extends AbstractInput implements DataSetInterf
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'depth' => 'int',
+    ];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'required' => [
@@ -3072,24 +2791,6 @@ final class MountMarksValueOneOf2 extends AbstractInput implements DataSetInterf
             depth: $depth,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('depth')) {
-            $payload['depth'] = (is_float($this->depth) && abs($this->depth) < 9.2E+18 ? (int)$this->depth : $this->depth);
-        }
-
-        return $payload;
-    }
 }
 
 ===== MountTileOneOf1.php =====
@@ -3110,7 +2811,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -3138,6 +2838,11 @@ final class MountTileOneOf1 extends AbstractInput implements DataSetInterface, R
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'width' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -3179,24 +2884,6 @@ final class MountTileOneOf1 extends AbstractInput implements DataSetInterface, R
             width: $width,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('width')) {
-            $payload['width'] = (is_float($this->width) && abs($this->width) < 9.2E+18 ? (int)$this->width : $this->width);
-        }
-
-        return $payload;
-    }
 }
 
 ===== MountTileOneOf2.php =====
@@ -3217,7 +2904,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -3245,6 +2931,11 @@ final class MountTileOneOf2 extends AbstractInput implements DataSetInterface, R
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'depth' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -3285,24 +2976,6 @@ final class MountTileOneOf2 extends AbstractInput implements DataSetInterface, R
         return new self(
             depth: $depth,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('depth')) {
-            $payload['depth'] = (is_float($this->depth) && abs($this->depth) < 9.2E+18 ? (int)$this->depth : $this->depth);
-        }
-
-        return $payload;
     }
 }
 
@@ -5295,6 +4968,7 @@ use BackedEnum;
 use DateTimeInterface;
 use NoDiscard;
 use ReflectionProperty;
+use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\Helper\ObjectParser;
 use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
@@ -5308,6 +4982,7 @@ use function explode;
 use function in_array;
 use function is_array;
 use function is_finite;
+use function is_float;
 use function is_int;
 use function is_numeric;
 use function is_object;
@@ -5315,8 +4990,10 @@ use function is_scalar;
 use function is_string;
 use function ltrim;
 use function method_exists;
+use function preg_match;
 use function property_exists;
 use function sprintf;
+use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function str_split;
@@ -5368,6 +5045,54 @@ trait OpenApiYii3WireFormat
         return $this->hasProperty($property)
             ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
             : null;
+    }
+
+    /**
+     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
+     * Machinery for the generated validation, not an API to call.
+     *
+     * EVERY property is guarded, required ones included: with no constructor a missing REQUIRED key
+     * leaves its typed property uninitialised, and reading it throws instead of letting the
+     * interpreter report the key as missing.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $property) {
+            if ($this->hasProperty($openApiName)) {
+                $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
+     * A held value as the interpreter reads it, by the kind `OPENAPI_PAYLOAD_READS` names: `bool` a wire
+     * boolean, `int` an integer the native caster kept as a float, `intItems` / `floatItems` /
+     * `boolItems` the text items of a query, path, header or cookie list, `data` / `dataItems` a value
+     * (or the items) built as an object where the hydrator leaves a decoded array. Anything that does not
+     * read as the kind stays as it came, for the interpreter to refuse.
+     */
+    private static function openApiPayloadValue(mixed $value, ?string $read): mixed
+    {
+        if ($read === null || ($value === null && str_ends_with($read, 'Items'))) {
+            return $value;
+        }
+
+        return match ($read) {
+            'bool' => match ($value) { 'true', '1' => true, 'false', '0' => false, default => $value },
+            'int' => is_float($value) && abs($value) < 9.2E+18 ? (int)$value : $value,
+            'intItems' => array_map(static fn(mixed $item): mixed => is_string($item) && preg_match('/^-?\d+$/D', $item) === 1 && is_int($item + 0) ? $item + 0 : $item, $value),
+            'floatItems' => array_map(static fn(mixed $item): mixed => is_string($item) && is_numeric($item) ? (float)$item : $item, $value),
+            'boolItems' => array_map(static fn(mixed $item): mixed => match ($item) { 'true', '1' => true, 'false', '0' => false, default => $item }, $value),
+            'data' => $value instanceof DataSetInterface ? $value->getData() : $value,
+            'dataItems' => array_map(static fn(mixed $item): mixed => $item instanceof DataSetInterface ? $item->getData() : $item, $value),
+        };
     }
 
     /**
@@ -5642,8 +5367,6 @@ use Yiisoft\Validator\Rule\Nested;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function array_map;
-
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
  * Do not edit this file manually.
@@ -5673,6 +5396,11 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
     private const array OPENAPI_WIRE_SHAPES = [
         'swatches' => 'list<object>',
         'byName' => 'object<object>',
+    ];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'byName' => 'dataItems',
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -5844,36 +5572,6 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
             byName: $byName,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('primary')) {
-            $payload['primary'] = $this->primary;
-        }
-        if ($this->hasProperty('accent')) {
-            $payload['accent'] = $this->accent;
-        }
-        if ($this->hasProperty('shade')) {
-            $payload['shade'] = $this->shade;
-        }
-        if ($this->hasProperty('swatches')) {
-            $payload['swatches'] = $this->swatches;
-        }
-        if ($this->hasProperty('byName')) {
-            $payload['byName'] = $this->byName === null ? null : array_map(static fn(mixed $item): mixed => $item instanceof DataSetInterface ? $item->getData() : $item, $this->byName);
-        }
-
-        return $payload;
-    }
 }
 
 ===== Plate.php =====
@@ -5894,7 +5592,6 @@ use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -5920,6 +5617,11 @@ final class Plate extends AbstractInput implements Beacon, DataSetInterface, Rul
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'size' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -5960,24 +5662,6 @@ final class Plate extends AbstractInput implements Beacon, DataSetInterface, Rul
         return new self(
             size: $size,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('size')) {
-            $payload['size'] = (is_float($this->size) && abs($this->size) < 9.2E+18 ? (int)$this->size : $this->size);
-        }
-
-        return $payload;
     }
 }
 
@@ -6020,6 +5704,9 @@ final class Podium extends AbstractInput implements DataSetInterface, RulesProvi
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -6077,24 +5764,6 @@ final class Podium extends AbstractInput implements DataSetInterface, RulesProvi
         return new self(
             places: $places,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('places')) {
-            $payload['places'] = $this->places;
-        }
-
-        return $payload;
     }
 }
 
@@ -6168,6 +5837,9 @@ final class ShortTally extends AbstractInput implements DataSetInterface, RulesP
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'additionalProperties' => [
@@ -6176,21 +5848,6 @@ final class ShortTally extends AbstractInput implements DataSetInterface, RulesP
         ],
         'maxProperties' => 2,
     ];
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-
-        return $payload;
-    }
 }
 
 ===== Swatch.php =====
@@ -6235,6 +5892,9 @@ final class Swatch extends AbstractInput implements DataSetInterface, RulesProvi
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'required' => [
@@ -6275,24 +5935,6 @@ final class Swatch extends AbstractInput implements DataSetInterface, RulesProvi
             hue: $hue,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('hue')) {
-            $payload['hue'] = $this->hue;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Tally.php =====
@@ -6331,6 +5973,9 @@ final class Tally extends AbstractInput implements DataSetInterface, RulesProvid
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'additionalProperties' => [
@@ -6338,21 +5983,6 @@ final class Tally extends AbstractInput implements DataSetInterface, RulesProvid
             'minimum' => 0,
         ],
     ];
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-
-        return $payload;
-    }
 }
 
 ===== Tier.php =====
@@ -6396,7 +6026,6 @@ use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -6427,6 +6056,12 @@ final class Tint extends AbstractInput implements DataSetInterface, RulesProvide
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'layers' => 'int',
+        'depth' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -6595,39 +6230,6 @@ final class Tint extends AbstractInput implements DataSetInterface, RulesProvide
             finish: $finish,
             depth: $depth,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('kind')) {
-            $payload['kind'] = $this->kind;
-        }
-        if ($this->hasProperty('label')) {
-            $payload['label'] = $this->label;
-        }
-        if ($this->hasProperty('opacity')) {
-            $payload['opacity'] = $this->opacity;
-        }
-        if ($this->hasProperty('layers')) {
-            $payload['layers'] = (is_float($this->layers) && abs($this->layers) < 9.2E+18 ? (int)$this->layers : $this->layers);
-        }
-        if ($this->hasProperty('finish')) {
-            $payload['finish'] = $this->finish;
-        }
-        if ($this->hasProperty('depth')) {
-            $payload['depth'] = (is_float($this->depth) && abs($this->depth) < 9.2E+18 ? (int)$this->depth : $this->depth);
-        }
-
-        return $payload;
     }
 }
 

@@ -29,6 +29,7 @@ This file starts at 2.9.0. Notes for every earlier tag are the
 - union enum-ref allOf branch kept
 - --dto-generator-* renamed --runtime-services-*
 - framework: --traits-directory shares traits
+- symfony, yii3: payload view as data
 - runtime: tuple tail past prefix
 - every nullable enum: enum class
 - runtime: other-file union component built

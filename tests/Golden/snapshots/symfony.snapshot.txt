@@ -1,4 +1,4 @@
-# symfony mode — 94 files, 11714 lines
+# symfony mode — 94 files, 11036 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -170,6 +170,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Animal2AnyOf4 implements Animal2
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'test2' => ['test2', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $test2;
 
@@ -182,19 +189,6 @@ final class Animal2AnyOf4 implements Animal2
     public function getTest2(): string
     {
         return $this->test2;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['test2'] = $this->test2;
-
-        return $payload;
     }
 }
 
@@ -215,6 +209,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class AnimalOneOf3 implements Animal
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'test' => ['test', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $test;
 
@@ -227,19 +228,6 @@ final class AnimalOneOf3 implements Animal
     public function getTest(): string
     {
         return $this->test;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['test'] = $this->test;
-
-        return $payload;
     }
 }
 
@@ -262,6 +250,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTest2403
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'message' => ['message', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $message;
 
@@ -284,19 +279,6 @@ final class ApiTest2403
     ): self {
         return new self(message: $message);
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['message'] = $this->message;
-
-        return $payload;
-    }
 }
 
 ===== ApiTest2PatchRequest.php =====
@@ -318,6 +300,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTest2PatchRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'idPatchTest2' => ['idPatchTest2', null],
+        'namePatchTest2' => ['namePatchTest2', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $idPatchTest2;
 
@@ -341,20 +331,6 @@ final class ApiTest2PatchRequest
     {
         return $this->namePatchTest2;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['idPatchTest2'] = $this->idPatchTest2;
-        $payload['namePatchTest2'] = $this->namePatchTest2;
-
-        return $payload;
-    }
 }
 
 ===== ApiTest2PostRequest.php =====
@@ -376,6 +352,15 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTest2PostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'idPostTest2' => ['idPostTest2', null],
+        'namePostTest2' => ['namePostTest2', null],
+        'surnamePostTest2' => ['surnamePostTest2', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $idPostTest2;
 
@@ -409,21 +394,6 @@ final class ApiTest2PostRequest
     {
         return $this->surnamePostTest2;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['idPostTest2'] = $this->idPostTest2;
-        $payload['namePostTest2'] = $this->namePostTest2;
-        $payload['surnamePostTest2'] = $this->surnamePostTest2;
-
-        return $payload;
-    }
 }
 
 ===== ApiTest403.php =====
@@ -445,6 +415,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTest403
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'message' => ['message', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $message;
 
@@ -466,19 +443,6 @@ final class ApiTest403
         string $message = 'Access Denied.',
     ): self {
         return new self(message: $message);
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['message'] = $this->message;
-
-        return $payload;
     }
 }
 
@@ -506,6 +470,14 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class ApiTestCatsActionsGetQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'page' => ['page', 'isPageProvided'],
+        'limit' => ['limit', 'isLimitProvided'],
+    ];
+
     #[Assert\Range(min: 1)]
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
@@ -576,24 +548,6 @@ final class ApiTestCatsActionsGetQueryParams
         }
 
         return $dto;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isPageProvided()) {
-            $payload['page'] = $this->page;
-        }
-        if ($this->isLimitProvided()) {
-            $payload['limit'] = $this->limit;
-        }
-
-        return $payload;
     }
 }
 
@@ -621,6 +575,14 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class ApiTestCatsActionsPostQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'page' => ['page', 'isPageProvided'],
+        'limit' => ['limit', 'isLimitProvided'],
+    ];
+
     #[Assert\Range(min: 1)]
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
@@ -691,24 +653,6 @@ final class ApiTestCatsActionsPostQueryParams
         }
 
         return $dto;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isPageProvided()) {
-            $payload['page'] = $this->page;
-        }
-        if ($this->isLimitProvided()) {
-            $payload['limit'] = $this->limit;
-        }
-
-        return $payload;
     }
 }
 
@@ -736,6 +680,14 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class ApiTestDogsTagsGetQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'page' => ['page', 'isPageProvided'],
+        'limit' => ['limit', 'isLimitProvided'],
+    ];
+
     #[Assert\Range(min: 1)]
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
@@ -806,24 +758,6 @@ final class ApiTestDogsTagsGetQueryParams
         }
 
         return $dto;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isPageProvided()) {
-            $payload['page'] = $this->page;
-        }
-        if ($this->isLimitProvided()) {
-            $payload['limit'] = $this->limit;
-        }
-
-        return $payload;
     }
 }
 
@@ -851,6 +785,14 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class ApiTestDogsTagsPatchQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'page' => ['page', 'isPageProvided'],
+        'limit' => ['limit', 'isLimitProvided'],
+    ];
+
     #[Assert\Range(min: 1)]
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
@@ -922,24 +864,6 @@ final class ApiTestDogsTagsPatchQueryParams
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isPageProvided()) {
-            $payload['page'] = $this->page;
-        }
-        if ($this->isLimitProvided()) {
-            $payload['limit'] = $this->limit;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestFilePostRequest.php =====
@@ -962,6 +886,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestFilePostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'file' => ['file', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly UploadedFile $file;
 
@@ -974,19 +905,6 @@ final class ApiTestFilePostRequest
     public function getFile(): UploadedFile
     {
         return $this->file;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['file'] = $this->file;
-
-        return $payload;
     }
 }
 
@@ -1009,6 +927,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestJobs200
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'accepted' => ['accepted', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly bool $accepted;
 
@@ -1021,19 +946,6 @@ final class ApiTestJobs200
     public function getAccepted(): bool
     {
         return $this->accepted;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['accepted'] = $this->accepted;
-
-        return $payload;
     }
 }
 
@@ -1056,6 +968,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestJobs404
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'reason' => ['reason', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $reason;
 
@@ -1068,19 +987,6 @@ final class ApiTestJobs404
     public function getReason(): string
     {
         return $this->reason;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['reason'] = $this->reason;
-
-        return $payload;
     }
 }
 
@@ -1103,6 +1009,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestJobsDefault
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'message' => ['message', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $message;
 
@@ -1115,19 +1028,6 @@ final class ApiTestJobsDefault
     public function getMessage(): string
     {
         return $this->message;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['message'] = $this->message;
-
-        return $payload;
     }
 }
 
@@ -1150,6 +1050,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestJobsPostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'callbackUrl' => ['callbackUrl', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $callbackUrl;
 
@@ -1162,19 +1069,6 @@ final class ApiTestJobsPostRequest
     public function getCallbackUrl(): string
     {
         return $this->callbackUrl;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['callbackUrl'] = $this->callbackUrl;
-
-        return $payload;
     }
 }
 
@@ -1199,6 +1093,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestLegacy200
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'ok' => ['ok', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly bool $ok;
 
@@ -1211,19 +1112,6 @@ final class ApiTestLegacy200
     public function getOk(): bool
     {
         return $this->ok;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['ok'] = $this->ok;
-
-        return $payload;
     }
 }
 
@@ -1252,6 +1140,13 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class ApiTestLegacyPostQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'legacyFlag' => ['legacyFlag', 'isLegacyFlagProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?bool $legacyFlag = null;
@@ -1293,21 +1188,6 @@ final class ApiTestLegacyPostQueryParams
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isLegacyFlagProvided()) {
-            $payload['legacyFlag'] = $this->legacyFlag;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestLegacyPostRequest.php =====
@@ -1331,6 +1211,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestLegacyPostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'payload' => ['payload', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $payload;
 
@@ -1343,19 +1230,6 @@ final class ApiTestLegacyPostRequest
     public function getPayload(): string
     {
         return $this->payload;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['payload'] = $this->payload;
-
-        return $payload;
     }
 }
 
@@ -1384,6 +1258,15 @@ use const PHP_FLOAT_MAX;
  */
 final class ApiTestNotesPostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'title' => ['title', 'isTitleProvided'],
+        'pinned' => ['pinned', 'isPinnedProvided'],
+        'rating' => ['rating', 'isRatingProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?string $title = null;
@@ -1482,27 +1365,6 @@ final class ApiTestNotesPostRequest
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isTitleProvided()) {
-            $payload['title'] = $this->title;
-        }
-        if ($this->isPinnedProvided()) {
-            $payload['pinned'] = $this->pinned;
-        }
-        if ($this->isRatingProvided()) {
-            $payload['rating'] = $this->rating;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestRepresentations200.php =====
@@ -1524,6 +1386,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestRepresentations200
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'ok' => ['ok', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly bool $ok;
 
@@ -1536,19 +1405,6 @@ final class ApiTestRepresentations200
     public function getOk(): bool
     {
         return $this->ok;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['ok'] = $this->ok;
-
-        return $payload;
     }
 }
 
@@ -1571,6 +1427,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestRepresentations200Csv
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'row' => ['row', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $row;
 
@@ -1583,19 +1446,6 @@ final class ApiTestRepresentations200Csv
     public function getRow(): string
     {
         return $this->row;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['row'] = $this->row;
-
-        return $payload;
     }
 }
 
@@ -1618,6 +1468,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestRepresentationsPostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'payload' => ['payload', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $payload;
 
@@ -1630,19 +1487,6 @@ final class ApiTestRepresentationsPostRequest
     public function getPayload(): string
     {
         return $this->payload;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['payload'] = $this->payload;
-
-        return $payload;
     }
 }
 
@@ -1665,6 +1509,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestRepresentationsPostRequestForm
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'field' => ['field', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $field;
 
@@ -1677,19 +1528,6 @@ final class ApiTestRepresentationsPostRequestForm
     public function getField(): string
     {
         return $this->field;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['field'] = $this->field;
-
-        return $payload;
     }
 }
 
@@ -1712,6 +1550,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class ApiTestRepresentationsPostRequestXml
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'element' => ['element', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $element;
 
@@ -1724,19 +1569,6 @@ final class ApiTestRepresentationsPostRequestXml
     public function getElement(): string
     {
         return $this->element;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['element'] = $this->element;
-
-        return $payload;
     }
 }
 
@@ -1770,6 +1602,21 @@ final class ApiTestSerializationGetQueryParams
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'nested' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'exploded' => ['exploded', 'isExplodedProvided'],
+        'badges' => ['badges', 'isBadgesProvided'],
+        'tintIds' => ['tintIds', 'isTintIdsProvided'],
+        'joined' => ['joined', 'isJoinedProvided'],
+        'spaced' => ['spaced', 'isSpacedProvided'],
+        'piped' => ['piped', 'isPipedProvided'],
+        'nested' => ['nested', 'isNestedProvided'],
+        'flag' => ['flag', 'isFlagProvided'],
+        'strict' => ['strict', 'isStrictProvided'],
+        'raw' => ['raw', 'isRawProvided'],
+        'filter' => ['filter', 'isFilterProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -2261,51 +2108,6 @@ final class ApiTestSerializationGetQueryParams
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isExplodedProvided()) {
-            $payload['exploded'] = $this->exploded;
-        }
-        if ($this->isBadgesProvided()) {
-            $payload['badges'] = $this->badges;
-        }
-        if ($this->isTintIdsProvided()) {
-            $payload['tintIds'] = $this->tintIds;
-        }
-        if ($this->isJoinedProvided()) {
-            $payload['joined'] = $this->joined;
-        }
-        if ($this->isSpacedProvided()) {
-            $payload['spaced'] = $this->spaced;
-        }
-        if ($this->isPipedProvided()) {
-            $payload['piped'] = $this->piped;
-        }
-        if ($this->isNestedProvided()) {
-            $payload['nested'] = $this->nested;
-        }
-        if ($this->isFlagProvided()) {
-            $payload['flag'] = $this->flag;
-        }
-        if ($this->isStrictProvided()) {
-            $payload['strict'] = $this->strict;
-        }
-        if ($this->isRawProvided()) {
-            $payload['raw'] = $this->raw;
-        }
-        if ($this->isFilterProvided()) {
-            $payload['filter'] = $this->filter;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestSerializationGetQueryParamsFilter.php =====
@@ -2337,6 +2139,11 @@ final class ApiTestSerializationGetQueryParamsFilter
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'since' => ['since', 'isSinceProvided'],
+    ];
 
     #[Groups(['read', 'write'])]
     #[Context(
@@ -2387,21 +2194,6 @@ final class ApiTestSerializationGetQueryParamsFilter
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isSinceProvided()) {
-            $payload['since'] = $this->since;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestSharedPathGetQueryParams.php =====
@@ -2427,6 +2219,13 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class ApiTestSharedPathGetQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'cursor' => ['cursor', 'isCursorProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?string $cursor = null;
@@ -2468,21 +2267,6 @@ final class ApiTestSharedPathGetQueryParams
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isCursorProvided()) {
-            $payload['cursor'] = $this->cursor;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestTenantsDeleteQueryParams.php =====
@@ -2508,6 +2292,14 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class ApiTestTenantsDeleteQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'region' => ['region', 'isRegionProvided'],
+        'tenant' => ['tenant', 'isTenantProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?string $region = null;
@@ -2577,24 +2369,6 @@ final class ApiTestTenantsDeleteQueryParams
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isRegionProvided()) {
-            $payload['region'] = $this->region;
-        }
-        if ($this->isTenantProvided()) {
-            $payload['tenant'] = $this->tenant;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApiTestTenantsGetQueryParams.php =====
@@ -2620,6 +2394,15 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class ApiTestTenantsGetQueryParams
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'region' => ['region', 'isRegionProvided'],
+        'tenant' => ['tenant', 'isTenantProvided'],
+        'verbose' => ['verbose', 'isVerboseProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?int $region = null;
@@ -2717,27 +2500,6 @@ final class ApiTestTenantsGetQueryParams
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isRegionProvided()) {
-            $payload['region'] = $this->region;
-        }
-        if ($this->isTenantProvided()) {
-            $payload['tenant'] = $this->tenant;
-        }
-        if ($this->isVerboseProvided()) {
-            $payload['verbose'] = $this->verbose;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApplicatorRefs.php =====
@@ -2767,6 +2529,24 @@ final class ApplicatorRefs
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'mustContain' => ['list<object>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'mustContain' => ['mustContain', null],
+        'positions' => ['positions', 'isPositionsProvided'],
+        'rest' => ['rest', 'isRestProvided'],
+        'closedPair' => ['closedPair', 'isClosedPairProvided'],
+        'impossible' => ['impossible', 'isImpossibleProvided'],
+        'vacuous' => ['vacuous', 'isVacuousProvided'],
+        'имя' => ['имя', 'isимяProvided'],
+        '名前' => ['名前', 'is名前Provided'],
+        'forbiddenKey' => ['forbiddenKey', 'isForbiddenKeyProvided'],
+        'neverMatches' => ['neverMatches', 'isNeverMatchesProvided'],
+        'closedFirstSlot' => ['closedFirstSlot', 'isClosedFirstSlotProvided'],
+        'poisonedKey' => ['poisonedKey', 'isPoisonedKeyProvided'],
+        'conditional' => ['conditional', 'isConditionalProvided'],
+        'keyed' => ['keyed', 'isKeyedProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -3320,58 +3100,6 @@ final class ApplicatorRefs
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['mustContain'] = $this->mustContain;
-        if ($this->isPositionsProvided()) {
-            $payload['positions'] = $this->positions;
-        }
-        if ($this->isRestProvided()) {
-            $payload['rest'] = $this->rest;
-        }
-        if ($this->isClosedPairProvided()) {
-            $payload['closedPair'] = $this->closedPair;
-        }
-        if ($this->isImpossibleProvided()) {
-            $payload['impossible'] = $this->impossible;
-        }
-        if ($this->isVacuousProvided()) {
-            $payload['vacuous'] = $this->vacuous;
-        }
-        if ($this->isимяProvided()) {
-            $payload['имя'] = $this->имя;
-        }
-        if ($this->is名前Provided()) {
-            $payload['名前'] = $this->名前;
-        }
-        if ($this->isForbiddenKeyProvided()) {
-            $payload['forbiddenKey'] = $this->forbiddenKey;
-        }
-        if ($this->isNeverMatchesProvided()) {
-            $payload['neverMatches'] = $this->neverMatches;
-        }
-        if ($this->isClosedFirstSlotProvided()) {
-            $payload['closedFirstSlot'] = $this->closedFirstSlot;
-        }
-        if ($this->isPoisonedKeyProvided()) {
-            $payload['poisonedKey'] = $this->poisonedKey;
-        }
-        if ($this->isConditionalProvided()) {
-            $payload['conditional'] = $this->conditional;
-        }
-        if ($this->isKeyedProvided()) {
-            $payload['keyed'] = $this->keyed;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApplicatorRefsConditional.php =====
@@ -3397,6 +3125,12 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 final class ApplicatorRefsConditional
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'label' => ['label', 'isLabelProvided'],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'if' => [
@@ -3459,21 +3193,6 @@ final class ApplicatorRefsConditional
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isLabelProvided()) {
-            $payload['label'] = $this->label;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApplicatorRefsKeyed.php =====
@@ -3499,6 +3218,12 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 final class ApplicatorRefsKeyed
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'trigger' => ['trigger', 'isTriggerProvided'],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'dependentSchemas' => [
@@ -3558,21 +3283,6 @@ final class ApplicatorRefsKeyed
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isTriggerProvided()) {
-            $payload['trigger'] = $this->trigger;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ApplicatorRefsPoisonedKey.php =====
@@ -3598,6 +3308,12 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 final class ApplicatorRefsPoisonedKey
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'trigger' => ['trigger', 'isTriggerProvided'],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'dependentSchemas' => [
@@ -3648,21 +3364,6 @@ final class ApplicatorRefsPoisonedKey
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isTriggerProvided()) {
-            $payload['trigger'] = $this->trigger;
-        }
-
-        return $payload;
-    }
 }
 
 ===== AwkwardEnum.php =====
@@ -3704,6 +3405,16 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class AwkwardNames
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'plain' => ['plain', null],
+        'itS' => ['it\'s', null],
+        'backSlash' => ['back\slash', 'isBackSlashProvided'],
+        'bothS' => ['both\\\'s', 'isBothSProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $plain;
 
@@ -3800,26 +3511,6 @@ final class AwkwardNames
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['plain'] = $this->plain;
-        $payload['it\'s'] = $this->itS;
-        if ($this->isBackSlashProvided()) {
-            $payload['back\\slash'] = $this->backSlash;
-        }
-        if ($this->isBothSProvided()) {
-            $payload['both\\\'s'] = $this->bothS;
-        }
-
-        return $payload;
-    }
 }
 
 ===== CallbackJobDonePostRequest.php =====
@@ -3841,6 +3532,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class CallbackJobDonePostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'state' => ['state', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $state;
 
@@ -3853,19 +3551,6 @@ final class CallbackJobDonePostRequest
     public function getState(): string
     {
         return $this->state;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['state'] = $this->state;
-
-        return $payload;
     }
 }
 
@@ -3888,6 +3573,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class CallbackJobFailedPostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'failure' => ['failure', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $failure;
 
@@ -3900,19 +3592,6 @@ final class CallbackJobFailedPostRequest
     public function getFailure(): string
     {
         return $this->failure;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['failure'] = $this->failure;
-
-        return $payload;
     }
 }
 
@@ -3933,8 +3612,16 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Cat implements Animal, Animal2
 {
+    use OpenApiSymfonyWireFormat;
+
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'name' => ['name', null],
+        'meow' => ['meow', null],
+    ];
 
     #[Groups(['read', 'write'])]
     private readonly string $name;
@@ -3958,20 +3645,6 @@ final class Cat implements Animal, Animal2
     public function getMeow(): string
     {
         return $this->meow;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['name'] = $this->name;
-        $payload['meow'] = $this->meow;
-
-        return $payload;
     }
 }
 
@@ -4001,6 +3674,12 @@ final class ChainLink
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'tags' => ['list<object>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'code' => ['code', null],
+        'tags' => ['tags', 'isTagsProvided'],
     ];
 
     #[Assert\Length(min: 3)]
@@ -4073,22 +3752,6 @@ final class ChainLink
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['code'] = $this->code;
-        if ($this->isTagsProvided()) {
-            $payload['tags'] = $this->tags;
-        }
-
-        return $payload;
-    }
 }
 
 ===== ChainMiddle.php =====
@@ -4116,6 +3779,11 @@ final class ChainMiddle
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'links' => ['list<object>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'links' => ['links', null],
     ];
 
     /**
@@ -4146,19 +3814,6 @@ final class ChainMiddle
     {
         return $this->links;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['links'] = $this->links;
-
-        return $payload;
-    }
 }
 
 ===== ChainTag.php =====
@@ -4179,6 +3834,13 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class ChainTag
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'label' => ['label', null],
+    ];
+
     #[Assert\Length(min: 2)]
     #[Groups(['read', 'write'])]
     private readonly string $label;
@@ -4192,19 +3854,6 @@ final class ChainTag
     public function getLabel(): string
     {
         return $this->label;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['label'] = $this->label;
-
-        return $payload;
     }
 }
 
@@ -4225,6 +3874,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Circle implements Shape, MountShape
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'kind' => ['kind', null],
+        'radius' => ['radius', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $kind;
 
@@ -4247,20 +3904,6 @@ final class Circle implements Shape, MountShape
     public function getRadius(): int
     {
         return $this->radius;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['kind'] = $this->kind;
-        $payload['radius'] = $this->radius;
-
-        return $payload;
     }
 }
 
@@ -4292,6 +3935,14 @@ final class ContainerAliases
     private const array OPENAPI_WIRE_SHAPES = [
         'listOfMaps' => ['list<object>', null],
         'mapOfLists' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'listOfLists' => ['listOfLists', null],
+        'listOfMaps' => ['listOfMaps', 'isListOfMapsProvided'],
+        'mapOfLists' => ['mapOfLists', 'isMapOfListsProvided'],
+        'plain' => ['plain', 'isPlainProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -4493,28 +4144,6 @@ final class ContainerAliases
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['listOfLists'] = $this->listOfLists;
-        if ($this->isListOfMapsProvided()) {
-            $payload['listOfMaps'] = $this->listOfMaps;
-        }
-        if ($this->isMapOfListsProvided()) {
-            $payload['mapOfLists'] = $this->mapOfLists;
-        }
-        if ($this->isPlainProvided()) {
-            $payload['plain'] = $this->plain;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Containers.php =====
@@ -4548,6 +4177,15 @@ final class Containers
         'datesByDay' => ['object', 'formatOpenApiDate'],
         'shapes' => ['list<object>', null],
         'tagsByKey' => ['object<object>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'dates' => ['dates', null],
+        'datesByDay' => ['datesByDay', 'isDatesByDayProvided'],
+        'timestamps' => ['timestamps', 'isTimestampsProvided'],
+        'shapes' => ['shapes', null],
+        'tagsByKey' => ['tagsByKey', 'isTagsByKeyProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -4780,29 +4418,6 @@ final class Containers
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['dates'] = $this->dates;
-        if ($this->isDatesByDayProvided()) {
-            $payload['datesByDay'] = $this->datesByDay;
-        }
-        if ($this->isTimestampsProvided()) {
-            $payload['timestamps'] = $this->timestamps;
-        }
-        $payload['shapes'] = $this->shapes;
-        if ($this->isTagsByKeyProvided()) {
-            $payload['tagsByKey'] = $this->tagsByKey;
-        }
-
-        return $payload;
-    }
 }
 
 ===== CountMap.php =====
@@ -4819,6 +4434,9 @@ namespace GoldenCorpus;
 final class CountMap
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    private const array OPENAPI_PAYLOAD = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'additionalProperties' => [
@@ -4830,18 +4448,6 @@ final class CountMap
 
     public function __construct()
     {
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-
-        return $payload;
     }
 }
 
@@ -4887,6 +4493,15 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class Discriminator1 implements Discriminator
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'type' => ['type', null],
+        'name' => ['name', null],
+        'id' => ['id', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly DiscriminatorType $type;
 
@@ -4924,21 +4539,6 @@ final class Discriminator1 implements Discriminator
     {
         return $this->id;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['type'] = $this->type;
-        $payload['name'] = $this->name;
-        $payload['id'] = $this->id;
-
-        return $payload;
-    }
 }
 
 ===== Discriminator2.php =====
@@ -4961,6 +4561,16 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class Discriminator2 implements Discriminator
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'type' => ['type', null],
+        'name' => ['name', null],
+        'id' => ['id', null],
+        'nAme2' => ['NAme', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly DiscriminatorType $type;
 
@@ -5009,22 +4619,6 @@ final class Discriminator2 implements Discriminator
     {
         return $this->nAme2;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['type'] = $this->type;
-        $payload['name'] = $this->name;
-        $payload['id'] = $this->id;
-        $payload['NAme'] = $this->nAme2;
-
-        return $payload;
-    }
 }
 
 ===== DiscriminatorType.php =====
@@ -5063,8 +4657,16 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Dog implements Animal, Animal2
 {
+    use OpenApiSymfonyWireFormat;
+
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'name' => ['name', null],
+        'bark' => ['bark', null],
+    ];
 
     #[Groups(['read', 'write'])]
     private readonly string $name;
@@ -5088,20 +4690,6 @@ final class Dog implements Animal, Animal2
     public function getBark(): string
     {
         return $this->bark;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['name'] = $this->name;
-        $payload['bark'] = $this->bark;
-
-        return $payload;
     }
 }
 
@@ -5122,6 +4710,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Dog2 implements Animal2
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'name' => ['name', null],
+        'bark' => ['bark', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $name;
 
@@ -5144,20 +4740,6 @@ final class Dog2 implements Animal2
     public function getBark(): string
     {
         return $this->bark;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['name'] = $this->name;
-        $payload['bark'] = $this->bark;
-
-        return $payload;
     }
 }
 
@@ -5179,6 +4761,15 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class FileRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'file' => ['file', null],
+        'name' => ['name', null],
+        'surname' => ['surname', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly UploadedFile $file;
 
@@ -5212,21 +4803,6 @@ final class FileRequest
     {
         return $this->surname;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['file'] = $this->file;
-        $payload['name'] = $this->name;
-        $payload['surname'] = $this->surname;
-
-        return $payload;
-    }
 }
 
 ===== ItemBounds.php =====
@@ -5256,6 +4832,13 @@ final class ItemBounds
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'scoresByKey' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'scores' => ['scores', null],
+        'scoresByKey' => ['scoresByKey', 'isScoresByKeyProvided'],
+        'codes' => ['codes', 'isCodesProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -5400,25 +4983,6 @@ final class ItemBounds
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['scores'] = $this->scores;
-        if ($this->isScoresByKeyProvided()) {
-            $payload['scoresByKey'] = $this->scoresByKey;
-        }
-        if ($this->isCodesProvided()) {
-            $payload['codes'] = $this->codes;
-        }
-
-        return $payload;
-    }
 }
 
 ===== MedleyTally.php =====
@@ -5435,6 +4999,9 @@ namespace GoldenCorpus;
 final class MedleyTally
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    private const array OPENAPI_PAYLOAD = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'additionalProperties' => [
@@ -5445,18 +5012,6 @@ final class MedleyTally
 
     public function __construct()
     {
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-
-        return $payload;
     }
 }
 
@@ -5487,6 +5042,15 @@ final class Mount
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'marks' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'shape' => ['shape', 'isShapeProvided'],
+        'pets' => ['pets', 'isPetsProvided'],
+        'marks' => ['marks', 'isMarksProvided'],
+        'tile' => ['tile', 'isTileProvided'],
+        'slabs' => ['slabs', 'isSlabsProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -5920,33 +5484,6 @@ final class Mount
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isShapeProvided()) {
-            $payload['shape'] = $this->shape;
-        }
-        if ($this->isPetsProvided()) {
-            $payload['pets'] = $this->pets;
-        }
-        if ($this->isMarksProvided()) {
-            $payload['marks'] = $this->marks;
-        }
-        if ($this->isTileProvided()) {
-            $payload['tile'] = $this->tile;
-        }
-        if ($this->isSlabsProvided()) {
-            $payload['slabs'] = $this->slabs;
-        }
-
-        return $payload;
-    }
 }
 
 ===== MountMarksValueOneOf1.php =====
@@ -5968,6 +5505,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class MountMarksValueOneOf1
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'width' => ['width', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $width;
 
@@ -5980,19 +5524,6 @@ final class MountMarksValueOneOf1
     public function getWidth(): int
     {
         return $this->width;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['width'] = $this->width;
-
-        return $payload;
     }
 }
 
@@ -6015,6 +5546,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class MountMarksValueOneOf2
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'depth' => ['depth', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $depth;
 
@@ -6027,19 +5565,6 @@ final class MountMarksValueOneOf2
     public function getDepth(): int
     {
         return $this->depth;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['depth'] = $this->depth;
-
-        return $payload;
     }
 }
 
@@ -6082,6 +5607,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class MountTileOneOf1
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'width' => ['width', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $width;
 
@@ -6094,19 +5626,6 @@ final class MountTileOneOf1
     public function getWidth(): int
     {
         return $this->width;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['width'] = $this->width;
-
-        return $payload;
     }
 }
 
@@ -6129,6 +5648,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class MountTileOneOf2
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'depth' => ['depth', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $depth;
 
@@ -6141,19 +5667,6 @@ final class MountTileOneOf2
     public function getDepth(): int
     {
         return $this->depth;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['depth'] = $this->depth;
-
-        return $payload;
     }
 }
 
@@ -6189,6 +5702,20 @@ final class NestedContainers
         'tagRows' => ['list<list<object>>', null],
         'shapeRows' => ['list<list<object>>', null],
         'shapeListsByKey' => ['object<list<object>>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'matrix' => ['matrix', null],
+        'rowsOfMaps' => ['rowsOfMaps', null],
+        'listsByKey' => ['listsByKey', 'isListsByKeyProvided'],
+        'mapsByKey' => ['mapsByKey', 'isMapsByKeyProvided'],
+        'dateRows' => ['dateRows', 'isDateRowsProvided'],
+        'numRows' => ['numRows', 'isNumRowsProvided'],
+        'enumRows' => ['enumRows', 'isEnumRowsProvided'],
+        'tagRows' => ['tagRows', 'isTagRowsProvided'],
+        'shapeRows' => ['shapeRows', 'isShapeRowsProvided'],
+        'shapeListsByKey' => ['shapeListsByKey', 'isShapeListsByKeyProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -6683,44 +6210,6 @@ final class NestedContainers
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['matrix'] = $this->matrix;
-        $payload['rowsOfMaps'] = $this->rowsOfMaps;
-        if ($this->isListsByKeyProvided()) {
-            $payload['listsByKey'] = $this->listsByKey;
-        }
-        if ($this->isMapsByKeyProvided()) {
-            $payload['mapsByKey'] = $this->mapsByKey;
-        }
-        if ($this->isDateRowsProvided()) {
-            $payload['dateRows'] = $this->dateRows;
-        }
-        if ($this->isNumRowsProvided()) {
-            $payload['numRows'] = $this->numRows;
-        }
-        if ($this->isEnumRowsProvided()) {
-            $payload['enumRows'] = $this->enumRows;
-        }
-        if ($this->isTagRowsProvided()) {
-            $payload['tagRows'] = $this->tagRows;
-        }
-        if ($this->isShapeRowsProvided()) {
-            $payload['shapeRows'] = $this->shapeRows;
-        }
-        if ($this->isShapeListsByKeyProvided()) {
-            $payload['shapeListsByKey'] = $this->shapeListsByKey;
-        }
-
-        return $payload;
-    }
 }
 
 ===== NullableContainerValues.php =====
@@ -6751,6 +6240,14 @@ final class NullableContainerValues
     private const array OPENAPI_WIRE_SHAPES = [
         'mapOfNullable' => ['object', null],
         'mapOfNullable31' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'listOfNullable' => ['listOfNullable', null],
+        'mapOfNullable' => ['mapOfNullable', 'isMapOfNullableProvided'],
+        'listOfNullable31' => ['listOfNullable31', 'isListOfNullable31Provided'],
+        'mapOfNullable31' => ['mapOfNullable31', 'isMapOfNullable31Provided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -6945,28 +6442,6 @@ final class NullableContainerValues
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['listOfNullable'] = $this->listOfNullable;
-        if ($this->isMapOfNullableProvided()) {
-            $payload['mapOfNullable'] = $this->mapOfNullable;
-        }
-        if ($this->isListOfNullable31Provided()) {
-            $payload['listOfNullable31'] = $this->listOfNullable31;
-        }
-        if ($this->isMapOfNullable31Provided()) {
-            $payload['mapOfNullable31'] = $this->mapOfNullable31;
-        }
-
-        return $payload;
-    }
 }
 
 ===== NullableTag.php =====
@@ -6986,6 +6461,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class NullableTag
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $id;
 
@@ -7008,20 +6491,6 @@ final class NullableTag
     public function getName(): string
     {
         return $this->name;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-
-        return $payload;
     }
 }
 
@@ -7046,6 +6515,14 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 final class ObjectWideRules
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'kind' => ['kind', null],
+        'code' => ['code', 'isCodeProvided'],
+        'extra' => ['extra', 'isExtraProvided'],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'if' => [
@@ -7153,25 +6630,6 @@ final class ObjectWideRules
         }
 
         return $dto;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['kind'] = $this->kind;
-        if ($this->isCodeProvided()) {
-            $payload['code'] = $this->code;
-        }
-        if ($this->isExtraProvided()) {
-            $payload['extra'] = $this->extra;
-        }
-
-        return $payload;
     }
 }
 
@@ -9236,6 +8694,34 @@ use const FILTER_VALIDATE_INT;
 trait OpenApiSymfonyWireFormat
 {
     /**
+     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        return $this->openApiDeclaredPayload();
+    }
+
+    /**
+     * The DTO's properties under their OpenAPI names, as its `OPENAPI_PAYLOAD` lists them: PHP property =>
+     * [OpenAPI name, the getter that says it was provided — null for a property that always is].
+     *
+     * @return array<string, mixed>
+     */
+    private function openApiDeclaredPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PAYLOAD as $property => [$openApiName, $providedGetter]) {
+            if ($providedGetter === null || $this->{$providedGetter}()) {
+                $payload[$openApiName] = $this->{$property};
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
      * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
      * calls it through the property's #[Context] callback; a container is written item by item, and
      * anything that is not a date passes through for validation to report.
@@ -9431,6 +8917,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Pet
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'name' => ['name', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $name;
 
@@ -9443,19 +8936,6 @@ final class Pet
     public function getName(): string
     {
         return $this->name;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['name'] = $this->name;
-
-        return $payload;
     }
 }
 
@@ -9484,6 +8964,14 @@ final class ReadOnlyFields
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'serverId' => ['serverId', 'isServerIdProvided'],
+        'title' => ['title', null],
+        'writtenAt' => ['writtenAt', 'isWrittenAtProvided'],
+        'secret' => ['secret', 'isSecretProvided'],
+    ];
 
     #[Groups(['read'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
@@ -9596,28 +9084,6 @@ final class ReadOnlyFields
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isServerIdProvided()) {
-            $payload['serverId'] = $this->serverId;
-        }
-        $payload['title'] = $this->title;
-        if ($this->isWrittenAtProvided()) {
-            $payload['writtenAt'] = $this->writtenAt;
-        }
-        if ($this->isSecretProvided()) {
-            $payload['secret'] = $this->secret;
-        }
-
-        return $payload;
-    }
 }
 
 ===== RetiredShape.php =====
@@ -9639,6 +9105,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class RetiredShape
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'legacyId' => ['legacyId', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $legacyId;
 
@@ -9651,19 +9124,6 @@ final class RetiredShape
     public function getLegacyId(): int
     {
         return $this->legacyId;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['legacyId'] = $this->legacyId;
-
-        return $payload;
     }
 }
 
@@ -9704,6 +9164,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Square implements Shape, MountShape
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'kind' => ['kind', null],
+        'side' => ['side', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $kind;
 
@@ -9726,20 +9194,6 @@ final class Square implements Shape, MountShape
     public function getSide(): int
     {
         return $this->side;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['kind'] = $this->kind;
-        $payload['side'] = $this->side;
-
-        return $payload;
     }
 }
 
@@ -9770,6 +9224,15 @@ final class Swatch
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'marks' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'color' => ['color', null],
+        'hue' => ['hue', 'isHueProvided'],
+        'tint' => ['tint', 'isTintProvided'],
+        'sizes' => ['sizes', 'isSizesProvided'],
+        'marks' => ['marks', 'isMarksProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -9979,31 +9442,6 @@ final class Swatch
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['color'] = $this->color;
-        if ($this->isHueProvided()) {
-            $payload['hue'] = $this->hue;
-        }
-        if ($this->isTintProvided()) {
-            $payload['tint'] = $this->tint;
-        }
-        if ($this->isSizesProvided()) {
-            $payload['sizes'] = $this->sizes;
-        }
-        if ($this->isMarksProvided()) {
-            $payload['marks'] = $this->marks;
-        }
-
-        return $payload;
-    }
 }
 
 ===== SwatchColor.php =====
@@ -10099,6 +9537,14 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Tag
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $id;
 
@@ -10122,20 +9568,6 @@ final class Tag
     {
         return $this->name;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-
-        return $payload;
-    }
 }
 
 ===== Test.php =====
@@ -10155,6 +9587,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class Test
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $id;
 
@@ -10167,19 +9606,6 @@ final class Test
     public function getId(): int
     {
         return $this->id;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-
-        return $payload;
     }
 }
 
@@ -10210,6 +9636,16 @@ final class Test2
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'tags' => ['list<object>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+        'tags' => ['tags', null],
+        'user' => ['user', 'isUserProvided'],
+        'userType' => ['userType', 'isUserTypeProvided'],
+        'types' => ['types', null],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -10361,28 +9797,6 @@ final class Test2
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-        $payload['tags'] = $this->tags;
-        if ($this->isUserProvided()) {
-            $payload['user'] = $this->user;
-        }
-        if ($this->isUserTypeProvided()) {
-            $payload['userType'] = $this->userType;
-        }
-        $payload['types'] = $this->types;
-
-        return $payload;
-    }
 }
 
 ===== Test2Types.php =====
@@ -10426,6 +9840,13 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
  */
 final class Test2UserType
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'region' => ['region', 'isRegionProvided'],
+    ];
+
     #[Groups(['read', 'write'])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?string $region = null;
@@ -10467,21 +9888,6 @@ final class Test2UserType
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isRegionProvided()) {
-            $payload['region'] = $this->region;
-        }
-
-        return $payload;
-    }
 }
 
 ===== TestPatchRequest.php =====
@@ -10501,6 +9907,15 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class TestPatchRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+        'surname' => ['surname', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly int $id;
 
@@ -10534,21 +9949,6 @@ final class TestPatchRequest
     {
         return $this->surname;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-        $payload['surname'] = $this->surname;
-
-        return $payload;
-    }
 }
 
 ===== TestPostRequest.php =====
@@ -10572,6 +9972,16 @@ use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 final class TestPostRequest
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+        'code' => ['code', null],
+        'homepage' => ['homepage', 'isHomepageProvided'],
+        'endpoint' => ['endpoint', 'isEndpointProvided'],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'properties' => [
@@ -10701,27 +10111,6 @@ final class TestPostRequest
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-        $payload['code'] = $this->code;
-        if ($this->isHomepageProvided()) {
-            $payload['homepage'] = $this->homepage;
-        }
-        if ($this->isEndpointProvided()) {
-            $payload['endpoint'] = $this->endpoint;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Tint.php =====
@@ -10767,6 +10156,12 @@ final class TreeNode
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'children' => ['object', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'label' => ['label', null],
+        'children' => ['children', null],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -10916,20 +10311,6 @@ final class TreeNode
     {
         return $this->children;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['label'] = $this->label;
-        $payload['children'] = $this->children;
-
-        return $payload;
-    }
 }
 
 ===== TypeEnum.php =====
@@ -10979,6 +10360,19 @@ final class UnionUnderContainer
         'chainAllOf' => ['list<object>', null],
         'nullableTagGrid' => ['list<list<object>>', null],
         'nullableTagAliasGrid' => ['list<list<object>>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'chain' => ['chain', 'isChainProvided'],
+        'chainAllOf' => ['chainAllOf', 'isChainAllOfProvided'],
+        'tree' => ['tree', null],
+        'listOfUnions' => ['listOfUnions', 'isListOfUnionsProvided'],
+        'boundedUnion' => ['boundedUnion', 'isBoundedUnionProvided'],
+        'boundedUnionItems' => ['boundedUnionItems', 'isBoundedUnionItemsProvided'],
+        'nullableTagGrid' => ['nullableTagGrid', 'isNullableTagGridProvided'],
+        'nullableTagAliasGrid' => ['nullableTagAliasGrid', 'isNullableTagAliasGridProvided'],
+        'maybeMedley' => ['maybeMedley', 'isMaybeMedleyProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -11435,43 +10829,6 @@ final class UnionUnderContainer
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->isChainProvided()) {
-            $payload['chain'] = $this->chain;
-        }
-        if ($this->isChainAllOfProvided()) {
-            $payload['chainAllOf'] = $this->chainAllOf;
-        }
-        $payload['tree'] = $this->tree;
-        if ($this->isListOfUnionsProvided()) {
-            $payload['listOfUnions'] = $this->listOfUnions;
-        }
-        if ($this->isBoundedUnionProvided()) {
-            $payload['boundedUnion'] = $this->boundedUnion;
-        }
-        if ($this->isBoundedUnionItemsProvided()) {
-            $payload['boundedUnionItems'] = $this->boundedUnionItems;
-        }
-        if ($this->isNullableTagGridProvided()) {
-            $payload['nullableTagGrid'] = $this->nullableTagGrid;
-        }
-        if ($this->isNullableTagAliasGridProvided()) {
-            $payload['nullableTagAliasGrid'] = $this->nullableTagAliasGrid;
-        }
-        if ($this->isMaybeMedleyProvided()) {
-            $payload['maybeMedley'] = $this->maybeMedley;
-        }
-
-        return $payload;
-    }
 }
 
 ===== UniqueScalars.php =====
@@ -11493,6 +10850,12 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class UniqueScalars
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'tags' => ['tags', null],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'properties' => [
@@ -11529,19 +10892,6 @@ final class UniqueScalars
     {
         return $this->tags;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['tags'] = $this->tags;
-
-        return $payload;
-    }
 }
 
 ===== User.php =====
@@ -11574,6 +10924,14 @@ final class User
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+        'pet' => ['pet', null],
+        'createdAt' => ['createdAt', null],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'properties' => [
@@ -11742,22 +11100,6 @@ final class User
     }
 
     /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-        $payload['pet'] = $this->pet;
-        $payload['createdAt'] = $this->createdAt;
-
-        return $payload;
-    }
-
-    /**
      * Cascades into the object a property holds beside a scalar member of its type. `#[Assert\Valid]`
      * would do it, but Symfony throws when that attribute meets the scalar instead.
      */
@@ -11796,6 +11138,14 @@ final class User2
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'id' => ['id', null],
+        'name' => ['name', null],
+        'pet' => ['pet', null],
+        'createdAt' => ['createdAt', null],
+    ];
 
     #[Groups(['read', 'write'])]
     private readonly int $id;
@@ -11853,22 +11203,6 @@ final class User2
     {
         return $this->createdAt;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['id'] = $this->id;
-        $payload['name'] = $this->name;
-        $payload['pet'] = $this->pet;
-        $payload['createdAt'] = $this->createdAt;
-
-        return $payload;
-    }
 }
 
 ===== User2Pet.php =====
@@ -11890,6 +11224,16 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class User2Pet
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'name' => ['name', null],
+        'meow' => ['meow', null],
+        'bark' => ['bark', null],
+        'test' => ['test', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $name;
 
@@ -11933,22 +11277,6 @@ final class User2Pet
     {
         return $this->test;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['name'] = $this->name;
-        $payload['meow'] = $this->meow;
-        $payload['bark'] = $this->bark;
-        $payload['test'] = $this->test;
-
-        return $payload;
-    }
 }
 
 ===== WebhookOrderPlacedPostRequest.php =====
@@ -11970,6 +11298,13 @@ use Symfony\Component\Serializer\Attribute\Groups;
  */
 final class WebhookOrderPlacedPostRequest
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'orderId' => ['orderId', null],
+    ];
+
     #[Groups(['read', 'write'])]
     private readonly string $orderId;
 
@@ -11982,18 +11317,5 @@ final class WebhookOrderPlacedPostRequest
     public function getOrderId(): string
     {
         return $this->orderId;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['orderId'] = $this->orderId;
-
-        return $payload;
     }
 }

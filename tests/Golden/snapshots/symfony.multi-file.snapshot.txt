@@ -1,4 +1,4 @@
-# symfony mode — 11 files, 5064 lines
+# symfony mode — 12 files, 5279 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # Circle.php
@@ -10,6 +10,7 @@
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiSymfonyValidation.php
+# Shared/OpenApiSymfonyWireFormat.php
 # Shared/Palette.php
 # Square.php
 
@@ -36,6 +37,15 @@ use const PHP_FLOAT_MAX;
  */
 final class Circle implements Shape
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'kind' => ['kind', null],
+        'radius' => ['radius', null],
+        'colour' => ['colour', 'isColourProvided'],
+    ];
+
     private readonly string $kind;
 
     #[Assert\Range(min: 0)]
@@ -98,23 +108,6 @@ final class Circle implements Shape
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['kind'] = $this->kind;
-        $payload['radius'] = $this->radius;
-        if ($this->isColourProvided()) {
-            $payload['colour'] = $this->colour;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Frame.php =====
@@ -138,6 +131,15 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class Frame
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'material' => ['material', null],
+        'border' => ['border', 'isBorderProvided'],
+        'tint' => ['tint', 'isTintProvided'],
+    ];
+
     private readonly FrameMaterial $material;
 
     #[Assert\Range(min: 1, max: 100)]
@@ -216,25 +218,6 @@ final class Frame
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['material'] = $this->material;
-        if ($this->isBorderProvided()) {
-            $payload['border'] = $this->border;
-        }
-        if ($this->isTintProvided()) {
-            $payload['tint'] = $this->tint;
-        }
-
-        return $payload;
-    }
 }
 
 ===== FrameMaterial.php =====
@@ -286,6 +269,20 @@ final class Gallery
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'exhibits' => ['list<object>', null],
+    ];
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'title' => ['title', null],
+        'featured' => ['featured', null],
+        'frame' => ['frame', null],
+        'exhibits' => ['exhibits', 'isExhibitsProvided'],
+        'colour' => ['colour', 'isColourProvided'],
+        'hex' => ['hex', 'isHexProvided'],
+        'size' => ['size', 'isSizeProvided'],
+        'palette' => ['palette', 'isPaletteProvided'],
+        'shade' => ['shade', 'isShadeProvided'],
+        'frameSize' => ['frameSize', 'isFrameSizeProvided'],
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -559,42 +556,6 @@ final class Gallery
         }
 
         return $dto;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['title'] = $this->title;
-        $payload['featured'] = $this->featured;
-        $payload['frame'] = $this->frame;
-        if ($this->isExhibitsProvided()) {
-            $payload['exhibits'] = $this->exhibits;
-        }
-        if ($this->isColourProvided()) {
-            $payload['colour'] = $this->colour;
-        }
-        if ($this->isHexProvided()) {
-            $payload['hex'] = $this->hex;
-        }
-        if ($this->isSizeProvided()) {
-            $payload['size'] = $this->size;
-        }
-        if ($this->isPaletteProvided()) {
-            $payload['palette'] = $this->palette;
-        }
-        if ($this->isShadeProvided()) {
-            $payload['shade'] = $this->shade;
-        }
-        if ($this->isFrameSizeProvided()) {
-            $payload['frameSize'] = $this->frameSize;
-        }
-
-        return $payload;
     }
 }
 
@@ -2658,6 +2619,34 @@ use const FILTER_VALIDATE_INT;
  */
 trait OpenApiSymfonyWireFormat
 {
+    /**
+     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        return $this->openApiDeclaredPayload();
+    }
+
+    /**
+     * The DTO's properties under their OpenAPI names, as its `OPENAPI_PAYLOAD` lists them: PHP property =>
+     * [OpenAPI name, the getter that says it was provided — null for a property that always is].
+     *
+     * @return array<string, mixed>
+     */
+    private function openApiDeclaredPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PAYLOAD as $property => [$openApiName, $providedGetter]) {
+            if ($providedGetter === null || $this->{$providedGetter}()) {
+                $payload[$openApiName] = $this->{$property};
+            }
+        }
+
+        return $payload;
+    }
+
     /**
      * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
      * calls it through the property's #[Context] callback; a container is written item by item, and
@@ -4899,6 +4888,252 @@ trait OpenApiSymfonyValidation
     }
 }
 
+===== Shared/OpenApiSymfonyWireFormat.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus\Shared;
+
+use ArrayObject;
+use DateTimeInterface;
+
+use function array_map;
+use function explode;
+use function filter_var;
+use function is_array;
+use function is_int;
+use function is_string;
+use function str_starts_with;
+use function strpos;
+use function substr;
+
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_VALIDATE_BOOL;
+use const FILTER_VALIDATE_FLOAT;
+use const FILTER_VALIDATE_INT;
+
+/**
+ * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * How the Symfony-mode DTOs write their values to the wire and read a query list from it: the
+ * date formatters and the empty-object writer the serializer calls through a property's
+ * `#[Context]` callback, and the query-list readers. The only thing of a DTO they read is its
+ * `OPENAPI_WIRE_SHAPES` constant.
+ *
+ * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
+ * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
+ */
+trait OpenApiSymfonyWireFormat
+{
+    /**
+     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        return $this->openApiDeclaredPayload();
+    }
+
+    /**
+     * The DTO's properties under their OpenAPI names, as its `OPENAPI_PAYLOAD` lists them: PHP property =>
+     * [OpenAPI name, the getter that says it was provided — null for a property that always is].
+     *
+     * @return array<string, mixed>
+     */
+    private function openApiDeclaredPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PAYLOAD as $property => [$openApiName, $providedGetter]) {
+            if ($providedGetter === null || $this->{$providedGetter}()) {
+                $payload[$openApiName] = $this->{$property};
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
+     * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
+     * calls it through the property's #[Context] callback; a container is written item by item, and
+     * anything that is not a date passes through for validation to report.
+     */
+    public static function formatOpenApiDate(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::formatOpenApiDate(...), $value);
+        }
+
+        return $value instanceof DateTimeInterface ? $value->format('Y-m-d') : $value;
+    }
+
+    /**
+     * A `format: date-time` value the way the schema writes it, keeping the sub-second precision the
+     * value carries. The serializer calls it through the property's #[Context] callback; a container
+     * is written item by item, and anything that is not a date passes through for validation to report.
+     */
+    public static function formatOpenApiDateTime(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::formatOpenApiDateTime(...), $value);
+        }
+        if (!$value instanceof DateTimeInterface) {
+            return $value;
+        }
+
+        return $value->format('u') === '000000' ? $value->format('c') : $value->format('Y-m-d\TH:i:s.uP');
+    }
+
+    /**
+     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
+     * The serializer calls it through the property's #[Context] callback, and keeps the empty array
+     * object it returns under `PRESERVE_EMPTY_OBJECTS`; a value of a date map is formatted first.
+     */
+    public static function writeOpenApiObjects(mixed $value, object $object, string $attribute): mixed
+    {
+        [$shape, $formatter] = self::OPENAPI_WIRE_SHAPES[$attribute] ?? ['', null];
+        if ($formatter !== null) {
+            $value = self::{$formatter}($value);
+        }
+
+        return $shape === '' ? $value : self::openApiEmptyObjects($value, $shape);
+    }
+
+    /**
+     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     */
+    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $opening = strpos($shape, '<');
+        if ($opening !== false) {
+            $itemShape = substr($shape, $opening + 1, -1);
+            $value = array_map(
+                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
+                $value,
+            );
+        }
+
+        return $value === [] && !str_starts_with($shape, 'list') ? new ArrayObject() : $value;
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryInts(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryFloats(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryBools(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list in either form the URL carries it: PHP's `ids[]=1&ids[]=22` arrives as a list, the
+     * spec's own `ids=1,22` as one string, split here on the delimiter the parameter's `style` names.
+     * A parameter without one sends an item per key, so a lone string is a list of one. An empty value
+     * (`?ids=`) is no item, in either form, as the runtime reads it.
+     *
+     * @param array<mixed>|string $value
+     * @param ?non-empty-string $delimiter
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryList(array|string $value, ?string $delimiter): array
+    {
+        if (is_array($value)) {
+            return $value;
+        }
+        if ($value === '') {
+            return [];
+        }
+
+        return $delimiter === null ? [$value] : explode($delimiter, $value);
+    }
+
+    /**
+     * Query items read as cases of a string-backed enum. An item that names no case is kept, for
+     * validation to report at its index.
+     *
+     * @param class-string<\BackedEnum> $enum
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryEnums(string $enum, array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item) ? $enum::tryFrom($item) ?? $item : $item,
+            $items,
+        );
+    }
+
+    /**
+     * Query items read as cases of an int-backed enum. An item that names no case is kept, for
+     * validation to report at its index.
+     *
+     * @param class-string<\BackedEnum> $enum
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryIntEnums(string $enum, array $items): array
+    {
+        return array_map(
+            static function (mixed $item) use ($enum): mixed {
+                $number = is_string($item) ? filter_var($item, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) : null;
+
+                return is_int($number) ? $enum::tryFrom($number) ?? $item : $item;
+            },
+            $items,
+        );
+    }
+}
+
 ===== Shared/Palette.php =====
 <?php
 
@@ -4920,6 +5155,14 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class Palette
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'primary' => ['primary', null],
+        'accents' => ['accents', 'isAccentsProvided'],
+        'swatchSize' => ['swatchSize', 'isSwatchSizeProvided'],
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'properties' => [
@@ -5023,25 +5266,6 @@ final class Palette
 
         return $dto;
     }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['primary'] = $this->primary;
-        if ($this->isAccentsProvided()) {
-            $payload['accents'] = $this->accents;
-        }
-        if ($this->isSwatchSizeProvided()) {
-            $payload['swatchSize'] = $this->swatchSize;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Square.php =====
@@ -5061,6 +5285,14 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final class Square implements Shape
 {
+    use OpenApiSymfonyWireFormat;
+
+    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
+    private const array OPENAPI_PAYLOAD = [
+        'kind' => ['kind', null],
+        'side' => ['side', null],
+    ];
+
     private readonly string $kind;
 
     #[Assert\Range(min: 1, max: 100)]
@@ -5082,19 +5314,5 @@ final class Square implements Shape
     public function getSide(): int
     {
         return $this->side;
-    }
-
-    /**
-     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        $payload['kind'] = $this->kind;
-        $payload['side'] = $this->side;
-
-        return $payload;
     }
 }

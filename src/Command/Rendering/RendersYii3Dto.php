@@ -358,11 +358,11 @@ trait RendersYii3Dto
             ),
         );
 
-        // ALWAYS emitted: the interpreter reads it, `getData()` and `getPropertyValue()` read through it,
-        // and an enclosing DTO's callback reads a nested one through it too. A class of no properties as
-        // well: `getData()` called it all the same, and an object composed of nothing the class could hold
-        // died on the undefined method — a 500.
-        $standalonePayload = $this->renderYii3StandalonePayloadMethod($parameters);
+        // ALWAYS emitted: the payload view the interpreter reads, `getData()` writes from and an enclosing
+        // DTO's callback reads a nested one through. A class of no properties as well: `getData()` called
+        // it all the same, and an object composed of nothing the class could hold died on the undefined
+        // method — a 500.
+        $payloadReads = $this->renderYii3PayloadReadsConstant($parameters);
 
         $classAttributes = $this->yii3ClassAttributes(
             className: $className,
@@ -442,10 +442,7 @@ trait RendersYii3Dto
             'shapedParams' => $shapedParams,
             'interpreterTraitUse' => $this->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
-            // The payload view is a BLOCK rather than markup in the template, because the interpreter
-            // repackaging splices the very same method into its own string — one source, two places it
-            // can land.
-            'standalonePayloadBlock' => rtrim($standalonePayload, "\n"),
+            'payloadReadsBlock' => $payloadReads,
             'listShapeBlock' => $listShapeBlock,
             'libStdClass' => $this->yii3Lib('stdClass', 'stdClass'),
             // Only the class branch of the template; the interface branch is entered above.
@@ -745,7 +742,7 @@ trait RendersYii3Dto
      * @param array<int, string> $useStatements
      * @return array{attributes: array<int, string>, declaration: string, docType: string|null,
      *     tracksPresence: bool, propertyType: string, name: string, openApiName: string,
-     *     getter: string, getterType: string, payloadValue: string, getterValue: string,
+     *     getter: string, getterType: string, payloadRead: string|null, getterValue: string,
      *     getterDocType: string|null, default: string|null, createType: string, createValue: string,
      *     createDocType: string|null, createMarker: bool, createMarkerType: string|null,
      *     constructorMarkerType: string|null,
@@ -1027,23 +1024,14 @@ trait RendersYii3Dto
         // itself through a cascade, which a map does not have here. Its wire form is what the hydrated
         // array is too, so both are checked alike. A wire boolean reads as the boolean its string names;
         // anything else stays as it came, for the interpreter to refuse.
-        $payloadValue = $wireBoolean
-            ? sprintf("match (\$this->%1\$s) { 'true', '1' => true, 'false', '0' => false, default => \$this->%1\$s }", $property['name'])
-            : $wireItems ?? '$this->' . $property['name'];
+        // How it reads is named, not written out: the wire-format trait's `openApiPayloadValue()` does it.
+        $payloadRead = $wireBoolean ? 'bool' : ($itemCast['read'] ?? null);
         $held = $this->yii3HoldsUnbuiltObjects($property['type'])
             ?? ($this->yii3CountsKeysOfABuiltUnionMember($property) ? 'value' : null);
-        $dataSet = $this->yii3Lib('DataSetInterface');
         if ($held === 'value') {
-            $payloadValue = sprintf('$this->%1$s instanceof %2$s ? $this->%1$s->getData() : $this->%1$s', $property['name'], $dataSet);
+            $payloadRead = 'data';
         } elseif ($held === 'items') {
-            $payloadValue = sprintf(
-                'array_map(static fn(mixed $item): mixed => $item instanceof %2$s ? $item->getData() : $item, $this->%1$s)',
-                $property['name'],
-                $dataSet,
-            );
-            if (str_contains($propertyType, 'null') || str_starts_with($propertyType, '?')) {
-                $payloadValue = sprintf('$this->%s === null ? null : %s', $property['name'], $payloadValue);
-            }
+            $payloadRead = 'dataItems';
         }
 
         // An optional property the SCHEMA lets be null has two things to say a `null` default cannot tell
@@ -1087,10 +1075,6 @@ trait RendersYii3Dto
         $heldIntegerFloat = $this->yii3HeldIntegerFloatType($property, $propertyType);
         if ($heldIntegerFloat !== null) {
             $declaredType = $heldIntegerFloat;
-            $heldValue = sprintf(
-                '(is_float($this->%1$s) && abs($this->%1$s) < 9.2E+18 ? (int)$this->%1$s : $this->%1$s)',
-                $property['name'],
-            );
             $getterMembers = explode('|', ltrim($getterType, '?'));
             $getterAnswersNull = str_starts_with($getterType, '?')
                 || in_array('null', $getterMembers, true)
@@ -1106,9 +1090,7 @@ trait RendersYii3Dto
                 replacement: addcslashes($getterHeldValue, '\$'),
                 subject: $getterValue,
             );
-            if ($payloadValue === '$this->' . $property['name']) {
-                $payloadValue = $heldValue;
-            }
+            $payloadRead ??= 'int';
         }
 
         return [
@@ -1121,7 +1103,7 @@ trait RendersYii3Dto
             'openApiName' => $property['openApiName'],
             'getter' => 'get' . ucfirst($property['name']),
             'getterType' => $getterType,
-            'payloadValue' => $payloadValue,
+            'payloadRead' => $payloadRead,
             'getterValue' => $getterValue,
             'getterDocType' => $getterDocType,
             // What an absent key reads as: the schema `default`, as every other mode gives it.
@@ -2905,49 +2887,25 @@ PHP;
     }
 
     /**
-     * The payload view: what the object received, under the names the schema uses.
+     * The payload view's data: OpenAPI name => how its held value is read (see the wire-format trait's
+     * `openApiPayloadValue()`), for the properties read other than as held. The loop is the trait's
+     * `toOpenApiValidationPayload()`, over `OPENAPI_PROPERTY_NAMES`.
      *
-     * An enclosing DTO's callback reads a nested one through here, and `getData()` returns it as the
-     * data set. An absent optional is left OUT — `hasProperty()` decides, so the interpreter never
-     * sees a property the payload did not carry.
-     *
-     * @param array<int, array{name: string, openApiName: string, tracksPresence: bool, propertyType: string, docType: string|null, getter: string, getterType: string, payloadValue: string, getterValue: string, providedGetter: string, writeOnly: bool, temporalFormat: string|null}> $parameters
+     * @param array<int, array{openApiName: string, payloadRead: string|null}> $parameters
      */
-    private function renderYii3StandalonePayloadMethod(array $parameters): string
+    private function renderYii3PayloadReadsConstant(array $parameters): string
     {
         $lines = [];
         foreach ($parameters as $parameter) {
-            $key = $this->phpStringLiteral($parameter['openApiName']);
-
-            // EVERY property is guarded, required ones included. Reading an uninitialised typed
-            // property throws `must not be accessed before initialization`, and with no constructor a
-            // missing REQUIRED key leaves exactly that — so an unguarded read turned a payload the
-            // interpreter should have rejected with "Required parameter … not found" into an uncaught
-            // PHP Error. Measured on six shapes; every one of them crashed.
-            $lines[] = sprintf('        if ($this->hasProperty(%s)) {', $key);
-            $lines[] = sprintf('            $payload[%s] = %s;', $key, $parameter['payloadValue']);
-            $lines[] = '        }';
+            if ($parameter['payloadRead'] !== null) {
+                $lines[] = sprintf('        %s => %s,', $this->phpStringLiteral($parameter['openApiName']), $this->phpStringLiteral($parameter['payloadRead']));
+            }
         }
+        $comment = "    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */\n";
 
-        $body = implode("\n", $lines);
-
-        return <<<PHP
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        \$payload = [];
-{$body}
-
-        return \$payload;
-    }
-PHP;
+        return $lines === []
+            ? $comment . '    private const array OPENAPI_PAYLOAD_READS = [];'
+            : $comment . "    private const array OPENAPI_PAYLOAD_READS = [\n" . implode("\n", $lines) . "\n    ];";
     }
 
     /**
@@ -4611,7 +4569,7 @@ PHP;
      * Null for a body, and for items that are text anyway.
      *
      * @param SchemaProperty $property
-     * @return array{cast: string, held: string}|null
+     * @return array{cast: string, held: string, read: string}|null
      */
     private function yii3WireItemCast(array $property): ?array
     {
@@ -4647,6 +4605,7 @@ PHP;
         return [
             'cast' => 'static fn(mixed $item): mixed => ' . $cast,
             'held' => $readAs . '|string' . ($nullableItem ? '|null' : ''),
+            'read' => $readAs . 'Items',
         ];
     }
 

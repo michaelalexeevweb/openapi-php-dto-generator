@@ -73,7 +73,7 @@ final class SymfonySharedClassTest extends TestCase
             $written[$document] = (string)file_get_contents($commonDirectory . '/Pebble.php');
         }
 
-        $this->assertStringContainsString('public function toOpenApiValidationPayload(): array', $written['reader']);
+        $this->assertStringContainsString('private const array OPENAPI_PAYLOAD = [', $written['reader']);
         $this->assertSame($written['reader'], $written['plain']);
     }
 

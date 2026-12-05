@@ -961,6 +961,8 @@ final class Yii3RequestShapeTest extends TestCase
         self::assertSame([11, 22], $input->getIds());
         self::assertSame([1.5, 2.0], $input->getWeights());
         self::assertSame([true, false], $input->getFlags());
+        // The validation payload reads them the same way, through `OPENAPI_PAYLOAD_READS`.
+        self::assertSame(['ids' => [11, 22], 'weights' => [1.5, 2.0], 'flags' => [true, false]], $input->toOpenApiValidationPayload());
 
         $refused = $this->messages(
             result: (new Yii3Container())->hydrateValidated(class: $class, payload: [], method: 'GET', query: ['ids' => ['11', 'abc'], 'weights' => ['x'], 'flags' => ['maybe']]),

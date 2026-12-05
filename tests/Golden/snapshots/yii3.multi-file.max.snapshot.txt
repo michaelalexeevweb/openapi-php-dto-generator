@@ -1,4 +1,4 @@
-# yii3 mode — 13 files, 5866 lines
+# yii3 mode — 13 files, 5838 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -64,6 +64,9 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
+
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
         'required' => [
@@ -104,24 +107,6 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
         return new self(
             galleryId: $galleryId,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('galleryId')) {
-            $payload['galleryId'] = $this->galleryId;
-        }
-
-        return $payload;
     }
 }
 
@@ -174,6 +159,9 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -252,30 +240,6 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
             colour: $colour,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('kind')) {
-            $payload['kind'] = $this->kind;
-        }
-        if ($this->hasProperty('radius')) {
-            $payload['radius'] = $this->radius;
-        }
-        if ($this->hasProperty('colour')) {
-            $payload['colour'] = $this->colour;
-        }
-
-        return $payload;
-    }
 }
 
 ===== Frame.php =====
@@ -301,7 +265,6 @@ use Yiisoft\Validator\Rule\LessThanOrEqual;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -332,6 +295,11 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'border' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -418,30 +386,6 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
             tint: $tint,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('material')) {
-            $payload['material'] = $this->material;
-        }
-        if ($this->hasProperty('border')) {
-            $payload['border'] = (is_float($this->border) && abs($this->border) < 9.2E+18 ? (int)$this->border : $this->border);
-        }
-        if ($this->hasProperty('tint')) {
-            $payload['tint'] = $this->tint;
-        }
-
-        return $payload;
-    }
 }
 
 ===== FrameMaterial.php =====
@@ -493,7 +437,6 @@ use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -532,6 +475,13 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
     private const array OPENAPI_WIRE_SHAPES = [
         'featured' => 'object',
         'exhibits' => 'list<object>',
+    ];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'featured' => 'data',
+        'size' => 'int',
+        'frameSize' => 'int',
     ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -863,51 +813,6 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
             shade: $shade,
             frameSize: $frameSize,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('title')) {
-            $payload['title'] = $this->title;
-        }
-        if ($this->hasProperty('featured')) {
-            $payload['featured'] = $this->featured instanceof DataSetInterface ? $this->featured->getData() : $this->featured;
-        }
-        if ($this->hasProperty('frame')) {
-            $payload['frame'] = $this->frame;
-        }
-        if ($this->hasProperty('exhibits')) {
-            $payload['exhibits'] = $this->exhibits;
-        }
-        if ($this->hasProperty('colour')) {
-            $payload['colour'] = $this->colour;
-        }
-        if ($this->hasProperty('hex')) {
-            $payload['hex'] = $this->hex;
-        }
-        if ($this->hasProperty('size')) {
-            $payload['size'] = (is_float($this->size) && abs($this->size) < 9.2E+18 ? (int)$this->size : $this->size);
-        }
-        if ($this->hasProperty('palette')) {
-            $payload['palette'] = $this->palette;
-        }
-        if ($this->hasProperty('shade')) {
-            $payload['shade'] = $this->shade;
-        }
-        if ($this->hasProperty('frameSize')) {
-            $payload['frameSize'] = (is_float($this->frameSize) && abs($this->frameSize) < 9.2E+18 ? (int)$this->frameSize : $this->frameSize);
-        }
-
-        return $payload;
     }
 }
 
@@ -2900,6 +2805,7 @@ use BackedEnum;
 use DateTimeInterface;
 use NoDiscard;
 use ReflectionProperty;
+use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\Helper\ObjectParser;
 use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
@@ -2913,6 +2819,7 @@ use function explode;
 use function in_array;
 use function is_array;
 use function is_finite;
+use function is_float;
 use function is_int;
 use function is_numeric;
 use function is_object;
@@ -2920,8 +2827,10 @@ use function is_scalar;
 use function is_string;
 use function ltrim;
 use function method_exists;
+use function preg_match;
 use function property_exists;
 use function sprintf;
+use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function str_split;
@@ -2973,6 +2882,54 @@ trait OpenApiYii3WireFormat
         return $this->hasProperty($property)
             ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
             : null;
+    }
+
+    /**
+     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
+     * Machinery for the generated validation, not an API to call.
+     *
+     * EVERY property is guarded, required ones included: with no constructor a missing REQUIRED key
+     * leaves its typed property uninitialised, and reading it throws instead of letting the
+     * interpreter report the key as missing.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $property) {
+            if ($this->hasProperty($openApiName)) {
+                $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
+     * A held value as the interpreter reads it, by the kind `OPENAPI_PAYLOAD_READS` names: `bool` a wire
+     * boolean, `int` an integer the native caster kept as a float, `intItems` / `floatItems` /
+     * `boolItems` the text items of a query, path, header or cookie list, `data` / `dataItems` a value
+     * (or the items) built as an object where the hydrator leaves a decoded array. Anything that does not
+     * read as the kind stays as it came, for the interpreter to refuse.
+     */
+    private static function openApiPayloadValue(mixed $value, ?string $read): mixed
+    {
+        if ($read === null || ($value === null && str_ends_with($read, 'Items'))) {
+            return $value;
+        }
+
+        return match ($read) {
+            'bool' => match ($value) { 'true', '1' => true, 'false', '0' => false, default => $value },
+            'int' => is_float($value) && abs($value) < 9.2E+18 ? (int)$value : $value,
+            'intItems' => array_map(static fn(mixed $item): mixed => is_string($item) && preg_match('/^-?\d+$/D', $item) === 1 && is_int($item + 0) ? $item + 0 : $item, $value),
+            'floatItems' => array_map(static fn(mixed $item): mixed => is_string($item) && is_numeric($item) ? (float)$item : $item, $value),
+            'boolItems' => array_map(static fn(mixed $item): mixed => match ($item) { 'true', '1' => true, 'false', '0' => false, default => $item }, $value),
+            'data' => $value instanceof DataSetInterface ? $value->getData() : $value,
+            'dataItems' => array_map(static fn(mixed $item): mixed => $item instanceof DataSetInterface ? $item->getData() : $item, $value),
+        };
     }
 
     /**
@@ -5273,6 +5230,7 @@ use BackedEnum;
 use DateTimeInterface;
 use NoDiscard;
 use ReflectionProperty;
+use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\Helper\ObjectParser;
 use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
@@ -5286,6 +5244,7 @@ use function explode;
 use function in_array;
 use function is_array;
 use function is_finite;
+use function is_float;
 use function is_int;
 use function is_numeric;
 use function is_object;
@@ -5293,8 +5252,10 @@ use function is_scalar;
 use function is_string;
 use function ltrim;
 use function method_exists;
+use function preg_match;
 use function property_exists;
 use function sprintf;
+use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function str_split;
@@ -5346,6 +5307,54 @@ trait OpenApiYii3WireFormat
         return $this->hasProperty($property)
             ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
             : null;
+    }
+
+    /**
+     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
+     * Machinery for the generated validation, not an API to call.
+     *
+     * EVERY property is guarded, required ones included: with no constructor a missing REQUIRED key
+     * leaves its typed property uninitialised, and reading it throws instead of letting the
+     * interpreter report the key as missing.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $property) {
+            if ($this->hasProperty($openApiName)) {
+                $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
+     * A held value as the interpreter reads it, by the kind `OPENAPI_PAYLOAD_READS` names: `bool` a wire
+     * boolean, `int` an integer the native caster kept as a float, `intItems` / `floatItems` /
+     * `boolItems` the text items of a query, path, header or cookie list, `data` / `dataItems` a value
+     * (or the items) built as an object where the hydrator leaves a decoded array. Anything that does not
+     * read as the kind stays as it came, for the interpreter to refuse.
+     */
+    private static function openApiPayloadValue(mixed $value, ?string $read): mixed
+    {
+        if ($read === null || ($value === null && str_ends_with($read, 'Items'))) {
+            return $value;
+        }
+
+        return match ($read) {
+            'bool' => match ($value) { 'true', '1' => true, 'false', '0' => false, default => $value },
+            'int' => is_float($value) && abs($value) < 9.2E+18 ? (int)$value : $value,
+            'intItems' => array_map(static fn(mixed $item): mixed => is_string($item) && preg_match('/^-?\d+$/D', $item) === 1 && is_int($item + 0) ? $item + 0 : $item, $value),
+            'floatItems' => array_map(static fn(mixed $item): mixed => is_string($item) && is_numeric($item) ? (float)$item : $item, $value),
+            'boolItems' => array_map(static fn(mixed $item): mixed => match ($item) { 'true', '1' => true, 'false', '0' => false, default => $item }, $value),
+            'data' => $value instanceof DataSetInterface ? $value->getData() : $value,
+            'dataItems' => array_map(static fn(mixed $item): mixed => $item instanceof DataSetInterface ? $item->getData() : $item, $value),
+        };
     }
 
     /**
@@ -5622,7 +5631,6 @@ use Yiisoft\Validator\Rule\LessThanOrEqual;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -5652,6 +5660,11 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'swatchSize' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -5748,30 +5761,6 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
             swatchSize: $swatchSize,
         );
     }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('primary')) {
-            $payload['primary'] = $this->primary;
-        }
-        if ($this->hasProperty('accents')) {
-            $payload['accents'] = $this->accents;
-        }
-        if ($this->hasProperty('swatchSize')) {
-            $payload['swatchSize'] = (is_float($this->swatchSize) && abs($this->swatchSize) < 9.2E+18 ? (int)$this->swatchSize : $this->swatchSize);
-        }
-
-        return $payload;
-    }
 }
 
 ===== Square.php =====
@@ -5795,7 +5784,6 @@ use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
 use stdClass;
 
-use function abs;
 use function is_float;
 
 /**
@@ -5824,6 +5812,11 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
 
     /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'side' => 'int',
+    ];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -5883,26 +5876,5 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
             kind: $kind,
             side: $side,
         );
-    }
-
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        $payload = [];
-        if ($this->hasProperty('kind')) {
-            $payload['kind'] = $this->kind;
-        }
-        if ($this->hasProperty('side')) {
-            $payload['side'] = (is_float($this->side) && abs($this->side) < 9.2E+18 ? (int)$this->side : $this->side);
-        }
-
-        return $payload;
     }
 }

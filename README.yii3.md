@@ -493,13 +493,15 @@ final class UpdatePost extends AbstractInput implements DataSetInterface, RulesP
 ```
 
 The rest every input class has in common comes from two traits generated next to the classes, one copy
-per namespace. `OpenApiYii3Validation` is the interpreter and its `validateOpenApiConstraints()` entry.
+per namespace (or one copy for all with `--traits-directory`, see [README.cli](README.cli.md)). `OpenApiYii3Validation` is the interpreter and its `validateOpenApiConstraints()` entry.
 `OpenApiYii3WireFormat` carries the framework's data-set contract — `getRules()`, `hasProperty()`,
 `getPropertyValue()`, `getData()`, which is what makes presence idiomatic — and `jsonSerialize()`, which
 writes what `getData()` returns: dates and enums in wire form, `{}` when empty (the object itself, a map
 in it, a map's value or a list's item too). The copies `withProvided()` / `withoutProperty()` and the raw
-input checks a property's `#[Callback]` names live there too. The class keeps only the constants they
-read (`OPENAPI_PROPERTY_NAMES`, `OPENAPI_WRITE_ONLY`, `OPENAPI_TEMPORAL_FORMATS`, `OPENAPI_WIRE_SHAPES`).
+input checks a property's `#[Callback]` names live there too, and so does the payload view the
+interpreter reads, `toOpenApiValidationPayload()`. The class keeps only the constants they read
+(`OPENAPI_PROPERTY_NAMES`, `OPENAPI_WRITE_ONLY`, `OPENAPI_TEMPORAL_FORMATS`, `OPENAPI_WIRE_SHAPES`,
+`OPENAPI_PAYLOAD_READS`).
 
 `skipOnEmpty: new WhenNull()` is on EVERY validator rule, required and nullable properties included. It
 is the framework's own condition, and `getPropertyValue()` answers null for a key the payload never

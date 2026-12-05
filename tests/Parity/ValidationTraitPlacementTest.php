@@ -72,10 +72,10 @@ final class ValidationTraitPlacementTest extends TestCase
         // Toy, a union and a date, needs both traits in every mode.
         $this->assertStringContainsString('use ' . $trait . ';', (string)file_get_contents($root . '/main-first/Ext/Toy.php'));
         // Mat, a required string, needs no interpreter — but yii3 judges an object's `type` and `required`
-        // on the raw input through it. The wire-format trait: Symfony's Mat writes nothing a wire helper
-        // is needed for; laravel's rules go through its blank-string rule, yii3's data set lives there.
+        // on the raw input through it. The wire-format trait: Symfony's Mat reads its payload view there,
+        // laravel's rules go through its blank-string rule, yii3's data set lives there.
         $matUsesIt = match ($trait) {
-            'OpenApiYii3Validation', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat' => true,
+            'OpenApiYii3Validation', 'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat' => true,
             default => false,
         };
         if ($matUsesIt) {

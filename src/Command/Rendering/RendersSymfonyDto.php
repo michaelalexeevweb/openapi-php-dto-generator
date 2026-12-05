@@ -1157,11 +1157,12 @@ trait RendersSymfonyDto
         // knowable from one run, and a file that depended on it changed with whichever run wrote it last.
         // A class without properties needs it too when the interpreter judges it (`{}` against a closed
         // or a `$ref`'d schema): the entry reads it.
+        $payloadConstant = '';
         if ($params !== [] || $validationParts['consts'] !== '' || $receivedUndeclaredKeysProperty !== null) {
-            $validationParts['methods'] = $this->renderSymfonyStandalonePayloadMethod(
-                params: $params,
-                receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty,
-            );
+            $payloadConstant = $this->renderSymfonyPayloadConstant($params);
+            if ($receivedUndeclaredKeysProperty !== null) {
+                $validationParts['methods'] = $this->renderSymfonyReceivedUndeclaredPayloadMethod($receivedUndeclaredKeysProperty);
+            }
         }
         $cascade = $this->renderSymfonyScalarUnionCascade($properties);
         // After the methods, which end on their closing brace: a blank line between them.
@@ -1207,8 +1208,10 @@ trait RendersSymfonyDto
                 $wireShapes[] = $param;
             }
         }
-        // The formatters, the empty-object writer and the query readers live in the wire-format trait.
-        $usesWireFormat = $temporalFormatters !== [] || $wireShapes !== [] || $queryReaders !== [] || $queryListReaders !== [];
+        // The formatters, the empty-object writer and the query readers live in the wire-format trait, and
+        // so does the loop behind the payload view.
+        $writesWireShapes = $temporalFormatters !== [] || $wireShapes !== [] || $queryReaders !== [] || $queryListReaders !== [];
+        $usesWireFormat = $writesWireShapes || $payloadConstant !== '';
         $implementedInterfaces = [];
         // A member two discriminated unions share has no one base to extend, so it implements each
         // interface whose own mapping names it (`symfonyDiscriminatedMembers()`).
@@ -1249,7 +1252,8 @@ trait RendersSymfonyDto
             'extends' => null,
             'params' => $params,
             'wireShapes' => $wireShapes,
-            'usesWireFormat' => $usesWireFormat,
+            'writesWireShapes' => $writesWireShapes,
+            'payloadConstBlock' => $payloadConstant,
             'factoryLocal' => $this->symfonyFactoryLocalName($params),
             'interpreterTraitUse' => $this->generatedTraitUses(
                 interpreterConstants: $validationParts['consts'],
@@ -2349,6 +2353,34 @@ PHP;
     {
         $methods = <<<'PHP'
     /**
+     * @internal what the generated validation reads, under the schema's names; output goes through the serializer
+     *
+     * @return array<string, mixed>
+     */
+    public function toOpenApiValidationPayload(): array
+    {
+        return $this->openApiDeclaredPayload();
+    }
+
+    /**
+     * The DTO's properties under their OpenAPI names, as its `OPENAPI_PAYLOAD` lists them: PHP property =>
+     * [OpenAPI name, the getter that says it was provided — null for a property that always is].
+     *
+     * @return array<string, mixed>
+     */
+    private function openApiDeclaredPayload(): array
+    {
+        $payload = [];
+        foreach (self::OPENAPI_PAYLOAD as $property => [$openApiName, $providedGetter]) {
+            if ($providedGetter === null || $this->{$providedGetter}()) {
+                $payload[$openApiName] = $this->{$property};
+            }
+        }
+
+        return $payload;
+    }
+
+    /**
      * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
      * calls it through the property's #[Context] callback; a container is written item by item, and
      * anything that is not a date passes through for validation to report.
@@ -2539,31 +2571,39 @@ PHP;
     }
 
     /**
-     * The payload view for a DTO that has no generated `#[Assert\Callback]` — same contract as the
-     * one the callback block emits, written out property by property so it needs no constants.
+     * The payload view's data: PHP property => [OpenAPI name, the presence getter, or null for a required
+     * property, which is always there]. The loop that reads it is the wire-format trait's
+     * `toOpenApiValidationPayload()`.
      *
      * @param array<int, array{name: string, required: bool, serializedName: ?string, providedGetter: string}> $params
      */
-    private function renderSymfonyStandalonePayloadMethod(array $params, ?string $receivedUndeclaredKeysProperty): string
+    private function renderSymfonyPayloadConstant(array $params): string
     {
+        if ($params === []) {
+            return '    private const array OPENAPI_PAYLOAD = [];';
+        }
         $lines = [];
         foreach ($params as $param) {
-            $openApiName = $param['serializedName'] ?? $param['name'];
-            $key = "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $openApiName) . "'";
-            if ($param['required'] === true) {
-                $lines[] = sprintf('        $payload[%s] = $this->%s;', $key, $param['name']);
-                continue;
-            }
-            $lines[] = sprintf('        if ($this->%s()) {', $param['providedGetter']);
-            $lines[] = sprintf('            $payload[%s] = $this->%s;', $key, $param['name']);
-            $lines[] = '        }';
+            $lines[] = sprintf(
+                '        %s => [%s, %s],',
+                $this->phpStringLiteral($param['name']),
+                $this->phpStringLiteral($param['serializedName'] ?? $param['name']),
+                $param['required'] === true ? 'null' : $this->phpStringLiteral($param['providedGetter']),
+            );
         }
 
-        $body = implode("\n", $lines);
-        if ($receivedUndeclaredKeysProperty !== null) {
-            $body .= "\n\n" . rtrim($this->receivedUndeclaredKeysIntoPayload($receivedUndeclaredKeysProperty));
-        }
+        return "    /** PHP property => [OpenAPI name, presence getter; null: always sent]. */\n"
+            . "    private const array OPENAPI_PAYLOAD = [\n" . implode("\n", $lines) . "\n    ];";
+    }
 
+    /**
+     * A class that keeps the keys it received and does not declare — the names a schema using the class
+     * requires (`hood: {allOf: [$ref Hood], required: [fin]}`) — puts them in its payload view after its
+     * own properties: the trait's view, overridden. Without them the enclosing class's callback reads
+     * Hood's view, finds no `fin` and refuses the payload that sent it.
+     */
+    private function renderSymfonyReceivedUndeclaredPayloadMethod(string $receivedUndeclaredKeysProperty): string
+    {
         return <<<PHP
     /**
      * @internal what the generated validation reads, under the schema's names; output goes through the serializer
@@ -2572,10 +2612,8 @@ PHP;
      */
     public function toOpenApiValidationPayload(): array
     {
-        \$payload = [];
-{$body}
-
-        return \$payload;
+        // Then the keys a schema using this class requires and none of its properties declares, as received.
+        return array_replace(\$this->openApiDeclaredPayload(), \$this->{$receivedUndeclaredKeysProperty});
     }
 PHP;
     }

@@ -163,6 +163,8 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
     ];
 {% endif %}
 
+{{ payloadReadsBlock|raw }}
+
 {% if interpreterConstsBlock is not empty %}
 {{ interpreterConstsBlock|raw }}
 
@@ -261,10 +263,6 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endfor %}
         );
     }
-{% endif %}
-{% if standalonePayloadBlock is not empty %}
-
-{{ standalonePayloadBlock|raw }}
 {% endif %}
 {% if listShapeBlock|default('') is not empty %}
 
