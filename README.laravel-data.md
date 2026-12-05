@@ -34,6 +34,8 @@ composer require spatie/laravel-data:^4.23
 
 **spatie/laravel-data 4.23 or newer**, on Laravel 11.1 or newer — the floor CI installs and the version
 `--mode=laravel-data` targets by default (see [Target versions](README.cli.md#target-versions)).
+A property named by an integer (`'7'`) needs Laravel 12: Laravel 11's validator renumbers that rule key,
+as [README.laravel](README.laravel.md) explains.
 
 
 ## What the generated class looks like

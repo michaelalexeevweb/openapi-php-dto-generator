@@ -18,6 +18,11 @@ by installing it) — it is the only way to
 say "a JSON array, not an associative one", and without it `type: array` has no faithful rule at all.
 Everything else the mode emits (`Rule::enum`, `multiple_of`) is older.
 
+> **A property named by an integer (`'7'`) needs Laravel 12.** Laravel 11's `Validator::addRules()` joins
+> the rules with `array_merge_recursive()`, which renumbers an integer key: the rules of `'7'` land on
+> `0`, and every payload fails `present` there. Laravel 12 merges key by key. The generated code reads
+> such a name correctly on both; the framework is the boundary (`NumericPropertyNameParityTest`).
+
 > **Empty strings are changed before validation.** Laravel's default middleware converts `""` to
 > `null`. A required string with `minLength: 1` can therefore report **"must be a string"** instead of
 > a length error. See [blank strings and middleware configuration](#blank-strings-and-literal-property-names)

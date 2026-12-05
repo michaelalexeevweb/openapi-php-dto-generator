@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Parity;
 
+use Composer\InstalledVersions;
 use Illuminate\Http\Request as LaravelRequest;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
@@ -108,6 +109,13 @@ final class NumericPropertyNameParityTest extends TestCase
             $this->assertSame(PayloadVerdict::Refused->name, $words[$refused]['verdict'], $refused);
         }
         foreach (['numeric', 'snake'] as $spelling) {
+            if ($spelling === 'numeric' && self::laravelRenumbersIntegerRuleKeys($generationMode)) {
+                // Laravel 11 merges the rules with `array_merge_recursive()`: the rules of `7` land on `0`,
+                // and every payload is refused (README.laravel). Pinned, so the day it passes this goes.
+                $this->assertSame(PayloadVerdict::Refused->name, $this->report($generationMode, $spelling)['minimal']['verdict']);
+
+                continue;
+            }
             $this->assertSame(
                 expected: $words,
                 actual: self::renamed(report: $this->report($generationMode, $spelling), from: $spelling),
@@ -124,6 +132,15 @@ final class NumericPropertyNameParityTest extends TestCase
         foreach (GenerationMode::cases() as $mode) {
             yield $mode->value => [$mode->value];
         }
+    }
+
+    private static function laravelRenumbersIntegerRuleKeys(GenerationMode $mode): bool
+    {
+        $version = InstalledVersions::getVersion('illuminate/validation');
+
+        return in_array($mode, [GenerationMode::Laravel, GenerationMode::LaravelData], true)
+            && $version !== null
+            && version_compare($version, '12.0.0', '<');
     }
 
     /**
