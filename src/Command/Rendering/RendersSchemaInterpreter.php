@@ -334,7 +334,21 @@ PHP;
             namespace: $namespace,
             traitName: $this->interpreterTraitName(),
             purpose: $purpose,
-            body: "    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;\n\n" . $methods,
+            body: "    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;\n\n" . $methods . "\n\n" . <<<'PHP'
+    /**
+     * A class the schema names relative to the DTO, fully qualified in the DTO's namespace — not the
+     * trait's, which DTOs of every namespace may share (`--traits-directory`).
+     */
+    private static function openApiClassName(string $class): string
+    {
+        if (str_contains($class, '\\')) {
+            return ltrim($class, '\\');
+        }
+        $separator = strrpos(self::class, '\\');
+
+        return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+PHP,
         );
     }
 
@@ -768,7 +782,7 @@ PHP
                                 implode(', ', array_keys($discriminatorMap)),
                             );
                         } elseif (is_string($expectedClass = $discriminatorMap[$mapKey]) && $expectedClass !== '') {
-                            $expectedFqcn = str_contains($expectedClass, '\\') ? ltrim($expectedClass, '\\') : __NAMESPACE__ . '\\' . $expectedClass;
+                            $expectedFqcn = self::openApiClassName($expectedClass);
                             if (!$value instanceof $expectedFqcn) {
                                 $errors[] = sprintf('%s discriminator %s must match concrete class', $path, $discriminatorProperty);
                             }
@@ -912,7 +926,7 @@ PHP
                 }
 
 {$decodedRouteSkip}{$oneOfCheckedByClass}                if (is_string(\$branchClass = \$branch['x-php-instanceof'] ?? null) && \$branchClass !== '') {
-                    \$branchFqcn = str_contains(\$branchClass, '\\\\') ? ltrim(\$branchClass, '\\\\') : __NAMESPACE__ . '\\\\' . \$branchClass;
+                    \$branchFqcn = self::openApiClassName(\$branchClass);
                     // `{\$ref: X, nullable: true}`: X or null.
                     if ((is_object(\$value) && \$value instanceof \$branchFqcn) || (\$value === null && (\$branch['nullable'] ?? false) === true)) {
                         \$matchingBranches++;{$recordMatchedBranch}
@@ -1624,7 +1638,7 @@ PHP
             $anyOfClassBranch = $this->schemaUsesKeyword($constraints, 'x-php-raw-object')
                 ? <<<'PHP'
                 if (is_string($branchClass = $branch['x-php-instanceof'] ?? null) && $branchClass !== '') {
-                    $branchFqcn = str_contains($branchClass, '\\') ? ltrim($branchClass, '\\') : __NAMESPACE__ . '\\' . $branchClass;
+                    $branchFqcn = self::openApiClassName($branchClass);
                     $rawObject = (is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof \stdClass;
                     $nullBranch = $value === null && ($branch['nullable'] ?? false) === true;
                     if ((is_object($value) && $value instanceof $branchFqcn) || $nullBranch) {
@@ -1652,7 +1666,7 @@ PHP
                 ? $anyOfClassBranch
                 : <<<'PHP'
                 if (is_string($branchClass = $branch['x-php-instanceof'] ?? null) && $branchClass !== '') {
-                    $branchFqcn = str_contains($branchClass, '\\') ? ltrim($branchClass, '\\') : __NAMESPACE__ . '\\' . $branchClass;
+                    $branchFqcn = self::openApiClassName($branchClass);
                     $rawObject = (is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof \stdClass;
                     $nullBranch = $value === null && ($branch['nullable'] ?? false) === true;
                     if ((is_object($value) && $value instanceof $branchFqcn) || ($rawObject && !enum_exists($branchFqcn)) || $nullBranch) {

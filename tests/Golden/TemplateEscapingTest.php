@@ -54,6 +54,7 @@ final class TemplateEscapingTest extends TestCase
             'unionConstraints|raw' => 'oneOf/anyOf of generated member class names, built by runtimeUnionInterfaceConstraints()',
         ],
         'dto.symfony.php.twig' => [
+            'payloadConstBlock|raw' => 'the OPENAPI_PAYLOAD constant: names via phpStringLiteral()',
             'validationConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
             'validationMethodsBlock|raw' => 'the emitted interpreter methods (RendersSchemaInterpreter), fixed code around sanitized names',
             'param.contextAttribute|raw' => 'a #[Context] attribute from symfonyContextAttribute(), format strings via phpStringLiteral()',
@@ -95,7 +96,7 @@ final class TemplateEscapingTest extends TestCase
             'param.getterValue|raw' => 'the getter expression from the yii3 renderer: sanitized property names and fixed code',
             "(param.default ?? 'null')|raw" => 'the schema default as a PHP literal from the shared default-literal builder',
             'param.createValue|raw' => 'the create() assignment expression: sanitized parameter names and fixed code',
-            'standalonePayloadBlock|raw' => 'the standalone payload methods: fixed code around sanitized names',
+            'payloadReadsBlock|raw' => 'the OPENAPI_PAYLOAD_READS constant: names via phpStringLiteral()',
             'listShapeBlock|raw' => 'the list-shape check method: fixed code, library names via yii3Lib()',
         ],
         'laravel.nested-validation.php.twig' => [
