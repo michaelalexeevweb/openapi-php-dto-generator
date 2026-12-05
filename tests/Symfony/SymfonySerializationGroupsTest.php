@@ -180,8 +180,9 @@ final class SymfonySerializationGroupsTest extends TestCase
         $this->generate(self::accountSpec(), 'GroupsDocblock');
 
         $child = (string)file_get_contents($this->outputDirectory . '/GroupsDocblock/Child.php');
-        $this->assertStringContainsString("normalize(\$dto, null, ['groups' => 'read'])", $child);
-        $this->assertStringContainsString("['groups' => 'write']", $child);
+        // One line, pointing at the README section that spells the context out.
+        $this->assertStringContainsString('readOnly/writeOnly are the serialization groups `read`/`write`', $child);
+        $this->assertStringContainsString('README.symfony, "Serialization groups"', $child);
     }
 
     public function testDocumentWithoutReadOrWriteOnlyGetsNoGroupsAtAll(): void

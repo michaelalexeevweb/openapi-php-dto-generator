@@ -676,7 +676,7 @@ final class NormalizationParityTest extends TestCase
                     'laravel' => [
                         'expected' => ['kids' => ['#object' => ['a' => ['#object' => ['id' => 1]], 'b' => ['#object' => ['id' => 2]]]]],
                         'reason' => 'laravel casts a map DEEP, on purpose: a free-form value can nest '
-                            . 'maps at any level, so `toJsonObjects()` recurses and turns every keyed '
+                            . 'maps at any level, so `openApiJsonObjects()` recurses and turns every keyed '
                             . 'sub-array into an object — including the array the nested DTO\'s own '
                             . '`toArray()` just produced. Runtime casts only the map it owns and leaves '
                             . 'that array alone. Identical JSON while the nested object has keys; they '

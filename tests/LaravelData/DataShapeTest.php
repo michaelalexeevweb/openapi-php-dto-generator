@@ -255,8 +255,13 @@ final class DataShapeTest extends TestCase
         ]);
         $classes = array_map(
             callback: static fn(string $file): string => basename($file, '.php'),
-            array: glob($this->outputDirectory . '/*.php') ?: [],
+            // The traits the class uses are written beside it.
+            array: array_filter(
+                array: glob($this->outputDirectory . '/*.php') ?: [],
+                callback: static fn(string $file): bool => preg_match('/\/OpenApi\w+(?:Validation|WireFormat)\.php$/', $file) !== 1,
+            ),
         );
+        $classes = array_values($classes);
         $this->assertCount(1, $classes);
         /** @var class-string $params */
         $params = $namespace . '\\' . $classes[0];

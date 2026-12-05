@@ -95,7 +95,6 @@ final class TemplateEscapingTest extends TestCase
             'param.getterValue|raw' => 'the getter expression from the yii3 renderer: sanitized property names and fixed code',
             "(param.default ?? 'null')|raw" => 'the schema default as a PHP literal from the shared default-literal builder',
             'param.createValue|raw' => 'the create() assignment expression: sanitized parameter names and fixed code',
-            'interpreterMethodsBlock|raw' => 'the interpreter entry the class-level #[Callback] calls (RendersYii3Dto), fixed code around library class names',
             'standalonePayloadBlock|raw' => 'the standalone payload methods: fixed code around sanitized names',
             'listShapeBlock|raw' => 'the list-shape check method: fixed code, library names via yii3Lib()',
         ],

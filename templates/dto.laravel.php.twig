@@ -248,9 +248,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% if createParams is not empty %}
     /**
-     * The constructor by name, as in every mode: each argument is written as passed, a `null` as `null`.
-     * A response that leaves a key out is built from an array instead — `fromValidated()` writes the
-     * keys the array carries and no other.
+     * The constructor by name; a response that leaves a key out: README.laravel, "A response that leaves a key out".
      *
 {% for param in docParams %}
      * @param {{ param.docType ?? param.declaredType }} ${{ param.name }}{{ param.docDescription is not null ? ' ' ~ (param.docDescription|php_doc) : '' }}
@@ -316,10 +314,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% endif %}
     }
 
-{% if rules is not empty %}
-{% include 'laravel.blank-strings.php.twig' %}
-
-{% endif %}
 {% include 'laravel.nested-validation.php.twig' %}
 {% if objectShapePaths is not empty %}
     /**
@@ -419,7 +413,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
 {% if readsEmptyContainers %}
             if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withRawJsonObjects($payload, json_decode($rawJson, false));
+                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
             }
 {% if readsRawJsonShapes|default(false) %}
             // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
@@ -508,7 +502,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
             if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawEmptyLists($validator, json_decode($rawJson, false), '');
+                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
             }
 {% endif %}
 {% if rootIsObject|default(false) %}
@@ -611,59 +605,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
 
-{% if readsEmptyContainers %}
-    /**
-     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
-     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
-     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
-     * object the client sent, and a PHP array left in the payload is a JSON array.
-     *
-     * @param array<array-key, mixed> $data
-     * @return array<array-key, mixed>
-     */
-    private static function withRawJsonObjects(array $data, mixed $raw): array
-    {
-        if (!$raw instanceof \stdClass && !is_array($raw)) {
-            return $data;
-        }
-
-        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
-            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
-                continue;
-            }
-            $data[$key] = self::withRawJsonObjects($data[$key], $member);
-            if ($member instanceof \stdClass) {
-                $data[$key] = (object)$data[$key];
-            }
-        }
-
-        return $data;
-    }
-
-    /**
-     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
-     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
-     */
-    private static function assertRawEmptyLists(\Illuminate\Validation\Validator $validator, mixed $raw, string $path): void
-    {
-        if ($raw instanceof \stdClass) {
-            $members = get_object_vars($raw);
-            $pathRules = $validator->getRules()[$path] ?? [];
-            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
-                $validator->addFailure($path, 'list');
-            }
-        } elseif (is_array($raw)) {
-            $members = $raw;
-        } else {
-            return;
-        }
-
-        foreach ($members as $key => $member) {
-            self::assertRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
-        }
-    }
-
-{% endif %}
 {% if checksObjectPaths or checksScalarPaths %}
 {% set splitPath %}
 {% if rawPathsEscapeDots %}
@@ -864,24 +805,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 {% endif %}
 
-{% if hasObjectConstraints and usesInterpreter|default(false) %}
-    /**
-     * The error-bag key for a message about the object itself. An undeclared key, or a key a dependency
-     * requires, is the field the client got wrong, so it is named; anything else (`minProperties`, `not`,
-     * a conditional) is about the whole payload. Before 2.15.55 every such error had the key `""` and
-     * a message opening on a space.
-     */
-    private static function openApiObjectErrorKey(string $error): string
-    {
-        if (preg_match('/^payload has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1) {
-            return $match[1];
-        }
-
-        // `field "region" is required when code is present` — a dependency names the property it is about.
-        return preg_match('/^field "([^"]+)"/', $error, $match) === 1 ? $match[1] : 'payload';
-    }
-
-{% endif %}
 {% if usesInterpreter|default(false) %}
     /**
      * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
@@ -962,112 +885,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 
 {% endif %}
-{% if needsIntCoercionHelper %}
-    /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-{% endif %}
-{% if 'int' in scalarCoercionHelpers %}
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-{% endif %}
-{% if 'float' in scalarCoercionHelpers %}
-    /**
-     * A `float` property's value as Laravel's `numeric` rule accepted it, numeric strings included.
-     */
-    private static function toFloatValue(mixed $value): mixed
-    {
-        return is_int($value) || (is_string($value) && is_numeric($value)) ? (float)$value : $value;
-    }
-
-{% endif %}
-{% if 'bool' in scalarCoercionHelpers %}
-    /**
-     * A `bool` property's value as Laravel's `boolean` rule accepted it: `true`, `false`, `0`, `1`,
-     * `"0"`, `"1"`.
-     */
-    private static function toBoolValue(mixed $value): mixed
-    {
-        return in_array($value, [0, 1, '0', '1'], true) ? (bool)(int)$value : $value;
-    }
-
-{% endif %}
-{% if needsJsonObjectHelper %}
-    /**
-     * A map is a JSON object, at every level: `type: object` says so, and an empty one must encode as
-     * `{}` rather than `[]`. A list stays a list. A generated DTO among the values is written as its
-     * `toArray()` and an enum as its value — `json_encode()` would write the DTO's private state as `{}`.
-     */
-    private static function toJsonObjects(array $value, bool $asObject = true): array|object
-    {
-        $converted = [];
-        foreach ($value as $key => $item) {
-            // A nested value decides for itself: a list stays a list, a keyed array becomes an object.
-            // The caller decides for the value it owns, because an EMPTY map is a list by
-            // `array_is_list()` and must still encode as `{}`.
-            $converted[$key] = match (true) {
-                is_array($item) => self::toJsonObjects($item, !array_is_list($item)),
-                $item instanceof \BackedEnum => $item->value,
-                is_object($item) && method_exists($item, 'toArray') => $item->toArray() ?: new \stdClass(),
-                default => $item,
-            };
-        }
-
-        return $asObject ? (object)$converted : $converted;
-    }
-
-{% endif %}
-{% if needsJsonValueHelper|default(false) %}
-    /**
-     * A value whose type the document leaves open — the items of a list of a union of classes, or a
-     * union of a list and a map — written as the wire needs it, at every level: a generated DTO as its
-     * `toArray()`, an enum as its value, a keyed array as an object, a list as a list.
-     */
-    private static function toJsonValue(mixed $value): mixed
-    {
-        if ($value instanceof \BackedEnum) {
-            return $value->value;
-        }
-        if (is_object($value) && method_exists($value, 'toArray')) {
-            $array = $value->toArray();
-
-            return $array === [] ? new \stdClass() : $array;
-        }
-        if (!is_array($value)) {
-            return $value;
-        }
-
-        $converted = array_map(self::toJsonValue(...), $value);
-
-        return array_is_list($value) ? $converted : (object)$converted;
-    }
-
-{% endif %}
     /**
      * @return array<{{ rulesKeyType|default('string') }}, mixed>
      */
@@ -1103,15 +920,5 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         return $result;
     }
 
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<{{ rulesKeyType|default('string') }}, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
-    }
 }
 {% endif %}

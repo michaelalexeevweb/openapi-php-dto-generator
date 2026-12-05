@@ -22,6 +22,16 @@ use RuntimeException;
 trait RendersLaravelValidation
 {
     /**
+     * The helpers every Laravel-mode class may call whatever its schema says: the blank-string rule every
+     * rule list is wrapped in, the raw-body object restorer and empty-list check, the error key of an
+     * object-level message. Both modes write them into their wire-format trait (`trait.laravel.shared-helpers`),
+     * so a namespace whose classes need no interpreter does not compile one.
+     */
+    private const array LARAVEL_SHARED_TRAIT_HELPERS = [
+        'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
+    ];
+
+    /**
      * Schemas that refer to themselves, folded once and keyed by class name, filled while the constraint
      * map of the class being rendered is built.
      *
@@ -925,7 +935,7 @@ trait RendersLaravelValidation
      */
     private function laravelRulesLiteral(array $rules): string
     {
-        return $rules === [] ? '[]' : 'self::withBlankStringValidation([' . implode(', ', $rules) . '])';
+        return $rules === [] ? '[]' : 'self::withOpenApiBlankStrings([' . implode(', ', $rules) . '])';
     }
 
     /**
@@ -1291,7 +1301,7 @@ trait RendersLaravelValidation
      * @param array{fields: array<string, mixed>, object: array<string, mixed>} $constraints
      * @param array<string, mixed> $recursiveSchemas self-referential schemas a marker re-enters
      * @param bool $readsRawBody whether `withValidator()` puts the JSON objects of the raw body back into
-     *                           the payload it hands the interpreter (`withRawJsonObjects()`)
+     *                           the payload it hands the interpreter (`withOpenApiRawJsonObjects()`)
      * @return array{consts: string, methods: string, readsRawJsonShapes: bool}
      */
     private function renderLaravelInterpreterBlock(array $constraints, array $recursiveSchemas = [], bool $readsRawBody = false): array

@@ -113,16 +113,16 @@ final class GenerateLaravelDtoTest extends TestCase
         // Keyed by the OpenAPI names — that is what the payload carries.
         // `present`, not `required`: Laravel's `required` rejects `""`, `[]`, `{}` and null, which are
         // all legal values for a required property. See the parity suite.
-        $this->assertStringContainsString("'id' => self::withBlankStringValidation(['present', 'integer', 'min:1'])", $article);
-        $this->assertStringContainsString("'title' => self::withBlankStringValidation(['present', 'string', 'min:3', 'max:80'])", $article);
+        $this->assertStringContainsString("'id' => self::withOpenApiBlankStrings(['present', 'integer', 'min:1'])", $article);
+        $this->assertStringContainsString("'title' => self::withOpenApiBlankStrings(['present', 'string', 'min:3', 'max:80'])", $article);
         // Optional: `sometimes` is what makes PATCH work. NO `nullable` — the schema never said so,
         // and optionality is about the key being absent, not about null being a legal value.
-        $this->assertStringContainsString("'slug' => self::withBlankStringValidation(['sometimes', 'string', 'regex:#^[a-z|0-9-]+\$#uD'])", $article);
+        $this->assertStringContainsString("'slug' => self::withOpenApiBlankStrings(['sometimes', 'string', 'regex:#^[a-z|0-9-]+\$#uD'])", $article);
         // One rule per enum, pinning backing type and members together.
-        $this->assertStringContainsString("'status' => self::withBlankStringValidation(['present', Rule::enum(Status::class)])", $article);
+        $this->assertStringContainsString("'status' => self::withOpenApiBlankStrings(['present', Rule::enum(Status::class)])", $article);
         $this->assertStringContainsString('use Illuminate\Validation\Rule;', $article);
         // `array` alone accepts an associative array, so a JSON array needs `list` too.
-        $this->assertStringContainsString("'tags' => self::withBlankStringValidation(['sometimes', 'list'])", $article);
+        $this->assertStringContainsString("'tags' => self::withOpenApiBlankStrings(['sometimes', 'list'])", $article);
         // A date-time is judged by the interpreter's own reader (the RFC 3339 shape, then the four shared
         // patterns), not by a `date_format` round-trip, which refused `z`, `-00:00` and `.5Z`.
         $this->assertStringContainsString("\$fail('validation.date_format')->translate(['format' => 'Y-m-d\\TH:i:sP'])", $article);
@@ -145,8 +145,8 @@ final class GenerateLaravelDtoTest extends TestCase
         // if the parent has a value" — so only the value rules are emitted for the dotted path. The
         // nested class writes them once, below whatever path a parent holds it at.
         $this->assertStringContainsString("Tag::openApiNestedValidation('tags.*', [self::class])", $article);
-        $this->assertStringContainsString("\$prefix . '.name' => self::withBlankStringValidation(['string', 'min:2'])", $tag);
-        $this->assertStringContainsString("'scores.*' => self::withBlankStringValidation(['integer', 'min:0'])", $article);
+        $this->assertStringContainsString("\$prefix . '.name' => self::withOpenApiBlankStrings(['string', 'min:2'])", $tag);
+        $this->assertStringContainsString("'scores.*' => self::withOpenApiBlankStrings(['integer', 'min:0'])", $article);
     }
 
     public function testFromValidatedHydratesEnumsDatesAndNestedDtos(): void
@@ -857,7 +857,7 @@ final class GenerateLaravelDtoTest extends TestCase
         $this->assertStringContainsString('use Symfony\Component\HttpFoundation\File\UploadedFile;', $dto);
         $this->assertStringContainsString('private readonly UploadedFile $doc', $dto);
         // The payload must BE a file, or the type hint would be enforced by a TypeError at 500.
-        $this->assertStringContainsString("'doc' => self::withBlankStringValidation(['present', 'file'])", $dto);
+        $this->assertStringContainsString("'doc' => self::withOpenApiBlankStrings(['present', 'file'])", $dto);
         $this->assertNull($this->lintError($target . '/UploadPostRequest.php'));
     }
 
@@ -894,7 +894,7 @@ final class GenerateLaravelDtoTest extends TestCase
 
         $child = (string)file_get_contents($target . '/Child.php');
 
-        $this->assertStringContainsString("\$prefix . '.kind' => self::withBlankStringValidation([Rule::enum(Kind::class)])", $child);
+        $this->assertStringContainsString("\$prefix . '.kind' => self::withOpenApiBlankStrings([Rule::enum(Kind::class)])", $child);
         $this->assertStringContainsString('use Illuminate\Validation\Rule;', $child);
         // The enum lives in the same namespace, so it needs no import — only the facade does.
         $this->assertNull($this->lintError($target . '/Child.php'));

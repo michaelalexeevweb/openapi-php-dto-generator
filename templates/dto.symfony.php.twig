@@ -37,11 +37,7 @@ use {{ import }};
 {% endif %}
 {% if serializationGroups is defined and serializationGroups %}
  *
- * This document uses readOnly/writeOnly, which Symfony can only honour through serialization
- * groups — so every property here carries one. Pass the group, or a writeOnly field ends up in
- * the response:
- *   $serializer->normalize($dto, null, ['groups' => 'read']);
- *   $serializer->denormalize($payload, self::class, null, ['groups' => 'write']);
+ * readOnly/writeOnly are the serialization groups `read`/`write`: pass one (README.symfony, "Serialization groups").
 {% endif %}
  */
 {%- if unionMembers is defined and unionMembers is not null %}
@@ -95,13 +91,18 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     public const array OPENAPI_UNION_MEMBERS = [];
 
 {% endif %}
-{% if wireShapes|default([]) is not empty %}
+{% if usesWireFormat|default(false) %}
+{% if wireShapes is empty %}
+    /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
+    private const array OPENAPI_WIRE_SHAPES = [];
+{% else %}
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
 {% for param in wireShapes %}
         '{{ param.name|php_string }}' => ['{{ param.wireShape|php_string }}', {{ param.temporalFormatter is not null ? "'" ~ param.temporalFormatter ~ "'" : 'null' }}],
 {% endfor %}
     ];
+{% endif %}
 
 {% endif %}
 {% if validationConstsBlock is not empty %}
@@ -230,16 +231,7 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% if optionalParams is not empty or requiredDefaults is not empty %}
 
     /**
-     * The DTO in one expression: required properties as in the constructor, optional ones by name.
-{% if requiredDefaults is not empty %}
-     * A required property with a schema default may be left out here; the constructor, which the
-     * serializer calls, still demands it.
-{% endif %}
-{% if optionalParams is not empty %}
-     * Each argument is written as passed: `null` is written as `null` where the schema lets the field be
-     * null, and means "not set" anywhere else. A response that leaves a key out is built from
-     * an array by the serializer's `denormalize()`, or with the setters (README.symfony).
-{% endif %}
+     * The DTO in one expression; what `null` and a left-out argument write: README.symfony, "Building a DTO by hand".
 {% set factoryDocParams = params|filter(param => param.factoryDocType is not null) %}
 {% if factoryDocParams is not empty %}
      *
@@ -272,164 +264,6 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 
         return ${{ factoryLocal }};
 {% endif %}
-    }
-{% endif %}
-{% for reader in queryReaders %}
-
-    /**
-     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
-     * declared type but not the items of a list. An item that does not read as the type is kept, for
-     * validation to report at its index.
-     *
-     * @param array<mixed> $items
-     * @return array<mixed>
-     */
-    private static function {{ reader }}(array $items): array
-    {
-        return array_map(
-            static fn (mixed $item): mixed => is_string($item)
-                ? filter_var($item, {{ {'readQueryInts': '\\FILTER_VALIDATE_INT', 'readQueryFloats': '\\FILTER_VALIDATE_FLOAT', 'readQueryBools': '\\FILTER_VALIDATE_BOOL'}[reader] }}, \FILTER_NULL_ON_FAILURE) ?? $item
-                : $item,
-            $items,
-        );
-    }
-{% endfor %}
-{% if 'readQueryList' in queryListReaders %}
-
-    /**
-     * A query list in either form the URL carries it: PHP's `ids[]=1&ids[]=22` arrives as a list, the
-     * spec's own `ids=1,22` as one string, split here on the delimiter the parameter's `style` names.
-     * A parameter without one sends an item per key, so a lone string is a list of one. An empty value
-     * (`?ids=`) is no item, in either form, as the runtime reads it.
-     *
-     * @param array<mixed>|string $value
-     * @param ?non-empty-string $delimiter
-     * @return array<mixed>
-     */
-    private static function readQueryList(array|string $value, ?string $delimiter): array
-    {
-        if (is_array($value)) {
-            return $value;
-        }
-        if ($value === '') {
-            return [];
-        }
-
-        return $delimiter === null ? [$value] : explode($delimiter, $value);
-    }
-{% endif %}
-{% if 'readQueryEnums' in queryListReaders %}
-
-    /**
-     * Query items read as cases of a string-backed enum. An item that names no case is kept, for
-     * validation to report at its index.
-     *
-     * @param class-string<\BackedEnum> $enum
-     * @param array<mixed> $items
-     * @return array<mixed>
-     */
-    private static function readQueryEnums(string $enum, array $items): array
-    {
-        return array_map(
-            static fn (mixed $item): mixed => is_string($item) ? $enum::tryFrom($item) ?? $item : $item,
-            $items,
-        );
-    }
-{% endif %}
-{% if 'readQueryIntEnums' in queryListReaders %}
-
-    /**
-     * Query items read as cases of an int-backed enum. An item that names no case is kept, for
-     * validation to report at its index.
-     *
-     * @param class-string<\BackedEnum> $enum
-     * @param array<mixed> $items
-     * @return array<mixed>
-     */
-    private static function readQueryIntEnums(string $enum, array $items): array
-    {
-        return array_map(
-            static function (mixed $item) use ($enum): mixed {
-                $number = is_string($item) ? filter_var($item, \FILTER_VALIDATE_INT, \FILTER_NULL_ON_FAILURE) : null;
-
-                return is_int($number) ? $enum::tryFrom($number) ?? $item : $item;
-            },
-            $items,
-        );
-    }
-{% endif %}
-{% if temporalFormatters is not empty %}
-{% if 'formatOpenApiDate' in temporalFormatters %}
-
-    /**
-     * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
-     * calls it through the property's #[Context] callback; a container is written item by item, and
-     * anything that is not a date passes through for validation to report.
-     */
-    public static function formatOpenApiDate(mixed $value): mixed
-    {
-        if (is_array($value)) {
-            return array_map(self::formatOpenApiDate(...), $value);
-        }
-
-        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
-    }
-{% endif %}
-{% if 'formatOpenApiDateTime' in temporalFormatters %}
-
-    /**
-     * A `format: date-time` value the way the schema writes it, keeping the sub-second precision the
-     * value carries. The serializer calls it through the property's #[Context] callback; a container
-     * is written item by item, and anything that is not a date passes through for validation to report.
-     */
-    public static function formatOpenApiDateTime(mixed $value): mixed
-    {
-        if (is_array($value)) {
-            return array_map(self::formatOpenApiDateTime(...), $value);
-        }
-        if (!$value instanceof \DateTimeInterface) {
-            return $value;
-        }
-
-        return $value->format('u') === '000000' ? $value->format('c') : $value->format('Y-m-d\TH:i:s.uP');
-    }
-{% endif %}
-{% endif %}
-{% if wireShapes|default([]) is not empty %}
-
-    /**
-     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
-     * The serializer calls it through the property's #[Context] callback, and keeps the empty array
-     * object it returns under `PRESERVE_EMPTY_OBJECTS`; a value of a date map is formatted first.
-     */
-    public static function writeOpenApiObjects(mixed $value, object $object, string $attribute): mixed
-    {
-        [$shape, $formatter] = self::OPENAPI_WIRE_SHAPES[$attribute] ?? ['', null];
-        if ($formatter !== null) {
-            $value = self::{$formatter}($value);
-        }
-
-        return $shape === '' ? $value : self::openApiEmptyObjects($value, $shape);
-    }
-
-    /**
-     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
-     */
-    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
-    {
-        if (!is_array($value)) {
-            return $value;
-        }
-        $opening = strpos($shape, '<');
-        if ($opening !== false) {
-            $itemShape = substr($shape, $opening + 1, -1);
-            $value = array_map(
-                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
-                $value,
-            );
-        }
-
-        return $value === [] && !str_starts_with($shape, 'list') ? new \ArrayObject() : $value;
     }
 {% endif %}
 {% for openApiName, setter in receivedUndeclared.setters|default([]) %}

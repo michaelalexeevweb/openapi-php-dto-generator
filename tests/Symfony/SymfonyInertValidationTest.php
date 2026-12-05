@@ -47,10 +47,10 @@ final class SymfonyInertValidationTest extends TestCase
     {
         $envelope = (string)file_get_contents($this->outputDirectory . '/Envelope.php');
         $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $envelope);
-        $this->assertStringNotContainsString('validateOpenApiConstraints', $envelope);
+        $this->assertStringNotContainsString('use OpenApiSymfonyValidation;', $envelope);
 
         $holder = (string)file_get_contents($this->outputDirectory . '/Holder.php');
-        $this->assertStringContainsString('validateOpenApiConstraints', $holder);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $holder);
     }
 
     public function testTheEnclosingClassStillValidatesWhatItOwns(): void

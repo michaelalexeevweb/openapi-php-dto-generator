@@ -1,4 +1,4 @@
-# yii3 mode — 11 files, 6287 lines
+# yii3 mode — 13 files, 5866 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -7,9 +7,11 @@
 # FrameMaterial.php
 # Gallery.php
 # OpenApiYii3Validation.php
+# OpenApiYii3WireFormat.php
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiYii3Validation.php
+# Shared/OpenApiYii3WireFormat.php
 # Shared/Palette.php
 # Square.php
 
@@ -20,10 +22,7 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use BackedEnum;
-use DateTimeInterface;
 use JsonSerializable;
-use ReflectionProperty;
 use Yiisoft\Hydrator\Validator\Attribute\Validate;
 use Yiisoft\Input\Http\AbstractInput;
 use Yiisoft\Input\Http\Attribute\Data\FromBody;
@@ -31,22 +30,10 @@ use Yiisoft\Input\Http\Attribute\Parameter\Request;
 use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\EmptyCondition\WhenMissing;
 use Yiisoft\Validator\EmptyCondition\WhenNull;
-use Yiisoft\Validator\Helper\ObjectParser;
-use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\RulesProviderInterface;
-use Yiisoft\Validator\ValidationContext;
 use stdClass;
-
-use function array_map;
-use function is_array;
-use function is_int;
-use function is_numeric;
-use function is_object;
-use function is_string;
-use function method_exists;
-use function property_exists;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -61,6 +48,7 @@ use function property_exists;
 final class ApiTestGalleriesGetQueryParams extends AbstractInput implements DataSetInterface, RulesProviderInterface, JsonSerializable
 {
     use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -68,8 +56,13 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
-    private const array OPENAPI_WRITE_ONLY = [
-    ];
+    private const array OPENAPI_WRITE_ONLY = [];
+
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+    private const array OPENAPI_WIRE_SHAPES = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -92,11 +85,7 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
     }
 
     /**
-     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
-     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
-     * property stays absent, as when a payload lacks the key — a required one too, which the validator
-     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      */
     public function __construct(
         int|stdClass $galleryId = new stdClass(),
@@ -107,10 +96,7 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
     }
 
     /**
-     * The object built in code — a response, or a value to nest — with every required argument
-     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
-     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too.
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
      */
     public static function create(
         int $galleryId,
@@ -118,118 +104,6 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
         return new self(
             galleryId: $galleryId,
         );
-    }
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return new ObjectParser($this)->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-        return array_map(self::openApiWireValue(...), $payload);
-    }
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new stdClass() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof DateTimeInterface) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -249,20 +123,6 @@ final class ApiTestGalleriesGetQueryParams extends AbstractInput implements Data
 
         return $payload;
     }
-
-    /**
-     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
-     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
-     */
-    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
-            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
 }
 
 ===== Circle.php =====
@@ -272,35 +132,20 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use BackedEnum;
-use DateTimeInterface;
 use GoldenCorpus\Shared\Colour;
 use JsonSerializable;
-use NoDiscard;
-use ReflectionProperty;
 use Yiisoft\Hydrator\Validator\Attribute\Validate;
 use Yiisoft\Input\Http\AbstractInput;
 use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\EmptyCondition\WhenMissing;
 use Yiisoft\Validator\EmptyCondition\WhenNull;
-use Yiisoft\Validator\Helper\ObjectParser;
-use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\GreaterThanOrEqual;
 use Yiisoft\Validator\Rule\In;
 use Yiisoft\Validator\Rule\Number;
 use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
-use Yiisoft\Validator\ValidationContext;
 use stdClass;
-
-use function array_map;
-use function in_array;
-use function is_array;
-use function is_object;
-use function is_string;
-use function method_exists;
-use function property_exists;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -312,6 +157,7 @@ use function property_exists;
 final class Circle extends AbstractInput implements Shape, DataSetInterface, RulesProviderInterface, JsonSerializable
 {
     use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -321,8 +167,13 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
-    private const array OPENAPI_WRITE_ONLY = [
-    ];
+    private const array OPENAPI_WRITE_ONLY = [];
+
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+    private const array OPENAPI_WIRE_SHAPES = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -369,11 +220,7 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
     }
 
     /**
-     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
-     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
-     * property stays absent, as when a payload lacks the key — a required one too, which the validator
-     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      */
     public function __construct(
         string|stdClass $kind = new stdClass(),
@@ -392,10 +239,7 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
     }
 
     /**
-     * The object built in code — a response, or a value to nest — with every required argument
-     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
-     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too.
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
      */
     public static function create(
         string $kind,
@@ -407,153 +251,6 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
             radius: $radius,
             colour: $colour,
         );
-    }
-
-    /**
-     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
-     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
-     * is a value the schema refuses, so this is for a payload meant to fail.
-     */
-    #[NoDiscard]
-    public function withProvided(string $property): self
-    {
-        $copy = clone $this;
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
-            $copy->{$name} = null;
-        }
-
-        return $copy;
-    }
-
-    /**
-     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
-     * property `create()` writes whatever it is given.
-     */
-    #[NoDiscard]
-    public function withoutProperty(string $property): self
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        $copy = new self();
-        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
-                $copy->{$phpName} = $this->{$phpName};
-            }
-        }
-
-        return $copy;
-    }
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return new ObjectParser($this)->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-        return array_map(self::openApiWireValue(...), $payload);
-    }
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new stdClass() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof DateTimeInterface) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -579,20 +276,6 @@ final class Circle extends AbstractInput implements Shape, DataSetInterface, Rul
 
         return $payload;
     }
-
-    /**
-     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
-     * cast would read as the number 5.
-     */
-    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value)) {
-            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
 }
 
 ===== Frame.php =====
@@ -602,40 +285,24 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use BackedEnum;
-use DateTimeInterface;
 use GoldenCorpus\Shared\Colour;
 use JsonSerializable;
-use NoDiscard;
-use ReflectionProperty;
 use Yiisoft\Hydrator\Validator\Attribute\Validate;
 use Yiisoft\Input\Http\AbstractInput;
 use Yiisoft\Input\Http\Attribute\Data\FromBody;
 use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\EmptyCondition\WhenMissing;
 use Yiisoft\Validator\EmptyCondition\WhenNull;
-use Yiisoft\Validator\Helper\ObjectParser;
-use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\GreaterThanOrEqual;
 use Yiisoft\Validator\Rule\In;
 use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\Rule\LessThanOrEqual;
 use Yiisoft\Validator\RulesProviderInterface;
-use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
-use function array_map;
-use function in_array;
-use function is_array;
 use function is_float;
-use function is_int;
-use function is_numeric;
-use function is_object;
-use function is_string;
-use function method_exists;
-use function property_exists;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -648,6 +315,7 @@ use function property_exists;
 final class Frame extends AbstractInput implements DataSetInterface, RulesProviderInterface, JsonSerializable
 {
     use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -657,8 +325,13 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
-    private const array OPENAPI_WRITE_ONLY = [
-    ];
+    private const array OPENAPI_WRITE_ONLY = [];
+
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+    private const array OPENAPI_WIRE_SHAPES = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -713,11 +386,7 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
     }
 
     /**
-     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
-     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
-     * property stays absent, as when a payload lacks the key — a required one too, which the validator
-     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      */
     public function __construct(
         FrameMaterial|stdClass $material = new stdClass(),
@@ -736,10 +405,7 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
     }
 
     /**
-     * The object built in code — a response, or a value to nest — with every required argument
-     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
-     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too.
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
      */
     public static function create(
         FrameMaterial $material,
@@ -751,153 +417,6 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
             border: $border,
             tint: $tint,
         );
-    }
-
-    /**
-     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
-     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
-     * is a value the schema refuses, so this is for a payload meant to fail.
-     */
-    #[NoDiscard]
-    public function withProvided(string $property): self
-    {
-        $copy = clone $this;
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
-            $copy->{$name} = null;
-        }
-
-        return $copy;
-    }
-
-    /**
-     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
-     * property `create()` writes whatever it is given.
-     */
-    #[NoDiscard]
-    public function withoutProperty(string $property): self
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        $copy = new self();
-        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
-                $copy->{$phpName} = $this->{$phpName};
-            }
-        }
-
-        return $copy;
-    }
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return new ObjectParser($this)->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-        return array_map(self::openApiWireValue(...), $payload);
-    }
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new stdClass() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof DateTimeInterface) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -922,34 +441,6 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
         }
 
         return $payload;
-    }
-
-    /**
-     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
-     * cast would read as the number 5.
-     */
-    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value)) {
-            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
-     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
-     */
-    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
-            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
     }
 }
 
@@ -981,21 +472,15 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use BackedEnum;
-use DateTimeInterface;
 use GoldenCorpus\Shared\Colour;
 use GoldenCorpus\Shared\Palette;
 use JsonSerializable;
-use NoDiscard;
-use ReflectionProperty;
 use Yiisoft\Hydrator\Attribute\Parameter\Collection;
 use Yiisoft\Hydrator\Validator\Attribute\Validate;
 use Yiisoft\Input\Http\AbstractInput;
 use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\EmptyCondition\WhenMissing;
 use Yiisoft\Validator\EmptyCondition\WhenNull;
-use Yiisoft\Validator\Helper\ObjectParser;
-use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\Each;
 use Yiisoft\Validator\Rule\GreaterThanOrEqual;
@@ -1006,24 +491,10 @@ use Yiisoft\Validator\Rule\Nested;
 use Yiisoft\Validator\Rule\Regex;
 use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
-use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
-use function array_is_list;
-use function array_map;
-use function in_array;
-use function is_array;
 use function is_float;
-use function is_int;
-use function is_numeric;
-use function is_object;
-use function is_string;
-use function method_exists;
-use function property_exists;
-use function str_starts_with;
-use function strpos;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1035,6 +506,7 @@ use function substr;
 final class Gallery extends AbstractInput implements DataSetInterface, RulesProviderInterface, JsonSerializable
 {
     use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -1051,10 +523,12 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
-    private const array OPENAPI_WRITE_ONLY = [
-    ];
+    private const array OPENAPI_WRITE_ONLY = [];
 
-    /** OpenAPI name => where an empty array of its wire form is a JSON object (`openApiEmptyObjects()`). */
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
     private const array OPENAPI_WIRE_SHAPES = [
         'featured' => 'object',
         'exhibits' => 'list<object>',
@@ -1310,11 +784,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
     }
 
     /**
-     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
-     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
-     * property stays absent, as when a payload lacks the key — a required one too, which the validator
-     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      *
      * @param Shape $featured
      * @param ?array<Circle> $exhibits
@@ -1364,10 +834,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
     }
 
     /**
-     * The object built in code — a response, or a value to nest — with every required argument
-     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
-     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too.
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
      *
      * @param Shape $featured
      * @param ?array<Circle> $exhibits
@@ -1396,181 +863,6 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
             shade: $shade,
             frameSize: $frameSize,
         );
-    }
-
-    /**
-     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
-     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
-     * is a value the schema refuses, so this is for a payload meant to fail.
-     */
-    #[NoDiscard]
-    public function withProvided(string $property): self
-    {
-        $copy = clone $this;
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
-            $copy->{$name} = null;
-        }
-
-        return $copy;
-    }
-
-    /**
-     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
-     * property `create()` writes whatever it is given.
-     */
-    #[NoDiscard]
-    public function withoutProperty(string $property): self
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        $copy = new self();
-        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
-                $copy->{$phpName} = $this->{$phpName};
-            }
-        }
-
-        return $copy;
-    }
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return new ObjectParser($this)->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-        $wire = [];
-        foreach ($payload as $name => $value) {
-            $value = self::openApiWireValue($value);
-            $shape = self::OPENAPI_WIRE_SHAPES[$name] ?? null;
-            $wire[$name] = $shape === null ? $value : self::openApiEmptyObjects($value, $shape);
-        }
-
-        return $wire;
-    }
-
-    /**
-     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
-     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
-     */
-    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
-    {
-        if (!is_array($value)) {
-            return $value;
-        }
-        $opening = strpos($shape, '<');
-        if ($opening !== false) {
-            $itemShape = substr($shape, $opening + 1, -1);
-            $value = array_map(
-                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
-                $value,
-            );
-        }
-
-        return $value === [] && !str_starts_with($shape, 'list') ? new stdClass() : $value;
-    }
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new stdClass() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof DateTimeInterface) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -1617,62 +909,6 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
 
         return $payload;
     }
-
-    /**
-     * Whether a list of objects arrived as a JSON array: the hydrator builds the members of a JSON
-     * object into the same list, and its keys are gone before any other check sees them.
-     */
-    public static function validateOpenApiListShape(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_array($value) && !array_is_list($value)) {
-            $result->addError('{Property} must be an array. Object given.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Whether an item of a list of objects is one: the hydrator drops an item it cannot build
-     * before any other check sees the list.
-     */
-    public static function validateOpenApiObjectItem(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (!is_object($value) && (!is_array($value) || ($value !== [] && array_is_list($value)))) {
-            $result->addError('{Property} must be an object.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
-     * cast would read as the number 5.
-     */
-    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value)) {
-            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
-     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
-     */
-    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
-            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
 }
 
 ===== OpenApiYii3Validation.php =====
@@ -1687,6 +923,8 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use OverflowException;
 use Yiisoft\Validator\Result;
+use Yiisoft\Validator\Rule\Callback;
+use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
@@ -1778,6 +1016,14 @@ trait OpenApiYii3Validation
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
 
     /**
+     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
+     */
+    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
+    /**
      * Judges this DTO's payload view against `$schema`; the paths are set by the interpreter rather
      * than by a property label.
      *
@@ -1844,18 +1090,18 @@ trait OpenApiYii3Validation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->jsonValueFingerprint($candidate));
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
+            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
             } elseif (!$matches) {
@@ -2065,7 +1311,7 @@ trait OpenApiYii3Validation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && $this->schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = $this->toNumericConstraint($schema['minimum'] ?? null);
+            $minimum = $this->openApiNumericConstraint($schema['minimum'] ?? null);
 
             $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
             if (is_numeric($exclusiveMinimum)) {
@@ -2083,7 +1329,7 @@ trait OpenApiYii3Validation
                     $errors[] = sprintf('%s must be greater than or equal to %s', $path, $this->stringifyOpenApiNumber($minimum));
                 }
             }
-            $maximum = $this->toNumericConstraint($schema['maximum'] ?? null);
+            $maximum = $this->openApiNumericConstraint($schema['maximum'] ?? null);
 
             $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
             if (is_numeric($exclusiveMaximum)) {
@@ -2101,7 +1347,7 @@ trait OpenApiYii3Validation
                     $errors[] = sprintf('%s must be less than or equal to %s', $path, $this->stringifyOpenApiNumber($maximum));
                 }
             }
-            $multipleOf = $this->toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = $this->openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -2130,11 +1376,11 @@ trait OpenApiYii3Validation
 
         if (is_string($normalizedValue) && $this->schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = $this->toIntConstraint($schema['minLength'] ?? null);
+            $minLength = $this->openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
-            $maxLength = $this->toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = $this->openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -2198,12 +1444,12 @@ trait OpenApiYii3Validation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->toIntConstraint($schema['minItems'] ?? null);
+            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = $this->toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -2213,12 +1459,12 @@ trait OpenApiYii3Validation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = $this->toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = $this->toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -2226,7 +1472,7 @@ trait OpenApiYii3Validation
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = $this->jsonValueFingerprint($item);
+                    $fingerprint = $this->openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -2870,7 +2116,7 @@ trait OpenApiYii3Validation
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    private function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
         if ($depth >= 256) {
             return null;
@@ -2905,7 +2151,7 @@ trait OpenApiYii3Validation
         }
         $members = [];
         foreach ($value as $key => $item) {
-            $fingerprint = $this->jsonValueFingerprint($item, $depth + 1);
+            $fingerprint = $this->openApiJsonValueFingerprint($item, $depth + 1);
             if ($fingerprint === null) {
                 return null;
             }
@@ -3126,7 +2372,7 @@ trait OpenApiYii3Validation
         };
     }
 
-    private function toIntConstraint(mixed $value): ?int
+    private function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -3138,7 +2384,7 @@ trait OpenApiYii3Validation
         return null;
     }
 
-    private function toNumericConstraint(mixed $value): int|float|null
+    private function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }
@@ -3640,6 +2886,344 @@ trait OpenApiYii3Validation
         $normalized = strtolower(trim(explode(';', $mediaType)[0]));
 
         return $normalized === 'application/json' || str_ends_with($normalized, '+json');
+    }
+}
+
+===== OpenApiYii3WireFormat.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use BackedEnum;
+use DateTimeInterface;
+use NoDiscard;
+use ReflectionProperty;
+use Yiisoft\Validator\Helper\ObjectParser;
+use Yiisoft\Validator\Result;
+use Yiisoft\Validator\Rule\Callback;
+use Yiisoft\Validator\ValidationContext;
+use stdClass;
+
+use function abs;
+use function array_is_list;
+use function array_map;
+use function explode;
+use function in_array;
+use function is_array;
+use function is_finite;
+use function is_int;
+use function is_numeric;
+use function is_object;
+use function is_scalar;
+use function is_string;
+use function ltrim;
+use function method_exists;
+use function property_exists;
+use function sprintf;
+use function str_repeat;
+use function str_replace;
+use function str_split;
+use function str_starts_with;
+use function strlen;
+use function strpos;
+use function substr;
+
+/**
+ * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * What the yii3-mode input classes share around their data: the data-set contract the validator
+ * reads, the wire form `getData()` and `json_encode()` write, the presence copies, and the raw
+ * input checks a property's `#[Callback]` names. The class keeps the constants they read.
+ *
+ * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
+ * next to the DTOs that need it, the same bytes from every run.
+ */
+trait OpenApiYii3WireFormat
+{
+    /**
+     * Rules come from the class's attributes; this only re-exposes them. A class that provides a
+     * data set has its own attribute parsing skipped by the validator, so without this method
+     * NOTHING would be validated — not even a missing required property.
+     */
+    public function getRules(): iterable
+    {
+        return new ObjectParser($this)->getRules();
+    }
+
+    /**
+     * Whether the payload carried this property at all.
+     *
+     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
+     * what the payload did not contain. A property sent as null IS initialised, so the two
+     * are distinguishable without any sentinel value.
+     */
+    public function hasProperty(string $property): bool
+    {
+        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+
+        return property_exists($this, $name)
+            && new ReflectionProperty($this, $name)->isInitialized($this);
+    }
+
+    public function getPropertyValue(string $property): mixed
+    {
+        return $this->hasProperty($property)
+            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
+            : null;
+    }
+
+    /**
+     * What the object holds, under the names the schema uses, in WIRE form.
+     *
+     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
+     * becomes its value and a date its ISO-8601 string, which is what every other mode
+     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
+     * values as held.
+     *
+     * @return array<string, mixed>
+     */
+    public function getData(): ?array
+    {
+        $wire = [];
+        foreach ($this->toOpenApiValidationPayload() as $name => $value) {
+            if (in_array($name, self::OPENAPI_WRITE_ONLY, true)) {
+                continue;
+            }
+            $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
+            $shape = self::OPENAPI_WIRE_SHAPES[$name] ?? null;
+            $wire[$name] = $shape === null ? $value : self::openApiEmptyObjects($value, $shape);
+        }
+
+        return $wire;
+    }
+
+    /**
+     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
+     */
+    public function jsonSerialize(): mixed
+    {
+        $data = $this->getData();
+
+        return $data === [] ? new stdClass() : $data;
+    }
+
+    /**
+     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
+     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
+     * is a value the schema refuses, so this is for a payload meant to fail.
+     */
+    #[NoDiscard]
+    public function withProvided(string $property): self
+    {
+        $copy = clone $this;
+        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
+            $copy->{$name} = null;
+        }
+
+        return $copy;
+    }
+
+    /**
+     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
+     * property `create()` writes whatever it is given.
+     */
+    #[NoDiscard]
+    public function withoutProperty(string $property): self
+    {
+        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+        $copy = new self();
+        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
+            if ($phpName !== $name && $this->hasProperty($openApiName)) {
+                $copy->{$phpName} = $this->{$phpName};
+            }
+        }
+
+        return $copy;
+    }
+
+    /**
+     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
+     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     */
+    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $opening = strpos($shape, '<');
+        if ($opening !== false) {
+            $itemShape = substr($shape, $opening + 1, -1);
+            $value = array_map(
+                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
+                $value,
+            );
+        }
+
+        return $value === [] && !str_starts_with($shape, 'list') ? new stdClass() : $value;
+    }
+
+    /**
+     * One value in wire form. Recurses, because a nested DTO and a list of them are values
+     * too — without it `getData()` handed back objects where every other mode gives arrays.
+     */
+    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
+    {
+        if ($value instanceof BackedEnum) {
+            return $value->value;
+        }
+        if ($value instanceof DateTimeInterface) {
+            // The schema decides the shape: `format: date` is a DATE, and writing a whole
+            // timestamp for it diverged from every other mode. Sub-second precision is kept
+            // only when the value carries it, so a plain timestamp is not widened with a
+            // `.000000` the client never sent.
+            if ($temporalFormat === 'date') {
+                return $value->format('Y-m-d');
+            }
+            if ($temporalFormat === 'time') {
+                return $value->format('H:i:sP');
+            }
+
+            return $value->format('u') === '000000'
+                ? $value->format('c')
+                : $value->format('Y-m-d\TH:i:s.uP');
+        }
+        if (is_object($value) && method_exists($value, 'getData')) {
+            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
+            // as an empty LIST — so the empty case is cast here, the one place that still
+            // knows the value came from an object schema.
+            $data = $value->getData();
+            return $data === [] ? (object)$data : $data;
+        }
+        if (is_array($value)) {
+            return array_map(
+                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
+                $value,
+            );
+        }
+
+        return $value;
+    }
+
+    /**
+     * Whether a list of objects arrived as a JSON array: the hydrator builds the members of a JSON
+     * object into the same list, and its keys are gone before any other check sees them.
+     */
+    public static function validateOpenApiListShape(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (is_array($value) && !array_is_list($value)) {
+            $result->addError('{Property} must be an array. Object given.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether an item of a list of objects is one: the hydrator drops an item it cannot build
+     * before any other check sees the list.
+     */
+    public static function validateOpenApiObjectItem(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (!is_object($value) && (!is_array($value) || ($value !== [] && array_is_list($value)))) {
+            $result->addError('{Property} must be an object.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
+     * cast would read as the number 5.
+     */
+    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (is_string($value)) {
+            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
+     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
+     */
+    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
+            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether every item of a query or path list is text: one that is an array itself would be read
+     * as an empty string.
+     */
+    public static function validateOpenApiParameterList(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        foreach (is_array($value) ? $value : [] as $index => $item) {
+            if (!is_scalar($item) && $item !== null) {
+                $result->addError('{Property} must be a scalar.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
+            }
+        }
+
+        return $result;
+    }
+
+    private static function isOpenApiRawMultiple(int|float $value, int|float $of): bool
+    {
+        if (is_int($value) && is_int($of)) {
+            return $value % $of === 0;
+        }
+        if (!is_finite((float)$value)) {
+            return false;
+        }
+        $parts = [];
+        foreach ([$value, $of] as $number) {
+            $number = abs((float)$number);
+            $rendered = sprintf('%.16e', $number);
+            for ($precision = 0; $precision < 17; $precision++) {
+                $candidate = sprintf('%.' . $precision . 'e', $number);
+                if ((float)$candidate === $number) {
+                    $rendered = $candidate;
+                    break;
+                }
+            }
+            [$mantissa, $exponent] = explode('e', $rendered);
+            $digits = ltrim(str_replace('.', '', $mantissa), '0');
+            $parts[] = [$digits === '' ? '0' : $digits, (int)$exponent - strlen(explode('.', $mantissa . '.')[1])];
+        }
+        [[$valueDigits, $valueExponent], [$ofDigits, $ofExponent]] = $parts;
+        if ($valueDigits === '0') {
+            return true;
+        }
+        $shift = $valueExponent - $ofExponent;
+        if ($shift < 0) {
+            // Scaling the value down must not cut off a non-zero digit.
+            if (strlen($valueDigits) <= -$shift || substr($valueDigits, $shift) !== str_repeat('0', -$shift)) {
+                return false;
+            }
+            $valueDigits = substr($valueDigits, 0, $shift);
+        } else {
+            $valueDigits .= str_repeat('0', $shift);
+        }
+        $divisor = (int)$ofDigits;
+        $remainder = 0;
+        foreach (str_split($valueDigits) as $digit) {
+            $remainder = ($remainder * 10 + (int)$digit) % $divisor;
+        }
+
+        return $remainder === 0;
     }
 }
 
@@ -3712,6 +3296,8 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use OverflowException;
 use Yiisoft\Validator\Result;
+use Yiisoft\Validator\Rule\Callback;
+use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
@@ -3803,6 +3389,14 @@ trait OpenApiYii3Validation
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
 
     /**
+     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
+     */
+    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
+    /**
      * Judges this DTO's payload view against `$schema`; the paths are set by the interpreter rather
      * than by a property label.
      *
@@ -3869,18 +3463,18 @@ trait OpenApiYii3Validation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->jsonValueFingerprint($candidate));
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
+            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
             } elseif (!$matches) {
@@ -4090,7 +3684,7 @@ trait OpenApiYii3Validation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && $this->schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = $this->toNumericConstraint($schema['minimum'] ?? null);
+            $minimum = $this->openApiNumericConstraint($schema['minimum'] ?? null);
 
             $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
             if (is_numeric($exclusiveMinimum)) {
@@ -4108,7 +3702,7 @@ trait OpenApiYii3Validation
                     $errors[] = sprintf('%s must be greater than or equal to %s', $path, $this->stringifyOpenApiNumber($minimum));
                 }
             }
-            $maximum = $this->toNumericConstraint($schema['maximum'] ?? null);
+            $maximum = $this->openApiNumericConstraint($schema['maximum'] ?? null);
 
             $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
             if (is_numeric($exclusiveMaximum)) {
@@ -4126,7 +3720,7 @@ trait OpenApiYii3Validation
                     $errors[] = sprintf('%s must be less than or equal to %s', $path, $this->stringifyOpenApiNumber($maximum));
                 }
             }
-            $multipleOf = $this->toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = $this->openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -4155,11 +3749,11 @@ trait OpenApiYii3Validation
 
         if (is_string($normalizedValue) && $this->schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = $this->toIntConstraint($schema['minLength'] ?? null);
+            $minLength = $this->openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
-            $maxLength = $this->toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = $this->openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -4223,12 +3817,12 @@ trait OpenApiYii3Validation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->toIntConstraint($schema['minItems'] ?? null);
+            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = $this->toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -4238,12 +3832,12 @@ trait OpenApiYii3Validation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = $this->toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = $this->toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -4251,7 +3845,7 @@ trait OpenApiYii3Validation
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = $this->jsonValueFingerprint($item);
+                    $fingerprint = $this->openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -4895,7 +4489,7 @@ trait OpenApiYii3Validation
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    private function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
         if ($depth >= 256) {
             return null;
@@ -4930,7 +4524,7 @@ trait OpenApiYii3Validation
         }
         $members = [];
         foreach ($value as $key => $item) {
-            $fingerprint = $this->jsonValueFingerprint($item, $depth + 1);
+            $fingerprint = $this->openApiJsonValueFingerprint($item, $depth + 1);
             if ($fingerprint === null) {
                 return null;
             }
@@ -5151,7 +4745,7 @@ trait OpenApiYii3Validation
         };
     }
 
-    private function toIntConstraint(mixed $value): ?int
+    private function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -5163,7 +4757,7 @@ trait OpenApiYii3Validation
         return null;
     }
 
-    private function toNumericConstraint(mixed $value): int|float|null
+    private function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }
@@ -5668,7 +5262,7 @@ trait OpenApiYii3Validation
     }
 }
 
-===== Shared/Palette.php =====
+===== Shared/OpenApiYii3WireFormat.php =====
 <?php
 
 declare(strict_types=1);
@@ -5677,16 +5271,348 @@ namespace GoldenCorpus\Shared;
 
 use BackedEnum;
 use DateTimeInterface;
-use JsonSerializable;
 use NoDiscard;
 use ReflectionProperty;
+use Yiisoft\Validator\Helper\ObjectParser;
+use Yiisoft\Validator\Result;
+use Yiisoft\Validator\Rule\Callback;
+use Yiisoft\Validator\ValidationContext;
+use stdClass;
+
+use function abs;
+use function array_is_list;
+use function array_map;
+use function explode;
+use function in_array;
+use function is_array;
+use function is_finite;
+use function is_int;
+use function is_numeric;
+use function is_object;
+use function is_scalar;
+use function is_string;
+use function ltrim;
+use function method_exists;
+use function property_exists;
+use function sprintf;
+use function str_repeat;
+use function str_replace;
+use function str_split;
+use function str_starts_with;
+use function strlen;
+use function strpos;
+use function substr;
+
+/**
+ * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * What the yii3-mode input classes share around their data: the data-set contract the validator
+ * reads, the wire form `getData()` and `json_encode()` write, the presence copies, and the raw
+ * input checks a property's `#[Callback]` names. The class keeps the constants they read.
+ *
+ * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
+ * next to the DTOs that need it, the same bytes from every run.
+ */
+trait OpenApiYii3WireFormat
+{
+    /**
+     * Rules come from the class's attributes; this only re-exposes them. A class that provides a
+     * data set has its own attribute parsing skipped by the validator, so without this method
+     * NOTHING would be validated — not even a missing required property.
+     */
+    public function getRules(): iterable
+    {
+        return new ObjectParser($this)->getRules();
+    }
+
+    /**
+     * Whether the payload carried this property at all.
+     *
+     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
+     * what the payload did not contain. A property sent as null IS initialised, so the two
+     * are distinguishable without any sentinel value.
+     */
+    public function hasProperty(string $property): bool
+    {
+        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+
+        return property_exists($this, $name)
+            && new ReflectionProperty($this, $name)->isInitialized($this);
+    }
+
+    public function getPropertyValue(string $property): mixed
+    {
+        return $this->hasProperty($property)
+            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
+            : null;
+    }
+
+    /**
+     * What the object holds, under the names the schema uses, in WIRE form.
+     *
+     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
+     * becomes its value and a date its ISO-8601 string, which is what every other mode
+     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
+     * values as held.
+     *
+     * @return array<string, mixed>
+     */
+    public function getData(): ?array
+    {
+        $wire = [];
+        foreach ($this->toOpenApiValidationPayload() as $name => $value) {
+            if (in_array($name, self::OPENAPI_WRITE_ONLY, true)) {
+                continue;
+            }
+            $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
+            $shape = self::OPENAPI_WIRE_SHAPES[$name] ?? null;
+            $wire[$name] = $shape === null ? $value : self::openApiEmptyObjects($value, $shape);
+        }
+
+        return $wire;
+    }
+
+    /**
+     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
+     */
+    public function jsonSerialize(): mixed
+    {
+        $data = $this->getData();
+
+        return $data === [] ? new stdClass() : $data;
+    }
+
+    /**
+     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
+     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
+     * is a value the schema refuses, so this is for a payload meant to fail.
+     */
+    #[NoDiscard]
+    public function withProvided(string $property): self
+    {
+        $copy = clone $this;
+        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
+            $copy->{$name} = null;
+        }
+
+        return $copy;
+    }
+
+    /**
+     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
+     * property `create()` writes whatever it is given.
+     */
+    #[NoDiscard]
+    public function withoutProperty(string $property): self
+    {
+        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+        $copy = new self();
+        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
+            if ($phpName !== $name && $this->hasProperty($openApiName)) {
+                $copy->{$phpName} = $this->{$phpName};
+            }
+        }
+
+        return $copy;
+    }
+
+    /**
+     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
+     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     */
+    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $opening = strpos($shape, '<');
+        if ($opening !== false) {
+            $itemShape = substr($shape, $opening + 1, -1);
+            $value = array_map(
+                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
+                $value,
+            );
+        }
+
+        return $value === [] && !str_starts_with($shape, 'list') ? new stdClass() : $value;
+    }
+
+    /**
+     * One value in wire form. Recurses, because a nested DTO and a list of them are values
+     * too — without it `getData()` handed back objects where every other mode gives arrays.
+     */
+    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
+    {
+        if ($value instanceof BackedEnum) {
+            return $value->value;
+        }
+        if ($value instanceof DateTimeInterface) {
+            // The schema decides the shape: `format: date` is a DATE, and writing a whole
+            // timestamp for it diverged from every other mode. Sub-second precision is kept
+            // only when the value carries it, so a plain timestamp is not widened with a
+            // `.000000` the client never sent.
+            if ($temporalFormat === 'date') {
+                return $value->format('Y-m-d');
+            }
+            if ($temporalFormat === 'time') {
+                return $value->format('H:i:sP');
+            }
+
+            return $value->format('u') === '000000'
+                ? $value->format('c')
+                : $value->format('Y-m-d\TH:i:s.uP');
+        }
+        if (is_object($value) && method_exists($value, 'getData')) {
+            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
+            // as an empty LIST — so the empty case is cast here, the one place that still
+            // knows the value came from an object schema.
+            $data = $value->getData();
+            return $data === [] ? (object)$data : $data;
+        }
+        if (is_array($value)) {
+            return array_map(
+                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
+                $value,
+            );
+        }
+
+        return $value;
+    }
+
+    /**
+     * Whether a list of objects arrived as a JSON array: the hydrator builds the members of a JSON
+     * object into the same list, and its keys are gone before any other check sees them.
+     */
+    public static function validateOpenApiListShape(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (is_array($value) && !array_is_list($value)) {
+            $result->addError('{Property} must be an array. Object given.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether an item of a list of objects is one: the hydrator drops an item it cannot build
+     * before any other check sees the list.
+     */
+    public static function validateOpenApiObjectItem(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (!is_object($value) && (!is_array($value) || ($value !== [] && array_is_list($value)))) {
+            $result->addError('{Property} must be an object.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
+     * cast would read as the number 5.
+     */
+    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (is_string($value)) {
+            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
+     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
+     */
+    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
+            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether every item of a query or path list is text: one that is an array itself would be read
+     * as an empty string.
+     */
+    public static function validateOpenApiParameterList(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = new Result();
+        foreach (is_array($value) ? $value : [] as $index => $item) {
+            if (!is_scalar($item) && $item !== null) {
+                $result->addError('{Property} must be a scalar.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
+            }
+        }
+
+        return $result;
+    }
+
+    private static function isOpenApiRawMultiple(int|float $value, int|float $of): bool
+    {
+        if (is_int($value) && is_int($of)) {
+            return $value % $of === 0;
+        }
+        if (!is_finite((float)$value)) {
+            return false;
+        }
+        $parts = [];
+        foreach ([$value, $of] as $number) {
+            $number = abs((float)$number);
+            $rendered = sprintf('%.16e', $number);
+            for ($precision = 0; $precision < 17; $precision++) {
+                $candidate = sprintf('%.' . $precision . 'e', $number);
+                if ((float)$candidate === $number) {
+                    $rendered = $candidate;
+                    break;
+                }
+            }
+            [$mantissa, $exponent] = explode('e', $rendered);
+            $digits = ltrim(str_replace('.', '', $mantissa), '0');
+            $parts[] = [$digits === '' ? '0' : $digits, (int)$exponent - strlen(explode('.', $mantissa . '.')[1])];
+        }
+        [[$valueDigits, $valueExponent], [$ofDigits, $ofExponent]] = $parts;
+        if ($valueDigits === '0') {
+            return true;
+        }
+        $shift = $valueExponent - $ofExponent;
+        if ($shift < 0) {
+            // Scaling the value down must not cut off a non-zero digit.
+            if (strlen($valueDigits) <= -$shift || substr($valueDigits, $shift) !== str_repeat('0', -$shift)) {
+                return false;
+            }
+            $valueDigits = substr($valueDigits, 0, $shift);
+        } else {
+            $valueDigits .= str_repeat('0', $shift);
+        }
+        $divisor = (int)$ofDigits;
+        $remainder = 0;
+        foreach (str_split($valueDigits) as $digit) {
+            $remainder = ($remainder * 10 + (int)$digit) % $divisor;
+        }
+
+        return $remainder === 0;
+    }
+}
+
+===== Shared/Palette.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus\Shared;
+
+use JsonSerializable;
 use Yiisoft\Hydrator\Validator\Attribute\Validate;
 use Yiisoft\Input\Http\AbstractInput;
 use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\EmptyCondition\WhenMissing;
 use Yiisoft\Validator\EmptyCondition\WhenNull;
-use Yiisoft\Validator\Helper\ObjectParser;
-use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\Each;
 use Yiisoft\Validator\Rule\GreaterThanOrEqual;
@@ -5694,20 +5620,10 @@ use Yiisoft\Validator\Rule\In;
 use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\Rule\LessThanOrEqual;
 use Yiisoft\Validator\RulesProviderInterface;
-use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
-use function array_map;
-use function in_array;
-use function is_array;
 use function is_float;
-use function is_int;
-use function is_numeric;
-use function is_object;
-use function is_string;
-use function method_exists;
-use function property_exists;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -5719,6 +5635,7 @@ use function property_exists;
 final class Palette extends AbstractInput implements DataSetInterface, RulesProviderInterface, JsonSerializable
 {
     use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -5728,8 +5645,13 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
-    private const array OPENAPI_WRITE_ONLY = [
-    ];
+    private const array OPENAPI_WRITE_ONLY = [];
+
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+    private const array OPENAPI_WIRE_SHAPES = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -5790,11 +5712,7 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
     }
 
     /**
-     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
-     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
-     * property stays absent, as when a payload lacks the key — a required one too, which the validator
-     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      *
      * @param ?array<string> $accents
      */
@@ -5815,10 +5733,7 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
     }
 
     /**
-     * The object built in code — a response, or a value to nest — with every required argument
-     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
-     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too.
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
      *
      * @param ?array<string> $accents
      */
@@ -5832,153 +5747,6 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
             accents: $accents,
             swatchSize: $swatchSize,
         );
-    }
-
-    /**
-     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
-     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
-     * is a value the schema refuses, so this is for a payload meant to fail.
-     */
-    #[NoDiscard]
-    public function withProvided(string $property): self
-    {
-        $copy = clone $this;
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
-            $copy->{$name} = null;
-        }
-
-        return $copy;
-    }
-
-    /**
-     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
-     * property `create()` writes whatever it is given.
-     */
-    #[NoDiscard]
-    public function withoutProperty(string $property): self
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        $copy = new self();
-        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
-                $copy->{$phpName} = $this->{$phpName};
-            }
-        }
-
-        return $copy;
-    }
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return new ObjectParser($this)->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-        return array_map(self::openApiWireValue(...), $payload);
-    }
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new stdClass() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof DateTimeInterface) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -6004,34 +5772,6 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
 
         return $payload;
     }
-
-    /**
-     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
-     * cast would read as the number 5.
-     */
-    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value)) {
-            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
-     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
-     */
-    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
-            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
 }
 
 ===== Square.php =====
@@ -6041,36 +5781,22 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use BackedEnum;
-use DateTimeInterface;
 use JsonSerializable;
-use ReflectionProperty;
 use Yiisoft\Hydrator\Validator\Attribute\Validate;
 use Yiisoft\Input\Http\AbstractInput;
 use Yiisoft\Validator\DataSetInterface;
 use Yiisoft\Validator\EmptyCondition\WhenMissing;
 use Yiisoft\Validator\EmptyCondition\WhenNull;
-use Yiisoft\Validator\Helper\ObjectParser;
-use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\Rule\GreaterThanOrEqual;
 use Yiisoft\Validator\Rule\Integer;
 use Yiisoft\Validator\Rule\LessThanOrEqual;
 use Yiisoft\Validator\Rule\StringValue;
 use Yiisoft\Validator\RulesProviderInterface;
-use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
-use function array_map;
-use function is_array;
 use function is_float;
-use function is_int;
-use function is_numeric;
-use function is_object;
-use function is_string;
-use function method_exists;
-use function property_exists;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -6082,6 +5808,7 @@ use function property_exists;
 final class Square extends AbstractInput implements Shape, DataSetInterface, RulesProviderInterface, JsonSerializable
 {
     use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -6090,8 +5817,13 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
-    private const array OPENAPI_WRITE_ONLY = [
-    ];
+    private const array OPENAPI_WRITE_ONLY = [];
+
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+    private const array OPENAPI_WIRE_SHAPES = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'type' => 'object',
@@ -6126,11 +5858,7 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
     }
 
     /**
-     * The object built in code, every argument by name — a response, or a value to nest. The hydrator
-     * calls it with no argument and fills the properties itself. An argument left out is NOT SENT: its
-     * property stays absent, as when a payload lacks the key — a required one too, which the validator
-     * then reports. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too. `create()` is the same with the required arguments enforced.
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      */
     public function __construct(
         string|stdClass $kind = new stdClass(),
@@ -6145,10 +5873,7 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
     }
 
     /**
-     * The object built in code — a response, or a value to nest — with every required argument
-     * demanded. An optional argument left out is NOT SENT: its property stays absent, as when a payload
-     * lacks the key. Passing `null` writes `null` where the schema lets the property be null; anywhere
-     * else `null` means "not sent" too.
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
      */
     public static function create(
         string $kind,
@@ -6158,118 +5883,6 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
             kind: $kind,
             side: $side,
         );
-    }
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return new ObjectParser($this)->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-        return array_map(self::openApiWireValue(...), $payload);
-    }
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new stdClass() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof BackedEnum) {
-            return $value->value;
-        }
-        if ($value instanceof DateTimeInterface) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-
-    /**
-     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -6291,33 +5904,5 @@ final class Square extends AbstractInput implements Shape, DataSetInterface, Rul
         }
 
         return $payload;
-    }
-
-    /**
-     * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
-     * cast would read as the number 5.
-     */
-    public static function validateOpenApiJsonNumber(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value)) {
-            $result->addError('{Property} must be a number, not a string.', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
-     * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
-     */
-    public static function validateOpenApiIntegerRange(mixed $value, Callback $rule, ValidationContext $context): Result
-    {
-        $result = new Result();
-        if (is_string($value) && is_numeric($value) && !is_int($value + 0)) {
-            $result->addError('{Property} must be within the integer range (-9223372036854775808 to 9223372036854775807).', ['Property' => $context->getCapitalizedTranslatedProperty()]);
-        }
-
-        return $result;
     }
 }

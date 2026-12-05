@@ -2051,7 +2051,7 @@ final class LaravelRulesEnforcementTest extends TestCase
 
     /**
      * The values of a map whose value schema is a union — no class to type them with — were written by
-     * `toJsonObjects()`, which only walked arrays: a DTO value reached `json_encode()` as `{}`.
+     * `openApiJsonObjects()`, which only walked arrays: a DTO value reached `json_encode()` as `{}`.
      */
     public function testAMapOfUnionValuesWritesItsDtoValues(): void
     {

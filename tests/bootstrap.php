@@ -6,13 +6,13 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 // The suite loads generated classes the short way — `require_once` over a directory listing — where an
 // application has Composer's PSR-4 autoloader. A DTO that `use`s its namespace's validation trait can
-// then come before the trait in that listing. The generator writes the trait next to every DTO that
-// uses it, so it is looked for exactly there: beside the file being loaded.
+// then come before the trait in that listing. The generator writes each trait (validation, wire format)
+// next to every DTO that uses it, so it is looked for exactly there: beside the file being loaded.
 spl_autoload_register(static function (string $class): void {
     $separator = strrpos($class, '\\');
     $namespace = $separator === false ? '' : substr($class, 0, $separator);
     $shortName = $separator === false ? $class : substr($class, $separator + 1);
-    if (!in_array($shortName, ['OpenApiSymfonyValidation', 'OpenApiLaravelValidation', 'OpenApiYii3Validation'], true)) {
+    if (preg_match('/^OpenApi(?:Symfony|Laravel|LaravelData|Yii3)(?:Validation|WireFormat)$/D', $shortName) !== 1) {
         return;
     }
     foreach (array_reverse(get_included_files()) as $included) {

@@ -489,20 +489,17 @@ final class UpdatePost extends AbstractInput implements DataSetInterface, RulesP
     // create() with the required ones first. An optional one left out is "not sent".
     public function __construct(string|stdClass $title = new stdClass(), string|stdClass $email = new stdClass(), array|stdClass $tags = new stdClass(), ?string $subtitle = null) { … }
     public static function create(string $title, string $email, array $tags, ?string $subtitle = null): self { … }
-    public function withProvided(string $property): self { … }
-    public function withoutProperty(string $property): self { … }
-
-    // The framework's own data-set contract: this is what makes presence idiomatic.
-    public function getRules(): iterable { return (new ObjectParser($this))->getRules(); }
-    public function hasProperty(string $property): bool { … }
-    public function getPropertyValue(string $property): mixed { … }
-    public function getData(): ?array { … }
-
-    // `json_encode()` writes what `getData()` returns: dates and enums in wire form, `{}` when empty —
-    // the object itself, and a map (`additionalProperties`) in it, a map's value or a list's item too.
-    public function jsonSerialize(): mixed { … }
 }
 ```
+
+The rest every input class has in common comes from two traits generated next to the classes, one copy
+per namespace. `OpenApiYii3Validation` is the interpreter and its `validateOpenApiConstraints()` entry.
+`OpenApiYii3WireFormat` carries the framework's data-set contract — `getRules()`, `hasProperty()`,
+`getPropertyValue()`, `getData()`, which is what makes presence idiomatic — and `jsonSerialize()`, which
+writes what `getData()` returns: dates and enums in wire form, `{}` when empty (the object itself, a map
+in it, a map's value or a list's item too). The copies `withProvided()` / `withoutProperty()` and the raw
+input checks a property's `#[Callback]` names live there too. The class keeps only the constants they
+read (`OPENAPI_PROPERTY_NAMES`, `OPENAPI_WRITE_ONLY`, `OPENAPI_TEMPORAL_FORMATS`, `OPENAPI_WIRE_SHAPES`).
 
 `skipOnEmpty: new WhenNull()` is on EVERY validator rule, required and nullable properties included. It
 is the framework's own condition, and `getPropertyValue()` answers null for a key the payload never

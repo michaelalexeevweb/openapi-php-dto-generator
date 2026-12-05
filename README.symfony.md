@@ -79,7 +79,9 @@ final class User
 }
 ```
 
-Building one by hand: a class with an optional field, or a required one with a schema `default`, also
+## Building a DTO by hand
+
+A class with an optional field, or a required one with a schema `default`, also
 gets `create()`, which takes every field in one expression — required ones as in the constructor,
 optional ones by name. It writes what it is passed: `null` for a field the schema lets be null is
 `"field": null`, and a left-out argument of such a field is its default — `null`, or the schema
@@ -752,8 +754,8 @@ Symfony would fill it. An inline `enum` on a path parameter is generated either 
 
 Symfony's `DateTimeNormalizer` has one fixed pattern per context, which cannot express what OpenAPI
 asks for: `format: date` must stay a date, and a `date-time` must keep the sub-second precision the
-payload carried. So a date property hands the serializer a formatter of the DTO's own, through
-Symfony's `#[Context]` callback — the same rule runtime mode uses — and nothing has to be registered:
+payload carried. So a date property hands the serializer a formatter of the DTO's own (from the
+`OpenApiSymfonyWireFormat` trait generated next to it), through Symfony's `#[Context]` callback — the same rule runtime mode uses — and nothing has to be registered:
 
 ```php
 #[Context(normalizationContext: [
@@ -781,7 +783,8 @@ Where the items are really dates and where they are strings differs by mode — 
 
 A property declared `type: object` with `additionalProperties` becomes a PHP `array`, and PHP cannot
 tell an empty map from an empty list — the serializer wrote an empty one as `[]` where the schema says
-an object. The property's `#[Context]` now carries a callback of the DTO's own (`writeOpenApiObjects()`)
+an object. The property's `#[Context]` now carries a callback of the DTO's own (`writeOpenApiObjects()`, from
+`OpenApiSymfonyWireFormat`, reading the class's `OPENAPI_WIRE_SHAPES`)
 and `PRESERVE_EMPTY_OBJECTS`: an empty map is handed back as an empty `ArrayObject`, which the
 serializer keeps and the JSON encoder writes as `{}` — on its own, inside a nested object, as the value
 of a map and as the item of a list. Nothing for the caller to pass:

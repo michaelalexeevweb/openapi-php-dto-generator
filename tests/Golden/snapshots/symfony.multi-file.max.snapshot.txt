@@ -1,4 +1,4 @@
-# symfony mode — 10 files, 4825 lines
+# symfony mode — 11 files, 4994 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # Circle.php
@@ -6,6 +6,7 @@
 # FrameMaterial.php
 # Gallery.php
 # OpenApiSymfonyValidation.php
+# OpenApiSymfonyWireFormat.php
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiSymfonyValidation.php
@@ -83,10 +84,7 @@ final class Circle implements Shape
     }
 
     /**
-     * The DTO in one expression: required properties as in the constructor, optional ones by name.
-     * Each argument is written as passed: `null` is written as `null` where the schema lets the field be
-     * null, and means "not set" anywhere else. A response that leaves a key out is built from
-     * an array by the serializer's `denormalize()`, or with the setters (README.symfony).
+     * The DTO in one expression; what `null` and a left-out argument write: README.symfony, "Building a DTO by hand".
      */
     public static function create(
         string $kind,
@@ -201,10 +199,7 @@ final class Frame
     }
 
     /**
-     * The DTO in one expression: required properties as in the constructor, optional ones by name.
-     * Each argument is written as passed: `null` is written as `null` where the schema lets the field be
-     * null, and means "not set" anywhere else. A response that leaves a key out is built from
-     * an array by the serializer's `denormalize()`, or with the setters (README.symfony).
+     * The DTO in one expression; what `null` and a left-out argument write: README.symfony, "Building a DTO by hand".
      */
     public static function create(
         FrameMaterial $material,
@@ -270,20 +265,12 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use ArrayObject;
 use GoldenCorpus\Shared\Colour;
 use GoldenCorpus\Shared\Palette;
 use Symfony\Component\Serializer\Attribute\Context;
 use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Validator\Constraints as Assert;
-use Symfony\Component\Validator\Context\ExecutionContextInterface;
-
-use function array_map;
-use function is_array;
-use function str_starts_with;
-use function strpos;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -294,6 +281,7 @@ use function substr;
 final class Gallery
 {
     use OpenApiSymfonyValidation;
+    use OpenApiSymfonyWireFormat;
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -531,10 +519,7 @@ final class Gallery
     }
 
     /**
-     * The DTO in one expression: required properties as in the constructor, optional ones by name.
-     * Each argument is written as passed: `null` is written as `null` where the schema lets the field be
-     * null, and means "not set" anywhere else. A response that leaves a key out is built from
-     * an array by the serializer's `denormalize()`, or with the setters (README.symfony).
+     * The DTO in one expression; what `null` and a left-out argument write: README.symfony, "Building a DTO by hand".
      *
      * @param ?array<Circle> $exhibits
      */
@@ -574,47 +559,6 @@ final class Gallery
         }
 
         return $dto;
-    }
-
-    /**
-     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
-     * The serializer calls it through the property's #[Context] callback, and keeps the empty array
-     * object it returns under `PRESERVE_EMPTY_OBJECTS`; a value of a date map is formatted first.
-     */
-    public static function writeOpenApiObjects(mixed $value, object $object, string $attribute): mixed
-    {
-        [$shape, $formatter] = self::OPENAPI_WIRE_SHAPES[$attribute] ?? ['', null];
-        if ($formatter !== null) {
-            $value = self::{$formatter}($value);
-        }
-
-        return $shape === '' ? $value : self::openApiEmptyObjects($value, $shape);
-    }
-
-    /**
-     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
-     */
-    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
-    {
-        if (!is_array($value)) {
-            return $value;
-        }
-        $opening = strpos($shape, '<');
-        if ($opening !== false) {
-            $itemShape = substr($shape, $opening + 1, -1);
-            $value = array_map(
-                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
-                $value,
-            );
-        }
-
-        return $value === [] && !str_starts_with($shape, 'list') ? new ArrayObject() : $value;
-    }
-
-    #[Assert\Callback]
-    public function validateOpenApiConstraints(ExecutionContextInterface $context): void
-    {
-        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**
@@ -665,6 +609,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
 use OverflowException;
+use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use stdClass;
 
@@ -755,6 +700,15 @@ trait OpenApiSymfonyValidation
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
 
     /**
+     * Symfony calls it through `#[Callback]`: the DTO's payload view judged against its own schema constant.
+     */
+    #[Callback]
+    public function validateOpenApiConstraints(ExecutionContextInterface $context): void
+    {
+        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
+    /**
      * Judges this DTO's payload view against `$schema` and reports every message as a violation, at the
      * field the message names.
      *
@@ -812,18 +766,18 @@ trait OpenApiSymfonyValidation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->jsonValueFingerprint($candidate));
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
+            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
             } elseif (!$matches) {
@@ -1033,7 +987,7 @@ trait OpenApiSymfonyValidation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && $this->schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = $this->toNumericConstraint($schema['minimum'] ?? null);
+            $minimum = $this->openApiNumericConstraint($schema['minimum'] ?? null);
 
             $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
             if (is_numeric($exclusiveMinimum)) {
@@ -1051,7 +1005,7 @@ trait OpenApiSymfonyValidation
                     $errors[] = sprintf('%s must be greater than or equal to %s', $path, $this->stringifyOpenApiNumber($minimum));
                 }
             }
-            $maximum = $this->toNumericConstraint($schema['maximum'] ?? null);
+            $maximum = $this->openApiNumericConstraint($schema['maximum'] ?? null);
 
             $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
             if (is_numeric($exclusiveMaximum)) {
@@ -1069,7 +1023,7 @@ trait OpenApiSymfonyValidation
                     $errors[] = sprintf('%s must be less than or equal to %s', $path, $this->stringifyOpenApiNumber($maximum));
                 }
             }
-            $multipleOf = $this->toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = $this->openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -1098,11 +1052,11 @@ trait OpenApiSymfonyValidation
 
         if (is_string($normalizedValue) && $this->schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = $this->toIntConstraint($schema['minLength'] ?? null);
+            $minLength = $this->openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
-            $maxLength = $this->toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = $this->openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -1166,12 +1120,12 @@ trait OpenApiSymfonyValidation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->toIntConstraint($schema['minItems'] ?? null);
+            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = $this->toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -1181,12 +1135,12 @@ trait OpenApiSymfonyValidation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = $this->toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = $this->toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -1194,7 +1148,7 @@ trait OpenApiSymfonyValidation
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = $this->jsonValueFingerprint($item);
+                    $fingerprint = $this->openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -1844,7 +1798,7 @@ trait OpenApiSymfonyValidation
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    private function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
         if ($depth >= 256) {
             return null;
@@ -1879,7 +1833,7 @@ trait OpenApiSymfonyValidation
         }
         $members = [];
         foreach ($value as $key => $item) {
-            $fingerprint = $this->jsonValueFingerprint($item, $depth + 1);
+            $fingerprint = $this->openApiJsonValueFingerprint($item, $depth + 1);
             if ($fingerprint === null) {
                 return null;
             }
@@ -2119,7 +2073,7 @@ trait OpenApiSymfonyValidation
         };
     }
 
-    private function toIntConstraint(mixed $value): ?int
+    private function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -2131,7 +2085,7 @@ trait OpenApiSymfonyValidation
         return null;
     }
 
-    private function toNumericConstraint(mixed $value): int|float|null
+    private function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }
@@ -2630,6 +2584,224 @@ trait OpenApiSymfonyValidation
     }
 }
 
+===== OpenApiSymfonyWireFormat.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use ArrayObject;
+use DateTimeInterface;
+
+use function array_map;
+use function explode;
+use function filter_var;
+use function is_array;
+use function is_int;
+use function is_string;
+use function str_starts_with;
+use function strpos;
+use function substr;
+
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_VALIDATE_BOOL;
+use const FILTER_VALIDATE_FLOAT;
+use const FILTER_VALIDATE_INT;
+
+/**
+ * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * How the Symfony-mode DTOs write their values to the wire and read a query list from it: the
+ * date formatters and the empty-object writer the serializer calls through a property's
+ * `#[Context]` callback, and the query-list readers. The only thing of a DTO they read is its
+ * `OPENAPI_WIRE_SHAPES` constant.
+ *
+ * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
+ * next to the DTOs that need it, the same bytes from every run.
+ */
+trait OpenApiSymfonyWireFormat
+{
+    /**
+     * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
+     * calls it through the property's #[Context] callback; a container is written item by item, and
+     * anything that is not a date passes through for validation to report.
+     */
+    public static function formatOpenApiDate(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::formatOpenApiDate(...), $value);
+        }
+
+        return $value instanceof DateTimeInterface ? $value->format('Y-m-d') : $value;
+    }
+
+    /**
+     * A `format: date-time` value the way the schema writes it, keeping the sub-second precision the
+     * value carries. The serializer calls it through the property's #[Context] callback; a container
+     * is written item by item, and anything that is not a date passes through for validation to report.
+     */
+    public static function formatOpenApiDateTime(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::formatOpenApiDateTime(...), $value);
+        }
+        if (!$value instanceof DateTimeInterface) {
+            return $value;
+        }
+
+        return $value->format('u') === '000000' ? $value->format('c') : $value->format('Y-m-d\TH:i:s.uP');
+    }
+
+    /**
+     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
+     * The serializer calls it through the property's #[Context] callback, and keeps the empty array
+     * object it returns under `PRESERVE_EMPTY_OBJECTS`; a value of a date map is formatted first.
+     */
+    public static function writeOpenApiObjects(mixed $value, object $object, string $attribute): mixed
+    {
+        [$shape, $formatter] = self::OPENAPI_WIRE_SHAPES[$attribute] ?? ['', null];
+        if ($formatter !== null) {
+            $value = self::{$formatter}($value);
+        }
+
+        return $shape === '' ? $value : self::openApiEmptyObjects($value, $shape);
+    }
+
+    /**
+     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     */
+    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $opening = strpos($shape, '<');
+        if ($opening !== false) {
+            $itemShape = substr($shape, $opening + 1, -1);
+            $value = array_map(
+                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
+                $value,
+            );
+        }
+
+        return $value === [] && !str_starts_with($shape, 'list') ? new ArrayObject() : $value;
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryInts(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryFloats(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryBools(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list in either form the URL carries it: PHP's `ids[]=1&ids[]=22` arrives as a list, the
+     * spec's own `ids=1,22` as one string, split here on the delimiter the parameter's `style` names.
+     * A parameter without one sends an item per key, so a lone string is a list of one. An empty value
+     * (`?ids=`) is no item, in either form, as the runtime reads it.
+     *
+     * @param array<mixed>|string $value
+     * @param ?non-empty-string $delimiter
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryList(array|string $value, ?string $delimiter): array
+    {
+        if (is_array($value)) {
+            return $value;
+        }
+        if ($value === '') {
+            return [];
+        }
+
+        return $delimiter === null ? [$value] : explode($delimiter, $value);
+    }
+
+    /**
+     * Query items read as cases of a string-backed enum. An item that names no case is kept, for
+     * validation to report at its index.
+     *
+     * @param class-string<\BackedEnum> $enum
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryEnums(string $enum, array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item) ? $enum::tryFrom($item) ?? $item : $item,
+            $items,
+        );
+    }
+
+    /**
+     * Query items read as cases of an int-backed enum. An item that names no case is kept, for
+     * validation to report at its index.
+     *
+     * @param class-string<\BackedEnum> $enum
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryIntEnums(string $enum, array $items): array
+    {
+        return array_map(
+            static function (mixed $item) use ($enum): mixed {
+                $number = is_string($item) ? filter_var($item, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) : null;
+
+                return is_int($number) ? $enum::tryFrom($number) ?? $item : $item;
+            },
+            $items,
+        );
+    }
+}
+
 ===== Shape.php =====
 <?php
 
@@ -2682,6 +2854,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
 use OverflowException;
+use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use stdClass;
 
@@ -2772,6 +2945,15 @@ trait OpenApiSymfonyValidation
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
 
     /**
+     * Symfony calls it through `#[Callback]`: the DTO's payload view judged against its own schema constant.
+     */
+    #[Callback]
+    public function validateOpenApiConstraints(ExecutionContextInterface $context): void
+    {
+        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
+    /**
      * Judges this DTO's payload view against `$schema` and reports every message as a violation, at the
      * field the message names.
      *
@@ -2829,18 +3011,18 @@ trait OpenApiSymfonyValidation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->jsonValueFingerprint($candidate));
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
+            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
             } elseif (!$matches) {
@@ -3050,7 +3232,7 @@ trait OpenApiSymfonyValidation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && $this->schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = $this->toNumericConstraint($schema['minimum'] ?? null);
+            $minimum = $this->openApiNumericConstraint($schema['minimum'] ?? null);
 
             $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
             if (is_numeric($exclusiveMinimum)) {
@@ -3068,7 +3250,7 @@ trait OpenApiSymfonyValidation
                     $errors[] = sprintf('%s must be greater than or equal to %s', $path, $this->stringifyOpenApiNumber($minimum));
                 }
             }
-            $maximum = $this->toNumericConstraint($schema['maximum'] ?? null);
+            $maximum = $this->openApiNumericConstraint($schema['maximum'] ?? null);
 
             $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
             if (is_numeric($exclusiveMaximum)) {
@@ -3086,7 +3268,7 @@ trait OpenApiSymfonyValidation
                     $errors[] = sprintf('%s must be less than or equal to %s', $path, $this->stringifyOpenApiNumber($maximum));
                 }
             }
-            $multipleOf = $this->toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = $this->openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -3115,11 +3297,11 @@ trait OpenApiSymfonyValidation
 
         if (is_string($normalizedValue) && $this->schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = $this->toIntConstraint($schema['minLength'] ?? null);
+            $minLength = $this->openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
-            $maxLength = $this->toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = $this->openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -3183,12 +3365,12 @@ trait OpenApiSymfonyValidation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->toIntConstraint($schema['minItems'] ?? null);
+            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = $this->toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -3198,12 +3380,12 @@ trait OpenApiSymfonyValidation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = $this->toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = $this->toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -3211,7 +3393,7 @@ trait OpenApiSymfonyValidation
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = $this->jsonValueFingerprint($item);
+                    $fingerprint = $this->openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -3861,7 +4043,7 @@ trait OpenApiSymfonyValidation
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    private function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
         if ($depth >= 256) {
             return null;
@@ -3896,7 +4078,7 @@ trait OpenApiSymfonyValidation
         }
         $members = [];
         foreach ($value as $key => $item) {
-            $fingerprint = $this->jsonValueFingerprint($item, $depth + 1);
+            $fingerprint = $this->openApiJsonValueFingerprint($item, $depth + 1);
             if ($fingerprint === null) {
                 return null;
             }
@@ -4136,7 +4318,7 @@ trait OpenApiSymfonyValidation
         };
     }
 
-    private function toIntConstraint(mixed $value): ?int
+    private function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -4148,7 +4330,7 @@ trait OpenApiSymfonyValidation
         return null;
     }
 
-    private function toNumericConstraint(mixed $value): int|float|null
+    private function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }
@@ -4658,7 +4840,6 @@ use Symfony\Component\Serializer\Attribute\Context;
 use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 use Symfony\Component\Validator\Constraints as Assert;
-use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -4753,10 +4934,7 @@ final class Palette
     }
 
     /**
-     * The DTO in one expression: required properties as in the constructor, optional ones by name.
-     * Each argument is written as passed: `null` is written as `null` where the schema lets the field be
-     * null, and means "not set" anywhere else. A response that leaves a key out is built from
-     * an array by the serializer's `denormalize()`, or with the setters (README.symfony).
+     * The DTO in one expression; what `null` and a left-out argument write: README.symfony, "Building a DTO by hand".
      *
      * @param ?array<string> $accents
      */
@@ -4774,12 +4952,6 @@ final class Palette
         }
 
         return $dto;
-    }
-
-    #[Assert\Callback]
-    public function validateOpenApiConstraints(ExecutionContextInterface $context): void
-    {
-        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
     }
 
     /**

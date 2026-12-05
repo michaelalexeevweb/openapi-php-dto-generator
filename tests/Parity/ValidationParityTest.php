@@ -18616,7 +18616,7 @@ final class ValidationParityTest extends TestCase
      * [{type: object}, {type: integer}]}`, `allOf: [{type: object}]`, a `null` member beside it — or one
      * list further down (`items: {type: array, items: {type: object}}`) goes back out as `{}` when
      * empty, as the plain `items: {type: object}` already did. Plain laravel wrote it `[]`: such items
-     * went through `toJsonValue()`, which cannot tell an empty object from an empty list, and a map of
+     * went through `openApiJsonValue()`, which cannot tell an empty object from an empty list, and a map of
      * `{type: object}` values lost the braces of an empty one the same way. A union that also admits an
      * array keeps writing the value as it is, `[]` for an empty one: the schema cannot say which it was.
      * laravel-data writes an empty map `[]` (README.support-matrix, "an empty map on the wire").

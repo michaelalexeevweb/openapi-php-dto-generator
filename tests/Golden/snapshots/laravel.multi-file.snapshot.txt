@@ -1,4 +1,4 @@
-# laravel mode — 13 files, 7009 lines
+# laravel mode — 15 files, 6806 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -9,9 +9,11 @@
 # FrameMaterial.php
 # Gallery.php
 # OpenApiLaravelValidation.php
+# OpenApiLaravelWireFormat.php
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiLaravelValidation.php
+# Shared/OpenApiLaravelWireFormat.php
 # Shared/Palette.php
 # Square.php
 
@@ -22,19 +24,8 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Closure;
-use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
-use LogicException;
-
-use function filter_var;
-use function floor;
-use function is_finite;
-use function is_float;
-use function is_string;
-use function trim;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -59,6 +50,8 @@ use function trim;
  */
 final class ApiTestGalleriesGetQueryParams implements JsonSerializable
 {
+    use OpenApiLaravelWireFormat;
+
     /**
      * The parameters Laravel's validation data does not hold — path, header, cookie — by OpenAPI name,
      * for code that validates the request without the generated FormRequest to bring in (README.laravel,
@@ -82,77 +75,8 @@ final class ApiTestGalleriesGetQueryParams implements JsonSerializable
     public static function rules(): array
     {
         return [
-            'galleryId' => self::withBlankStringValidation(['present', 'integer']),
+            'galleryId' => self::withOpenApiBlankStrings(['present', 'integer']),
         ];
-    }
-
-    /**
-     * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
-     * implicit rule checks only that skipped case, using the same native rules and translator.
-     *
-     * @param array<int, mixed> $rules
-     * @return array<int, mixed>
-     */
-    private static function withBlankStringValidation(array $rules): array
-    {
-        $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
-            /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
-            public bool $implicit = true;
-
-            private ?Validator $validator = null;
-
-            /** @param array<int, mixed> $rules */
-            public function __construct(private readonly array $rules)
-            {
-            }
-
-            public function setValidator(Validator $validator): static
-            {
-                $this->validator = $validator;
-
-                return $this;
-            }
-
-            public function validate(string $attribute, mixed $value, Closure $fail): void
-            {
-                if (!is_string($value) || trim($value) !== '') {
-                    return;
-                }
-                if ($this->validator === null) {
-                    throw new LogicException('The blank-string rule requires a validator.');
-                }
-
-                $validator = new class(
-                    translator: $this->validator->getTranslator(),
-                    data: ['value' => $value],
-                    rules: ['value' => $this->rules],
-                    attributes: ['value' => $this->validator->getDisplayableAttribute($attribute)],
-                ) extends Validator {
-                    /**
-                     * @param object|string $rule
-                     * @param string $attribute
-                     * @param mixed $value
-                     */
-                    protected function presentOrRuleIsImplicit($rule, $attribute, $value): bool
-                    {
-                        return $this->validatePresent($attribute, $value) || $this->isImplicit($rule);
-                    }
-                };
-                if ($validator->passes()) {
-                    return;
-                }
-                foreach ($validator->errors()->all() as $message) {
-                    $fail($message);
-                }
-            }
-
-            public function __toString(): string
-            {
-                return 'openapi_blank_string';
-            }
-        };
-
-        return $rules;
     }
 
     /**
@@ -170,7 +94,7 @@ final class ApiTestGalleriesGetQueryParams implements JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.galleryId' => self::withBlankStringValidation(['integer']),
+                $prefix . '.galleryId' => self::withOpenApiBlankStrings(['integer']),
             ],
             'objectPaths' => [
             ],
@@ -207,7 +131,7 @@ final class ApiTestGalleriesGetQueryParams implements JsonSerializable
     public static function fromValidated(array $data): self
     {
         $dto = new self(
-            galleryId: self::toIntValue($data['galleryId']),
+            galleryId: self::openApiIntValue($data['galleryId']),
         );
 
         return $dto;
@@ -219,36 +143,6 @@ final class ApiTestGalleriesGetQueryParams implements JsonSerializable
     }
 
     /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -257,17 +151,6 @@ final class ApiTestGalleriesGetQueryParams implements JsonSerializable
         $result['galleryId'] = $this->galleryId;
 
         return $result;
-    }
-
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<string, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
     }
 }
 
@@ -360,14 +243,10 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Closure;
 use GoldenCorpus\Shared\Colour;
-use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
-use LogicException;
 use stdClass;
 
 use function array_key_exists;
@@ -385,8 +264,6 @@ use function is_array;
 use function is_bool;
 use function is_finite;
 use function is_float;
-use function is_int;
-use function is_numeric;
 use function is_object;
 use function is_string;
 use function json_decode;
@@ -397,7 +274,6 @@ use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
-use function trim;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -421,6 +297,7 @@ use function trim;
 final class Circle implements Shape, JsonSerializable
 {
     use OpenApiLaravelValidation;
+    use OpenApiLaravelWireFormat;
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'fields' => [
@@ -463,79 +340,10 @@ final class Circle implements Shape, JsonSerializable
     public static function rules(): array
     {
         return [
-            'kind' => self::withBlankStringValidation(['present', 'string']),
-            'radius' => self::withBlankStringValidation(['present', 'numeric']),
-            'colour' => self::withBlankStringValidation(['sometimes', Rule::enum(Colour::class)]),
+            'kind' => self::withOpenApiBlankStrings(['present', 'string']),
+            'radius' => self::withOpenApiBlankStrings(['present', 'numeric']),
+            'colour' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Colour::class)]),
         ];
-    }
-
-    /**
-     * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
-     * implicit rule checks only that skipped case, using the same native rules and translator.
-     *
-     * @param array<int, mixed> $rules
-     * @return array<int, mixed>
-     */
-    private static function withBlankStringValidation(array $rules): array
-    {
-        $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
-            /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
-            public bool $implicit = true;
-
-            private ?Validator $validator = null;
-
-            /** @param array<int, mixed> $rules */
-            public function __construct(private readonly array $rules)
-            {
-            }
-
-            public function setValidator(Validator $validator): static
-            {
-                $this->validator = $validator;
-
-                return $this;
-            }
-
-            public function validate(string $attribute, mixed $value, Closure $fail): void
-            {
-                if (!is_string($value) || trim($value) !== '') {
-                    return;
-                }
-                if ($this->validator === null) {
-                    throw new LogicException('The blank-string rule requires a validator.');
-                }
-
-                $validator = new class(
-                    translator: $this->validator->getTranslator(),
-                    data: ['value' => $value],
-                    rules: ['value' => $this->rules],
-                    attributes: ['value' => $this->validator->getDisplayableAttribute($attribute)],
-                ) extends Validator {
-                    /**
-                     * @param object|string $rule
-                     * @param string $attribute
-                     * @param mixed $value
-                     */
-                    protected function presentOrRuleIsImplicit($rule, $attribute, $value): bool
-                    {
-                        return $this->validatePresent($attribute, $value) || $this->isImplicit($rule);
-                    }
-                };
-                if ($validator->passes()) {
-                    return;
-                }
-                foreach ($validator->errors()->all() as $message) {
-                    $fail($message);
-                }
-            }
-
-            public function __toString(): string
-            {
-                return 'openapi_blank_string';
-            }
-        };
-
-        return $rules;
     }
 
     /**
@@ -553,9 +361,9 @@ final class Circle implements Shape, JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.kind' => self::withBlankStringValidation(['string']),
-                $prefix . '.radius' => self::withBlankStringValidation(['numeric']),
-                $prefix . '.colour' => self::withBlankStringValidation([Rule::enum(Colour::class)]),
+                $prefix . '.kind' => self::withOpenApiBlankStrings(['string']),
+                $prefix . '.radius' => self::withOpenApiBlankStrings(['numeric']),
+                $prefix . '.colour' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
             ],
             'objectPaths' => [
             ],
@@ -698,7 +506,7 @@ final class Circle implements Shape, JsonSerializable
     {
         $dto = new self(
             kind: $data['kind'],
-            radius: self::toFloatValue($data['radius']),
+            radius: self::openApiFloatValue($data['radius']),
             colour: ($data['colour'] ?? null) === null ? null : Colour::from($data['colour']),
         );
         $dto->providedOpenApiKeys = array_keys($data);
@@ -806,14 +614,6 @@ final class Circle implements Shape, JsonSerializable
     }
 
     /**
-     * A `float` property's value as Laravel's `numeric` rule accepted it, numeric strings included.
-     */
-    private static function toFloatValue(mixed $value): mixed
-    {
-        return is_int($value) || (is_string($value) && is_numeric($value)) ? (float)$value : $value;
-    }
-
-    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -828,17 +628,6 @@ final class Circle implements Shape, JsonSerializable
 
         return $result;
     }
-
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<string, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
-    }
 }
 
 ===== Frame.php =====
@@ -848,14 +637,10 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Closure;
 use GoldenCorpus\Shared\Colour;
-use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
-use LogicException;
 use stdClass;
 
 use function array_keys;
@@ -863,8 +648,6 @@ use function array_shift;
 use function array_unique;
 use function array_values;
 use function explode;
-use function filter_var;
-use function floor;
 use function get_object_vars;
 use function in_array;
 use function is_array;
@@ -876,7 +659,6 @@ use function json_decode;
 use function ltrim;
 use function property_exists;
 use function str_starts_with;
-use function trim;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -901,6 +683,8 @@ use function trim;
  */
 final class Frame implements JsonSerializable
 {
+    use OpenApiLaravelWireFormat;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -936,79 +720,10 @@ final class Frame implements JsonSerializable
     public static function rules(): array
     {
         return [
-            'material' => self::withBlankStringValidation(['present', Rule::enum(FrameMaterial::class)]),
-            'border' => self::withBlankStringValidation(['sometimes', 'integer', 'min:1', 'max:100']),
-            'tint' => self::withBlankStringValidation(['sometimes', Rule::enum(Colour::class)]),
+            'material' => self::withOpenApiBlankStrings(['present', Rule::enum(FrameMaterial::class)]),
+            'border' => self::withOpenApiBlankStrings(['sometimes', 'integer', 'min:1', 'max:100']),
+            'tint' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Colour::class)]),
         ];
-    }
-
-    /**
-     * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
-     * implicit rule checks only that skipped case, using the same native rules and translator.
-     *
-     * @param array<int, mixed> $rules
-     * @return array<int, mixed>
-     */
-    private static function withBlankStringValidation(array $rules): array
-    {
-        $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
-            /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
-            public bool $implicit = true;
-
-            private ?Validator $validator = null;
-
-            /** @param array<int, mixed> $rules */
-            public function __construct(private readonly array $rules)
-            {
-            }
-
-            public function setValidator(Validator $validator): static
-            {
-                $this->validator = $validator;
-
-                return $this;
-            }
-
-            public function validate(string $attribute, mixed $value, Closure $fail): void
-            {
-                if (!is_string($value) || trim($value) !== '') {
-                    return;
-                }
-                if ($this->validator === null) {
-                    throw new LogicException('The blank-string rule requires a validator.');
-                }
-
-                $validator = new class(
-                    translator: $this->validator->getTranslator(),
-                    data: ['value' => $value],
-                    rules: ['value' => $this->rules],
-                    attributes: ['value' => $this->validator->getDisplayableAttribute($attribute)],
-                ) extends Validator {
-                    /**
-                     * @param object|string $rule
-                     * @param string $attribute
-                     * @param mixed $value
-                     */
-                    protected function presentOrRuleIsImplicit($rule, $attribute, $value): bool
-                    {
-                        return $this->validatePresent($attribute, $value) || $this->isImplicit($rule);
-                    }
-                };
-                if ($validator->passes()) {
-                    return;
-                }
-                foreach ($validator->errors()->all() as $message) {
-                    $fail($message);
-                }
-            }
-
-            public function __toString(): string
-            {
-                return 'openapi_blank_string';
-            }
-        };
-
-        return $rules;
     }
 
     /**
@@ -1026,9 +741,9 @@ final class Frame implements JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.material' => self::withBlankStringValidation([Rule::enum(FrameMaterial::class)]),
-                $prefix . '.border' => self::withBlankStringValidation(['integer', 'min:1', 'max:100']),
-                $prefix . '.tint' => self::withBlankStringValidation([Rule::enum(Colour::class)]),
+                $prefix . '.material' => self::withOpenApiBlankStrings([Rule::enum(FrameMaterial::class)]),
+                $prefix . '.border' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
+                $prefix . '.tint' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
             ],
             'objectPaths' => [
             ],
@@ -1166,7 +881,7 @@ final class Frame implements JsonSerializable
     {
         $dto = new self(
             material: FrameMaterial::from($data['material']),
-            border: ($data['border'] ?? null) === null ? null : self::toIntValue($data['border']),
+            border: ($data['border'] ?? null) === null ? null : self::openApiIntValue($data['border']),
             tint: ($data['tint'] ?? null) === null ? null : Colour::from($data['tint']),
         );
         $dto->providedOpenApiKeys = array_keys($data);
@@ -1212,36 +927,6 @@ final class Frame implements JsonSerializable
     }
 
     /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -1258,17 +943,6 @@ final class Frame implements JsonSerializable
         }
 
         return $result;
-    }
-
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<string, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
     }
 }
 
@@ -1364,16 +1038,12 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Closure;
 use GoldenCorpus\Shared\Colour;
 use GoldenCorpus\Shared\Palette;
-use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use InvalidArgumentException;
 use JsonSerializable;
-use LogicException;
 use stdClass;
 
 use function array_column;
@@ -1387,8 +1057,6 @@ use function array_slice;
 use function array_unique;
 use function array_values;
 use function explode;
-use function filter_var;
-use function floor;
 use function get_object_vars;
 use function implode;
 use function in_array;
@@ -1407,7 +1075,6 @@ use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
-use function trim;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1435,6 +1102,7 @@ use function trim;
 final class Gallery implements JsonSerializable
 {
     use OpenApiLaravelValidation;
+    use OpenApiLaravelWireFormat;
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
         'fields' => [
@@ -1653,88 +1321,19 @@ final class Gallery implements JsonSerializable
     public static function rules(): array
     {
         return [
-            'title' => self::withBlankStringValidation(['present', 'string']),
-            'featured' => self::withBlankStringValidation(['present']),
-            'frame' => self::withBlankStringValidation(['present', 'array']),
-            'exhibits' => self::withBlankStringValidation(['sometimes', 'list']),
-            'exhibits.*' => self::withBlankStringValidation(['array']),
-            'colour' => self::withBlankStringValidation(['sometimes', Rule::enum(Colour::class)]),
-            'hex' => self::withBlankStringValidation(['sometimes', 'string', 'regex:#^\#[0-9a-f]{6}$#uD']),
-            'size' => self::withBlankStringValidation(['sometimes', 'integer', 'min:1', 'max:100']),
-            'palette' => self::withBlankStringValidation(['sometimes', 'array']),
-            'shade' => self::withBlankStringValidation(['sometimes', Rule::enum(Colour::class)]),
-            'frameSize' => self::withBlankStringValidation(['sometimes', 'integer', 'min:1', 'max:100']),
+            'title' => self::withOpenApiBlankStrings(['present', 'string']),
+            'featured' => self::withOpenApiBlankStrings(['present']),
+            'frame' => self::withOpenApiBlankStrings(['present', 'array']),
+            'exhibits' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+            'exhibits.*' => self::withOpenApiBlankStrings(['array']),
+            'colour' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Colour::class)]),
+            'hex' => self::withOpenApiBlankStrings(['sometimes', 'string', 'regex:#^\#[0-9a-f]{6}$#uD']),
+            'size' => self::withOpenApiBlankStrings(['sometimes', 'integer', 'min:1', 'max:100']),
+            'palette' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Colour::class)]),
+            'frameSize' => self::withOpenApiBlankStrings(['sometimes', 'integer', 'min:1', 'max:100']),
             ...self::openApiNestedParts()['rules'],
         ];
-    }
-
-    /**
-     * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
-     * implicit rule checks only that skipped case, using the same native rules and translator.
-     *
-     * @param array<int, mixed> $rules
-     * @return array<int, mixed>
-     */
-    private static function withBlankStringValidation(array $rules): array
-    {
-        $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
-            /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
-            public bool $implicit = true;
-
-            private ?Validator $validator = null;
-
-            /** @param array<int, mixed> $rules */
-            public function __construct(private readonly array $rules)
-            {
-            }
-
-            public function setValidator(Validator $validator): static
-            {
-                $this->validator = $validator;
-
-                return $this;
-            }
-
-            public function validate(string $attribute, mixed $value, Closure $fail): void
-            {
-                if (!is_string($value) || trim($value) !== '') {
-                    return;
-                }
-                if ($this->validator === null) {
-                    throw new LogicException('The blank-string rule requires a validator.');
-                }
-
-                $validator = new class(
-                    translator: $this->validator->getTranslator(),
-                    data: ['value' => $value],
-                    rules: ['value' => $this->rules],
-                    attributes: ['value' => $this->validator->getDisplayableAttribute($attribute)],
-                ) extends Validator {
-                    /**
-                     * @param object|string $rule
-                     * @param string $attribute
-                     * @param mixed $value
-                     */
-                    protected function presentOrRuleIsImplicit($rule, $attribute, $value): bool
-                    {
-                        return $this->validatePresent($attribute, $value) || $this->isImplicit($rule);
-                    }
-                };
-                if ($validator->passes()) {
-                    return;
-                }
-                foreach ($validator->errors()->all() as $message) {
-                    $fail($message);
-                }
-            }
-
-            public function __toString(): string
-            {
-                return 'openapi_blank_string';
-            }
-        };
-
-        return $rules;
     }
 
     /**
@@ -1778,16 +1377,16 @@ final class Gallery implements JsonSerializable
         $parts = [
             [
                 'rules' => [
-                    $prefix . '.title' => self::withBlankStringValidation(['string']),
-                    $prefix . '.frame' => self::withBlankStringValidation(['array']),
-                    $prefix . '.exhibits' => self::withBlankStringValidation(['list']),
-                    $prefix . '.exhibits.*' => self::withBlankStringValidation(['array']),
-                    $prefix . '.colour' => self::withBlankStringValidation([Rule::enum(Colour::class)]),
-                    $prefix . '.hex' => self::withBlankStringValidation(['string']),
-                    $prefix . '.size' => self::withBlankStringValidation(['integer', 'min:1', 'max:100']),
-                    $prefix . '.palette' => self::withBlankStringValidation(['array']),
-                    $prefix . '.shade' => self::withBlankStringValidation([Rule::enum(Colour::class)]),
-                    $prefix . '.frameSize' => self::withBlankStringValidation(['integer', 'min:1', 'max:100']),
+                    $prefix . '.title' => self::withOpenApiBlankStrings(['string']),
+                    $prefix . '.frame' => self::withOpenApiBlankStrings(['array']),
+                    $prefix . '.exhibits' => self::withOpenApiBlankStrings(['list']),
+                    $prefix . '.exhibits.*' => self::withOpenApiBlankStrings(['array']),
+                    $prefix . '.colour' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
+                    $prefix . '.hex' => self::withOpenApiBlankStrings(['string']),
+                    $prefix . '.size' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
+                    $prefix . '.palette' => self::withOpenApiBlankStrings(['array']),
+                    $prefix . '.shade' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
+                    $prefix . '.frameSize' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
                 ],
                 'objectPaths' => [
                     $prefix . '.featured',
@@ -1863,7 +1462,7 @@ final class Gallery implements JsonSerializable
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
             if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withRawJsonObjects($payload, json_decode($rawJson, false));
+                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
             }
             // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
             self::$openApiJsonShapesKnown = $rawJson !== null && $rawJson !== '';
@@ -1898,60 +1497,9 @@ final class Gallery implements JsonSerializable
             }
 
             if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawEmptyLists($validator, json_decode($rawJson, false), '');
+                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
             }
         });
-    }
-
-    /**
-     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
-     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
-     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
-     * object the client sent, and a PHP array left in the payload is a JSON array.
-     *
-     * @param array<array-key, mixed> $data
-     * @return array<array-key, mixed>
-     */
-    private static function withRawJsonObjects(array $data, mixed $raw): array
-    {
-        if (!$raw instanceof stdClass && !is_array($raw)) {
-            return $data;
-        }
-
-        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
-            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
-                continue;
-            }
-            $data[$key] = self::withRawJsonObjects($data[$key], $member);
-            if ($member instanceof stdClass) {
-                $data[$key] = (object)$data[$key];
-            }
-        }
-
-        return $data;
-    }
-
-    /**
-     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
-     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
-     */
-    private static function assertRawEmptyLists(Validator $validator, mixed $raw, string $path): void
-    {
-        if ($raw instanceof stdClass) {
-            $members = get_object_vars($raw);
-            $pathRules = $validator->getRules()[$path] ?? [];
-            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
-                $validator->addFailure($path, 'list');
-            }
-        } elseif (is_array($raw)) {
-            $members = $raw;
-        } else {
-            return;
-        }
-
-        foreach ($members as $key => $member) {
-            self::assertRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
-        }
     }
 
     /**
@@ -2051,10 +1599,10 @@ final class Gallery implements JsonSerializable
             exhibits: ($data['exhibits'] ?? null) === null ? null : array_map(static fn(array $item): Circle => Circle::fromValidated($item), $data['exhibits']),
             colour: ($data['colour'] ?? null) === null ? null : Colour::from($data['colour']),
             hex: ($data['hex'] ?? null) === null ? null : $data['hex'],
-            size: ($data['size'] ?? null) === null ? null : self::toIntValue($data['size']),
+            size: ($data['size'] ?? null) === null ? null : self::openApiIntValue($data['size']),
             palette: ($data['palette'] ?? null) === null ? null : Palette::fromValidated($data['palette']),
             shade: ($data['shade'] ?? null) === null ? null : Colour::from($data['shade']),
-            frameSize: ($data['frameSize'] ?? null) === null ? null : self::toIntValue($data['frameSize']),
+            frameSize: ($data['frameSize'] ?? null) === null ? null : self::openApiIntValue($data['frameSize']),
         );
         $dto->providedOpenApiKeys = array_keys($data);
 
@@ -2238,36 +1786,6 @@ final class Gallery implements JsonSerializable
     }
 
     /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -2306,17 +1824,6 @@ final class Gallery implements JsonSerializable
         }
 
         return $result;
-    }
-
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<string, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
     }
 }
 
@@ -2462,21 +1969,21 @@ trait OpenApiLaravelValidation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = self::jsonValueFingerprint($normalizedValue);
+            $fingerprint = self::openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== self::jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== self::openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = self::jsonValueFingerprint($normalizedValue);
+            $fingerprint = self::openApiJsonValueFingerprint($normalizedValue);
             $matches = false;
             if ($fingerprint !== null) {
                 foreach ($schema['enum'] as $candidate) {
-                    if ($fingerprint === self::jsonValueFingerprint($candidate)) {
+                    if ($fingerprint === self::openApiJsonValueFingerprint($candidate)) {
                         $matches = true;
                         break;
                     }
@@ -2689,7 +2196,7 @@ trait OpenApiLaravelValidation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && self::schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = self::toNumericConstraint($schema['minimum'] ?? null);
+            $minimum = self::openApiNumericConstraint($schema['minimum'] ?? null);
 
             $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
             if (is_numeric($exclusiveMinimum)) {
@@ -2707,7 +2214,7 @@ trait OpenApiLaravelValidation
                     $errors[] = sprintf('%s must be greater than or equal to %s', $path, self::stringifyOpenApiNumber($minimum));
                 }
             }
-            $maximum = self::toNumericConstraint($schema['maximum'] ?? null);
+            $maximum = self::openApiNumericConstraint($schema['maximum'] ?? null);
 
             $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
             if (is_numeric($exclusiveMaximum)) {
@@ -2725,7 +2232,7 @@ trait OpenApiLaravelValidation
                     $errors[] = sprintf('%s must be less than or equal to %s', $path, self::stringifyOpenApiNumber($maximum));
                 }
             }
-            $multipleOf = self::toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = self::openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -2754,11 +2261,11 @@ trait OpenApiLaravelValidation
 
         if (is_string($normalizedValue) && self::schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = self::toIntConstraint($schema['minLength'] ?? null);
+            $minLength = self::openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
-            $maxLength = self::toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = self::openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -2822,12 +2329,12 @@ trait OpenApiLaravelValidation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = self::toIntConstraint($schema['minItems'] ?? null);
+            $minItems = self::openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = self::toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = self::openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -2837,12 +2344,12 @@ trait OpenApiLaravelValidation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = self::toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = self::toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = self::openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -2850,7 +2357,7 @@ trait OpenApiLaravelValidation
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = self::jsonValueFingerprint($item);
+                    $fingerprint = self::openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -3460,7 +2967,7 @@ trait OpenApiLaravelValidation
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private static function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    private static function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
         if ($depth >= 256) {
             return null;
@@ -3490,7 +2997,7 @@ trait OpenApiLaravelValidation
         }
         $members = [];
         foreach ($value as $key => $item) {
-            $fingerprint = self::jsonValueFingerprint($item, $depth + 1);
+            $fingerprint = self::openApiJsonValueFingerprint($item, $depth + 1);
             if ($fingerprint === null) {
                 return null;
             }
@@ -3670,7 +3177,7 @@ trait OpenApiLaravelValidation
         };
     }
 
-    private static function toIntConstraint(mixed $value): ?int
+    private static function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -3682,7 +3189,7 @@ trait OpenApiLaravelValidation
         return null;
     }
 
-    private static function toNumericConstraint(mixed $value): int|float|null
+    private static function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }
@@ -4184,6 +3691,295 @@ trait OpenApiLaravelValidation
         $normalized = strtolower(trim(explode(';', $mediaType)[0]));
 
         return $normalized === 'application/json' || str_ends_with($normalized, '+json');
+    }
+}
+
+===== OpenApiLaravelWireFormat.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use BackedEnum;
+use Closure;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Contracts\Validation\ValidatorAwareRule;
+use Illuminate\Validation\Validator;
+use LogicException;
+use stdClass;
+
+use function array_is_list;
+use function array_key_exists;
+use function array_map;
+use function filter_var;
+use function floor;
+use function get_object_vars;
+use function in_array;
+use function is_array;
+use function is_finite;
+use function is_float;
+use function is_int;
+use function is_numeric;
+use function is_object;
+use function is_string;
+use function method_exists;
+use function preg_match;
+use function trim;
+
+/**
+ * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * How the Laravel-mode DTOs read a validated value and write themselves to JSON: the scalar
+ * coercions `fromValidated()` applies, the JSON-object writers `toArray()` uses, and
+ * `jsonSerialize()`; and the blank-string rule every rule list is wrapped in, with the raw-body
+ * checks `withValidator()` runs.
+ *
+ * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
+ * next to the DTOs that need it, the same bytes from every run.
+ */
+trait OpenApiLaravelWireFormat
+{
+    /**
+     * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
+     * implicit rule checks only that skipped case, using the same native rules and translator.
+     *
+     * @param array<int, mixed> $rules
+     * @return array<int, mixed>
+     */
+    private static function withOpenApiBlankStrings(array $rules): array
+    {
+        $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
+            /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
+            public bool $implicit = true;
+
+            private ?Validator $validator = null;
+
+            /** @param array<int, mixed> $rules */
+            public function __construct(private readonly array $rules)
+            {
+            }
+
+            public function setValidator(Validator $validator): static
+            {
+                $this->validator = $validator;
+
+                return $this;
+            }
+
+            public function validate(string $attribute, mixed $value, Closure $fail): void
+            {
+                if (!is_string($value) || trim($value) !== '') {
+                    return;
+                }
+                if ($this->validator === null) {
+                    throw new LogicException('The blank-string rule requires a validator.');
+                }
+
+                $validator = new class(
+                    translator: $this->validator->getTranslator(),
+                    data: ['value' => $value],
+                    rules: ['value' => $this->rules],
+                    attributes: ['value' => $this->validator->getDisplayableAttribute($attribute)],
+                ) extends Validator {
+                    /**
+                     * @param object|string $rule
+                     * @param string $attribute
+                     * @param mixed $value
+                     */
+                    protected function presentOrRuleIsImplicit($rule, $attribute, $value): bool
+                    {
+                        return $this->validatePresent($attribute, $value) || $this->isImplicit($rule);
+                    }
+                };
+                if ($validator->passes()) {
+                    return;
+                }
+                foreach ($validator->errors()->all() as $message) {
+                    $fail($message);
+                }
+            }
+
+            public function __toString(): string
+            {
+                return 'openapi_blank_string';
+            }
+        };
+
+        return $rules;
+    }
+
+    /**
+     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
+     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
+     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
+     * object the client sent, and a PHP array left in the payload is a JSON array.
+     *
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
+     */
+    private static function withOpenApiRawJsonObjects(array $data, mixed $raw): array
+    {
+        if (!$raw instanceof stdClass && !is_array($raw)) {
+            return $data;
+        }
+
+        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
+            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
+                continue;
+            }
+            $data[$key] = self::withOpenApiRawJsonObjects($data[$key], $member);
+            if ($member instanceof stdClass) {
+                $data[$key] = (object)$data[$key];
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
+     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
+     */
+    private static function assertOpenApiRawEmptyLists(Validator $validator, mixed $raw, string $path): void
+    {
+        if ($raw instanceof stdClass) {
+            $members = get_object_vars($raw);
+            $pathRules = $validator->getRules()[$path] ?? [];
+            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
+                $validator->addFailure($path, 'list');
+            }
+        } elseif (is_array($raw)) {
+            $members = $raw;
+        } else {
+            return;
+        }
+
+        foreach ($members as $key => $member) {
+            self::assertOpenApiRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
+        }
+    }
+
+    /**
+     * The error-bag key for a message about the object itself. An undeclared key, or a key a dependency
+     * requires, is the field the client got wrong, so it is named; anything else (`minProperties`, `not`,
+     * a conditional) is about the whole payload. Before 2.15.55 every such error had the key `""` and
+     * a message opening on a space.
+     */
+    private static function openApiObjectErrorKey(string $error): string
+    {
+        if (preg_match('/^payload has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1) {
+            return $match[1];
+        }
+
+        // `field "region" is required when code is present` — a dependency names the property it is about.
+        return preg_match('/^field "([^"]+)"/', $error, $match) === 1 ? $match[1] : 'payload';
+    }
+
+    /**
+     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
+     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
+     * fractional part is left alone: validation has already rejected it.
+     */
+    private static function openApiIntIfIntegral(mixed $value): mixed
+    {
+        return is_float($value) && is_finite($value) && floor($value) === $value
+            ? (int)$value
+            : $value;
+    }
+
+    /**
+     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
+     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
+     */
+    private static function openApiIntValue(mixed $value): mixed
+    {
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            return (int)$value;
+        }
+        if (is_string($value)) {
+            $parsed = filter_var($value, FILTER_VALIDATE_INT);
+
+            return $parsed === false ? $value : $parsed;
+        }
+
+        return $value;
+    }
+
+    /**
+     * A `float` property's value as Laravel's `numeric` rule accepted it, numeric strings included.
+     */
+    private static function openApiFloatValue(mixed $value): mixed
+    {
+        return is_int($value) || (is_string($value) && is_numeric($value)) ? (float)$value : $value;
+    }
+
+    /**
+     * A `bool` property's value as Laravel's `boolean` rule accepted it: `true`, `false`, `0`, `1`,
+     * `"0"`, `"1"`.
+     */
+    private static function openApiBoolValue(mixed $value): mixed
+    {
+        return in_array($value, [0, 1, '0', '1'], true) ? (bool)(int)$value : $value;
+    }
+
+    /**
+     * A map is a JSON object, at every level: `type: object` says so, and an empty one must encode as
+     * `{}` rather than `[]`. A list stays a list. A generated DTO among the values is written as its
+     * `toArray()` and an enum as its value — `json_encode()` would write the DTO's private state as `{}`.
+     */
+    private static function openApiJsonObjects(array $value, bool $asObject = true): array|object
+    {
+        $converted = [];
+        foreach ($value as $key => $item) {
+            // A nested value decides for itself: a list stays a list, a keyed array becomes an object.
+            // The caller decides for the value it owns, because an EMPTY map is a list by
+            // `array_is_list()` and must still encode as `{}`.
+            $converted[$key] = match (true) {
+                is_array($item) => self::openApiJsonObjects($item, !array_is_list($item)),
+                $item instanceof BackedEnum => $item->value,
+                is_object($item) && method_exists($item, 'toArray') => $item->toArray() ?: new stdClass(),
+                default => $item,
+            };
+        }
+
+        return $asObject ? (object)$converted : $converted;
+    }
+
+    /**
+     * A value whose type the document leaves open — the items of a list of a union of classes, or a
+     * union of a list and a map — written as the wire needs it, at every level: a generated DTO as its
+     * `toArray()`, an enum as its value, a keyed array as an object, a list as a list.
+     */
+    private static function openApiJsonValue(mixed $value): mixed
+    {
+        if ($value instanceof BackedEnum) {
+            return $value->value;
+        }
+        if (is_object($value) && method_exists($value, 'toArray')) {
+            $array = $value->toArray();
+
+            return $array === [] ? new stdClass() : $array;
+        }
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        $converted = array_map(self::openApiJsonValue(...), $value);
+
+        return array_is_list($value) ? $converted : (object)$converted;
+    }
+
+    /**
+     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
+     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
+     *
+     * @return array<array-key, mixed>|object
+     */
+    public function jsonSerialize(): array|object
+    {
+        return $this->toArray() ?: (object)[];
     }
 }
 
@@ -4388,21 +4184,21 @@ trait OpenApiLaravelValidation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = self::jsonValueFingerprint($normalizedValue);
+            $fingerprint = self::openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== self::jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== self::openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = self::jsonValueFingerprint($normalizedValue);
+            $fingerprint = self::openApiJsonValueFingerprint($normalizedValue);
             $matches = false;
             if ($fingerprint !== null) {
                 foreach ($schema['enum'] as $candidate) {
-                    if ($fingerprint === self::jsonValueFingerprint($candidate)) {
+                    if ($fingerprint === self::openApiJsonValueFingerprint($candidate)) {
                         $matches = true;
                         break;
                     }
@@ -4615,7 +4411,7 @@ trait OpenApiLaravelValidation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && self::schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = self::toNumericConstraint($schema['minimum'] ?? null);
+            $minimum = self::openApiNumericConstraint($schema['minimum'] ?? null);
 
             $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
             if (is_numeric($exclusiveMinimum)) {
@@ -4633,7 +4429,7 @@ trait OpenApiLaravelValidation
                     $errors[] = sprintf('%s must be greater than or equal to %s', $path, self::stringifyOpenApiNumber($minimum));
                 }
             }
-            $maximum = self::toNumericConstraint($schema['maximum'] ?? null);
+            $maximum = self::openApiNumericConstraint($schema['maximum'] ?? null);
 
             $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
             if (is_numeric($exclusiveMaximum)) {
@@ -4651,7 +4447,7 @@ trait OpenApiLaravelValidation
                     $errors[] = sprintf('%s must be less than or equal to %s', $path, self::stringifyOpenApiNumber($maximum));
                 }
             }
-            $multipleOf = self::toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = self::openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -4680,11 +4476,11 @@ trait OpenApiLaravelValidation
 
         if (is_string($normalizedValue) && self::schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = self::toIntConstraint($schema['minLength'] ?? null);
+            $minLength = self::openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
-            $maxLength = self::toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = self::openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -4748,12 +4544,12 @@ trait OpenApiLaravelValidation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = self::toIntConstraint($schema['minItems'] ?? null);
+            $minItems = self::openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = self::toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = self::openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -4763,12 +4559,12 @@ trait OpenApiLaravelValidation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = self::toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = self::toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = self::openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -4776,7 +4572,7 @@ trait OpenApiLaravelValidation
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = self::jsonValueFingerprint($item);
+                    $fingerprint = self::openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -5386,7 +5182,7 @@ trait OpenApiLaravelValidation
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private static function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    private static function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
         if ($depth >= 256) {
             return null;
@@ -5416,7 +5212,7 @@ trait OpenApiLaravelValidation
         }
         $members = [];
         foreach ($value as $key => $item) {
-            $fingerprint = self::jsonValueFingerprint($item, $depth + 1);
+            $fingerprint = self::openApiJsonValueFingerprint($item, $depth + 1);
             if ($fingerprint === null) {
                 return null;
             }
@@ -5596,7 +5392,7 @@ trait OpenApiLaravelValidation
         };
     }
 
-    private static function toIntConstraint(mixed $value): ?int
+    private static function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -5608,7 +5404,7 @@ trait OpenApiLaravelValidation
         return null;
     }
 
-    private static function toNumericConstraint(mixed $value): int|float|null
+    private static function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }
@@ -6113,130 +5909,53 @@ trait OpenApiLaravelValidation
     }
 }
 
-===== Shared/Palette.php =====
+===== Shared/OpenApiLaravelWireFormat.php =====
 <?php
 
 declare(strict_types=1);
 
 namespace GoldenCorpus\Shared;
 
+use BackedEnum;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Contracts\Validation\ValidatorAwareRule;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
-use JsonSerializable;
 use LogicException;
 use stdClass;
 
+use function array_is_list;
 use function array_key_exists;
-use function array_keys;
 use function array_map;
-use function array_shift;
-use function array_slice;
-use function array_unique;
-use function array_values;
-use function explode;
 use function filter_var;
 use function floor;
 use function get_object_vars;
-use function implode;
 use function in_array;
 use function is_array;
-use function is_bool;
 use function is_finite;
 use function is_float;
+use function is_int;
+use function is_numeric;
 use function is_object;
 use function is_string;
-use function json_decode;
+use function method_exists;
 use function preg_match;
-use function preg_match_all;
-use function property_exists;
-use function str_ends_with;
-use function str_starts_with;
-use function strlen;
-use function substr;
 use function trim;
 
 /**
- * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * NOTE: This trait is auto-generated from an OpenAPI schema.
  * Do not edit this file manually.
- * @see ../../../../OpenApiExamples/example-multi-file/shared/colours.yaml
  *
- * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
- * validator, and `fromValidated()` builds this object from what it validated:
+ * How the Laravel-mode DTOs read a validated value and write themselves to JSON: the scalar
+ * coercions `fromValidated()` applies, the JSON-object writers `toArray()` uses, and
+ * `jsonSerialize()`; and the blank-string rule every rule list is wrapped in, with the raw-body
+ * checks `withValidator()` runs.
  *
- *     $validator = $factory->make($data, Palette::rules());
- *     Palette::withValidator($validator, $rawBody);
- *     $dto = Palette::fromValidated($validator->validate());
- *
- * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
- * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
- *
- * `PalettePayload` is the payload in wire form, as `fromValidated()` takes it.
- *
- * @phpstan-type PalettePayload array{primary: string, accents?: list<string>, swatchSize?: int}
+ * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
+ * next to the DTOs that need it, the same bytes from every run.
  */
-final class Palette implements JsonSerializable
+trait OpenApiLaravelWireFormat
 {
-    use OpenApiLaravelValidation;
-
-    private const array OPENAPI_VALIDATION_CONSTRAINTS = [
-        'fields' => [
-            'accents' => [
-                'items' => [
-                    'pattern' => '^#[0-9a-f]{6}$',
-                ],
-            ],
-        ],
-        'object' => [],
-    ];
-
-    /**
-     * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
-     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
-     * output and a key sent as null is written as null. A hand-built instance gets every optional
-     * argument that differs from its default: a response built in code must not lose a field it was
-     * given; every one with a schema default — the value is known either way; and every one the schema
-     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
-     * it holds. `withProvided()` names any other key the output needs.
-     *
-     * @var array<int, string>
-     */
-    private array $providedOpenApiKeys = [];
-
-    /**
-     * @param ?array<string> $accents
-     */
-    public function __construct(
-        private readonly Colour $primary,
-        private readonly ?array $accents = null,
-        private readonly ?int $swatchSize = null,
-    ) {
-        if ($accents !== null) {
-            $this->providedOpenApiKeys[] = 'accents';
-        }
-        if ($swatchSize !== null) {
-            $this->providedOpenApiKeys[] = 'swatchSize';
-        }
-    }
-
-    /**
-     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
-     * what the request payload carries, not the PHP property names.
-     *
-     * @return array<string, array<int, mixed>>
-     */
-    public static function rules(): array
-    {
-        return [
-            'primary' => self::withBlankStringValidation(['present', Rule::enum(Colour::class)]),
-            'accents' => self::withBlankStringValidation(['sometimes', 'list']),
-            'accents.*' => self::withBlankStringValidation(['string']),
-            'swatchSize' => self::withBlankStringValidation(['sometimes', 'integer', 'min:1', 'max:100']),
-        ];
-    }
-
     /**
      * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
      * implicit rule checks only that skipped case, using the same native rules and translator.
@@ -6244,7 +5963,7 @@ final class Palette implements JsonSerializable
      * @param array<int, mixed> $rules
      * @return array<int, mixed>
      */
-    private static function withBlankStringValidation(array $rules): array
+    private static function withOpenApiBlankStrings(array $rules): array
     {
         $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
             /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
@@ -6307,6 +6026,297 @@ final class Palette implements JsonSerializable
     }
 
     /**
+     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
+     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
+     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
+     * object the client sent, and a PHP array left in the payload is a JSON array.
+     *
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
+     */
+    private static function withOpenApiRawJsonObjects(array $data, mixed $raw): array
+    {
+        if (!$raw instanceof stdClass && !is_array($raw)) {
+            return $data;
+        }
+
+        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
+            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
+                continue;
+            }
+            $data[$key] = self::withOpenApiRawJsonObjects($data[$key], $member);
+            if ($member instanceof stdClass) {
+                $data[$key] = (object)$data[$key];
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
+     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
+     */
+    private static function assertOpenApiRawEmptyLists(Validator $validator, mixed $raw, string $path): void
+    {
+        if ($raw instanceof stdClass) {
+            $members = get_object_vars($raw);
+            $pathRules = $validator->getRules()[$path] ?? [];
+            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
+                $validator->addFailure($path, 'list');
+            }
+        } elseif (is_array($raw)) {
+            $members = $raw;
+        } else {
+            return;
+        }
+
+        foreach ($members as $key => $member) {
+            self::assertOpenApiRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
+        }
+    }
+
+    /**
+     * The error-bag key for a message about the object itself. An undeclared key, or a key a dependency
+     * requires, is the field the client got wrong, so it is named; anything else (`minProperties`, `not`,
+     * a conditional) is about the whole payload. Before 2.15.55 every such error had the key `""` and
+     * a message opening on a space.
+     */
+    private static function openApiObjectErrorKey(string $error): string
+    {
+        if (preg_match('/^payload has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1) {
+            return $match[1];
+        }
+
+        // `field "region" is required when code is present` — a dependency names the property it is about.
+        return preg_match('/^field "([^"]+)"/', $error, $match) === 1 ? $match[1] : 'payload';
+    }
+
+    /**
+     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
+     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
+     * fractional part is left alone: validation has already rejected it.
+     */
+    private static function openApiIntIfIntegral(mixed $value): mixed
+    {
+        return is_float($value) && is_finite($value) && floor($value) === $value
+            ? (int)$value
+            : $value;
+    }
+
+    /**
+     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
+     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
+     */
+    private static function openApiIntValue(mixed $value): mixed
+    {
+        if (is_float($value) && is_finite($value) && floor($value) === $value) {
+            return (int)$value;
+        }
+        if (is_string($value)) {
+            $parsed = filter_var($value, FILTER_VALIDATE_INT);
+
+            return $parsed === false ? $value : $parsed;
+        }
+
+        return $value;
+    }
+
+    /**
+     * A `float` property's value as Laravel's `numeric` rule accepted it, numeric strings included.
+     */
+    private static function openApiFloatValue(mixed $value): mixed
+    {
+        return is_int($value) || (is_string($value) && is_numeric($value)) ? (float)$value : $value;
+    }
+
+    /**
+     * A `bool` property's value as Laravel's `boolean` rule accepted it: `true`, `false`, `0`, `1`,
+     * `"0"`, `"1"`.
+     */
+    private static function openApiBoolValue(mixed $value): mixed
+    {
+        return in_array($value, [0, 1, '0', '1'], true) ? (bool)(int)$value : $value;
+    }
+
+    /**
+     * A map is a JSON object, at every level: `type: object` says so, and an empty one must encode as
+     * `{}` rather than `[]`. A list stays a list. A generated DTO among the values is written as its
+     * `toArray()` and an enum as its value — `json_encode()` would write the DTO's private state as `{}`.
+     */
+    private static function openApiJsonObjects(array $value, bool $asObject = true): array|object
+    {
+        $converted = [];
+        foreach ($value as $key => $item) {
+            // A nested value decides for itself: a list stays a list, a keyed array becomes an object.
+            // The caller decides for the value it owns, because an EMPTY map is a list by
+            // `array_is_list()` and must still encode as `{}`.
+            $converted[$key] = match (true) {
+                is_array($item) => self::openApiJsonObjects($item, !array_is_list($item)),
+                $item instanceof BackedEnum => $item->value,
+                is_object($item) && method_exists($item, 'toArray') => $item->toArray() ?: new stdClass(),
+                default => $item,
+            };
+        }
+
+        return $asObject ? (object)$converted : $converted;
+    }
+
+    /**
+     * A value whose type the document leaves open — the items of a list of a union of classes, or a
+     * union of a list and a map — written as the wire needs it, at every level: a generated DTO as its
+     * `toArray()`, an enum as its value, a keyed array as an object, a list as a list.
+     */
+    private static function openApiJsonValue(mixed $value): mixed
+    {
+        if ($value instanceof BackedEnum) {
+            return $value->value;
+        }
+        if (is_object($value) && method_exists($value, 'toArray')) {
+            $array = $value->toArray();
+
+            return $array === [] ? new stdClass() : $array;
+        }
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        $converted = array_map(self::openApiJsonValue(...), $value);
+
+        return array_is_list($value) ? $converted : (object)$converted;
+    }
+
+    /**
+     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
+     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
+     *
+     * @return array<array-key, mixed>|object
+     */
+    public function jsonSerialize(): array|object
+    {
+        return $this->toArray() ?: (object)[];
+    }
+}
+
+===== Shared/Palette.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus\Shared;
+
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
+use JsonSerializable;
+use stdClass;
+
+use function array_key_exists;
+use function array_keys;
+use function array_map;
+use function array_shift;
+use function array_slice;
+use function array_unique;
+use function array_values;
+use function explode;
+use function get_object_vars;
+use function implode;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function is_object;
+use function is_string;
+use function json_decode;
+use function preg_match;
+use function preg_match_all;
+use function property_exists;
+use function str_ends_with;
+use function str_starts_with;
+use function strlen;
+use function substr;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ * @see ../../../../OpenApiExamples/example-multi-file/shared/colours.yaml
+ *
+ * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
+ * validator, and `fromValidated()` builds this object from what it validated:
+ *
+ *     $validator = $factory->make($data, Palette::rules());
+ *     Palette::withValidator($validator, $rawBody);
+ *     $dto = Palette::fromValidated($validator->validate());
+ *
+ * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
+ * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+ *
+ * `PalettePayload` is the payload in wire form, as `fromValidated()` takes it.
+ *
+ * @phpstan-type PalettePayload array{primary: string, accents?: list<string>, swatchSize?: int}
+ */
+final class Palette implements JsonSerializable
+{
+    use OpenApiLaravelValidation;
+    use OpenApiLaravelWireFormat;
+
+    private const array OPENAPI_VALIDATION_CONSTRAINTS = [
+        'fields' => [
+            'accents' => [
+                'items' => [
+                    'pattern' => '^#[0-9a-f]{6}$',
+                ],
+            ],
+        ],
+        'object' => [],
+    ];
+
+    /**
+     * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
+     *
+     * @var array<int, string>
+     */
+    private array $providedOpenApiKeys = [];
+
+    /**
+     * @param ?array<string> $accents
+     */
+    public function __construct(
+        private readonly Colour $primary,
+        private readonly ?array $accents = null,
+        private readonly ?int $swatchSize = null,
+    ) {
+        if ($accents !== null) {
+            $this->providedOpenApiKeys[] = 'accents';
+        }
+        if ($swatchSize !== null) {
+            $this->providedOpenApiKeys[] = 'swatchSize';
+        }
+    }
+
+    /**
+     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
+     * what the request payload carries, not the PHP property names.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function rules(): array
+    {
+        return [
+            'primary' => self::withOpenApiBlankStrings(['present', Rule::enum(Colour::class)]),
+            'accents' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+            'accents.*' => self::withOpenApiBlankStrings(['string']),
+            'swatchSize' => self::withOpenApiBlankStrings(['sometimes', 'integer', 'min:1', 'max:100']),
+        ];
+    }
+
+    /**
      * What this class adds to the validation of a payload that holds it at `$prefix`: its dotted rules —
      * presence left out, no rule can say "required only if the parent has a value" — and the paths whose
      * wire shape is checked against the raw body. A parent asks for it instead of repeating it under
@@ -6321,10 +6331,10 @@ final class Palette implements JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.primary' => self::withBlankStringValidation([Rule::enum(Colour::class)]),
-                $prefix . '.accents' => self::withBlankStringValidation(['list']),
-                $prefix . '.accents.*' => self::withBlankStringValidation(['string']),
-                $prefix . '.swatchSize' => self::withBlankStringValidation(['integer', 'min:1', 'max:100']),
+                $prefix . '.primary' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
+                $prefix . '.accents' => self::withOpenApiBlankStrings(['list']),
+                $prefix . '.accents.*' => self::withOpenApiBlankStrings(['string']),
+                $prefix . '.swatchSize' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
             ],
             'objectPaths' => [
             ],
@@ -6371,7 +6381,7 @@ final class Palette implements JsonSerializable
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
             if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withRawJsonObjects($payload, json_decode($rawJson, false));
+                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
             }
 
             foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
@@ -6389,60 +6399,9 @@ final class Palette implements JsonSerializable
             }
 
             if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawEmptyLists($validator, json_decode($rawJson, false), '');
+                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
             }
         });
-    }
-
-    /**
-     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
-     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
-     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
-     * object the client sent, and a PHP array left in the payload is a JSON array.
-     *
-     * @param array<array-key, mixed> $data
-     * @return array<array-key, mixed>
-     */
-    private static function withRawJsonObjects(array $data, mixed $raw): array
-    {
-        if (!$raw instanceof stdClass && !is_array($raw)) {
-            return $data;
-        }
-
-        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
-            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
-                continue;
-            }
-            $data[$key] = self::withRawJsonObjects($data[$key], $member);
-            if ($member instanceof stdClass) {
-                $data[$key] = (object)$data[$key];
-            }
-        }
-
-        return $data;
-    }
-
-    /**
-     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
-     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
-     */
-    private static function assertRawEmptyLists(Validator $validator, mixed $raw, string $path): void
-    {
-        if ($raw instanceof stdClass) {
-            $members = get_object_vars($raw);
-            $pathRules = $validator->getRules()[$path] ?? [];
-            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
-                $validator->addFailure($path, 'list');
-            }
-        } elseif (is_array($raw)) {
-            $members = $raw;
-        } else {
-            return;
-        }
-
-        foreach ($members as $key => $member) {
-            self::assertRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
-        }
     }
 
     /**
@@ -6526,7 +6485,7 @@ final class Palette implements JsonSerializable
         $dto = new self(
             primary: Colour::from($data['primary']),
             accents: ($data['accents'] ?? null) === null ? null : $data['accents'],
-            swatchSize: ($data['swatchSize'] ?? null) === null ? null : self::toIntValue($data['swatchSize']),
+            swatchSize: ($data['swatchSize'] ?? null) === null ? null : self::openApiIntValue($data['swatchSize']),
         );
         $dto->providedOpenApiKeys = array_keys($data);
 
@@ -6641,36 +6600,6 @@ final class Palette implements JsonSerializable
     }
 
     /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -6688,17 +6617,6 @@ final class Palette implements JsonSerializable
 
         return $result;
     }
-
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<string, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
-    }
 }
 
 ===== Square.php =====
@@ -6708,18 +6626,12 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Closure;
-use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
-use LogicException;
 use stdClass;
 
 use function array_shift;
 use function explode;
-use function filter_var;
-use function floor;
 use function get_object_vars;
 use function is_array;
 use function is_bool;
@@ -6728,7 +6640,6 @@ use function is_float;
 use function is_string;
 use function json_decode;
 use function property_exists;
-use function trim;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -6748,6 +6659,8 @@ use function trim;
  */
 final class Square implements Shape, JsonSerializable
 {
+    use OpenApiLaravelWireFormat;
+
     public function __construct(
         private readonly string $kind,
         private readonly int $side,
@@ -6763,78 +6676,9 @@ final class Square implements Shape, JsonSerializable
     public static function rules(): array
     {
         return [
-            'kind' => self::withBlankStringValidation(['present', 'string']),
-            'side' => self::withBlankStringValidation(['present', 'integer', 'min:1', 'max:100']),
+            'kind' => self::withOpenApiBlankStrings(['present', 'string']),
+            'side' => self::withOpenApiBlankStrings(['present', 'integer', 'min:1', 'max:100']),
         ];
-    }
-
-    /**
-     * Laravel skips ordinary rules for blank strings. OpenAPI treats them as present values, so an
-     * implicit rule checks only that skipped case, using the same native rules and translator.
-     *
-     * @param array<int, mixed> $rules
-     * @return array<int, mixed>
-     */
-    private static function withBlankStringValidation(array $rules): array
-    {
-        $rules[] = new class($rules) implements ValidationRule, ValidatorAwareRule {
-            /** Runs for a blank string too, which Laravel skips for an ordinary rule. */
-            public bool $implicit = true;
-
-            private ?Validator $validator = null;
-
-            /** @param array<int, mixed> $rules */
-            public function __construct(private readonly array $rules)
-            {
-            }
-
-            public function setValidator(Validator $validator): static
-            {
-                $this->validator = $validator;
-
-                return $this;
-            }
-
-            public function validate(string $attribute, mixed $value, Closure $fail): void
-            {
-                if (!is_string($value) || trim($value) !== '') {
-                    return;
-                }
-                if ($this->validator === null) {
-                    throw new LogicException('The blank-string rule requires a validator.');
-                }
-
-                $validator = new class(
-                    translator: $this->validator->getTranslator(),
-                    data: ['value' => $value],
-                    rules: ['value' => $this->rules],
-                    attributes: ['value' => $this->validator->getDisplayableAttribute($attribute)],
-                ) extends Validator {
-                    /**
-                     * @param object|string $rule
-                     * @param string $attribute
-                     * @param mixed $value
-                     */
-                    protected function presentOrRuleIsImplicit($rule, $attribute, $value): bool
-                    {
-                        return $this->validatePresent($attribute, $value) || $this->isImplicit($rule);
-                    }
-                };
-                if ($validator->passes()) {
-                    return;
-                }
-                foreach ($validator->errors()->all() as $message) {
-                    $fail($message);
-                }
-            }
-
-            public function __toString(): string
-            {
-                return 'openapi_blank_string';
-            }
-        };
-
-        return $rules;
     }
 
     /**
@@ -6852,8 +6696,8 @@ final class Square implements Shape, JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.kind' => self::withBlankStringValidation(['string']),
-                $prefix . '.side' => self::withBlankStringValidation(['integer', 'min:1', 'max:100']),
+                $prefix . '.kind' => self::withOpenApiBlankStrings(['string']),
+                $prefix . '.side' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
             ],
             'objectPaths' => [
             ],
@@ -6980,7 +6824,7 @@ final class Square implements Shape, JsonSerializable
     {
         $dto = new self(
             kind: $data['kind'],
-            side: self::toIntValue($data['side']),
+            side: self::openApiIntValue($data['side']),
         );
 
         return $dto;
@@ -6997,36 +6841,6 @@ final class Square implements Shape, JsonSerializable
     }
 
     /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -7036,16 +6850,5 @@ final class Square implements Shape, JsonSerializable
         $result['side'] = $this->side;
 
         return $result;
-    }
-
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<string, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
     }
 }

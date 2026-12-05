@@ -85,8 +85,9 @@ final class ReferenceScopeTest extends TestCase
         $generated = $this->generatedSources($this->root);
         $signed = current(array_filter($generated, static fn(string $code): bool => str_contains($code, 'final class SignedStroke')));
         $this->assertIsString($signed);
-        // The list two files away keeps its dates, read through both references.
-        $this->assertStringContainsString('Y-m-d', $signed);
+        // The list two files away keeps its dates, read through both references. yii3 names the format
+        // in a constant its wire-format trait reads; the others spell the date pattern in the class.
+        $this->assertStringContainsString($mode === GenerationMode::Yii3->value ? "'dates' => 'date'" : 'Y-m-d', $signed);
         if (in_array($mode, [GenerationMode::Runtime->value, GenerationMode::Symfony->value], true)) {
             return;
         }

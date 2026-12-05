@@ -271,8 +271,11 @@ final class GenerateDtoCommand extends Command
         'parent', 'resource', 'self', 'string', 'true', 'void',
     ];
 
-    /** The validation traits the framework modes write next to their DTOs — see `interpreterTraitName()`. */
-    private const array VALIDATION_TRAIT_NAMES = ['OpenApiSymfonyValidation', 'OpenApiLaravelValidation', 'OpenApiYii3Validation'];
+    /** The traits the framework modes write next to their DTOs — see `interpreterTraitName()`, `wireFormatTraitName()`. */
+    private const array GENERATED_TRAIT_NAMES = [
+        'OpenApiSymfonyValidation', 'OpenApiLaravelValidation', 'OpenApiYii3Validation',
+        'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat',
+    ];
 
     /** A PHP namespace name: identifier segments joined by single backslashes. */
     private const string NAMESPACE_NAME_PATTERN = '/^[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*(?:\\\[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)*$/D';
@@ -3819,8 +3822,8 @@ final class GenerateDtoCommand extends Command
         $generatedCount = 0;
         /** @var array<string, true> $generatedClasses */
         $generatedClasses = [];
-        /** @var array<string, string> $interpreterTraitPlacements namespace => output directory of a DTO using the trait */
-        $interpreterTraitPlacements = [];
+        /** @var array<string, array<string, string>> $traitPlacements trait => namespace => output directory of a DTO using it */
+        $traitPlacements = [];
 
         foreach ($this->dtoSchemas as $className => $schemaDefinition) {
             // A component schema whose top-level type is `array` is a type alias (a list), not an
@@ -3848,14 +3851,14 @@ final class GenerateDtoCommand extends Command
                 $this->warnAboutUnhydratableUnionProperties($className, $schemaMetadata['properties']);
                 $namespace = $this->schemaNamespaces[$className] ?? $this->baseNamespace;
                 $outputDirectory = $this->schemaOutputDirectories[$className] ?? $this->baseOutputDirectory;
-                $this->forgetInterpreterTraitUse();
+                $this->forgetRenderedClassTraits();
                 $classCode = $this->renderDtoClass(
                     namespace: $namespace,
                     className: $className,
                     schemaMetadata: $schemaMetadata,
                 );
-                if ($this->renderedClassUsesInterpreterTrait) {
-                    $interpreterTraitPlacements[$namespace] = $outputDirectory;
+                foreach (array_keys($this->renderedClassTraits) as $traitName) {
+                    $traitPlacements[$traitName][$namespace] = $outputDirectory;
                 }
             } finally {
                 $this->constraintSourceFile = null;
@@ -3914,27 +3917,30 @@ final class GenerateDtoCommand extends Command
             $generatedCount++;
         }
 
-        // One copy of the mode's validation trait next to the DTOs that `use` it — a `--ref` placement
-        // gets its own. Queued after every class, so a schema class of the same name is already known.
-        foreach ($interpreterTraitPlacements as $namespace => $outputDirectory) {
-            $traitName = $this->interpreterTraitName();
-            $fqcn = strtolower(trim($namespace, '\\') . '\\' . $traitName);
-            if (array_key_exists($fqcn, $generatedClasses)) {
-                throw new RuntimeException(sprintf(
-                    'A generated class is named %s in namespace %s, which is the name of the validation trait '
-                    . 'the generated DTOs there use. Rename the schema (or move it with --ref).',
-                    $traitName,
-                    trim($namespace, '\\'),
-                ));
+        // One copy of each of the mode's traits next to the DTOs that `use` it — a `--ref` placement gets
+        // its own. Queued after every class, so a schema class of the same name is already known.
+        ksort($traitPlacements);
+        foreach ($traitPlacements as $traitName => $placements) {
+            foreach ($placements as $namespace => $outputDirectory) {
+                $fqcn = strtolower(trim($namespace, '\\') . '\\' . $traitName);
+                if (array_key_exists($fqcn, $generatedClasses)) {
+                    throw new RuntimeException(sprintf(
+                        'A generated class is named %s in namespace %s, which is the name of the %s trait '
+                        . 'the generated DTOs there use. Rename the schema (or move it with --ref).',
+                        $traitName,
+                        trim($namespace, '\\'),
+                        $traitName === $this->interpreterTraitName() ? 'validation' : 'wire-format',
+                    ));
+                }
+                $this->queueGeneratedClass(
+                    namespace: $namespace,
+                    className: $traitName,
+                    filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $traitName . '.php',
+                    content: $this->renderGeneratedTrait(traitName: $traitName, namespace: $namespace),
+                    files: $pendingFiles,
+                    classes: $generatedClasses,
+                );
             }
-            $this->queueGeneratedClass(
-                namespace: $namespace,
-                className: $traitName,
-                filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $traitName . '.php',
-                content: $this->renderValidationTrait($namespace),
-                files: $pendingFiles,
-                classes: $generatedClasses,
-            );
         }
 
         // Last, when every schema — declared, extracted and synthesised — is registered, and still
@@ -13207,10 +13213,20 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * The mode's validation trait for one namespace — see `RendersSchemaInterpreter::renderInterpreterTraitFile()`.
+     * One of the mode's traits for one namespace — see `RendersSchemaInterpreter::renderGeneratedTraitFile()`.
      */
-    private function renderValidationTrait(string $namespace): string
+    private function renderGeneratedTrait(string $traitName, string $namespace): string
     {
+        if ($traitName === $this->wireFormatTraitName()) {
+            return match ($this->attributeMode) {
+                self::ATTRIBUTE_MODE_SYMFONY => $this->renderSymfonyWireFormatTrait($namespace),
+                self::ATTRIBUTE_MODE_LARAVEL => $this->renderLaravelWireFormatTrait($namespace),
+                self::ATTRIBUTE_MODE_LARAVEL_DATA => $this->renderLaravelDataWireFormatTrait($namespace),
+                self::ATTRIBUTE_MODE_YII3 => $this->renderYii3WireFormatTrait($namespace),
+                default => throw new RuntimeException(sprintf('Mode %s has no wire-format trait.', $this->attributeMode)),
+            };
+        }
+
         return match ($this->attributeMode) {
             self::ATTRIBUTE_MODE_SYMFONY => $this->renderSymfonyValidationTrait($namespace),
             self::ATTRIBUTE_MODE_LARAVEL, self::ATTRIBUTE_MODE_LARAVEL_DATA => $this->renderLaravelValidationTrait($namespace),
@@ -14935,8 +14951,8 @@ final class GenerateDtoCommand extends Command
             if (preg_match('/^namespace ([^;\s]+);$/m', $contents, $namespaceMatch) !== 1) {
                 continue;
             }
-            // The validation trait names no class of the document, so its imports shadow nothing it means.
-            if (in_array(basename($path, '.php'), self::VALIDATION_TRAIT_NAMES, true)) {
+            // A generated trait names no class of the document, so its imports shadow nothing it means.
+            if (in_array(basename($path, '.php'), self::GENERATED_TRAIT_NAMES, true)) {
                 continue;
             }
             preg_match_all('/^use ([A-Za-z0-9_\\\]+)(?: as ([A-Za-z0-9_]+))?;$/m', $contents, $imports, PREG_SET_ORDER);

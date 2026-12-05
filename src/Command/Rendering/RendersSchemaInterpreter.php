@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Rendering;
 
+use LogicException;
 use OpenapiPhpDtoGenerator\Command\Target\Emission\Syntax;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
@@ -48,8 +49,13 @@ trait RendersSchemaInterpreter
      */
     private bool $interpreterRendersEveryBranch = false;
 
-    /** Whether the class being rendered `use`s the mode's validation trait; reset before each class. */
-    private bool $renderedClassUsesInterpreterTrait = false;
+    /**
+     * The generated traits the class being rendered `use`s, by name; reset before each class. The command
+     * writes one copy of each next to the classes that list it.
+     *
+     * @var array<string, true>
+     */
+    private array $renderedClassTraits = [];
 
     /**
      * The RFC 3339 shape of a `format: date-time` string, as the interpreter checks it before its
@@ -169,15 +175,108 @@ PHP;
     private const array OPENAPI_RECURSIVE_SCHEMAS = {$recursiveLiteral};
 PHP;
         }
-        $this->renderedClassUsesInterpreterTrait = true;
+        $this->renderedClassTraits[$this->interpreterTraitName()] = true;
 
         return "    private const array OPENAPI_VALIDATION_CONSTRAINTS = {$constraintsLiteral};{$recursiveSchemaConsts}";
     }
 
-    /** Called before each class is rendered: whether it `use`s the trait is that class's own answer. */
-    private function forgetInterpreterTraitUse(): void
+    /** Called before each class is rendered: which traits it `use`s is that class's own answer. */
+    private function forgetRenderedClassTraits(): void
     {
-        $this->renderedClassUsesInterpreterTrait = false;
+        $this->renderedClassTraits = [];
+    }
+
+    /**
+     * The `use` line of a generated trait, recorded for the class being rendered so its namespace gets a
+     * copy of the trait.
+     */
+    private function generatedTraitUse(string $traitName): string
+    {
+        $this->renderedClassTraits[$traitName] = true;
+
+        return '    use ' . $traitName . ';';
+    }
+
+    /**
+     * The `use` lines of a framework-mode DTO, one per line: the validation trait when the class has
+     * constants for it, then the mode's wire-format trait when `$usesWireFormat`.
+     */
+    private function generatedTraitUses(string $interpreterConstants, bool $usesWireFormat): string
+    {
+        $uses = [];
+        if ($interpreterConstants !== '') {
+            $uses[] = $this->generatedTraitUse($this->interpreterTraitName());
+        }
+        if ($usesWireFormat) {
+            $uses[] = $this->generatedTraitUse($this->wireFormatTraitName());
+        }
+
+        return implode("\n", $uses);
+    }
+
+    /**
+     * The `use` lines a template prints before the class is known to need them: Laravel's classes call
+     * the traits' helpers from many conditional blocks, so the rendered class is what answers which traits
+     * it uses — {@see withGeneratedTraitUses()}.
+     */
+    private const string GENERATED_TRAIT_USES_PLACEHOLDER = '    use OpenApiGeneratedTraitUses;';
+
+    /**
+     * Replaces the placeholder with the traits the rendered class needs: the validation trait when it has
+     * interpreter constants or calls one of `$validationHelpers`, the wire-format trait when
+     * `$usesWireFormat` or it calls one of `$wireHelpers`. A helper called by a class without the
+     * placeholder is a generator bug, and fails here rather than in the consumer's application.
+     *
+     * @param array<int, string> $validationHelpers
+     * @param array<int, string> $wireHelpers
+     */
+    private function withGeneratedTraitUses(
+        string $php,
+        bool $usesValidation,
+        bool $usesWireFormat,
+        array $validationHelpers,
+        array $wireHelpers,
+    ): string {
+        foreach ($validationHelpers as $helper) {
+            $usesValidation = $usesValidation || str_contains($php, 'self::' . $helper . '(');
+        }
+        foreach ($wireHelpers as $helper) {
+            $usesWireFormat = $usesWireFormat || str_contains($php, 'self::' . $helper . '(');
+        }
+        $uses = [];
+        if ($usesValidation) {
+            $uses[] = $this->generatedTraitUse($this->interpreterTraitName());
+        }
+        if ($usesWireFormat) {
+            $uses[] = $this->generatedTraitUse($this->wireFormatTraitName());
+        }
+        if (!str_contains($php, self::GENERATED_TRAIT_USES_PLACEHOLDER)) {
+            if ($uses !== []) {
+                throw new LogicException('A generated class calls a trait helper but has no place for the trait use.');
+            }
+
+            return $php;
+        }
+
+        return $uses === []
+            ? (string)preg_replace('/^' . preg_quote(self::GENERATED_TRAIT_USES_PLACEHOLDER, '/') . '\n\n?/m', '', $php)
+            : str_replace(self::GENERATED_TRAIT_USES_PLACEHOLDER, implode("\n", $uses), $php);
+    }
+
+    /**
+     * The name of this mode's wire-format trait: the helpers every DTO of the mode carried verbatim,
+     * reading the class only through its own constants. Refused like the validation trait when a schema
+     * class of the namespace has the name.
+     */
+    private function wireFormatTraitName(): string
+    {
+        return match ($this->attributeMode) {
+            self::ATTRIBUTE_MODE_SYMFONY => 'OpenApiSymfonyWireFormat',
+            self::ATTRIBUTE_MODE_LARAVEL => 'OpenApiLaravelWireFormat',
+            self::ATTRIBUTE_MODE_LARAVEL_DATA => 'OpenApiLaravelDataWireFormat',
+            self::ATTRIBUTE_MODE_YII3 => 'OpenApiYii3WireFormat',
+            default => throw new RuntimeException(sprintf('Mode %s has no wire-format trait.', $this->attributeMode)),
+        };
     }
 
     /**
@@ -193,14 +292,6 @@ PHP;
             self::ATTRIBUTE_MODE_YII3 => 'OpenApiYii3Validation',
             default => throw new RuntimeException(sprintf('Mode %s has no validation trait.', $this->attributeMode)),
         };
-    }
-
-    /**
-     * The `use` line a DTO carries when it needs the interpreter, or '' when it does not.
-     */
-    private function interpreterTraitUse(string $constants): string
-    {
-        return $constants === '' ? '' : '    use ' . $this->interpreterTraitName() . ';';
     }
 
     /**
@@ -244,8 +335,22 @@ PHP;
      */
     private function renderInterpreterTraitFile(string $namespace, string $purpose, string $methods): string
     {
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: $this->interpreterTraitName(),
+            purpose: $purpose,
+            body: "    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;\n\n" . $methods,
+        );
+    }
+
+    /**
+     * A generated trait file — the validation trait or the wire-format one. Same contract for both: the
+     * bytes depend on the mode and the PHP target alone, it holds no state, and each DTO that `use`s it
+     * passes its own constants in.
+     */
+    private function renderGeneratedTraitFile(string $namespace, string $traitName, string $purpose, string $body): string
+    {
         $namespaceLine = trim($namespace, '\\') === '' ? '' : 'namespace ' . trim($namespace, '\\') . ";\n\n";
-        $traitName = $this->interpreterTraitName();
         $content = <<<PHP
 <?php
 
@@ -262,9 +367,7 @@ declare(strict_types=1);
  */
 trait {$traitName}
 {
-    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
-
-{$methods}
+{$body}
 }
 
 PHP;
@@ -536,10 +639,10 @@ PHP;
         if ($hasConst) {
             $sections[] = <<<'PHP'
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
             if ($fingerprint === null) {
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->jsonValueFingerprint($schema['const'])) {
+            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
                 $expected = json_encode($schema['const']);
                 $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
             }
@@ -550,14 +653,14 @@ PHP;
         if ($hasEnum) {
             $enumMatch = $this->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES)
                 ? <<<'PHP'
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->jsonValueFingerprint($candidate));
+            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
 
 PHP
                 : <<<'PHP'
             $matches = false;
             if ($fingerprint !== null) {
                 foreach ($schema['enum'] as $candidate) {
-                    if ($fingerprint === $this->jsonValueFingerprint($candidate)) {
+                    if ($fingerprint === $this->openApiJsonValueFingerprint($candidate)) {
                         $matches = true;
                         break;
                     }
@@ -567,7 +670,7 @@ PHP
 PHP;
             $sections[] = <<<'PHP'
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->jsonValueFingerprint($normalizedValue);
+            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
 
 PHP . $enumMatch . <<<'PHP'
             if ($fingerprint === null) {
@@ -959,7 +1062,7 @@ PHP;
 
                 if ($hasInclusive) {
                     return <<<PHP
-            \${$reader} = \$this->toNumericConstraint(\$schema['{$inclusiveKey}'] ?? null);
+            \${$reader} = \$this->openApiNumericConstraint(\$schema['{$inclusiveKey}'] ?? null);
             if (\${$reader} !== null && !(\$normalizedValue {$comparison}= \${$reader})) {
                 \$errors[] = sprintf('%s {$inclusiveMessage} %s', \$path, \$this->stringifyOpenApiNumber(\${$reader}));
             }
@@ -974,18 +1077,18 @@ PHP;
             // there and inlined in the single-spelling one.
             $numericChecks = '';
             if ($hasMinimum && $hasExclusiveMinimum) {
-                $numericChecks .= "            \$minimum = \$this->toNumericConstraint(\$schema['minimum'] ?? null);\n\n";
+                $numericChecks .= "            \$minimum = \$this->openApiNumericConstraint(\$schema['minimum'] ?? null);\n\n";
             }
             $numericChecks .= $bound($hasMinimum, $hasExclusiveMinimum, 'minimum', 'exclusiveMinimum', 'minimum', '>', 'must be greater than', 'must be greater than or equal to');
 
             if ($hasMaximum && $hasExclusiveMaximum) {
-                $numericChecks .= "            \$maximum = \$this->toNumericConstraint(\$schema['maximum'] ?? null);\n\n";
+                $numericChecks .= "            \$maximum = \$this->openApiNumericConstraint(\$schema['maximum'] ?? null);\n\n";
             }
             $numericChecks .= $bound($hasMaximum, $hasExclusiveMaximum, 'maximum', 'exclusiveMaximum', 'maximum', '<', 'must be less than', 'must be less than or equal to');
 
             if ($hasMultipleOf) {
                 $numericChecks .= <<<'PHP'
-            $multipleOf = $this->toNumericConstraint($schema['multipleOf'] ?? null);
+            $multipleOf = $this->openApiNumericConstraint($schema['multipleOf'] ?? null);
             if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
                 // Two integers: exact, never through a float ratio.
                 if ($normalizedValue % $multipleOf !== 0) {
@@ -1040,7 +1143,7 @@ PHP;
             }
             if ($hasMinLength) {
                 $lengthChecks .= <<<'PHP'
-            $minLength = $this->toIntConstraint($schema['minLength'] ?? null);
+            $minLength = $this->openApiIntConstraint($schema['minLength'] ?? null);
             if ($minLength !== null && $length < $minLength) {
                 $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
             }
@@ -1049,7 +1152,7 @@ PHP;
             }
             if ($hasMaxLength) {
                 $lengthChecks .= <<<'PHP'
-            $maxLength = $this->toIntConstraint($schema['maxLength'] ?? null);
+            $maxLength = $this->openApiIntConstraint($schema['maxLength'] ?? null);
             if ($maxLength !== null && $length > $maxLength) {
                 $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
             }
@@ -1152,12 +1255,12 @@ PHP;
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->toIntConstraint($schema['minItems'] ?? null);
+            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
                 $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
             }
 
-            $maxItems = $this->toIntConstraint($schema['maxItems'] ?? null);
+            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
                 $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
             }
@@ -1167,12 +1270,12 @@ PHP;
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = $this->toIntConstraint($schema['minProperties'] ?? null);
+            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
-            $maxProperties = $this->toIntConstraint($schema['maxProperties'] ?? null);
+            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
                 $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
@@ -1180,7 +1283,7 @@ PHP;
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
                 $seen = [];
                 foreach ($valueArray as $item) {
-                    $fingerprint = $this->jsonValueFingerprint($item);
+                    $fingerprint = $this->openApiJsonValueFingerprint($item);
                     if ($fingerprint === null) {
                         $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
                         break;
@@ -2101,7 +2204,7 @@ PHP
      * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
      * A missing fingerprint means traversal could not finish; callers must reject it.
      */
-    private function jsonValueFingerprint(mixed \$value, int \$depth = 0): ?string
+    private function openApiJsonValueFingerprint(mixed \$value, int \$depth = 0): ?string
     {
         if (\$depth >= 256) {
             return null;
@@ -2131,7 +2234,7 @@ PHP
         }
         \$members = [];
         foreach (\$value as \$key => \$item) {
-            \$fingerprint = \$this->jsonValueFingerprint(\$item, \$depth + 1);
+            \$fingerprint = \$this->openApiJsonValueFingerprint(\$item, \$depth + 1);
             if (\$fingerprint === null) {
                 return null;
             }
@@ -2396,7 +2499,7 @@ PHP;
         if ($hasMinLength || $hasMaxLength || $needsCollectionCountValidation) {
             $sections[] = <<<'PHP'
 
-    private function toIntConstraint(mixed $value): ?int
+    private function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
@@ -2413,7 +2516,7 @@ PHP;
         if ($needsNumericValidation) {
             $sections[] = <<<'PHP'
 
-    private function toNumericConstraint(mixed $value): int|float|null
+    private function openApiNumericConstraint(mixed $value): int|float|null
     {
         return is_int($value) || is_float($value) ? $value : null;
     }

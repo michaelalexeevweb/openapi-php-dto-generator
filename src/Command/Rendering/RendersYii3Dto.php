@@ -148,6 +148,12 @@ trait RendersYii3Dto
     private ?array $yii3StringWireCache = null;
 
     /**
+     * Set while a trait is rendered: its bytes may not depend on the document's class names, so every
+     * library class is spelled out and left to the trait file's own imports.
+     */
+    private bool $yii3LibFullyQualified = false;
+
+    /**
      * The public static check a list-of-objects property's raw `#[Validate]` calls — see
      * `yii3ValidationAttributes()`.
      */
@@ -232,7 +238,7 @@ trait RendersYii3Dto
     {
         $fqcn ??= self::YII3_LIBRARY_CLASSES[$shortName] ?? $shortName;
 
-        return $this->namespaceDeclaresClass($shortName, $this->yii3RenderNamespace)
+        return $this->yii3LibFullyQualified || $this->namespaceDeclaresClass($shortName, $this->yii3RenderNamespace)
             ? '\\' . $fqcn
             : $shortName;
     }
@@ -364,10 +370,6 @@ trait RendersYii3Dto
             sourceImports: $sourceImports,
             entersInterpreter: $interpreter['entered'],
         );
-        if ($interpreter['entered']) {
-            $ruleImports[] = 'Yiisoft\Validator\Result';
-            $ruleImports[] = 'Yiisoft\Validator\ValidationContext';
-        }
 
         // Computed BEFORE the imports are written: without this the union interface is emitted and
         // nothing implements it, so a property typed by the union could never hold a branch.
@@ -385,22 +387,22 @@ trait RendersYii3Dto
         // "skipped intentionally", so a class implementing only `DataSetInterface` validates NOTHING
         // (a missing required property was accepted). `getRules()` re-exposes the attributes, so the
         // class still reads as attribute-driven.
-        // The globals the data-set methods use are IMPORTED, not spelled `\Foo` inline: every other
-        // name in the emitted file is imported, and a bare `ReflectionProperty` inside a namespaced
-        // class would resolve locally.
-        $useStatements[] = 'BackedEnum';
-        $useStatements[] = 'DateTimeInterface';
-        $useStatements[] = 'ReflectionProperty';
+        // The data-set methods themselves are the wire-format trait's (`renderYii3WireFormatTrait()`).
         $useStatements[] = 'Yiisoft\Validator\DataSetInterface';
         $useStatements[] = 'Yiisoft\Validator\RulesProviderInterface';
-        $useStatements[] = 'Yiisoft\Validator\Helper\ObjectParser';
         $implements[] = $this->yii3Lib('DataSetInterface');
         $implements[] = $this->yii3Lib('RulesProviderInterface');
         // `json_encode()` of a list holding these wrote the PHP objects — a date as
         // `{"date": …, "timezone_type": 3}`, an enum as `{}` — where every other mode writes the wire form.
         $useStatements[] = 'JsonSerializable';
-        $useStatements[] = 'stdClass';
         $implements[] = $this->yii3Lib('JsonSerializable');
+        // `new stdClass()` is the "not passed" marker of a constructor argument that may be null.
+        foreach ($parameters as $parameter) {
+            if ($parameter['constructorMarkerType'] !== null || $parameter['createMarker']) {
+                $useStatements[] = 'stdClass';
+                break;
+            }
+        }
 
         // Every DECISION is above this line; what follows is the shape of the file, and the shape
         // lives in the template — the same border the other four modes draw. It was the odd one out
@@ -438,18 +440,13 @@ trait RendersYii3Dto
             'params' => $parameters,
             'temporalParams' => $temporalParams,
             'shapedParams' => $shapedParams,
-            'interpreterTraitUse' => $this->interpreterTraitUse($interpreter['consts']),
+            'interpreterTraitUse' => $this->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
-            'interpreterMethodsBlock' => $interpreter['entered'] ? rtrim($interpreter['methods'], "\n") : '',
             // The payload view is a BLOCK rather than markup in the template, because the interpreter
             // repackaging splices the very same method into its own string — one source, two places it
             // can land.
             'standalonePayloadBlock' => rtrim($standalonePayload, "\n"),
             'listShapeBlock' => $listShapeBlock,
-            'libObjectParser' => $this->yii3Lib('ObjectParser'),
-            'libReflectionProperty' => $this->yii3Lib('ReflectionProperty'),
-            'libBackedEnum' => $this->yii3Lib('BackedEnum'),
-            'libDateTimeInterface' => $this->yii3Lib('DateTimeInterface'),
             'libStdClass' => $this->yii3Lib('stdClass', 'stdClass'),
             // Only the class branch of the template; the interface branch is entered above.
             'unionMembers' => null,
@@ -467,16 +464,8 @@ trait RendersYii3Dto
      */
     private function yii3ListShapeMethod(array $parameters, array &$ruleImports): string
     {
-        $called = [];
-        foreach ($parameters as $parameter) {
-            foreach ($parameter['attributes'] as $attribute) {
-                foreach ([self::YII3_LIST_SHAPE_METHOD, self::YII3_OBJECT_ITEM_METHOD, self::YII3_JSON_NUMBER_METHOD, self::YII3_INTEGER_RANGE_METHOD, self::YII3_PARAMETER_LIST_METHOD] as $method) {
-                    if (str_contains($attribute, "'" . $method . "'")) {
-                        $called[$method] = true;
-                    }
-                }
-            }
-        }
+        // The fixed checks — list shape, object item, JSON number, integer range, parameter list — and
+        // the exact-multiple helper are the wire-format trait's; only a divisor's own check is the class's.
         $divisors = [];
         foreach ($parameters as $parameter) {
             foreach ($parameter['attributes'] as $attribute) {
@@ -489,35 +478,17 @@ trait RendersYii3Dto
                 }
             }
         }
-        if ($called === [] && $divisors === []) {
+        if ($divisors === []) {
             return '';
         }
         $ruleImports[] = 'Yiisoft\Validator\Result';
         $ruleImports[] = 'Yiisoft\Validator\ValidationContext';
         $blocks = [];
-        if (array_key_exists(self::YII3_LIST_SHAPE_METHOD, $called)) {
-            $blocks[] = $this->yii3ListShapeMethodBody();
-        }
-        if (array_key_exists(self::YII3_OBJECT_ITEM_METHOD, $called)) {
-            $blocks[] = $this->yii3ObjectItemMethodBody();
-        }
-        if (array_key_exists(self::YII3_JSON_NUMBER_METHOD, $called)) {
-            $blocks[] = $this->yii3JsonNumberMethodBody();
-        }
-        if (array_key_exists(self::YII3_INTEGER_RANGE_METHOD, $called)) {
-            $blocks[] = $this->yii3IntegerRangeMethodBody();
-        }
-        if (array_key_exists(self::YII3_PARAMETER_LIST_METHOD, $called)) {
-            $blocks[] = $this->yii3ParameterListMethodBody();
-        }
         foreach ($divisors as $spelledDivisor) {
             $blocks[] = $this->yii3MultipleOfMethodBody(
                 spelledDivisor: $spelledDivisor,
                 divisor: strtr($spelledDivisor, array_flip(self::YII3_MULTIPLE_OF_NAME_SPELLING)),
             );
-        }
-        if ($divisors !== []) {
-            $blocks[] = $this->yii3RawMultipleHelperBody();
         }
 
         return implode("\n\n", $blocks);
@@ -2743,20 +2714,9 @@ trait RendersYii3Dto
             return ['consts' => '', 'methods' => '', 'entered' => false];
         }
 
-        // The three framework classes named in this signature go through yii3Lib() like every other,
-        // so a document that owns `Result`, `Callback` or `ValidationContext` still gets a file that
-        // loads. {@see NamesLibraryClasses}
-        $entry = <<<PHP
-    /**
-     * Entered once per object by the class-level #[Callback]: `\$value` IS this DTO.
-     */
-    private function validateOpenApiConstraints(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
-    {
-        return \$this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
-    }
-PHP;
-
-        return ['consts' => $consts, 'methods' => $entry, 'entered' => true];
+        // The entry the class-level `#[Callback(method:)]` names, `validateOpenApiConstraints()`, is the
+        // validation trait's, like the walker it enters.
+        return ['consts' => $consts, 'methods' => '', 'entered' => true];
     }
 
     /**
@@ -2766,6 +2726,14 @@ PHP;
     private function renderYii3ValidationTrait(string $namespace): string
     {
         $reporter = <<<'PHP'
+    /**
+     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
+     */
+    private function validateOpenApiConstraints(mixed $value, \Yiisoft\Validator\Rule\Callback $rule, \Yiisoft\Validator\ValidationContext $context): \Yiisoft\Validator\Result
+    {
+        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
     /**
      * Judges this DTO's payload view against `$schema`; the paths are set by the interpreter rather
      * than by a property label.
@@ -2901,6 +2869,39 @@ PHP;
     private function yii3RegexLiteral(string $pattern): string
     {
         return $this->phpStringLiteral(DtoServiceSupport::delimitPattern($pattern));
+    }
+
+    /**
+     * The wire-format trait of yii3 mode: the data-set contract every input class meets the same way
+     * (`getRules()`, `hasProperty()`, `getPropertyValue()`, `getData()`), its JSON form, the presence
+     * copies, and the raw checks a property's `#[Callback]` names. The class keeps the constants they
+     * read: `OPENAPI_PROPERTY_NAMES`, `OPENAPI_WRITE_ONLY`, `OPENAPI_TEMPORAL_FORMATS`, `OPENAPI_WIRE_SHAPES`.
+     */
+    private function renderYii3WireFormatTrait(string $namespace): string
+    {
+        $this->yii3LibFullyQualified = true;
+        try {
+            $methods = rtrim($this->renderTwig('trait.yii3.wire-format.php.twig', []))
+                . "\n\n" . implode("\n\n", [
+                    $this->yii3ListShapeMethodBody(),
+                    $this->yii3ObjectItemMethodBody(),
+                    $this->yii3JsonNumberMethodBody(),
+                    $this->yii3IntegerRangeMethodBody(),
+                    $this->yii3ParameterListMethodBody(),
+                    $this->yii3RawMultipleHelperBody(),
+                ]);
+        } finally {
+            $this->yii3LibFullyQualified = false;
+        }
+
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: $this->wireFormatTraitName(),
+            purpose: ' * What the yii3-mode input classes share around their data: the data-set contract the validator'
+                . "\n * reads, the wire form `getData()` and `json_encode()` write, the presence copies, and the raw"
+                . "\n * input checks a property's `#[Callback]` names. The class keeps the constants they read.",
+            body: $methods,
+        );
     }
 
     /**

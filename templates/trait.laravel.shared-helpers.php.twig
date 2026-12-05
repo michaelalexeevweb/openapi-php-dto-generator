@@ -1,0 +1,68 @@
+{% include 'laravel.blank-strings.php.twig' %}
+
+    /**
+     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
+     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
+     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
+     * object the client sent, and a PHP array left in the payload is a JSON array.
+     *
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
+     */
+    private static function withOpenApiRawJsonObjects(array $data, mixed $raw): array
+    {
+        if (!$raw instanceof \stdClass && !is_array($raw)) {
+            return $data;
+        }
+
+        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
+            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
+                continue;
+            }
+            $data[$key] = self::withOpenApiRawJsonObjects($data[$key], $member);
+            if ($member instanceof \stdClass) {
+                $data[$key] = (object)$data[$key];
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
+     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
+     */
+    private static function assertOpenApiRawEmptyLists(\Illuminate\Validation\Validator $validator, mixed $raw, string $path): void
+    {
+        if ($raw instanceof \stdClass) {
+            $members = get_object_vars($raw);
+            $pathRules = $validator->getRules()[$path] ?? [];
+            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
+                $validator->addFailure($path, 'list');
+            }
+        } elseif (is_array($raw)) {
+            $members = $raw;
+        } else {
+            return;
+        }
+
+        foreach ($members as $key => $member) {
+            self::assertOpenApiRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
+        }
+    }
+
+    /**
+     * The error-bag key for a message about the object itself. An undeclared key, or a key a dependency
+     * requires, is the field the client got wrong, so it is named; anything else (`minProperties`, `not`,
+     * a conditional) is about the whole payload. Before 2.15.55 every such error had the key `""` and
+     * a message opening on a space.
+     */
+    private static function openApiObjectErrorKey(string $error): string
+    {
+        if (preg_match('/^payload has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1) {
+            return $match[1];
+        }
+
+        // `field "region" is required when code is present` — a dependency names the property it is about.
+        return preg_match('/^field "([^"]+)"/', $error, $match) === 1 ? $match[1] : 'payload';
+    }

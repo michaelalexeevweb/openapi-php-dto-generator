@@ -181,6 +181,56 @@ final class SymfonyWireShapeTest extends TestCase
     }
 
     /**
+     * The callbacks a property's `#[Context]` names — `[self::class, 'writeOpenApiObjects']`,
+     * `[self::class, 'formatOpenApiDateTime']` — are methods of the wire-format trait, not of the class.
+     * The serializer resolves them on the class all the same, and the class itself declares none of them.
+     */
+    public function testTheContextCallbacksResolveFromTheWireFormatTrait(): void
+    {
+        $namespace = 'WireFromTrait';
+        $target = $this->outputDirectory . '/' . $namespace;
+        (new GenerateDtoCommand())->generateFromArray([
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Ledger' => [
+                        'type' => 'object',
+                        'required' => ['counts', 'at', 'days'],
+                        'properties' => [
+                            'counts' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+                            'at' => ['type' => 'string', 'format' => 'date-time'],
+                            'days' => ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'format' => 'date']],
+                        ],
+                    ],
+                ],
+            ],
+        ], $target, $namespace, 'symfony');
+        require_once $target . '/Ledger.php';
+        $ledger = $namespace . '\Ledger';
+
+        $source = (string)file_get_contents($target . '/Ledger.php');
+        $this->assertStringContainsString('use OpenApiSymfonyWireFormat;', $source);
+        $this->assertStringNotContainsString('function writeOpenApiObjects', $source);
+        $this->assertStringNotContainsString('function formatOpenApiDateTime', $source);
+        foreach (['writeOpenApiObjects', 'formatOpenApiDateTime', 'formatOpenApiDate'] as $callback) {
+            $this->assertTrue(is_callable([$ledger, $callback]), $callback);
+            $declaredIn = (string)(new ReflectionMethod($ledger, $callback))->getFileName();
+            $this->assertSame('OpenApiSymfonyWireFormat.php', basename($declaredIn), $callback);
+        }
+
+        $built = new $ledger(
+            counts: [],
+            at: new DateTimeImmutable('2026-03-10T12:00:00.250000+00:00'),
+            days: ['mon' => new DateTimeImmutable('2026-03-09T08:00:00+00:00')],
+        );
+        $this->assertSame(
+            expected: '{"counts":{},"at":"2026-03-10T12:00:00.250000+00:00","days":{"mon":"2026-03-09"}}',
+            actual: $this->serializer()->serialize($built, 'json'),
+        );
+    }
+
+    /**
      * The README's normalizer recipe leaves an optional field nobody set out of the response — at the root,
      * in a nested object, in a list item and in a map value — and keeps a field set to null. Without
      * it the same objects go out with that field as null, as before 3.0. The getters answer null for a
@@ -220,8 +270,8 @@ final class SymfonyWireShapeTest extends TestCase
         ], $target, $namespace, 'symfony');
         $listed = scandir($target);
         $this->assertIsArray($listed);
-        // DTOs and the validation trait they share only: the normalizer is the application's copy of the recipe.
-        $this->assertSame(['.', '..', 'Crate.php', 'Lid.php', 'OpenApiSymfonyValidation.php'], $listed);
+        // DTOs and the traits they share only: the normalizer is the application's copy of the recipe.
+        $this->assertSame(['.', '..', 'Crate.php', 'Lid.php', 'OpenApiSymfonyValidation.php', 'OpenApiSymfonyWireFormat.php'], $listed);
         foreach (['Lid', 'Crate'] as $class) {
             require_once $target . '/' . $class . '.php';
         }

@@ -1144,13 +1144,11 @@ trait RendersSymfonyDto
 
         $receivedUndeclared = $this->symfonyReceivedUndeclaredSetters(className: $className, params: $params);
         $receivedUndeclaredKeysProperty = $receivedUndeclared['property'] ?? null;
+        // The entry Symfony calls, `validateOpenApiConstraints()`, is in the validation trait with the rest.
         $validationParts = [
             'consts' => $this->renderInterpreterConstants(constraints: $validationConstraints),
             'methods' => '',
         ];
-        if ($validationParts['consts'] !== '') {
-            $validationParts['methods'] = $this->renderSymfonyInterpreterEntry();
-        }
 
         // Every class with properties carries its payload view, the interpreter's or not: an enclosing
         // DTO may still need to see it as a payload (`uniqueItems` over DTO items, `const`, a subschema
@@ -1160,15 +1158,10 @@ trait RendersSymfonyDto
         // A class without properties needs it too when the interpreter judges it (`{}` against a closed
         // or a `$ref`'d schema): the entry reads it.
         if ($params !== [] || $validationParts['consts'] !== '' || $receivedUndeclaredKeysProperty !== null) {
-            $payloadView = $this->renderSymfonyStandalonePayloadMethod(
+            $validationParts['methods'] = $this->renderSymfonyStandalonePayloadMethod(
                 params: $params,
                 receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty,
             );
-            $validationParts['methods'] = $validationParts['methods'] === ''
-                ? $payloadView
-                : $validationParts['methods'] . '
-
-' . $payloadView;
         }
         $cascade = $this->renderSymfonyScalarUnionCascade($properties);
         // After the methods, which end on their closing brace: a blank line between them.
@@ -1198,7 +1191,7 @@ trait RendersSymfonyDto
                 $queryReaders[$param['queryReader']] = $param['queryReader'];
             }
             if ($param['queryList']) {
-                $queryListReaders['readQueryList'] = 'readQueryList';
+                $queryListReaders['readOpenApiQueryList'] = 'readOpenApiQueryList';
             }
             if ($param['enumReader'] !== null) {
                 $queryListReaders[$param['enumReader']] = $param['enumReader'];
@@ -1214,6 +1207,8 @@ trait RendersSymfonyDto
                 $wireShapes[] = $param;
             }
         }
+        // The formatters, the empty-object writer and the query readers live in the wire-format trait.
+        $usesWireFormat = $temporalFormatters !== [] || $wireShapes !== [] || $queryReaders !== [] || $queryListReaders !== [];
         $implementedInterfaces = [];
         // A member two discriminated unions share has no one base to extend, so it implements each
         // interface whose own mapping names it (`symfonyDiscriminatedMembers()`).
@@ -1253,12 +1248,13 @@ trait RendersSymfonyDto
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'extends' => null,
             'params' => $params,
-            'temporalFormatters' => array_values($temporalFormatters),
             'wireShapes' => $wireShapes,
-            'queryReaders' => array_values($queryReaders),
-            'queryListReaders' => array_values($queryListReaders),
+            'usesWireFormat' => $usesWireFormat,
             'factoryLocal' => $this->symfonyFactoryLocalName($params),
-            'interpreterTraitUse' => $this->interpreterTraitUse($validationParts['consts']),
+            'interpreterTraitUse' => $this->generatedTraitUses(
+                interpreterConstants: $validationParts['consts'],
+                usesWireFormat: $usesWireFormat,
+            ),
             'validationConstsBlock' => $validationParts['consts'],
             'validationMethodsBlock' => $validationParts['methods'],
             'serializationGroups' => $needsGroups,
@@ -2290,27 +2286,21 @@ trait RendersSymfonyDto
     }
 
     /**
-     * The DTO's entry into the interpreter: Symfony calls it through the class's `#[Assert\Callback]`,
-     * and it hands the shared trait this class's own schema literal.
-     */
-    private function renderSymfonyInterpreterEntry(): string
-    {
-        return <<<'PHP'
-    #[Assert\Callback]
-    public function validateOpenApiConstraints(\Symfony\Component\Validator\Context\ExecutionContextInterface $context): void
-    {
-        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
-    }
-PHP;
-    }
-
-    /**
      * The validation trait of Symfony mode: the interpreter every DTO of a namespace shares, plus the
      * reporter its `#[Assert\Callback]` entry calls.
      */
     private function renderSymfonyValidationTrait(string $namespace): string
     {
         $reporter = <<<'PHP'
+    /**
+     * Symfony calls it through `#[Callback]`: the DTO's payload view judged against its own schema constant.
+     */
+    #[\Symfony\Component\Validator\Constraints\Callback]
+    public function validateOpenApiConstraints(\Symfony\Component\Validator\Context\ExecutionContextInterface $context): void
+    {
+        $this->reportOpenApiViolations($context, self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
     /**
      * Judges this DTO's payload view against `$schema` and reports every message as a violation, at the
      * field the message names.
@@ -2347,6 +2337,204 @@ PHP;
                 readsDateTimeLeniently: true,
                 readsRawJsonShapes: false,
             ),
+        );
+    }
+
+    /**
+     * The wire-format trait of Symfony mode: the helpers the serializer calls through a property's
+     * `#[Context]` callback, and the readers a query parameter's constructor argument goes through.
+     * Each DTO that uses it declares `OPENAPI_WIRE_SHAPES`, the one thing the helpers read of it.
+     */
+    private function renderSymfonyWireFormatTrait(string $namespace): string
+    {
+        $methods = <<<'PHP'
+    /**
+     * A `format: date` value the way the schema writes it — a date, never a timestamp. The serializer
+     * calls it through the property's #[Context] callback; a container is written item by item, and
+     * anything that is not a date passes through for validation to report.
+     */
+    public static function formatOpenApiDate(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::formatOpenApiDate(...), $value);
+        }
+
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
+    }
+
+    /**
+     * A `format: date-time` value the way the schema writes it, keeping the sub-second precision the
+     * value carries. The serializer calls it through the property's #[Context] callback; a container
+     * is written item by item, and anything that is not a date passes through for validation to report.
+     */
+    public static function formatOpenApiDateTime(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(self::formatOpenApiDateTime(...), $value);
+        }
+        if (!$value instanceof \DateTimeInterface) {
+            return $value;
+        }
+
+        return $value->format('u') === '000000' ? $value->format('c') : $value->format('Y-m-d\TH:i:s.uP');
+    }
+
+    /**
+     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
+     * The serializer calls it through the property's #[Context] callback, and keeps the empty array
+     * object it returns under `PRESERVE_EMPTY_OBJECTS`; a value of a date map is formatted first.
+     */
+    public static function writeOpenApiObjects(mixed $value, object $object, string $attribute): mixed
+    {
+        [$shape, $formatter] = self::OPENAPI_WIRE_SHAPES[$attribute] ?? ['', null];
+        if ($formatter !== null) {
+            $value = self::{$formatter}($value);
+        }
+
+        return $shape === '' ? $value : self::openApiEmptyObjects($value, $shape);
+    }
+
+    /**
+     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     */
+    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $opening = strpos($shape, '<');
+        if ($opening !== false) {
+            $itemShape = substr($shape, $opening + 1, -1);
+            $value = array_map(
+                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
+                $value,
+            );
+        }
+
+        return $value === [] && !str_starts_with($shape, 'list') ? new \ArrayObject() : $value;
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryInts(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, \FILTER_VALIDATE_INT, \FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryFloats(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, \FILTER_VALIDATE_FLOAT, \FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list item by item, as the URL carries it: Symfony casts a single query value to the
+     * declared type but not the items of a list. An item that does not read as the type is kept, for
+     * validation to report at its index.
+     *
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryBools(array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item)
+                ? filter_var($item, \FILTER_VALIDATE_BOOL, \FILTER_NULL_ON_FAILURE) ?? $item
+                : $item,
+            $items,
+        );
+    }
+
+    /**
+     * A query list in either form the URL carries it: PHP's `ids[]=1&ids[]=22` arrives as a list, the
+     * spec's own `ids=1,22` as one string, split here on the delimiter the parameter's `style` names.
+     * A parameter without one sends an item per key, so a lone string is a list of one. An empty value
+     * (`?ids=`) is no item, in either form, as the runtime reads it.
+     *
+     * @param array<mixed>|string $value
+     * @param ?non-empty-string $delimiter
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryList(array|string $value, ?string $delimiter): array
+    {
+        if (is_array($value)) {
+            return $value;
+        }
+        if ($value === '') {
+            return [];
+        }
+
+        return $delimiter === null ? [$value] : explode($delimiter, $value);
+    }
+
+    /**
+     * Query items read as cases of a string-backed enum. An item that names no case is kept, for
+     * validation to report at its index.
+     *
+     * @param class-string<\BackedEnum> $enum
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryEnums(string $enum, array $items): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_string($item) ? $enum::tryFrom($item) ?? $item : $item,
+            $items,
+        );
+    }
+
+    /**
+     * Query items read as cases of an int-backed enum. An item that names no case is kept, for
+     * validation to report at its index.
+     *
+     * @param class-string<\BackedEnum> $enum
+     * @param array<mixed> $items
+     * @return array<mixed>
+     */
+    private static function readOpenApiQueryIntEnums(string $enum, array $items): array
+    {
+        return array_map(
+            static function (mixed $item) use ($enum): mixed {
+                $number = is_string($item) ? filter_var($item, \FILTER_VALIDATE_INT, \FILTER_NULL_ON_FAILURE) : null;
+
+                return is_int($number) ? $enum::tryFrom($number) ?? $item : $item;
+            },
+            $items,
+        );
+    }
+PHP;
+
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: $this->wireFormatTraitName(),
+            purpose: ' * How the Symfony-mode DTOs write their values to the wire and read a query list from it: the'
+                . "\n * date formatters and the empty-object writer the serializer calls through a property's"
+                . "\n * `#[Context]` callback, and the query-list readers. The only thing of a DTO they read is its"
+                . "\n * `OPENAPI_WIRE_SHAPES` constant.",
+            body: rtrim($methods),
         );
     }
 
@@ -2890,7 +3078,7 @@ PHP;
             (($property['inQuery'] ?? false) === true || ($property['inPath'] ?? false) === true)
             && preg_match('/^array<\??(int|float|bool)(\|null)?>$/', $property['type'], $itemMatch) === 1
         ) {
-            $queryReader = 'readQuery' . ucfirst($itemMatch[1]) . 's';
+            $queryReader = 'readOpenApiQuery' . ucfirst($itemMatch[1]) . 's';
             $itemPattern = '/\b' . $itemMatch[1] . '\b/';
             $loosened = $itemMatch[1] === 'bool' ? 'bool|string' : $itemMatch[1] . '|numeric-string';
             $inputDocType = $inputDocType === null ? null : (string)preg_replace($itemPattern, $loosened, $inputDocType, 1);
@@ -2916,7 +3104,7 @@ PHP;
             $constructorType = $required ? 'array|string' : 'array|string|null';
             $constructorDocType = $queryList['docType'] . ($required ? '|string' : '|string|null');
             $constructorValue = sprintf(
-                'self::readQueryList($%s, %s)',
+                'self::readOpenApiQueryList($%s, %s)',
                 $property['name'],
                 $queryList['delimiter'] === null ? 'null' : var_export($queryList['delimiter'], true),
             );
@@ -3157,7 +3345,7 @@ PHP;
                 return null;
             }
             $enumClass = $this->formatPhpTypeForNamespace($itemType, $namespace);
-            $enumReader = $enum['type'] === 'int' ? 'readQueryIntEnums' : 'readQueryEnums';
+            $enumReader = $enum['type'] === 'int' ? 'readOpenApiQueryIntEnums' : 'readOpenApiQueryEnums';
             $itemDocType = $enumClass . '|string';
         }
         $itemNullable = $itemMatch[1] === '?' || ($itemMatch[3] ?? '') === '|null';

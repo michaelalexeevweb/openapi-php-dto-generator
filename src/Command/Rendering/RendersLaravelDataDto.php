@@ -36,6 +36,9 @@ use RuntimeException;
  */
 trait RendersLaravelDataDto
 {
+    /** The wire-format trait's helpers a class may call; one called means the class `use`s the trait. */
+    private const array LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS = ['openApiEmptyObjects', 'openApiRawRequestBody', 'openApiDataNodesAt'];
+
     /**
      * `mixed` cannot take part in a union type, so a free-form property has no room for `|Optional` and
      * its presence is not observable. The alternative — narrowing the property to something `Optional`
@@ -433,14 +436,10 @@ trait RendersLaravelDataDto
         $validatorRef = $hasWithValidator
             ? $this->libraryClassRef('Illuminate\Validation\Validator', $namespace, $useStatements)
             : null;
-        $containerRef = null;
-        $requestRef = null;
+        // The raw request body is read by the wire-format trait (`openApiRawRequestBody()`), which names
+        // the container and the request itself.
         $stdClassRef = null;
-        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'] || $rootIsObject || $readsEmptyContainers) {
-            $containerRef = $this->libraryClassRef('Illuminate\Container\Container', $namespace, $useStatements);
-            $requestRef = $this->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements);
-        }
-        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'] || $readsEmptyContainers) {
+        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths']) {
             $stdClassRef = $this->libraryClassRef('stdClass', $namespace, $useStatements);
         }
 
@@ -464,52 +463,57 @@ trait RendersLaravelDataDto
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        return $this->renderPhpTemplate('dto.laravel-data.php.twig', [
-            'namespace' => $namespace,
-            'imports' => $useStatements,
-            'className' => $className,
-            'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
-            'extends' => $extends ?? $dataBase,
-            'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
-            'validatorRef' => $validatorRef,
-            'containerRef' => $containerRef,
-            'requestRef' => $requestRef,
-            'stdClassRef' => $stdClassRef,
-            'parentArguments' => $parentArguments,
-            'declaresProperties' => $declaresProperties,
-            'declaredParams' => $this->inSchemaOrder($className, $params),
-            'wireNameRestore' => $wireNameRestore,
-            'emptyObjectWrite' => $emptyObjectWrite,
-            'schemaKeyOrderLiteral' => $schemaKeyOrderLiteral,
-            'temporalUnionCast' => $temporalUnionCast,
-            'untypedAbsence' => $untypedAbsence,
-            'tracksDefaultedPresence' => $defaultedNames !== [],
-            'parameterReads' => $this->laravelParameterReads($properties),
-            'rulesKeyType' => $this->laravelRulesKeyType(array_column($rules, 'path')),
-            'morphBase' => null,
-            'implementedInterfaces' => $implementedInterfaces,
-            'interpreterConstsBlock' => $interpreter['consts'],
-            'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
-            'inputAliasesLiteral' => $inputAliases === [] ? null : $this->renderPhpArrayLiteral($inputAliases, 3),
-            'usesInterpreter' => $interpreter['consts'] !== '',
-            'interpreterTraitUse' => $this->interpreterTraitUse($interpreter['consts']),
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
-            'params' => $params,
-            'rules' => $rules,
-            'objectShapePaths' => $objectShapePaths,
-            'scalarTypePaths' => $scalarTypePaths,
-            'morphGuard' => $morphGuard,
-            ...$nestedVars,
-            'rootIsObject' => $rootIsObject,
-            'readsEmptyContainers' => $readsEmptyContainers,
-            'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
-            'unionMembers' => null,
-            'interfaceExtends' => [],
-            'discriminatorProperty' => null,
-        ]);
+        return $this->withGeneratedTraitUses(
+            php: $this->renderPhpTemplate('dto.laravel-data.php.twig', [
+                'namespace' => $namespace,
+                'imports' => $useStatements,
+                'className' => $className,
+                'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
+                'extends' => $extends ?? $dataBase,
+                'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
+                'validatorRef' => $validatorRef,
+                'stdClassRef' => $stdClassRef,
+                'parentArguments' => $parentArguments,
+                'declaresProperties' => $declaresProperties,
+                'declaredParams' => $this->inSchemaOrder($className, $params),
+                'wireNameRestore' => $wireNameRestore,
+                'emptyObjectWrite' => $emptyObjectWrite,
+                'schemaKeyOrderLiteral' => $schemaKeyOrderLiteral,
+                'temporalUnionCast' => $temporalUnionCast,
+                'untypedAbsence' => $untypedAbsence,
+                'tracksDefaultedPresence' => $defaultedNames !== [],
+                'parameterReads' => $this->laravelParameterReads($properties),
+                'rulesKeyType' => $this->laravelRulesKeyType(array_column($rules, 'path')),
+                'morphBase' => null,
+                'implementedInterfaces' => $implementedInterfaces,
+                'interpreterConstsBlock' => $interpreter['consts'],
+                'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
+                'inputAliasesLiteral' => $inputAliases === [] ? null : $this->renderPhpArrayLiteral($inputAliases, 3),
+                'usesInterpreter' => $interpreter['consts'] !== '',
+                'interpreterTraitUse' => self::GENERATED_TRAIT_USES_PLACEHOLDER,
+                'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+                'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
+                'sourceSpecLink' => $this->resolveSpecLink($className),
+                'sourceRelated' => $this->relatedByClass[$className] ?? null,
+                'params' => $params,
+                'rules' => $rules,
+                'objectShapePaths' => $objectShapePaths,
+                'scalarTypePaths' => $scalarTypePaths,
+                'morphGuard' => $morphGuard,
+                ...$nestedVars,
+                'rootIsObject' => $rootIsObject,
+                'readsEmptyContainers' => $readsEmptyContainers,
+                'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
+                'unionMembers' => null,
+                'interfaceExtends' => [],
+                'discriminatorProperty' => null,
+            ]),
+            usesValidation: $interpreter['consts'] !== '',
+            // `toJson()` and `toResponse()`, which write an empty object as `{}`.
+            usesWireFormat: $emptyObjectWrite['rootMayBeEmpty'],
+            validationHelpers: [],
+            wireHelpers: [...self::LARAVEL_SHARED_TRAIT_HELPERS, ...self::LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS],
+        );
     }
 
     /**
@@ -642,8 +646,6 @@ trait RendersLaravelDataDto
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'extends' => null,
             'validatorRef' => null,
-            'containerRef' => null,
-            'requestRef' => null,
             'stdClassRef' => null,
             'parentArguments' => [],
             'morphBase' => [
@@ -1026,8 +1028,6 @@ trait RendersLaravelDataDto
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'extends' => null,
             'validatorRef' => null,
-            'containerRef' => null,
-            'requestRef' => null,
             'stdClassRef' => null,
             'parentArguments' => [],
             'morphBase' => null,
@@ -1422,7 +1422,7 @@ trait RendersLaravelDataDto
      *
      * @param array<int, SchemaProperty> $properties
      * @param array<int, string> $useStatements
-     * @return array{writesNested: bool, nestedLiteral: string|null, itemsLiteral: string|null, shapesLiteral: string|null, rootMayBeEmpty: bool, stdClassRef: string, dataRef: string, jsonResponseRef: string|null}
+     * @return array{writesNested: bool, nestedLiteral: string|null, itemsLiteral: string|null, shapesLiteral: string|null, rootMayBeEmpty: bool, stdClassRef: string, dataRef: string}
      */
     private function laravelDataEmptyObjectWrite(array $properties, string $namespace, array &$useStatements): array
     {
@@ -1459,7 +1459,8 @@ trait RendersLaravelDataDto
             }
         }
 
-        $anyEmpty = $nested !== [] || $items !== [] || $shapes !== [] || $rootMayBeEmpty;
+        // The empty-object writer and `toJson()` / `toResponse()` are the wire-format trait's.
+        $anyEmpty = $nested !== [] || $items !== [];
 
         return [
             'writesNested' => $nested !== [] || $items !== [] || $shapes !== [],
@@ -1471,9 +1472,6 @@ trait RendersLaravelDataDto
             'dataRef' => $nested !== [] || $items !== []
                 ? $this->libraryClassRef('Spatie\LaravelData\Contracts\BaseData', $namespace, $useStatements)
                 : 'BaseData',
-            'jsonResponseRef' => $rootMayBeEmpty
-                ? $this->libraryClassRef('Illuminate\Http\JsonResponse', $namespace, $useStatements)
-                : null,
         ];
     }
 
@@ -1804,5 +1802,20 @@ trait RendersLaravelDataDto
         }
 
         return $attributes;
+    }
+
+    /**
+     * The wire-format trait of this mode, one copy per namespace — see `renderGeneratedTraitFile()`.
+     */
+    private function renderLaravelDataWireFormatTrait(string $namespace): string
+    {
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: $this->wireFormatTraitName(),
+            purpose: ' * How the laravel-data DTOs meet the wire: an empty object written as `{}` (`transform()`,'
+                . "\n * `toJson()`, `toResponse()`), and the raw request body and decoded data their raw-shape"
+                . "\n * checks read; and the blank-string rule every rule list is wrapped in.",
+            body: rtrim($this->renderTwig('trait.laravel.shared-helpers.php.twig', [])) . "\n\n" . rtrim($this->renderTwig('trait.laravel-data.wire-format.php.twig', [])),
+        );
     }
 }

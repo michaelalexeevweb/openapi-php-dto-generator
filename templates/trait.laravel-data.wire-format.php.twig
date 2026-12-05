@@ -1,0 +1,137 @@
+    /**
+     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
+     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     */
+    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $opening = strpos($shape, '<');
+        if ($opening !== false) {
+            $itemShape = substr($shape, $opening + 1, -1);
+            $value = array_map(
+                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
+                $value,
+            );
+        }
+
+        return $value === [] && !str_starts_with($shape, 'list') ? new \stdClass() : $value;
+    }
+
+    /**
+     * The JSON of the object, `{}` where nothing is set: laravel-data encodes its transformed ARRAY,
+     * and an empty one is `[]`. `json_encode()` of the object itself still writes `[]` — the
+     * `jsonSerialize()` it reaches is declared `: array` upstream, so no override can return an object.
+     *
+     * @param int $options
+     */
+    public function toJson($options = 0): string
+    {
+        $transformed = $this->transform();
+
+        return (string)json_encode($transformed === [] ? new \stdClass() : $transformed, $options);
+    }
+
+    /**
+     * The response laravel-data builds, with an empty object written as `{}` rather than `[]`.
+     *
+     * @param \Illuminate\Http\Request $request
+     */
+    public function toResponse($request): \Illuminate\Http\JsonResponse
+    {
+        $response = parent::toResponse($request);
+        if ($response->getContent() === '[]') {
+            $response->setData(new \stdClass());
+        }
+
+        return $response;
+    }
+
+    /**
+     * The undecoded request body — or null when there is no request, or when what the validator holds is
+     * not that body. `validate($array)` on a response and `validateAndCreate()` on one item of a list run
+     * this same method while a request is bound, and its body says nothing about their data: a request
+     * `{"meta":[1]}` made a response with an object `meta` fail. `from($request)` validates the request's
+     * input, which is the body merged with the query (and the route parameters), so every key of the body
+     * is there unchanged, and every other key is a query or route parameter. Asked only the first half, an
+     * empty body `{}` — or one whose keys a response echoed — passed for the response's own data, and its
+     * nested objects were judged as JSON arrays: `author expects object, got array`, `does not match any
+     * oneOf branch (expected object or null, got object)`.
+     */
+    private static function openApiRawRequestBody(\Illuminate\Validation\Validator $validator): ?string
+    {
+        $container = \Illuminate\Container\Container::getInstance();
+        if (!$container->bound('request')) {
+            return null;
+        }
+
+        $request = $container->make('request');
+        if (!$request instanceof \Illuminate\Http\Request) {
+            return null;
+        }
+
+        $content = $request->getContent();
+        $body = json_decode($content, true);
+        if (!is_array($body)) {
+            return null;
+        }
+
+        // `getData()` holds every `.` and `*` of a key as a placeholder; the body spells them literally.
+        /** @var array<array-key, mixed> $data */
+        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+{% if syntax('arrayPredicates') %}
+        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
+            return null;
+        }
+        $route = $request->route();
+        $parameters = [...$request->query->all(), ...(is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : [])];
+        if (array_any(array_keys($data), fn(int|string $key): bool => !array_key_exists($key, $body) && !array_key_exists($key, $parameters))) {
+            return null;
+        }
+{% else %}
+        foreach ($body as $key => $value) {
+            if (!array_key_exists($key, $data) || $data[$key] != $value) {
+                return null;
+            }
+        }
+        $route = $request->route();
+        $parameters = [...$request->query->all(), ...(is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : [])];
+        foreach (array_keys($data) as $key) {
+            if (!array_key_exists($key, $body) && !array_key_exists($key, $parameters)) {
+                return null;
+            }
+        }
+{% endif %}
+
+        return $content;
+    }
+
+    /**
+     * Every value a (possibly wildcarded) path reaches in decoded data, keyed by the concrete path.
+     *
+     * @param array<int, string> $segments
+     * @return array<string, mixed>
+     */
+    private static function openApiDataNodesAt(mixed $node, array $segments, string $path): array
+    {
+        if ($segments === []) {
+            return [$path => $node];
+        }
+        if (!is_array($node)) {
+            return [];
+        }
+
+        $segment = array_shift($segments);
+        // `*` stands for both an array index and a map key.
+        $keys = $segment === '*' ? array_keys($node) : (array_key_exists($segment, $node) ? [$segment] : []);
+        $found = [];
+        foreach ($keys as $key) {
+            $keyPath = $path === '' ? (string)$key : $path . '.' . $key;
+            foreach (self::openApiDataNodesAt($node[$key], $segments, $keyPath) as $deepPath => $deepNode) {
+                $found[$deepPath] = $deepNode;
+            }
+        }
+
+        return $found;
+    }

@@ -116,7 +116,7 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringContainsString('#[Assert\GreaterThan(0)]', $content);
         $this->assertStringContainsString('#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(0.5)])]', $content);
         $this->assertStringContainsString('#[Assert\Count(min: 1, max: 5)]', $content);
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringContainsString('#[Assert\Valid]', $content);
         $this->assertStringContainsString('private readonly string $name;', $content);
     }
@@ -343,7 +343,7 @@ final class GenerateSymfonyDtoTest extends TestCase
 
         $content = (string)file_get_contents($this->outputDirectory . '/Simple.php');
         $this->assertStringNotContainsString('use OpenapiPhpDtoGenerator\Service\DtoValidator;', $content);
-        $this->assertStringNotContainsString('#[Assert\Callback]', $content);
+        $this->assertStringNotContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $content);
     }
 
@@ -432,7 +432,7 @@ final class GenerateSymfonyDtoTest extends TestCase
         // The DTO keeps its schema constant and the entry Symfony calls; the walker is the shared trait.
         $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringContainsString('private const array OPENAPI_VALIDATION_CONSTRAINTS', $content);
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringNotContainsString('function validateOpenApiNode', $content);
         $this->assertStringNotContainsString('$definedProperties', $content);
         $this->assertStringNotContainsString('OPENAPI_MAX_VALIDATION_DEPTH', $content);
@@ -843,8 +843,8 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $content);
         $this->assertStringNotContainsString('Assert\Callback', $content);
         $this->assertStringNotContainsString('validateOpenApiNode', $content);
-        $this->assertStringNotContainsString('toIntConstraint', $content);
-        $this->assertStringNotContainsString('toNumericConstraint', $content);
+        $this->assertStringNotContainsString('openApiIntConstraint', $content);
+        $this->assertStringNotContainsString('openApiNumericConstraint', $content);
         $this->assertStringNotContainsString('ExecutionContextInterface', $content);
 
         $this->assertStringContainsString('private readonly int $id;', $content);
@@ -876,9 +876,9 @@ final class GenerateSymfonyDtoTest extends TestCase
         $content = (string)file_get_contents($this->outputDirectory . '/Patterned.php');
 
         // A pattern inside `not` needs the callback; the helpers that read it are the trait's.
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringNotContainsString('must match pattern', $content);
-        $this->assertStringNotContainsString('toIntConstraint', $content);
+        $this->assertStringNotContainsString('openApiIntConstraint', $content);
         $this->assertStringContainsString('must match pattern', (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php'));
     }
 

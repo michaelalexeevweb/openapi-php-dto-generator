@@ -54,6 +54,10 @@ final class StaticStateGuardTest extends TestCase
         'OpenApiSymfonyValidation.php',
         'OpenApiLaravelValidation.php',
         'OpenApiYii3Validation.php',
+        'OpenApiSymfonyWireFormat.php',
+        'OpenApiLaravelWireFormat.php',
+        'OpenApiLaravelDataWireFormat.php',
+        'OpenApiYii3WireFormat.php',
     ];
 
     public function testNoStaticStateOutsideTheAllowList(): void
