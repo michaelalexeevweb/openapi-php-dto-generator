@@ -2415,6 +2415,9 @@ PHP;
      * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
      * The serializer calls it through the property's #[Context] callback, and keeps the empty array
      * object it returns under `PRESERVE_EMPTY_OBJECTS`; a value of a date map is formatted first.
+     *
+     * `$object` is unused: it is required by the Symfony normalization-callback signature (value, object,
+     * attribute), which passes the arguments by position, and `$attribute` comes after it.
      */
     public static function writeOpenApiObjects(mixed $value, object $object, string $attribute): mixed
     {
