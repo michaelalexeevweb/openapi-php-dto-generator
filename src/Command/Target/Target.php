@@ -15,6 +15,19 @@ final readonly class Target
     public const string MINIMUM_PHP = '8.3';
 
     /**
+     * Per mode, the oldest framework version the generated code runs on: the version the minimum profile is
+     * written for. yii3 is absent — it names no single package version (validator 2.6, hydrator 1.6,
+     * hydrator-validator 2.0, input-http 1.0), and no capability reads a yii3 version.
+     *
+     * @var array<string, string>
+     */
+    public const array MINIMUM_FRAMEWORK = [
+        'symfony' => '7.4',
+        'laravel' => '11.1',
+        'laravel-data' => '4.23',
+    ];
+
+    /**
      * @param Version|null $framework null when `--mode` names none: the mode's oldest supported version
      *                                (symfony 7.4, laravel 11.1, laravel-data 4.23, yii3's oldest), so
      *                                no framework capability is on

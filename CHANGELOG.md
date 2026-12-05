@@ -320,6 +320,10 @@ Fixed in 3.0:
   refused by validation, then read anyway): the `int|float` property handed the float out of an `int`
   getter. A nullable getter (or one with a default) now answers `null` (the default), a non-nullable one
   `PHP_INT_MAX` / `PHP_INT_MIN`; a representable value is unchanged, and no PHP 8.5 warning is raised;
+- every mode: a target below the supported floor (`--php=8.2`, `--mode=symfony:7.1`, `laravel:10`,
+  `laravel-data:3`) was accepted with exit code 0, and the code written for the floor does not run there —
+  PHP 8.2 cannot parse its typed class constants. It now fails with exit code 1 and names the floors: PHP
+  8.3, symfony 7.4, laravel 11.1, laravel-data 4.23;
 
 ## 2.15.169 — 2026-11-28
 

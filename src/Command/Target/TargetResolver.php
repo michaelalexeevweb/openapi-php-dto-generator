@@ -10,7 +10,8 @@ use InvalidArgumentException;
  * Builds the run's `Target` from the CLI alone.
  *
  * Only an explicit version (`--mode=symfony:8.2`, `--php=8.4`) turns a feature on. Without one, the target
- * is the minimum profile: PHP 8.3 and the oldest framework each mode supports. Nothing is read from the
+ * is the minimum profile: PHP 8.3 and the oldest framework each mode supports. A version below that
+ * profile is refused: the code would still be the profile's, which does not run there. Nothing is read from the
  * machine the generator runs on, so the same command writes the same code everywhere.
  */
 final class TargetResolver
@@ -31,11 +32,32 @@ final class TargetResolver
     {
         [$mode, $frameworkVersion] = $this->parseMode($modeOption);
 
+        $php = $this->parseVersion(option: '--php', value: $phpOption ?? Target::MINIMUM_PHP);
+        if (!$php->isAtLeast(Version::fromString(Target::MINIMUM_PHP))) {
+            throw new InvalidArgumentException(sprintf(
+                'Option --php=%s is below the oldest PHP the generated code supports (%s). %s',
+                $phpOption,
+                Target::MINIMUM_PHP,
+                self::floors(),
+            ));
+        }
+
         return new Target(
             mode: $mode,
-            php: $this->parseVersion(option: '--php', value: $phpOption ?? Target::MINIMUM_PHP),
+            php: $php,
             framework: $frameworkVersion,
         );
+    }
+
+    /** The supported floors, for a refusal message. */
+    private static function floors(): string
+    {
+        $floors = ['PHP ' . Target::MINIMUM_PHP];
+        foreach (Target::MINIMUM_FRAMEWORK as $mode => $version) {
+            $floors[] = $mode . ' ' . $version;
+        }
+
+        return 'Supported floors: ' . implode(', ', $floors) . '.';
     }
 
     /**
@@ -58,7 +80,20 @@ final class TargetResolver
             throw new InvalidArgumentException('Option --mode=runtime takes no version: runtime DTOs depend on no framework. Use --php for the PHP version.');
         }
 
-        return [$mode, $this->parseVersion(option: '--mode=' . $mode, value: $parts[1])];
+        $version = $this->parseVersion(option: '--mode=' . $mode, value: $parts[1]);
+        $floor = Target::MINIMUM_FRAMEWORK[$mode] ?? null;
+        if ($floor !== null && !$version->isAtLeast(Version::fromString($floor))) {
+            // The output below the floor would be the floor's, which relies on what that version added.
+            throw new InvalidArgumentException(sprintf(
+                'Option --mode=%s is below the oldest %s the generated code supports (%s). %s',
+                $modeOption,
+                $mode,
+                $floor,
+                self::floors(),
+            ));
+        }
+
+        return [$mode, $version];
     }
 
     private function parseVersion(string $option, string $value): Version

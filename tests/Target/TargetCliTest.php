@@ -113,6 +113,34 @@ final class TargetCliTest extends TestCase
         }
     }
 
+    public function testAVersionBelowTheSupportedFloorFails(): void
+    {
+        $cases = [
+            ['--php' => '8.2'],
+            ['--mode' => 'symfony:7.1'],
+            ['--mode' => 'laravel:10'],
+            ['--mode' => 'laravel-data:3'],
+        ];
+        foreach ($cases as $options) {
+            $tester = $this->generate($options);
+            $label = (string)json_encode($options);
+
+            $this->assertSame(1, $tester->getStatusCode(), $label);
+            $this->assertStringContainsString('is below the oldest', (string)preg_replace('/\s+/', ' ', $tester->getDisplay()), $label);
+            $this->assertFileDoesNotExist($this->directory . '/out/Gadget.php', $label);
+        }
+    }
+
+    public function testThePhpFloorAndAboveGenerate(): void
+    {
+        foreach (['8.3', '8.4'] as $php) {
+            $tester = $this->generate(['--php' => $php]);
+
+            $this->assertSame(0, $tester->getStatusCode(), $php);
+            $this->assertFileExists($this->directory . '/out/Gadget.php', $php);
+        }
+    }
+
     /**
      * @param array<string, mixed> $options
      */

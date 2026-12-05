@@ -50,8 +50,8 @@ Parameters:
 | `--namespace` | | | Explicit DTO namespace (derived from `--directory` if omitted) |
 | `--dto-generator-directory` | | | **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. |
 | `--dto-generator-namespace` | | | Namespace for the copied runtime services. Only has effect together with `--dto-generator-directory`. |
-| `--mode` | | | Generation mode, optionally with the lowest version of its framework the code must run on: `<mode>[:<version>]`. Modes: `runtime` (default — DTOs use this library's runtime), `symfony` (DTOs decorated with Symfony Validator/Serializer attributes), `laravel` (a plain DTO plus a `FormRequest` with `rules()`), `laravel-data` (one `spatie/laravel-data` class per schema) or `yii3` (a `yiisoft/input-http` class per schema). See [Five modes](README.md#five-modes). The version is a major (`symfony:8` = 8.0) or major.minor (`symfony:8.2`); `runtime` takes none. Without one, the oldest supported version — see [Target versions](#target-versions). |
-| `--php` | | | The lowest PHP version the generated code must run on (`8.4`, `8.5`). Default 8.3 — see [Target versions](#target-versions). |
+| `--mode` | | | Generation mode, optionally with the lowest version of its framework the code must run on: `<mode>[:<version>]`. Modes: `runtime` (default — DTOs use this library's runtime), `symfony` (DTOs decorated with Symfony Validator/Serializer attributes), `laravel` (a plain DTO plus a `FormRequest` with `rules()`), `laravel-data` (one `spatie/laravel-data` class per schema) or `yii3` (a `yiisoft/input-http` class per schema). See [Five modes](README.md#five-modes). The version is a major (`symfony:8` = 8.0) or major.minor (`symfony:8.2`); `runtime` takes none. Without one, the oldest supported version — see [Target versions](#target-versions). A version below that floor (symfony 7.4, laravel 11.1, laravel-data 4.23) is refused with exit code 1: `--mode=symfony:7.1`, `laravel:10`, `laravel-data:3`. yii3 names no single package version, so its version is not checked. |
+| `--php` | | | The lowest PHP version the generated code must run on (`8.4`, `8.5`). Default and floor 8.3 — the generated code uses typed class constants, so `--php=8.2` or lower is refused with exit code 1. See [Target versions](#target-versions). |
 | `--attributes` | | | **Removed in 3.0** — fails with exit code 1. Use `--mode` (`--attributes=symfony` is `--mode=symfony`); see [UPGRADE-3.0](UPGRADE-3.0.md). |
 | `--with-psr7` | | | Also copy the PSR-7 deserializer (`DtoDeserializerPsr7`) when vendoring the runtime via `--dto-generator-directory`. Requires `symfony/psr-http-message-bridge` in the consuming project. |
 | `--symfony-path-params` | | | With `--mode=symfony`: also generate `<Operation>PathParams`, a DTO of the operation's path parameters, for a value resolver of your own. See [Path parameters as a DTO](README.symfony.md#path-parameters-as-a-dto). Ignored with a warning in other modes. |
@@ -150,7 +150,9 @@ Nothing is read from your composer.json or anything else on the machine, so the 
 same code on any machine — a CI runner, a colleague's laptop, a project that has just bumped a constraint.
 Every feature below is opt-in: it is on only when you name a version that has it, `--php=8.4` or
 `--mode=symfony:8.2`. A version that is not a major or major.minor number is an error, and so is a version
-on `--mode=runtime` (runtime DTOs depend on no framework; use `--php`).
+on `--mode=runtime` (runtime DTOs depend on no framework; use `--php`). So is a version below the defaults
+above (`--php=8.2`, `--mode=symfony:7.1`, `laravel:10`, `laravel-data:3`): the code would still be the
+minimum profile's, which does not run there. The yii3 version is not checked — it names no single package.
 
 | Feature | Needs | Mode | What changes |
 |---|---|---|---|

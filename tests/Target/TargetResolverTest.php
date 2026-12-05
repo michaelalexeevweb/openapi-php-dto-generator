@@ -71,6 +71,67 @@ final class TargetResolverTest extends TestCase
         $this->resolve(modeOption: 'runtime:3');
     }
 
+    /**
+     * The generated code is written for PHP 8.3 at the lowest (typed class constants, `#[Override]`), so a
+     * lower `--php` would write files that PHP cannot parse.
+     */
+    public function testAPhpBelowTheFloorIsRefused(): void
+    {
+        foreach (['8.2', '8', '7.4'] as $php) {
+            try {
+                $this->resolve(modeOption: 'runtime', phpOption: $php);
+                $this->fail('--php=' . $php . ' was accepted');
+            } catch (InvalidArgumentException $exception) {
+                $this->assertStringContainsString(
+                    sprintf('--php=%s is below the oldest PHP the generated code supports (8.3)', $php),
+                    $exception->getMessage(),
+                );
+            }
+        }
+    }
+
+    public function testThePhpFloorAndAboveAreTaken(): void
+    {
+        foreach (['8.3', '8.4', '8.5', '9'] as $php) {
+            $this->assertTrue($this->resolve(modeOption: 'symfony', phpOption: $php)->php->isAtLeast(Target::minimum('symfony')->php), $php);
+        }
+    }
+
+    /**
+     * Below a mode's floor the output would still be the floor's, which relies on what that framework
+     * version added (an attribute, a validator rule, a data-object feature) — so it is refused, not quietly
+     * written for a framework it does not run on.
+     */
+    public function testAFrameworkBelowItsFloorIsRefused(): void
+    {
+        $cases = [
+            'symfony:7.1' => 'symfony the generated code supports (7.4)',
+            'symfony:6' => 'symfony the generated code supports (7.4)',
+            'laravel:10' => 'laravel the generated code supports (11.1)',
+            'laravel:11.0' => 'laravel the generated code supports (11.1)',
+            'laravel-data:3' => 'laravel-data the generated code supports (4.23)',
+            'laravel-data:4.22' => 'laravel-data the generated code supports (4.23)',
+        ];
+        foreach ($cases as $modeOption => $floor) {
+            try {
+                $this->resolve(modeOption: $modeOption);
+                $this->fail('--mode=' . $modeOption . ' was accepted');
+            } catch (InvalidArgumentException $exception) {
+                $this->assertStringContainsString(
+                    sprintf('--mode=%s is below the oldest %s', $modeOption, $floor),
+                    $exception->getMessage(),
+                );
+            }
+        }
+    }
+
+    public function testEachFrameworkFloorAndAboveAreTaken(): void
+    {
+        foreach (['symfony:7.4', 'symfony:8', 'laravel:11.1', 'laravel:12', 'laravel-data:4.23', 'laravel-data:5'] as $modeOption) {
+            $this->assertNotNull($this->resolve(modeOption: $modeOption)->framework, $modeOption);
+        }
+    }
+
     public function testAVersionThatIsNotANumberIsRefused(): void
     {
         $this->expectException(InvalidArgumentException::class);
