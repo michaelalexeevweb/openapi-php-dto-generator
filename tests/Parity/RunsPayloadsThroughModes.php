@@ -68,6 +68,12 @@ trait RunsPayloadsThroughModes
     private array $siblingDocuments = [];
 
     /**
+     * Whether the traits go next to the DTOs, one copy per namespace, instead of one shared namespace per
+     * mode and target — for a test that reads the generated directory as a whole.
+     */
+    private bool $traitsBesideTheDtos = false;
+
+    /**
      * The context `#[MapRequestPayload]` deserializes with (`RequestPayloadValueResolver::CONTEXT_DESERIALIZE`):
      * type errors are collected into one `PartialDenormalizationException`, which the resolver turns into a 422.
      */
@@ -482,6 +488,7 @@ trait RunsPayloadsThroughModes
         if ($profileTarget !== null) {
             $generator->useTarget($profileTarget);
         }
+        $traitsNamespace = $this->useSharedTraits(generator: $generator, mode: $mode, profileTarget: $profileTarget);
         if ($this->siblingDocuments === []) {
             $generator->generateFromArray($spec, $target, $namespace, $mode);
         } else {
@@ -498,6 +505,7 @@ trait RunsPayloadsThroughModes
             }
             $generator->generateFromFile($documents . '/spec.json', $target, $namespace, $mode);
         }
+        $this->assertSharedTraitsUnchanged($traitsNamespace);
         $this->registerGeneratedAutoloader(namespace: $namespace, target: $target);
         foreach (glob($target . '/*.php') ?: [] as $file) {
             require_once $file;
@@ -507,6 +515,39 @@ trait RunsPayloadsThroughModes
         $fqcn = $namespace . '\Probe';
 
         return $fqcn;
+    }
+
+    /**
+     * The traits of a framework mode go into one namespace per mode and target, as `--traits-directory`
+     * writes them, so the process compiles each trait once: a copy per spec namespace cost ~370 KB each,
+     * and the suite generates thousands of namespaces. Null for runtime mode, which has no traits.
+     */
+    private function useSharedTraits(GenerateDtoCommand $generator, string $mode, ?Target $profileTarget): ?string
+    {
+        if ($mode === 'runtime' || $this->traitsBesideTheDtos) {
+            return null;
+        }
+        $key = $profileTarget === null ? 'Minimum' : 'T' . substr(md5(serialize($profileTarget)), 0, 10);
+        $namespace = 'ParitySharedTraits\\' . str_replace('-', '', ucwords($mode, '-')) . $key;
+        $directory = $this->outputDirectory . '/shared-traits/' . str_replace('\\', '/', $namespace);
+        $generator->useSharedTraits(directory: $directory, namespace: $namespace);
+        SharedParityTraits::place(namespace: $namespace, directory: $directory);
+
+        return $namespace;
+    }
+
+    /**
+     * A trait is compiled once per process, so a run that wrote different bytes for it would be judged
+     * by the first one: that is a failure of its own, not a silent pass.
+     */
+    private function assertSharedTraitsUnchanged(?string $traitsNamespace): void
+    {
+        if ($traitsNamespace === null) {
+            return;
+        }
+        foreach (SharedParityTraits::loadedIn($traitsNamespace) as $file => $loaded) {
+            $this->assertSame($loaded, (string)file_get_contents($file), basename($file) . ' changed within the process');
+        }
     }
 
     /**

@@ -10,12 +10,13 @@
          beStrictAboutOutputDuringTests="true"
          cacheDirectory=".phpunit.cache">
     <php>
-        <!-- Every generated class the suite loads stays loaded, so the peak grows with the suite: past
-             1G at 5400 tests. The suite writes most specs into a namespace of their own, and each such
-             namespace loads its own copy of the validation trait (~370 KB compiled), which an application
-             loads once per namespace. Pinned so a plain `vendor/bin/phpunit` behaves the same on every
-             machine: the whole run peaks near 4G. CI runs one suite per job, and none of them passes 1.7G. -->
-        <ini name="memory_limit" value="5G"/>
+        <!-- Every generated class the suite loads stays loaded, so the peak grows with the suite. The
+             parity suites write the framework modes' traits into one namespace per mode and target
+             (`SharedParityTraits`, as the traits-directory option does), so each trait is compiled once per
+             process; a copy per spec namespace (~370 KB compiled each) took the whole run near 4G. Pinned
+             so a plain `vendor/bin/phpunit` behaves the same on every machine: the whole run peaks near
+             2.3G. CI runs one suite per job, and none of them passes 0.9G. -->
+        <ini name="memory_limit" value="3G"/>
     </php>
     <!-- CI runs each suite as a job of its own (one `testsuite` per job), so the suites PARTITION `tests/`:
          every test file in exactly one of them, held by `tests/Docs/PhpunitSuitesPartitionTest`. A plain

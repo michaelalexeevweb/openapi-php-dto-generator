@@ -50,6 +50,8 @@ final class Php84SyntaxParityTest extends TestCase
     protected function setUp(): void
     {
         $this->outputDirectory = __DIR__ . '/output-php84-syntax-parity';
+        // The emitted code is read as a whole, traits included.
+        $this->traitsBesideTheDtos = true;
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
         }
