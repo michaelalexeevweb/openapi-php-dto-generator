@@ -80,13 +80,22 @@
         // `getData()` holds every `.` and `*` of a key as a placeholder; the body spells them literally.
         /** @var array<array-key, mixed> $data */
         $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+        // laravel-data copies a key the body names by its wire name (`first_name`, `7`) to the property's
+        // own name (`firstName`, `value7`) before it validates: such a copy is no parameter, but it is not
+        // the body's either, and counting it as foreign skipped every raw-body check of a DTO with one.
+        $copies = [];
+        foreach ($container->make(\Spatie\LaravelData\Support\DataConfig::class)->getDataClass(static::class)->properties as $property) {
+            if ($property->inputMappedName !== null && array_key_exists($property->inputMappedName, $body)) {
+                $copies[$property->name] = true;
+            }
+        }
 {% if syntax('arrayPredicates') %}
         if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
             return null;
         }
         $route = $request->route();
-        $parameters = [...$request->query->all(), ...(is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : [])];
-        if (array_any(array_keys($data), fn(int|string $key): bool => !array_key_exists($key, $body) && !array_key_exists($key, $parameters))) {
+        $parameters = array_replace($request->query->all(), is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : []);
+        if (array_any(array_keys($data), fn(int|string $key): bool => !array_key_exists($key, $body) && !array_key_exists($key, $parameters) && !array_key_exists($key, $copies))) {
             return null;
         }
 {% else %}
@@ -96,9 +105,9 @@
             }
         }
         $route = $request->route();
-        $parameters = [...$request->query->all(), ...(is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : [])];
+        $parameters = array_replace($request->query->all(), is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : []);
         foreach (array_keys($data) as $key) {
-            if (!array_key_exists($key, $body) && !array_key_exists($key, $parameters)) {
+            if (!array_key_exists($key, $body) && !array_key_exists($key, $parameters) && !array_key_exists($key, $copies)) {
                 return null;
             }
         }

@@ -1,4 +1,4 @@
-# laravel mode — 37 files, 11402 lines
+# laravel mode — 37 files, 11419 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -178,7 +178,7 @@ final class Badge implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -489,8 +489,8 @@ final class Brush implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -524,7 +524,7 @@ final class Brush implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -749,6 +749,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -834,10 +835,14 @@ final class Crate implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'hood' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'hood' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -853,9 +858,9 @@ final class Crate implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -891,9 +896,9 @@ final class Crate implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -938,8 +943,8 @@ final class Crate implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -962,7 +967,7 @@ final class Crate implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -1296,7 +1301,7 @@ final class Cube implements Figure, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -1592,7 +1597,7 @@ final class Disc implements Figure, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -1884,8 +1889,8 @@ final class Easel implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -2516,8 +2521,8 @@ final class Frame implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -2543,7 +2548,7 @@ final class Frame implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -2554,7 +2559,7 @@ final class Frame implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -3214,8 +3219,8 @@ final class Gauge implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -3251,7 +3256,7 @@ final class Gauge implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -3651,7 +3656,7 @@ final class GaugeDial implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -3934,8 +3939,8 @@ final class GaugeVane implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -3969,7 +3974,7 @@ final class GaugeVane implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -4148,6 +4153,7 @@ use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -4285,13 +4291,17 @@ final class Gradient implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'start' => self::withOpenApiBlankStrings(['present', 'array']),
-            'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Shade::class)]),
-            'tint' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            'stops' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'start' => self::withOpenApiBlankStrings(['present', 'array']),
+                'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Shade::class)]),
+                'tint' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'stops' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -4307,9 +4317,9 @@ final class Gradient implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -4348,9 +4358,9 @@ final class Gradient implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -4406,8 +4416,8 @@ final class Gradient implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -4443,7 +4453,7 @@ final class Gradient implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -4973,8 +4983,8 @@ final class Lantern implements Beacon, JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -5008,7 +5018,7 @@ final class Lantern implements Beacon, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -5323,8 +5333,8 @@ final class Mosaic implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -5950,8 +5960,8 @@ final class Mount implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -5987,7 +5997,7 @@ final class Mount implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -6367,7 +6377,7 @@ final class MountMarksValueOneOf1 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -6591,7 +6601,7 @@ final class MountMarksValueOneOf2 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -6815,7 +6825,7 @@ final class MountTileOneOf1 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -7039,7 +7049,7 @@ final class MountTileOneOf2 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -8032,7 +8042,7 @@ trait OpenApiLaravelValidation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += self::collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -8834,7 +8844,9 @@ trait OpenApiLaravelValidation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -9313,6 +9325,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -9464,16 +9477,20 @@ final class Palette implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'primary' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
-            'accent' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'array']),
-            'shade' => self::withOpenApiBlankStrings(['sometimes', 'nullable', Rule::enum(Shade::class)]),
-            'swatches' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'swatches.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            'byName' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'byName.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'primary' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
+                'accent' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'array']),
+                'shade' => self::withOpenApiBlankStrings(['sometimes', 'nullable', Rule::enum(Shade::class)]),
+                'swatches' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'swatches.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
+                'byName' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'byName.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -9492,9 +9509,9 @@ final class Palette implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -9543,9 +9560,9 @@ final class Palette implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -9597,8 +9614,8 @@ final class Palette implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -9625,7 +9642,7 @@ final class Palette implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -9990,7 +10007,7 @@ final class Plate implements Beacon, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -10241,8 +10258,8 @@ final class Podium implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -10530,8 +10547,8 @@ final class ShortTally implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -10881,8 +10898,8 @@ final class Tally implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -11236,8 +11253,8 @@ final class Tint implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -11262,7 +11279,7 @@ final class Tint implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no

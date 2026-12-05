@@ -1,4 +1,4 @@
-# yii3 mode — 13 files, 5866 lines
+# yii3 mode — 13 files, 5872 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -1765,7 +1765,7 @@ trait OpenApiYii3Validation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += $this->collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -2635,7 +2635,9 @@ trait OpenApiYii3Validation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -2914,7 +2916,8 @@ trait OpenApiYii3WireFormat
     {
         $payload = [];
         foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $property) {
-            if ($this->hasProperty($openApiName)) {
+            // A name that reads as an integer (`'7'`) is an int key of the constant: cast back to the name.
+            if ($this->hasProperty((string)$openApiName)) {
                 $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
             }
         }
@@ -2960,7 +2963,7 @@ trait OpenApiYii3WireFormat
     {
         $wire = [];
         foreach ($this->toOpenApiValidationPayload() as $name => $value) {
-            if (in_array($name, self::OPENAPI_WRITE_ONLY, true)) {
+            if (in_array((string)$name, self::OPENAPI_WRITE_ONLY, true)) {
                 continue;
             }
             $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
@@ -3008,7 +3011,7 @@ trait OpenApiYii3WireFormat
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
         $copy = new self();
         foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
+            if ($phpName !== $name && $this->hasProperty((string)$openApiName)) {
                 $copy->{$phpName} = $this->{$phpName};
             }
         }
@@ -4204,7 +4207,7 @@ trait OpenApiYii3Validation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += $this->collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -5074,7 +5077,9 @@ trait OpenApiYii3Validation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -5353,7 +5358,8 @@ trait OpenApiYii3WireFormat
     {
         $payload = [];
         foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $property) {
-            if ($this->hasProperty($openApiName)) {
+            // A name that reads as an integer (`'7'`) is an int key of the constant: cast back to the name.
+            if ($this->hasProperty((string)$openApiName)) {
                 $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
             }
         }
@@ -5399,7 +5405,7 @@ trait OpenApiYii3WireFormat
     {
         $wire = [];
         foreach ($this->toOpenApiValidationPayload() as $name => $value) {
-            if (in_array($name, self::OPENAPI_WRITE_ONLY, true)) {
+            if (in_array((string)$name, self::OPENAPI_WRITE_ONLY, true)) {
                 continue;
             }
             $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
@@ -5447,7 +5453,7 @@ trait OpenApiYii3WireFormat
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
         $copy = new self();
         foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
+            if ($phpName !== $name && $this->hasProperty((string)$openApiName)) {
                 $copy->{$phpName} = $this->{$phpName};
             }
         }

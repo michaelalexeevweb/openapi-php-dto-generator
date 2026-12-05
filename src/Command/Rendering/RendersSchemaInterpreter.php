@@ -1775,7 +1775,7 @@ PHP,
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 PHP;
             if ($needsApplicatorProperties) {
                 // Only where this node reads `unevaluatedProperties`: `additionalProperties` never sees
@@ -2784,7 +2784,9 @@ PHP
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -3818,15 +3820,17 @@ PHP;
                     }
                     $filtered[$key] = [];
                     foreach ($value as $name => $schema) {
+                        // A name that reads as an integer (`7`) is an int key of the map.
+                        $name = (string)$name;
                         // A BOOLEAN entry is that property's entire schema: `false` admits no value,
                         // `true` constrains nothing. Only the array arm existed, so `false` was
                         // dropped and the property went unchecked.
-                        if (is_bool($schema) && is_string($name)) {
+                        if (is_bool($schema)) {
                             $filtered[$key][$name] = $schema;
 
                             continue;
                         }
-                        if (is_string($name) && is_array($schema) && array_key_exists($name, $aroundNestedDtoProperties)) {
+                        if (is_array($schema) && array_key_exists($name, $aroundNestedDtoProperties)) {
                             $aroundSchema = $this->filterInterpreterConstraints(
                                 constraints: $schema,
                                 allowScalarKeywords: true,
@@ -3839,7 +3843,7 @@ PHP;
 
                             continue;
                         }
-                        if (is_string($name) && is_array($schema)) {
+                        if (is_array($schema)) {
                             $filtered[$key][$name] = $this->filterInterpreterConstraints(
                                 constraints: $schema,
                                 allowScalarKeywords: $allowScalarKeywords || array_key_exists($name, $forceScalarOnProperties),
@@ -4033,14 +4037,16 @@ PHP;
                     }
                     $filtered[$key] = [];
                     foreach ($value as $name => $schema) {
+                        // A name that reads as an integer (`7`) is an int key of the map.
+                        $name = (string)$name;
                         // `dependentSchemas: {a: false}` says an object carrying `a` is invalid — the
                         // boolean IS the dependent schema, and skipping it said nothing at all.
-                        if (is_bool($schema) && is_string($name)) {
+                        if (is_bool($schema)) {
                             $filtered[$key][$name] = $schema;
 
                             continue;
                         }
-                        if (is_string($name) && is_array($schema)) {
+                        if (is_array($schema)) {
                             $nested = $this->filterInterpreterConstraints($schema, allowScalarKeywords: true);
                             if ($nested !== []) {
                                 $filtered[$key][$name] = $nested;

@@ -1,4 +1,4 @@
-# symfony mode — 12 files, 5313 lines
+# symfony mode — 12 files, 5317 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # Circle.php
@@ -1515,7 +1515,7 @@ trait OpenApiSymfonyValidation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += $this->collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -2421,7 +2421,9 @@ trait OpenApiSymfonyValidation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -3840,7 +3842,7 @@ trait OpenApiSymfonyValidation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += $this->collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -4746,7 +4748,9 @@ trait OpenApiSymfonyValidation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }

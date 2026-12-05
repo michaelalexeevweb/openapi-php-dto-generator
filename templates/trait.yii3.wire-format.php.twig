@@ -46,7 +46,8 @@
     {
         $payload = [];
         foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $property) {
-            if ($this->hasProperty($openApiName)) {
+            // A name that reads as an integer (`'7'`) is an int key of the constant: cast back to the name.
+            if ($this->hasProperty((string)$openApiName)) {
                 $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
             }
         }
@@ -92,7 +93,7 @@
     {
         $wire = [];
         foreach ($this->toOpenApiValidationPayload() as $name => $value) {
-            if (in_array($name, self::OPENAPI_WRITE_ONLY, true)) {
+            if (in_array((string)$name, self::OPENAPI_WRITE_ONLY, true)) {
                 continue;
             }
             $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
@@ -144,7 +145,7 @@
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
         $copy = new self();
         foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
+            if ($phpName !== $name && $this->hasProperty((string)$openApiName)) {
                 $copy->{$phpName} = $this->{$phpName};
             }
         }

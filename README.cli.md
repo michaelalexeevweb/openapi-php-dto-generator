@@ -72,6 +72,12 @@ every document that points at the same directory writes the same file. The direc
 owned: only the trait files are written there, a file of that name that is not generated is refused, and
 a schema class of the same name in the traits namespace stops the run.
 
+**Switching an existing project to `--traits-directory`:** after the switch, delete the old
+`OpenApi*Validation.php` / `OpenApi*WireFormat.php` copies next to your DTOs. `--directory` is regenerated
+whole, so its copies go by themselves, but a `--ref` target directory is never cleaned: its copies stay
+behind, unused, and still declare the traits in that namespace. The run names each one it finds there
+with a warning.
+
 Parameters:
 
 | Option | Alias | Required | Description |

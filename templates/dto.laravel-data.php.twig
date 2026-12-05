@@ -689,14 +689,22 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             ],
             self::openApiNestedParts()['rules'],
         );
+{% elseif nestedChildren is not empty %}
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+{% for rule in rules %}
+                '{{ rule.path|php_string }}' => {{ rule.rules|raw }},
+{% endfor %}
+            ],
+            self::openApiNestedParts()['rules'],
+        );
 {% else %}
         return [
 {% for rule in rules %}
             '{{ rule.path|php_string }}' => {{ rule.rules|raw }},
 {% endfor %}
-{% if nestedChildren is not empty %}
-            ...self::openApiNestedParts()['rules'],
-{% endif %}
         ];
 {% endif %}
     }
@@ -815,8 +823,8 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
 {% if hasObjectConstraints %}
@@ -851,8 +859,8 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 {% if hasObjectConstraints %}
@@ -948,7 +956,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -974,7 +982,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         }
 
         foreach ({% if reachesRecursion %}[...{{ objectPathsExpression }}, ...self::openApiRecursivePaths($decoded)['objectPaths']]{% else %}{{ objectPathsExpression }}{% endif %} as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -1000,9 +1008,9 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             return;
         }
 
-        foreach ({% if reachesRecursion %}[...{{ scalarPathsExpression }}, ...self::openApiRecursivePaths($decoded)['scalarPaths']]{% else %}{{ scalarPathsExpression }}{% endif %} as $path => $type) {
+        foreach ({% if reachesRecursion %}array_replace({{ scalarPathsExpression }}, self::openApiRecursivePaths($decoded)['scalarPaths']){% else %}{{ scalarPathsExpression }}{% endif %} as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {

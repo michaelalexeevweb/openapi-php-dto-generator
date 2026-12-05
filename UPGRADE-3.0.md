@@ -66,6 +66,9 @@ unchanged: the runtime services are still copied only in runtime mode, `Common` 
 New in 3.0, for the framework modes: `--traits-directory` / `--traits-namespace` write the shared traits
 once and import them into every DTO, instead of one copy per namespace of DTOs (see
 [README.cli](README.cli.md#generate-dto-classes-from-yaml-openapi-spec)).
+After switching, delete the old `OpenApi*Validation.php` / `OpenApi*WireFormat.php` copies next to your
+DTOs: those in `--directory` go with its regeneration, but the generator never cleans a `--ref` target
+directory, so the copies there stay behind (the run warns about each one).
 
 `--mode` also takes the lowest version of the mode's framework the generated code must run on
 (`--mode=symfony:8.2`), and `--php=<version>` the lowest PHP. Without a version the target is the minimum

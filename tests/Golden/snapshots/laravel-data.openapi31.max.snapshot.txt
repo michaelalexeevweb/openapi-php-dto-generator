@@ -1,4 +1,4 @@
-# laravel-data mode — 37 files, 10353 lines
+# laravel-data mode — 37 files, 10381 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -172,7 +172,7 @@ final class Badge extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -199,7 +199,7 @@ final class Badge extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -428,8 +428,8 @@ final class Brush extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -467,7 +467,7 @@ final class Brush extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -494,7 +494,7 @@ final class Brush extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -656,6 +656,7 @@ use function array_column;
 use function array_key_exists;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function explode;
@@ -750,10 +751,14 @@ final class Crate extends Data
      */
     public static function rules(): array
     {
-        return [
-            'hood' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'hood' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -769,9 +774,9 @@ final class Crate extends Data
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -807,9 +812,9 @@ final class Crate extends Data
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -849,8 +854,8 @@ final class Crate extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -874,7 +879,7 @@ final class Crate extends Data
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -1168,7 +1173,7 @@ final class Cube extends Figure
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -1195,7 +1200,7 @@ final class Cube extends Figure
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -1435,7 +1440,7 @@ final class Disc extends Figure
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -1462,7 +1467,7 @@ final class Disc extends Figure
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -1667,8 +1672,8 @@ final class Easel extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -2439,8 +2444,8 @@ final class Frame extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -2473,7 +2478,7 @@ final class Frame extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -2497,7 +2502,7 @@ final class Frame extends Data
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -2523,7 +2528,7 @@ final class Frame extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -3107,8 +3112,8 @@ final class Gauge extends Data
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -3142,7 +3147,7 @@ final class Gauge extends Data
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -3412,7 +3417,7 @@ final class GaugeDial extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -3439,7 +3444,7 @@ final class GaugeDial extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -3664,8 +3669,8 @@ final class GaugeVane extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -3703,7 +3708,7 @@ final class GaugeVane extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -3730,7 +3735,7 @@ final class GaugeVane extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -3875,6 +3880,7 @@ use function array_key_exists;
 use function array_last;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function explode;
@@ -4015,13 +4021,17 @@ final class Gradient extends Data
      */
     public static function rules(): array
     {
-        return [
-            'start' => self::withOpenApiBlankStrings(['present', 'array']),
-            'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Shade::class)]),
-            'tint' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            'stops' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'start' => self::withOpenApiBlankStrings(['present', 'array']),
+                'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Shade::class)]),
+                'tint' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'stops' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -4037,9 +4047,9 @@ final class Gradient extends Data
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -4078,9 +4088,9 @@ final class Gradient extends Data
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -4132,8 +4142,8 @@ final class Gradient extends Data
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -4167,7 +4177,7 @@ final class Gradient extends Data
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -4516,8 +4526,8 @@ final class Lantern extends Data implements Beacon
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -4555,7 +4565,7 @@ final class Lantern extends Data implements Beacon
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -4582,7 +4592,7 @@ final class Lantern extends Data implements Beacon
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -4843,8 +4853,8 @@ final class Mosaic extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -5458,8 +5468,8 @@ final class Mount extends Data
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -5493,7 +5503,7 @@ final class Mount extends Data
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -5756,7 +5766,7 @@ final class MountMarksValueOneOf1 extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -5783,7 +5793,7 @@ final class MountMarksValueOneOf1 extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -5965,7 +5975,7 @@ final class MountMarksValueOneOf2 extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -5992,7 +6002,7 @@ final class MountMarksValueOneOf2 extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -6174,7 +6184,7 @@ final class MountTileOneOf1 extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -6201,7 +6211,7 @@ final class MountTileOneOf1 extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -6383,7 +6393,7 @@ final class MountTileOneOf2 extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -6410,7 +6420,7 @@ final class MountTileOneOf2 extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -6476,12 +6486,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Validator;
 use LogicException;
+use Spatie\LaravelData\Support\DataConfig;
 use stdClass;
 
 use function array_any;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
+use function array_replace;
 use function array_shift;
 use function get_object_vars;
 use function in_array;
@@ -6728,12 +6740,21 @@ trait OpenApiLaravelDataWireFormat
         // `getData()` holds every `.` and `*` of a key as a placeholder; the body spells them literally.
         /** @var array<array-key, mixed> $data */
         $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+        // laravel-data copies a key the body names by its wire name (`first_name`, `7`) to the property's
+        // own name (`firstName`, `value7`) before it validates: such a copy is no parameter, but it is not
+        // the body's either, and counting it as foreign skipped every raw-body check of a DTO with one.
+        $copies = [];
+        foreach ($container->make(DataConfig::class)->getDataClass(static::class)->properties as $property) {
+            if ($property->inputMappedName !== null && array_key_exists($property->inputMappedName, $body)) {
+                $copies[$property->name] = true;
+            }
+        }
         if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
             return null;
         }
         $route = $request->route();
-        $parameters = [...$request->query->all(), ...(is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : [])];
-        if (array_any(array_keys($data), fn(int|string $key): bool => !array_key_exists($key, $body) && !array_key_exists($key, $parameters))) {
+        $parameters = array_replace($request->query->all(), is_object($route) && method_exists($route, 'parameters') ? $route->parameters() : []);
+        if (array_any(array_keys($data), fn(int|string $key): bool => !array_key_exists($key, $body) && !array_key_exists($key, $parameters) && !array_key_exists($key, $copies))) {
             return null;
         }
 
@@ -7662,7 +7683,7 @@ trait OpenApiLaravelValidation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += self::collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -8443,7 +8464,9 @@ trait OpenApiLaravelValidation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -8640,6 +8663,7 @@ use function array_column;
 use function array_key_exists;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function explode;
@@ -8845,17 +8869,21 @@ final class Palette extends Data
      */
     public static function rules(): array
     {
-        return [
-            'primary' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
-            'accent' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'array']),
-            'shade' => self::withOpenApiBlankStrings(['sometimes', 'nullable', Rule::enum(Shade::class)]),
-            'swatches' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'swatches.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            'swatches.*.hue' => self::withOpenApiBlankStrings(['string']),
-            'byName' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'byName.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'primary' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
+                'accent' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'array']),
+                'shade' => self::withOpenApiBlankStrings(['sometimes', 'nullable', Rule::enum(Shade::class)]),
+                'swatches' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'swatches.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
+                'swatches.*.hue' => self::withOpenApiBlankStrings(['string']),
+                'byName' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'byName.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -8873,9 +8901,9 @@ final class Palette extends Data
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -8924,9 +8952,9 @@ final class Palette extends Data
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -8974,8 +9002,8 @@ final class Palette extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -9000,7 +9028,7 @@ final class Palette extends Data
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', $path), '') as $foundPath => $node) {
+            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
                 if (is_array($node) && $node !== []) {
@@ -9253,7 +9281,7 @@ final class Plate extends Data implements Beacon
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -9280,7 +9308,7 @@ final class Plate extends Data implements Beacon
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {
@@ -9473,8 +9501,8 @@ final class Podium extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -9706,8 +9734,8 @@ final class ShortTally extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -9982,8 +10010,8 @@ final class Tally extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -10267,8 +10295,8 @@ final class Tint extends Data
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -10297,7 +10325,7 @@ final class Tint extends Data
             }
 
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
                 // JSON encoder can write back.
@@ -10324,7 +10352,7 @@ final class Tint extends Data
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path) ?: []);
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
                 if ($lenient && !$validator->errors()->has($foundPath)) {

@@ -796,7 +796,9 @@ trait RendersLaravelValidation
         $paths = [];
         $properties = $object['properties'] ?? null;
         foreach (is_array($properties) ? $properties : [] as $propertyName => $propertySchema) {
-            if (!is_string($propertyName) || !is_array($propertySchema)) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $propertyName = (string)$propertyName;
+            if (!is_array($propertySchema)) {
                 continue;
             }
 
@@ -4141,6 +4143,8 @@ PHP;
         }
 
         $paths = static fn(string $own, bool $hasOwn, bool $hasNested, string $kind): string => match (true) {
+            // A scalar path keys its type, and one that reads as an integer is an int key a spread renumbers.
+            $hasOwn && $hasNested && $kind === 'scalarPaths' => sprintf("array_replace(%s, self::openApiNestedParts()['%s'])", $own, $kind),
             $hasOwn && $hasNested => sprintf("[...%s, ...self::openApiNestedParts()['%s']]", $own, $kind),
             $hasNested => sprintf("self::openApiNestedParts()['%s']", $kind),
             default => $own,

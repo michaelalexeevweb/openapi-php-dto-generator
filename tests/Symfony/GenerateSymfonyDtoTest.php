@@ -480,7 +480,7 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringContainsString('$patternMatchedProperties = [];', $content);
         $this->assertStringContainsString('$evaluatedItemIndices = [];', $content);
         $this->assertStringContainsString('$prefixCount = 0;', $content);
-        $this->assertStringContainsString('[...$definedProperties, ...$patternMatchedProperties]', $content);
+        $this->assertStringContainsString('$definedProperties + $patternMatchedProperties', $content);
     }
 
     public function testCallbackHelperClassesAreImportedNotFullyQualified(): void

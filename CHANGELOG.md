@@ -30,6 +30,9 @@ This file starts at 2.9.0. Notes for every earlier tag are the
 - --dto-generator-* renamed --runtime-services-*
 - framework: --traits-directory shares traits
 - symfony, yii3: payload view as data
+- numeric property names in every mode
+- laravel-data: mapped names keep raw checks
+- stale trait copies warned
 - runtime: tuple tail past prefix
 - every nullable enum: enum class
 - runtime: other-file union component built

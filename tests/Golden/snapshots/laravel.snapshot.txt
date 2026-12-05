@@ -1,4 +1,4 @@
-# laravel mode — 123 files, 27510 lines
+# laravel mode — 128 files, 28869 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -99,6 +99,11 @@
 # ReadOnlyFields.php
 # RetiredShape.php
 # Shape.php
+# ShelfBin.php
+# ShelfBinValue2.php
+# ShelfSlots.php
+# ShelfSlotsFormRequest.php
+# ShelfSlotsValue7.php
 # Square.php
 # Swatch.php
 # SwatchColor.php
@@ -761,7 +766,7 @@ final class ApiTest2PatchRequest implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -1079,7 +1084,7 @@ final class ApiTest2PostRequest implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -3444,7 +3449,7 @@ final class ApiTestJobs200 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -4118,7 +4123,7 @@ final class ApiTestLegacy200 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -4916,7 +4921,7 @@ final class ApiTestNotesPostRequest implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -5257,7 +5262,7 @@ final class ApiTestRepresentations200 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -6346,6 +6351,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -6567,30 +6573,34 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'exploded' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'exploded.*' => self::withOpenApiBlankStrings(['integer']),
-            'badges' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'badges.*' => self::withOpenApiBlankStrings(['string']),
-            'tintIds' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'tintIds.*' => self::withOpenApiBlankStrings(['integer']),
-            'joined' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'joined.*' => self::withOpenApiBlankStrings(['string']),
-            'spaced' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'spaced.*' => self::withOpenApiBlankStrings(['integer']),
-            'piped' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'piped.*' => self::withOpenApiBlankStrings(['string']),
-            'nested' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'nested.*' => self::withOpenApiBlankStrings(['string']),
-            'flag' => self::withOpenApiBlankStrings(['sometimes', 'boolean']),
-            'strict' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            'raw' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            'X-Codes' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'X-Codes.*' => self::withOpenApiBlankStrings(['string']),
-            'session' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            'filter' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'exploded' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'exploded.*' => self::withOpenApiBlankStrings(['integer']),
+                'badges' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'badges.*' => self::withOpenApiBlankStrings(['string']),
+                'tintIds' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'tintIds.*' => self::withOpenApiBlankStrings(['integer']),
+                'joined' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'joined.*' => self::withOpenApiBlankStrings(['string']),
+                'spaced' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'spaced.*' => self::withOpenApiBlankStrings(['integer']),
+                'piped' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'piped.*' => self::withOpenApiBlankStrings(['string']),
+                'nested' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'nested.*' => self::withOpenApiBlankStrings(['string']),
+                'flag' => self::withOpenApiBlankStrings(['sometimes', 'boolean']),
+                'strict' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'raw' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'X-Codes' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'X-Codes.*' => self::withOpenApiBlankStrings(['string']),
+                'session' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'filter' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -6606,9 +6616,9 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -6669,9 +6679,9 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -6725,7 +6735,7 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -8224,6 +8234,7 @@ use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -8543,24 +8554,28 @@ final class ApplicatorRefs implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'mustContain' => self::withOpenApiBlankStrings(['present', 'list']),
-            'mustContain.*' => self::withOpenApiBlankStrings(['array']),
-            'positions' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'rest' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'closedPair' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'impossible' => self::withOpenApiBlankStrings(['sometimes']),
-            'vacuous' => self::withOpenApiBlankStrings(['sometimes', 'string', 'min:3']),
-            'имя' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            '名前' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-            'forbiddenKey' => self::withOpenApiBlankStrings(['sometimes']),
-            'neverMatches' => self::withOpenApiBlankStrings(['sometimes']),
-            'closedFirstSlot' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'poisonedKey' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'conditional' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'keyed' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'mustContain' => self::withOpenApiBlankStrings(['present', 'list']),
+                'mustContain.*' => self::withOpenApiBlankStrings(['array']),
+                'positions' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'rest' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'closedPair' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'impossible' => self::withOpenApiBlankStrings(['sometimes']),
+                'vacuous' => self::withOpenApiBlankStrings(['sometimes', 'string', 'min:3']),
+                'имя' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                '名前' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'forbiddenKey' => self::withOpenApiBlankStrings(['sometimes']),
+                'neverMatches' => self::withOpenApiBlankStrings(['sometimes']),
+                'closedFirstSlot' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'poisonedKey' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'conditional' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'keyed' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -8578,9 +8593,9 @@ final class ApplicatorRefs implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -8632,9 +8647,9 @@ final class ApplicatorRefs implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -8703,8 +8718,8 @@ final class ApplicatorRefs implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -8809,7 +8824,7 @@ final class ApplicatorRefs implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -9341,8 +9356,8 @@ final class ApplicatorRefsConditional implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -9636,8 +9651,8 @@ final class ApplicatorRefsKeyed implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -9922,8 +9937,8 @@ final class ApplicatorRefsPoisonedKey implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -10246,7 +10261,7 @@ final class AwkwardNames implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -10942,6 +10957,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -11045,12 +11061,16 @@ final class ChainLink implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'code' => self::withOpenApiBlankStrings(['present', 'string', 'min:3']),
-            'tags' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'tags.*' => self::withOpenApiBlankStrings(['array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'code' => self::withOpenApiBlankStrings(['present', 'string', 'min:3']),
+                'tags' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'tags.*' => self::withOpenApiBlankStrings(['array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -11066,9 +11086,9 @@ final class ChainLink implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -11106,9 +11126,9 @@ final class ChainLink implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -11156,8 +11176,8 @@ final class ChainLink implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -11184,7 +11204,7 @@ final class ChainLink implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -11380,6 +11400,7 @@ use function array_column;
 use function array_key_exists;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_values;
@@ -11474,11 +11495,15 @@ final class ChainMiddle implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'links' => self::withOpenApiBlankStrings(['present', 'list']),
-            'links.*' => self::withOpenApiBlankStrings(['array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'links' => self::withOpenApiBlankStrings(['present', 'list']),
+                'links.*' => self::withOpenApiBlankStrings(['array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -11494,9 +11519,9 @@ final class ChainMiddle implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -11533,9 +11558,9 @@ final class ChainMiddle implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -11583,8 +11608,8 @@ final class ChainMiddle implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -11611,7 +11636,7 @@ final class ChainMiddle implements JsonSerializable
         }
 
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -12023,7 +12048,7 @@ final class Circle implements Shape, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -12331,7 +12356,7 @@ final class ContainerAliases implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -12342,7 +12367,7 @@ final class ContainerAliases implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -12519,6 +12544,7 @@ use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -12733,19 +12759,23 @@ final class Containers implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'dates' => self::withOpenApiBlankStrings(['present', 'list']),
-            'dates.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
-            'shapes' => self::withOpenApiBlankStrings(['present', 'list']),
-            'shapes.*' => self::withOpenApiBlankStrings(['array']),
-            'datesByDay' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'datesByDay.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
-            'timestamps' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'timestamps.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
-            'tagsByKey' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'tagsByKey.*' => self::withOpenApiBlankStrings(['array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'dates' => self::withOpenApiBlankStrings(['present', 'list']),
+                'dates.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
+                'shapes' => self::withOpenApiBlankStrings(['present', 'list']),
+                'shapes.*' => self::withOpenApiBlankStrings(['array']),
+                'datesByDay' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'datesByDay.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
+                'timestamps' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'timestamps.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
+                'tagsByKey' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'tagsByKey.*' => self::withOpenApiBlankStrings(['array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -12761,9 +12791,9 @@ final class Containers implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -12811,9 +12841,9 @@ final class Containers implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -12872,8 +12902,8 @@ final class Containers implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -12912,7 +12942,7 @@ final class Containers implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -12923,7 +12953,7 @@ final class Containers implements JsonSerializable
         }
 
         foreach (self::openApiNestedParts()['scalarPaths'] as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -13331,8 +13361,8 @@ final class CountMap implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -13624,7 +13654,7 @@ final class Discriminator1 implements Discriminator, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -13871,7 +13901,7 @@ final class Discriminator2 implements Discriminator, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -14692,8 +14722,8 @@ final class ItemBounds implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -14723,7 +14753,7 @@ final class ItemBounds implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -14734,7 +14764,7 @@ final class ItemBounds implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -15062,8 +15092,8 @@ final class MedleyTally implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -15683,8 +15713,8 @@ final class Mount implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -15720,7 +15750,7 @@ final class Mount implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -16100,7 +16130,7 @@ final class MountMarksValueOneOf1 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -16324,7 +16354,7 @@ final class MountMarksValueOneOf2 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -16548,7 +16578,7 @@ final class MountTileOneOf1 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -16772,7 +16802,7 @@ final class MountTileOneOf2 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -17368,8 +17398,8 @@ final class NestedContainers implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -17408,7 +17438,7 @@ final class NestedContainers implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -17419,7 +17449,7 @@ final class NestedContainers implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -17962,7 +17992,7 @@ final class NullableContainerValues implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -17973,7 +18003,7 @@ final class NullableContainerValues implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -18269,7 +18299,7 @@ final class NullableTag implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -18540,8 +18570,8 @@ final class ObjectWideRules implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -19604,7 +19634,7 @@ trait OpenApiLaravelValidation
         if (is_array($structuredValue)) {
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
-            $evaluatedProperties = [...$definedProperties, ...$patternMatchedProperties];
+            $evaluatedProperties = $definedProperties + $patternMatchedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += self::collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -20406,7 +20436,9 @@ trait OpenApiLaravelValidation
         }
         if (is_array($object) && is_array($schema['dependentSchemas'] ?? null)) {
             foreach ($schema['dependentSchemas'] as $trigger => $branch) {
-                if (is_string($trigger) && array_key_exists($trigger, $object) && is_array($branch)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $trigger = (string)$trigger;
+                if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
             }
@@ -21179,8 +21211,8 @@ final class ReadOnlyFields implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -21205,7 +21237,7 @@ final class ReadOnlyFields implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -21558,7 +21590,7 @@ final class RetiredShape implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -21681,6 +21713,1333 @@ interface Shape extends JsonSerializable
      * @return array<string, mixed>
      */
     public function toArray(): array;
+}
+
+===== ShelfBin.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Illuminate\Validation\Validator;
+use JsonSerializable;
+use stdClass;
+
+use function array_column;
+use function array_keys;
+use function array_map;
+use function array_merge;
+use function array_replace;
+use function array_shift;
+use function array_unique;
+use function array_values;
+use function explode;
+use function get_object_vars;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function is_string;
+use function json_decode;
+use function property_exists;
+use function sprintf;
+use function strval;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
+ * validator, and `fromValidated()` builds this object from what it validated:
+ *
+ *     $validator = $factory->make($data, ShelfBin::rules());
+ *     ShelfBin::withValidator($validator, $rawBody);
+ *     $dto = ShelfBin::fromValidated($validator->validate());
+ *
+ * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
+ * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+ *
+ * `ShelfBinPayload` is the payload in wire form, as `fromValidated()` takes it.
+ *
+ * @phpstan-import-type ShelfBinValue2Payload from \GoldenCorpus\ShelfBinValue2
+ * @phpstan-type ShelfBinPayload array{'1': int, '2'?: ShelfBinValue2Payload}
+ */
+final class ShelfBin implements JsonSerializable
+{
+    use OpenApiLaravelWireFormat;
+
+    /**
+     * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
+     *
+     * @var array<int, string>
+     */
+    private array $providedOpenApiKeys = [];
+
+    public function __construct(
+        private readonly int $value1,
+        private readonly ?ShelfBinValue2 $value2 = null,
+    ) {
+        if ($value2 !== null) {
+            $this->providedOpenApiKeys[] = '2';
+        }
+    }
+
+    /**
+     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
+     * what the request payload carries, not the PHP property names.
+     *
+     * @return array<array-key, array<int, mixed>>
+     */
+    public static function rules(): array
+    {
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                '1' => self::withOpenApiBlankStrings(['present', 'integer']),
+                '2' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
+    }
+
+    /**
+     * What the nested DTOs below this class's properties add to its validation — their dotted rules and
+     * the paths whose wire shape is checked — asked of each nested class rather than written out here.
+     *
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    private static function openApiNestedParts(): array
+    {
+        $parts = [
+            ShelfBinValue2::openApiNestedValidation('2', [self::class]),
+        ];
+
+        return [
+            'rules' => array_replace(...array_column($parts, 'rules')),
+            'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
+        ];
+    }
+
+    /**
+     * What this class adds to the validation of a payload that holds it at `$prefix`: its dotted rules —
+     * presence left out, no rule can say "required only if the parent has a value" — and the paths whose
+     * wire shape is checked against the raw body. A parent asks for it instead of repeating it under
+     * every path that reaches this class.
+     *
+     * @internal called by the generated classes that hold this one
+     * @param array<int, string> $visited the classes above this one; one already among them adds nothing
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    public static function openApiNestedValidation(string $prefix, array $visited): array
+    {
+        if (in_array(self::class, $visited, true)) {
+            return ['rules' => [], 'objectPaths' => [], 'scalarPaths' => []];
+        }
+        $visited[] = self::class;
+
+        $parts = [
+            [
+                'rules' => [
+                    $prefix . '.1' => self::withOpenApiBlankStrings(['integer']),
+                    $prefix . '.2' => self::withOpenApiBlankStrings(['array']),
+                ],
+                'objectPaths' => [
+                    $prefix . '.2',
+                ],
+                'scalarPaths' => [
+                    $prefix . '.1' => 'integer',
+                ],
+            ],
+            ShelfBinValue2::openApiNestedValidation($prefix . '.2', $visited),
+        ];
+
+        return [
+            'rules' => array_replace(...array_column($parts, 'rules')),
+            'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
+        ];
+    }
+
+    /**
+     * Paths whose schema is `type: object`. A `*` segment matches every index of an array.
+     *
+     * @var array<int, string>
+     */
+    private const array OPENAPI_OBJECT_PATHS = [
+        '2',
+    ];
+
+    /**
+     * Paths whose schema is `integer`, `number` or `boolean`, with that type. Laravel's rules for them
+     * accept `"5"` and, for a boolean, `0`/`1`/`"0"`/`"1"`; the raw JSON body is checked to refuse those
+     * the way the schema does. A `*` segment matches every index of an array.
+     *
+     * @var array<string, string>
+     */
+    private const array OPENAPI_SCALAR_PATHS = [
+        '1' => 'integer',
+    ];
+
+    /**
+     * What Laravel's rules cannot check: `type: object` given a JSON array, and a JSON string or 0/1 where
+     * the schema says integer, number or boolean.
+     *
+     * Call it on the validator before it runs:
+     *
+     *     ShelfBin::withValidator($validator, $rawBody);
+     *
+     * `$rawJson` is the UNDECODED body. `type: object` versus `type: array` is a property of the wire
+     * shape, and PHP loses it — a JSON object keyed 0..n-1 and a JSON array become the same list — so
+     * that one check reads the raw body. Omit the argument and it is skipped; everything else still runs.
+     */
+    public static function withValidator(Validator $validator, ?string $rawJson = null): void
+    {
+        // `validated()` otherwise rebuilds every container that has rules below it out of the leaves
+        // those rules reach: a list came back reordered when an empty item sat between non-empty ones,
+        // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
+        // sent; `fromValidated()` reads only the properties it declares.
+        $validator->excludeUnvalidatedArrayKeys = false;
+
+        $validator->after(static function (Validator $validator) use ($rawJson): void {
+            if ($rawJson !== null && $rawJson !== '') {
+                self::assertRawJsonShapes($validator, $rawJson);
+            }
+        });
+    }
+
+    /**
+     * Adds an error for every `type: object` path the raw body sent as a JSON array.
+     * Adds an error for every integer, number or boolean path the raw body sent as a string, a boolean
+     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's rules let through.
+     * A path a rule already failed is left alone, so one mistake is reported once.
+     */
+    private static function assertRawJsonShapes(Validator $validator, string $rawJson): void
+    {
+        // Decoded WITHOUT the assoc flag on purpose: that is what keeps a JSON object apart from a
+        // JSON array. Laravel's own `$validator->getData()` cannot answer this question.
+        $decoded = json_decode($rawJson, false);
+        if (!$decoded instanceof stdClass) {
+            return;
+        }
+
+        foreach (self::OPENAPI_OBJECT_PATHS as $path) {
+            $segments = explode('.', (string)$path);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
+                    $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
+                }
+            }
+        }
+
+        foreach (array_replace(self::OPENAPI_SCALAR_PATHS, self::openApiNestedParts()['scalarPaths']) as $path => $type) {
+            $segments = explode('.', (string)$path);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
+                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
+                // JSON encoder can write back.
+                $lenient = is_string($node)
+                    || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node))
+                    || (is_float($node) && !is_finite($node));
+                if ($lenient && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
+                }
+            }
+        }
+    }
+
+    /**
+     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
+     *
+     * @param array<int, string> $segments
+     * @return array<string, mixed>
+     */
+    private static function rawNodesAt(mixed $node, array $segments, string $path): array
+    {
+        if ($segments === []) {
+            return [$path => $node];
+        }
+
+        $segment = array_shift($segments);
+        if ($segment === '*') {
+            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
+            if ($node instanceof stdClass) {
+                $node = get_object_vars($node);
+            }
+            if (!is_array($node)) {
+                return [];
+            }
+
+            $found = [];
+            foreach ($node as $index => $item) {
+                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
+                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
+                    $found[$deepPath] = $deepNode;
+                }
+            }
+
+            return $found;
+        }
+
+        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
+            return [];
+        }
+
+        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
+    }
+
+    /**
+     * The object from its payload — the output of `$request->validated()`, or an array built in code: a
+     * key the array carries is written by `toArray()`, `null` included, and a key it leaves out is not.
+     *
+     * @param ShelfBinPayload $data
+     */
+    public static function fromValidated(array $data): self
+    {
+        $dto = new self(
+            value1: self::openApiIntValue($data['1']),
+            value2: ($data['2'] ?? null) === null ? null : ShelfBinValue2::fromValidated($data['2']),
+        );
+        // A key that reads as an integer (a property named `7`) is an int key of `$data`; the provided
+        // keys are the names, compared strictly.
+        $providedKeys = array_map(strval(...), array_keys($data));
+        $dto->providedOpenApiKeys = $providedKeys;
+
+        return $dto;
+    }
+
+    public function getValue1(): int
+    {
+        return $this->value1;
+    }
+
+    public function getValue2(): ?ShelfBinValue2
+    {
+        return $this->value2;
+    }
+
+    public function isValue2Provided(): bool
+    {
+        return in_array('2', $this->providedOpenApiKeys, true);
+    }
+
+    /**
+     * A copy that reports these OpenAPI keys as provided — for an optional argument the constructor
+     * could not tell from an omitted one, such as an explicit `null` where the default is `null`.
+     */
+    public function withProvided(string ...$openApiNames): static
+    {
+        $copy = clone $this;
+        $copy->providedOpenApiKeys = array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]));
+
+        return $copy;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function toArray(): array
+    {
+        $result = [];
+        $result['1'] = $this->value1;
+
+        if ($this->isValue2Provided()) {
+            $result['2'] = $this->value2 === null ? null : ($this->value2->toArray() ?: (object)[]);
+        }
+
+        return $result;
+    }
+}
+
+===== ShelfBinValue2.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Illuminate\Validation\Validator;
+use JsonSerializable;
+use stdClass;
+
+use function array_keys;
+use function array_map;
+use function array_shift;
+use function array_unique;
+use function array_values;
+use function explode;
+use function get_object_vars;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function is_string;
+use function json_decode;
+use function property_exists;
+use function strval;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ * From: ShelfBin.2
+ *
+ * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
+ * validator, and `fromValidated()` builds this object from what it validated:
+ *
+ *     $validator = $factory->make($data, ShelfBinValue2::rules());
+ *     ShelfBinValue2::withValidator($validator, $rawBody);
+ *     $dto = ShelfBinValue2::fromValidated($validator->validate());
+ *
+ * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
+ * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+ *
+ * `ShelfBinValue2Payload` is the payload in wire form, as `fromValidated()` takes it.
+ *
+ * @phpstan-type ShelfBinValue2Payload array{'3'?: bool}
+ */
+final class ShelfBinValue2 implements JsonSerializable
+{
+    use OpenApiLaravelWireFormat;
+
+    /**
+     * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
+     *
+     * @var array<int, string>
+     */
+    private array $providedOpenApiKeys = [];
+
+    public function __construct(
+        private readonly ?bool $value3 = null,
+    ) {
+        if ($value3 !== null) {
+            $this->providedOpenApiKeys[] = '3';
+        }
+    }
+
+    /**
+     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
+     * what the request payload carries, not the PHP property names.
+     *
+     * @return array<array-key, array<int, mixed>>
+     */
+    public static function rules(): array
+    {
+        return [
+            '3' => self::withOpenApiBlankStrings(['sometimes', 'boolean']),
+        ];
+    }
+
+    /**
+     * What this class adds to the validation of a payload that holds it at `$prefix`: its dotted rules —
+     * presence left out, no rule can say "required only if the parent has a value" — and the paths whose
+     * wire shape is checked against the raw body. A parent asks for it instead of repeating it under
+     * every path that reaches this class.
+     *
+     * @internal called by the generated classes that hold this one
+     * @param array<int, string> $visited the classes above this one; one already among them adds nothing
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    public static function openApiNestedValidation(string $prefix, array $visited): array
+    {
+        // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
+        return [
+            'rules' => [
+                $prefix . '.3' => self::withOpenApiBlankStrings(['boolean']),
+            ],
+            'objectPaths' => [
+            ],
+            'scalarPaths' => [
+                $prefix . '.3' => 'boolean',
+            ],
+        ];
+    }
+
+    /**
+     * Paths whose schema is `integer`, `number` or `boolean`, with that type. Laravel's rules for them
+     * accept `"5"` and, for a boolean, `0`/`1`/`"0"`/`"1"`; the raw JSON body is checked to refuse those
+     * the way the schema does. A `*` segment matches every index of an array.
+     *
+     * @var array<string, string>
+     */
+    private const array OPENAPI_SCALAR_PATHS = [
+        '3' => 'boolean',
+    ];
+
+    /**
+     * The one type Laravel's rules cannot check: a JSON string or 0/1 where the schema says integer,
+     * number or boolean.
+     *
+     * Call it on the validator before it runs:
+     *
+     *     ShelfBinValue2::withValidator($validator, $rawBody);
+     *
+     * `$rawJson` is the UNDECODED body: Laravel's `integer` rule passes `"5"`, and only the wire still
+     * says it was a string. Omit the argument and that check is skipped; everything else still runs.
+     */
+    public static function withValidator(Validator $validator, ?string $rawJson = null): void
+    {
+        // `validated()` otherwise rebuilds every container that has rules below it out of the leaves
+        // those rules reach: a list came back reordered when an empty item sat between non-empty ones,
+        // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
+        // sent; `fromValidated()` reads only the properties it declares.
+        $validator->excludeUnvalidatedArrayKeys = false;
+
+        $validator->after(static function (Validator $validator) use ($rawJson): void {
+            if ($rawJson !== null && $rawJson !== '') {
+                self::assertRawJsonShapes($validator, $rawJson);
+            }
+        });
+    }
+
+    /**
+     * Adds an error for every integer, number or boolean path the raw body sent as a string, a boolean
+     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's rules let through.
+     * A path a rule already failed is left alone, so one mistake is reported once.
+     */
+    private static function assertRawJsonShapes(Validator $validator, string $rawJson): void
+    {
+        // Decoded WITHOUT the assoc flag on purpose: that is what keeps a JSON object apart from a
+        // JSON array. Laravel's own `$validator->getData()` cannot answer this question.
+        $decoded = json_decode($rawJson, false);
+        if (!$decoded instanceof stdClass) {
+            return;
+        }
+
+        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
+            $segments = explode('.', (string)$path);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
+                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
+                // JSON encoder can write back.
+                $lenient = is_string($node)
+                    || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node))
+                    || (is_float($node) && !is_finite($node));
+                if ($lenient && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
+                }
+            }
+        }
+    }
+
+    /**
+     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
+     *
+     * @param array<int, string> $segments
+     * @return array<string, mixed>
+     */
+    private static function rawNodesAt(mixed $node, array $segments, string $path): array
+    {
+        if ($segments === []) {
+            return [$path => $node];
+        }
+
+        $segment = array_shift($segments);
+        if ($segment === '*') {
+            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
+            if ($node instanceof stdClass) {
+                $node = get_object_vars($node);
+            }
+            if (!is_array($node)) {
+                return [];
+            }
+
+            $found = [];
+            foreach ($node as $index => $item) {
+                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
+                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
+                    $found[$deepPath] = $deepNode;
+                }
+            }
+
+            return $found;
+        }
+
+        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
+            return [];
+        }
+
+        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
+    }
+
+    /**
+     * The object from its payload — the output of `$request->validated()`, or an array built in code: a
+     * key the array carries is written by `toArray()`, `null` included, and a key it leaves out is not.
+     *
+     * @param ShelfBinValue2Payload $data
+     */
+    public static function fromValidated(array $data): self
+    {
+        $dto = new self(
+            value3: ($data['3'] ?? null) === null ? null : self::openApiBoolValue($data['3']),
+        );
+        // A key that reads as an integer (a property named `7`) is an int key of `$data`; the provided
+        // keys are the names, compared strictly.
+        $providedKeys = array_map(strval(...), array_keys($data));
+        $dto->providedOpenApiKeys = $providedKeys;
+
+        return $dto;
+    }
+
+    public function getValue3(): ?bool
+    {
+        return $this->value3;
+    }
+
+    public function isValue3Provided(): bool
+    {
+        return in_array('3', $this->providedOpenApiKeys, true);
+    }
+
+    /**
+     * A copy that reports these OpenAPI keys as provided — for an optional argument the constructor
+     * could not tell from an omitted one, such as an explicit `null` where the default is `null`.
+     */
+    public function withProvided(string ...$openApiNames): static
+    {
+        $copy = clone $this;
+        $copy->providedOpenApiKeys = array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]));
+
+        return $copy;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function toArray(): array
+    {
+        $result = [];
+
+        if ($this->isValue3Provided()) {
+            $result['3'] = $this->value3;
+        }
+
+        return $result;
+    }
+}
+
+===== ShelfSlots.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
+use JsonSerializable;
+use stdClass;
+
+use function array_column;
+use function array_key_exists;
+use function array_keys;
+use function array_map;
+use function array_merge;
+use function array_replace;
+use function array_shift;
+use function array_slice;
+use function array_unique;
+use function array_values;
+use function explode;
+use function get_object_vars;
+use function implode;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function is_object;
+use function is_string;
+use function json_decode;
+use function ltrim;
+use function preg_match;
+use function preg_match_all;
+use function property_exists;
+use function sprintf;
+use function str_ends_with;
+use function str_starts_with;
+use function strlen;
+use function strval;
+use function substr;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * Laravel mode: the class needs nothing installed. The request it describes has a generated
+ * `ShelfSlotsFormRequest` — type-hint it, and Laravel validates the payload before the action
+ * runs; `toDto()` hands back this object:
+ *
+ *     public function store(ShelfSlotsFormRequest $request)
+ *     {
+ *         $dto = $request->toDto();
+ *     }
+ *
+ * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
+ * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+ *
+ * `ShelfSlotsPayload` is the payload in wire form, as `fromValidated()` takes it.
+ *
+ * @phpstan-import-type ShelfBinPayload from \GoldenCorpus\ShelfBin
+ * @phpstan-type ShelfSlotsPayload array{'7': string, '8'?: string, '9'?: string, '10'?: int|null, '12'?: ShelfBinPayload, '13'?: list<ShelfBinPayload>}
+ */
+final class ShelfSlots implements JsonSerializable
+{
+    use OpenApiLaravelValidation;
+    use OpenApiLaravelWireFormat;
+
+    private const array OPENAPI_VALIDATION_CONSTRAINTS = [
+        'fields' => [
+            12 => [
+                'x-openapi-recurse' => 'ShelfBin@rules',
+                'nullable' => true,
+            ],
+            13 => [
+                'items' => [
+                    'x-openapi-recurse' => 'ShelfBin@rules',
+                ],
+            ],
+        ],
+        'object' => [
+            'properties' => [
+                7 => [],
+                8 => [],
+                9 => [],
+                10 => [],
+                12 => [],
+                13 => [],
+            ],
+            'additionalProperties' => false,
+        ],
+    ];
+
+    /**
+     * The schemas a `x-openapi-recurse` marker re-enters, keyed by the class they came from. A
+     * self-referential schema has no finite inline form, so it is written once and followed at runtime;
+     * `OPENAPI_MAX_VALIDATION_DEPTH` is what bounds the walk.
+     *
+     * @var array<string, mixed>
+     */
+    private const array OPENAPI_RECURSIVE_SCHEMAS = [
+        'ShelfBin@rules' => [
+            'required' => [
+                '1',
+            ],
+        ],
+    ];
+
+    /**
+     * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
+     *
+     * @var array<int, string>
+     */
+    private array $providedOpenApiKeys = [];
+
+    /**
+     * @param ?array<ShelfBin> $value13
+     */
+    public function __construct(
+        private readonly ShelfSlotsValue7 $value7,
+        private readonly ?string $value8 = null,
+        private readonly ?string $value9 = null,
+        private readonly ?int $value10 = null,
+        private readonly ?ShelfBin $value12 = null,
+        private readonly ?array $value13 = null,
+    ) {
+        if ($value8 !== null) {
+            $this->providedOpenApiKeys[] = '8';
+        }
+        if ($value9 !== null) {
+            $this->providedOpenApiKeys[] = '9';
+        }
+        $this->providedOpenApiKeys[] = '10';
+        if ($value12 !== null) {
+            $this->providedOpenApiKeys[] = '12';
+        }
+        if ($value13 !== null) {
+            $this->providedOpenApiKeys[] = '13';
+        }
+    }
+
+    /**
+     * The constructor by name; a response that leaves a key out: README.laravel, "A response that leaves a key out".
+     *
+     * @param ?array<ShelfBin> $value13
+     */
+    public static function create(
+        ShelfSlotsValue7 $value7,
+        ?string $value8 = null,
+        ?string $value9 = null,
+        ?int $value10 = null,
+        ?ShelfBin $value12 = null,
+        ?array $value13 = null,
+    ): self {
+        return new self(
+            value7: $value7,
+            value8: $value8,
+            value9: $value9,
+            value10: $value10,
+            value12: $value12,
+            value13: $value13,
+        );
+    }
+
+    /**
+     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
+     * what the request payload carries, not the PHP property names.
+     *
+     * @return array<array-key, array<int, mixed>>
+     */
+    public static function rules(): array
+    {
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                '7' => self::withOpenApiBlankStrings(['present', Rule::enum(ShelfSlotsValue7::class)]),
+                '8' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                '9' => self::withOpenApiBlankStrings(['sometimes', 'string', 'max:3']),
+                '10' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'integer']),
+                '12' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                '13' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                '13.*' => self::withOpenApiBlankStrings(['array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
+    }
+
+    /**
+     * What the nested DTOs below this class's properties add to its validation — their dotted rules and
+     * the paths whose wire shape is checked — asked of each nested class rather than written out here.
+     *
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    private static function openApiNestedParts(): array
+    {
+        $parts = [
+            ShelfBin::openApiNestedValidation('12', [self::class]),
+            ShelfBin::openApiNestedValidation('13.*', [self::class]),
+        ];
+
+        return [
+            'rules' => array_replace(...array_column($parts, 'rules')),
+            'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
+        ];
+    }
+
+    /**
+     * What this class adds to the validation of a payload that holds it at `$prefix`: its dotted rules —
+     * presence left out, no rule can say "required only if the parent has a value" — and the paths whose
+     * wire shape is checked against the raw body. A parent asks for it instead of repeating it under
+     * every path that reaches this class.
+     *
+     * @internal called by the generated classes that hold this one
+     * @param array<int, string> $visited the classes above this one; one already among them adds nothing
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    public static function openApiNestedValidation(string $prefix, array $visited): array
+    {
+        if (in_array(self::class, $visited, true)) {
+            return ['rules' => [], 'objectPaths' => [], 'scalarPaths' => []];
+        }
+        $visited[] = self::class;
+
+        $parts = [
+            [
+                'rules' => [
+                    $prefix . '.7' => self::withOpenApiBlankStrings([Rule::enum(ShelfSlotsValue7::class)]),
+                    $prefix . '.8' => self::withOpenApiBlankStrings(['string']),
+                    $prefix . '.9' => self::withOpenApiBlankStrings(['string', 'max:3']),
+                    $prefix . '.10' => self::withOpenApiBlankStrings(['nullable', 'integer']),
+                    $prefix . '.12' => self::withOpenApiBlankStrings(['array']),
+                    $prefix . '.13' => self::withOpenApiBlankStrings(['list']),
+                    $prefix . '.13.*' => self::withOpenApiBlankStrings(['array']),
+                ],
+                'objectPaths' => [
+                    $prefix . '.12',
+                    $prefix . '.13.*',
+                ],
+                'scalarPaths' => [
+                    $prefix . '.10' => 'integer',
+                ],
+            ],
+            ShelfBin::openApiNestedValidation($prefix . '.12', $visited),
+            ShelfBin::openApiNestedValidation($prefix . '.13.*', $visited),
+        ];
+
+        return [
+            'rules' => array_replace(...array_column($parts, 'rules')),
+            'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
+        ];
+    }
+
+    /**
+     * Paths whose schema is `type: object`. A `*` segment matches every index of an array.
+     *
+     * @var array<int, string>
+     */
+    private const array OPENAPI_OBJECT_PATHS = [
+        '12',
+        '13.*',
+    ];
+
+    /**
+     * Paths whose schema is `integer`, `number` or `boolean`, with that type. Laravel's rules for them
+     * accept `"5"` and, for a boolean, `0`/`1`/`"0"`/`"1"`; the raw JSON body is checked to refuse those
+     * the way the schema does. A `*` segment matches every index of an array.
+     *
+     * @var array<string, string>
+     */
+    private const array OPENAPI_SCALAR_PATHS = [
+        '10' => 'integer',
+    ];
+
+    /**
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
+     *
+     * The generated `ShelfSlotsFormRequest` already calls it. Anywhere else, call it on the
+     * validator before it runs:
+     *
+     *     ShelfSlots::withValidator($validator, $rawBody);
+     *
+     * `$rawJson` is the UNDECODED body. `type: object` versus `type: array` is a property of the wire
+     * shape, and PHP loses it — a JSON object keyed 0..n-1 and a JSON array become the same list — so
+     * that one check reads the raw body. Omit the argument and it is skipped; everything else still runs.
+     */
+    public static function withValidator(Validator $validator, ?string $rawJson = null): void
+    {
+        // `validated()` otherwise rebuilds every container that has rules below it out of the leaves
+        // those rules reach: a list came back reordered when an empty item sat between non-empty ones,
+        // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
+        // sent; `fromValidated()` reads only the properties it declares.
+        $validator->excludeUnvalidatedArrayKeys = false;
+
+        $validator->after(static function (Validator $validator) use ($rawJson): void {
+            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
+            // literally, so `required: [a.b]` failed against the very key it asks for.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            if ($rawJson !== null && $rawJson !== '') {
+                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
+            }
+
+            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
+                if (!array_key_exists($property, $payload)) {
+                    continue;
+                }
+
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
+                }
+            }
+
+            // What the document states about the OBJECT rather than about one property:
+            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
+            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
+            // `required` are not in this schema — the rule map owns them — so
+            // nothing here is reported twice.
+            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
+                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            }
+
+            if ($rawJson !== null && $rawJson !== '') {
+                self::assertRawJsonShapes($validator, $rawJson);
+            }
+
+            if ($rawJson !== null && $rawJson !== '') {
+                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
+            }
+
+            // The body is an object: a non-empty JSON array at the root is refused — it decodes to the PHP
+            // array an object keyed 0..n-1 does, so no rule can see it. `[]` is the empty body
+            // `postJson()` sends with no data, and stands for the empty object here.
+            if ($rawJson !== null && str_starts_with(ltrim($rawJson), '[')) {
+                $decoded = json_decode($rawJson, false);
+                if (is_array($decoded) && $decoded !== []) {
+                    $validator->errors()->add('payload', 'JSON body must be an object, got array.');
+                }
+            }
+        });
+    }
+
+    /**
+     * Adds an error for every `type: object` path the raw body sent as a JSON array.
+     * Adds an error for every integer, number or boolean path the raw body sent as a string, a boolean
+     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's rules let through.
+     * A path a rule already failed is left alone, so one mistake is reported once.
+     */
+    private static function assertRawJsonShapes(Validator $validator, string $rawJson): void
+    {
+        // Decoded WITHOUT the assoc flag on purpose: that is what keeps a JSON object apart from a
+        // JSON array. Laravel's own `$validator->getData()` cannot answer this question.
+        $decoded = json_decode($rawJson, false);
+        if (!$decoded instanceof stdClass) {
+            return;
+        }
+
+        foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
+            $segments = explode('.', (string)$path);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
+                    $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
+                }
+            }
+        }
+
+        foreach (array_replace(self::OPENAPI_SCALAR_PATHS, self::openApiNestedParts()['scalarPaths']) as $path => $type) {
+            $segments = explode('.', (string)$path);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
+                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
+                // JSON encoder can write back.
+                $lenient = is_string($node)
+                    || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node))
+                    || (is_float($node) && !is_finite($node));
+                if ($lenient && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
+                }
+            }
+        }
+    }
+
+    /**
+     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
+     *
+     * @param array<int, string> $segments
+     * @return array<string, mixed>
+     */
+    private static function rawNodesAt(mixed $node, array $segments, string $path): array
+    {
+        if ($segments === []) {
+            return [$path => $node];
+        }
+
+        $segment = array_shift($segments);
+        if ($segment === '*') {
+            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
+            if ($node instanceof stdClass) {
+                $node = get_object_vars($node);
+            }
+            if (!is_array($node)) {
+                return [];
+            }
+
+            $found = [];
+            foreach ($node as $index => $item) {
+                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
+                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
+                    $found[$deepPath] = $deepNode;
+                }
+            }
+
+            return $found;
+        }
+
+        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
+            return [];
+        }
+
+        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
+    }
+
+    /**
+     * The object from its payload — the output of `$request->validated()`, or an array built in code: a
+     * key the array carries is written by `toArray()`, `null` included, and a key it leaves out is not.
+     *
+     * @param ShelfSlotsPayload $data
+     */
+    public static function fromValidated(array $data): self
+    {
+        $dto = new self(
+            value7: ShelfSlotsValue7::from($data['7']),
+            value8: ($data['8'] ?? null) === null ? null : $data['8'],
+            value9: ($data['9'] ?? null) === null ? null : $data['9'],
+            value10: ($data['10'] ?? null) === null ? null : self::openApiIntValue($data['10']),
+            value12: ($data['12'] ?? null) === null ? null : ShelfBin::fromValidated($data['12']),
+            value13: ($data['13'] ?? null) === null ? null : array_map(static fn(array $item): ShelfBin => ShelfBin::fromValidated($item), $data['13']),
+        );
+        // A key that reads as an integer (a property named `7`) is an int key of `$data`; the provided
+        // keys are the names, compared strictly.
+        $providedKeys = array_map(strval(...), array_keys($data));
+        $dto->providedOpenApiKeys = $providedKeys;
+
+        return $dto;
+    }
+
+    public function getValue7(): ShelfSlotsValue7
+    {
+        return $this->value7;
+    }
+
+    public function getValue8(): ?string
+    {
+        return $this->value8;
+    }
+
+    public function isValue8Provided(): bool
+    {
+        return in_array('8', $this->providedOpenApiKeys, true);
+    }
+
+    public function getValue9(): ?string
+    {
+        return $this->value9;
+    }
+
+    public function isValue9Provided(): bool
+    {
+        return in_array('9', $this->providedOpenApiKeys, true);
+    }
+
+    public function getValue10(): ?int
+    {
+        return $this->value10;
+    }
+
+    public function isValue10Provided(): bool
+    {
+        return in_array('10', $this->providedOpenApiKeys, true);
+    }
+
+    public function getValue12(): ?ShelfBin
+    {
+        return $this->value12;
+    }
+
+    public function isValue12Provided(): bool
+    {
+        return in_array('12', $this->providedOpenApiKeys, true);
+    }
+
+    /**
+     * @return ?array<ShelfBin>
+     */
+    public function getValue13(): ?array
+    {
+        return $this->value13;
+    }
+
+    public function isValue13Provided(): bool
+    {
+        return in_array('13', $this->providedOpenApiKeys, true);
+    }
+
+    /**
+     * A copy that reports these OpenAPI keys as provided — for an optional argument the constructor
+     * could not tell from an omitted one, such as an explicit `null` where the default is `null`.
+     */
+    public function withProvided(string ...$openApiNames): static
+    {
+        $copy = clone $this;
+        $copy->providedOpenApiKeys = array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]));
+
+        return $copy;
+    }
+
+    /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function toArray(): array
+    {
+        $result = [];
+        $result['7'] = $this->value7->value;
+
+        if ($this->isValue9Provided()) {
+            $result['9'] = $this->value9;
+        }
+
+        if ($this->isValue10Provided()) {
+            $result['10'] = $this->value10;
+        }
+
+        if ($this->isValue12Provided()) {
+            $result['12'] = $this->value12 === null ? null : ($this->value12->toArray() ?: (object)[]);
+        }
+
+        if ($this->isValue13Provided()) {
+            $result['13'] = $this->value13 === null ? null : array_map(static fn(JsonSerializable $item): mixed => $item->jsonSerialize(), array_values($this->value13));
+        }
+
+        return $result;
+    }
+}
+
+===== ShelfSlotsFormRequest.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
+
+/**
+ * NOTE: This FormRequest is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * Type-hint it in the controller and Laravel resolves and validates it BEFORE the action body runs; a
+ * failure comes out as the framework's own 422 with its error bag:
+ *
+ *     public function store(ShelfSlotsFormRequest $request)
+ *     {
+ *         $dto = $request->toDto();
+ *     }
+ *
+ * **Authorization is not generated.** An OpenAPI document describes payload shape, not policy, so this
+ * class defines no `authorize()` — add one if the route needs it.
+ *
+ * @phpstan-import-type ShelfSlotsPayload from ShelfSlots
+ */
+final class ShelfSlotsFormRequest extends FormRequest
+{
+    /**
+     * @return array<array-key, array<int, mixed>>
+     */
+    public function rules(): array
+    {
+        return ShelfSlots::rules();
+    }
+
+    /**
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator`. It runs against the raw
+     * payload, so an undeclared key is still visible to `additionalProperties: false`.
+     */
+    public function withValidator(Validator $validator): void
+    {
+        // The raw body goes along: `type: object` versus `type: array` is decided by the wire shape,
+        // and the decoded payload Laravel hands the validator no longer carries it.
+        ShelfSlots::withValidator($validator, $this->getContent());
+    }
+
+    /**
+     * The validated payload as the generated DTO. `validated()` returns only the keys that were sent,
+     * which is what the DTO's `isXxxProvided()` reads.
+     */
+    public function toDto(): ShelfSlots
+    {
+        // The rules above have checked the payload against the schema, so it is the DTO's payload shape.
+        /** @var ShelfSlotsPayload $validated */
+        $validated = $this->validated();
+
+        return ShelfSlots::fromValidated($validated);
+    }
+}
+
+===== ShelfSlotsValue7.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+/**
+ * NOTE: This enum is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * From: ShelfSlots.7
+ */
+enum ShelfSlotsValue7: string
+{
+    case NORTH = 'north';
+    case EAST = 'east';
 }
 
 ===== Square.php =====
@@ -21822,7 +23181,7 @@ final class Square implements Shape, JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -22164,8 +23523,8 @@ final class Swatch implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -22192,7 +23551,7 @@ final class Swatch implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -22636,7 +23995,7 @@ final class Tag implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -22866,7 +24225,7 @@ final class Test implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -22971,6 +24330,7 @@ use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -23214,16 +24574,20 @@ final class Test2 implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'id' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
-            'name' => self::withOpenApiBlankStrings(['present', 'string']),
-            'tags' => self::withOpenApiBlankStrings(['present', 'list']),
-            'tags.*' => self::withOpenApiBlankStrings(['array']),
-            'types' => self::withOpenApiBlankStrings(['present', Rule::enum(Test2Types::class)]),
-            'user' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'userType' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'id' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
+                'name' => self::withOpenApiBlankStrings(['present', 'string']),
+                'tags' => self::withOpenApiBlankStrings(['present', 'list']),
+                'tags.*' => self::withOpenApiBlankStrings(['array']),
+                'types' => self::withOpenApiBlankStrings(['present', Rule::enum(Test2Types::class)]),
+                'user' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+                'userType' => self::withOpenApiBlankStrings(['sometimes', 'array']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -23241,9 +24605,9 @@ final class Test2 implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -23290,9 +24654,9 @@ final class Test2 implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -23361,8 +24725,8 @@ final class Test2 implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -23401,7 +24765,7 @@ final class Test2 implements JsonSerializable
         }
 
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -23411,8 +24775,8 @@ final class Test2 implements JsonSerializable
             }
         }
 
-        foreach ([...self::OPENAPI_SCALAR_PATHS, ...self::openApiNestedParts()['scalarPaths']] as $path => $type) {
-            $segments = explode('.', $path);
+        foreach (array_replace(self::OPENAPI_SCALAR_PATHS, self::openApiNestedParts()['scalarPaths']) as $path => $type) {
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -23994,7 +25358,7 @@ final class TestPatchRequest implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -24362,8 +25726,8 @@ final class TestPostRequest implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -24398,7 +25762,7 @@ final class TestPostRequest implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -25029,8 +26393,8 @@ final class TreeNode implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -25053,7 +26417,7 @@ final class TreeNode implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -25247,6 +26611,7 @@ use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function array_unique;
@@ -25759,28 +27124,32 @@ final class UnionUnderContainer implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'tree' => self::withOpenApiBlankStrings(['present', 'array']),
-            'chain' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'chain.*' => self::withOpenApiBlankStrings(['array']),
-            'chainAllOf' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'chainAllOf.*' => self::withOpenApiBlankStrings(['array']),
-            'listOfUnions' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'boundedUnion' => self::withOpenApiBlankStrings(['sometimes']),
-            'boundedUnionItems' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'nullableTagGrid' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'nullableTagGrid.*' => self::withOpenApiBlankStrings(['list']),
-            'nullableTagGrid.*.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            'nullableTagGrid.*.*.id' => self::withOpenApiBlankStrings(['integer']),
-            'nullableTagGrid.*.*.name' => self::withOpenApiBlankStrings(['string']),
-            'nullableTagAliasGrid' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'nullableTagAliasGrid.*' => self::withOpenApiBlankStrings(['list']),
-            'nullableTagAliasGrid.*.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            'nullableTagAliasGrid.*.*.id' => self::withOpenApiBlankStrings(['integer']),
-            'nullableTagAliasGrid.*.*.name' => self::withOpenApiBlankStrings(['string']),
-            'maybeMedley' => self::withOpenApiBlankStrings(['sometimes', 'nullable']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'tree' => self::withOpenApiBlankStrings(['present', 'array']),
+                'chain' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'chain.*' => self::withOpenApiBlankStrings(['array']),
+                'chainAllOf' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'chainAllOf.*' => self::withOpenApiBlankStrings(['array']),
+                'listOfUnions' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'boundedUnion' => self::withOpenApiBlankStrings(['sometimes']),
+                'boundedUnionItems' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'nullableTagGrid' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'nullableTagGrid.*' => self::withOpenApiBlankStrings(['list']),
+                'nullableTagGrid.*.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
+                'nullableTagGrid.*.*.id' => self::withOpenApiBlankStrings(['integer']),
+                'nullableTagGrid.*.*.name' => self::withOpenApiBlankStrings(['string']),
+                'nullableTagAliasGrid' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'nullableTagAliasGrid.*' => self::withOpenApiBlankStrings(['list']),
+                'nullableTagAliasGrid.*.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
+                'nullableTagAliasGrid.*.*.id' => self::withOpenApiBlankStrings(['integer']),
+                'nullableTagAliasGrid.*.*.name' => self::withOpenApiBlankStrings(['string']),
+                'maybeMedley' => self::withOpenApiBlankStrings(['sometimes', 'nullable']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -25798,9 +27167,9 @@ final class UnionUnderContainer implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -25861,9 +27230,9 @@ final class UnionUnderContainer implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -25925,8 +27294,8 @@ final class UnionUnderContainer implements JsonSerializable
                         continue;
                     }
 
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                        $fieldErrors[] = [$property, $payload[$property], $error];
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
                     }
                 }
             } finally {
@@ -25962,7 +27331,7 @@ final class UnionUnderContainer implements JsonSerializable
         }
 
         foreach ([...self::OPENAPI_OBJECT_PATHS, ...self::openApiNestedParts()['objectPaths']] as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -26401,8 +27770,8 @@ final class UniqueScalars implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -26850,8 +28219,8 @@ final class User implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -26877,7 +28246,7 @@ final class User implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -26888,7 +28257,7 @@ final class User implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -27086,6 +28455,7 @@ use function array_column;
 use function array_key_exists;
 use function array_map;
 use function array_merge;
+use function array_replace;
 use function array_shift;
 use function array_slice;
 use function explode;
@@ -27185,13 +28555,17 @@ final class User2 implements JsonSerializable
      */
     public static function rules(): array
     {
-        return [
-            'id' => self::withOpenApiBlankStrings(['present', 'integer']),
-            'name' => self::withOpenApiBlankStrings(['present', 'string']),
-            'pet' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
-            'createdAt' => self::withOpenApiBlankStrings(['present', 'date_format:Y-m-d']),
-            ...self::openApiNestedParts()['rules'],
-        ];
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+                'id' => self::withOpenApiBlankStrings(['present', 'integer']),
+                'name' => self::withOpenApiBlankStrings(['present', 'string']),
+                'pet' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
+                'createdAt' => self::withOpenApiBlankStrings(['present', 'date_format:Y-m-d']),
+            ],
+            self::openApiNestedParts()['rules'],
+        );
     }
 
     /**
@@ -27207,9 +28581,9 @@ final class User2 implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -27249,9 +28623,9 @@ final class User2 implements JsonSerializable
         ];
 
         return [
-            'rules' => array_merge(...array_column($parts, 'rules')),
+            'rules' => array_replace(...array_column($parts, 'rules')),
             'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_merge(...array_column($parts, 'scalarPaths')),
+            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -27307,8 +28681,8 @@ final class User2 implements JsonSerializable
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 
@@ -27334,7 +28708,7 @@ final class User2 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
                 // PHP client sends it for an empty object. A non-empty list is no object.
@@ -27345,7 +28719,7 @@ final class User2 implements JsonSerializable
         }
 
         foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no

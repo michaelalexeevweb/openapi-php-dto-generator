@@ -664,6 +664,21 @@ paths:
         204:
           description: test
 
+  # Property names that read as integers: PHP keys every array they name as an int, so generated code
+  # that passed such a key on as a string (yii3's `hasProperty()`, the Laravel path walkers), compared it
+  # strictly or spread the array lost the property or failed with a TypeError until 3.0.
+  /api/test/shelves:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShelfSlots'
+      responses:
+        204:
+          description: test
+
   # A Path Item written as a reference — the 3.1 `components.pathItems` home for a shared path.
   # Neither this shape nor a pointer at another path was read until 2.15.32: the path produced no
   # classes and no message.
@@ -1705,3 +1720,48 @@ components:
                   - $ref: '#/components/schemas/Square'
                 maxProperties: 2
             nullable: true
+    ShelfSlots:
+      type: object
+      additionalProperties: false
+      required:
+        - '7'
+      properties:
+        '7':
+          type: string
+          enum:
+            - north
+            - east
+        '8':
+          type: string
+          writeOnly: true
+        '9':
+          type: string
+          maxLength: 3
+        '10':
+          type: integer
+          nullable: true
+        '12':
+          $ref: '#/components/schemas/ShelfBin'
+        '13':
+          type: array
+          items:
+            $ref: '#/components/schemas/ShelfBin'
+      example:
+        '7': north
+        '9': abc
+        '12':
+          '1': 2
+          '2':
+            '3': true
+    ShelfBin:
+      type: object
+      required:
+        - '1'
+      properties:
+        '1':
+          type: integer
+        '2':
+          type: object
+          properties:
+            '3':
+              type: boolean

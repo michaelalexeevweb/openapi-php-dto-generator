@@ -1630,8 +1630,10 @@ trait RendersLaravelDto
         $locations = [];
         $properties = $this->dtoSchemas[$className]['properties'] ?? [];
         foreach (is_array($properties) ? $properties : [] as $name => $schema) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $name = (string)$name;
             $in = is_array($schema) ? ($schema['x-parameter-in'] ?? null) : null;
-            if (is_string($name) && in_array($in, ['path', 'header', 'cookie'], true)) {
+            if (in_array($in, ['path', 'header', 'cookie'], true)) {
                 $locations[$name] = $in;
             }
         }

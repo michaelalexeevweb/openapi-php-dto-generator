@@ -4052,6 +4052,7 @@ final class GenerateDtoCommand extends Command
         // before a single byte has been written.
         $this->assertEveryLocalReferenceResolved();
         $this->warnAboutImportsShadowingGeneratedClasses($pendingFiles);
+        $this->warnAboutStaleTraitCopies($pendingFiles);
 
         $this->publishGeneratedFiles($pendingFiles, [$this->baseOutputDirectory]);
 
@@ -14746,6 +14747,51 @@ final class GenerateDtoCommand extends Command
             str_contains($source, 'use Symfony\Component\Validator\Constraints') => self::ATTRIBUTE_MODE_SYMFONY,
             default => null,
         };
+    }
+
+    /**
+     * With `--traits-directory`, the DTOs import the traits from there — but a run without it wrote a copy
+     * next to the DTOs of every namespace, and the copies in a `--ref` target stay behind: only
+     * `--directory` is regenerated whole. Unused, they still declare the trait in the namespace, and read
+     * like code that runs. Named here, for the application to delete.
+     *
+     * @param array<string, string> $files
+     */
+    private function warnAboutStaleTraitCopies(array $files): void
+    {
+        if ($this->traitsPlacement === null) {
+            return;
+        }
+        $publisher = new GeneratedFilePublisher();
+        $directories = [];
+        foreach (array_keys($files) as $path) {
+            $directory = dirname($path);
+            // Asked only of directories that exist: `isWithin()` stats the directory, and a missing one warns.
+            $within = static fn(string $root): bool => is_dir($root) && $publisher->isWithin(path: $directory, directory: $root);
+            if (is_dir($directory) && !$within($this->baseOutputDirectory) && !$within($this->traitsPlacement['directory'])) {
+                $directories[$directory] = true;
+            }
+        }
+        foreach (array_keys($directories) as $directory) {
+            $copies = [glob($directory . '/OpenApi*Validation.php'), glob($directory . '/OpenApi*WireFormat.php')];
+            foreach (array_merge(...array_filter($copies, is_array(...))) as $copy) {
+                $source = file_get_contents($copy);
+                if (
+                    array_key_exists($copy, $files)
+                    || !is_string($source)
+                    || !str_contains($source, 'auto-generated from an OpenAPI schema')
+                    || preg_match('/^trait OpenApi\w+$/m', $source) !== 1
+                ) {
+                    continue;
+                }
+                $this->generationWarnings[] = sprintf(
+                    '%s is a copy of a shared trait left by a run without --traits-directory: the DTOs next to it '
+                    . 'use the one in %s now. Delete the copy.',
+                    $copy,
+                    $this->traitsPlacement['directory'],
+                );
+            }
+        }
     }
 
     /**

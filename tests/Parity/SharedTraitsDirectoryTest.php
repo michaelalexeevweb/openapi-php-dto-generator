@@ -103,6 +103,31 @@ final class SharedTraitsDirectoryTest extends TestCase
     }
 
     /**
+     * A project that switches to `--traits-directory` keeps the copies an earlier run wrote into its `--ref`
+     * targets — only `--directory` is regenerated whole — so the run names each one to delete.
+     */
+    #[DataProvider('traits')]
+    public function testACopyLeftInARefTargetIsNamedWhenSwitchingToTheTraitsDirectory(string $mode, string $trait): void
+    {
+        $namespace = 'StaleTraits' . substr(md5($mode . $trait), 0, 10);
+        $root = $this->documents($namespace);
+
+        $this->runDocument(root: $root, document: 'main', directory: $root . '/out', namespace: $namespace, mode: $mode);
+        $this->assertFileExists($root . '/out/Ext/' . $trait . '.php');
+
+        $display = $this->runDocument(root: $root, document: 'main', directory: $root . '/out', namespace: $namespace, mode: $mode, traits: $root . '/traits');
+        // The console wraps a long path anywhere: compared without whitespace.
+        $display = (string)preg_replace('/\s+/', '', $display);
+        $this->assertStringContainsString('/out/Ext/' . $trait . '.phpisacopyofasharedtrait', $display);
+        $this->assertStringNotContainsString('/out/Main/', $display, 'the --directory copy is gone with the regeneration');
+
+        // Deleted, nothing is said any more.
+        unlink($root . '/out/Ext/' . $trait . '.php');
+        $display = $this->runDocument(root: $root, document: 'main', directory: $root . '/out', namespace: $namespace, mode: $mode, traits: $root . '/traits');
+        $this->assertStringNotContainsString('/' . $trait . '.phpisacopy', (string)preg_replace('/\s+/', '', $display));
+    }
+
+    /**
      * @return iterable<string, array{string, string}>
      */
     public static function traits(): iterable
@@ -241,7 +266,7 @@ final class SharedTraitsDirectoryTest extends TestCase
         string $namespace,
         string $mode,
         ?string $traits = null,
-    ): void {
+    ): string {
         $options = [
             '--file' => $root . '/documents/' . $document . '.json',
             '--directory' => $directory . '/' . ucfirst($document),
@@ -258,6 +283,8 @@ final class SharedTraitsDirectoryTest extends TestCase
         $tester = new CommandTester(new GenerateDtoCommand());
         $tester->execute($options);
         $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
+
+        return $tester->getDisplay();
     }
 
     private function registerAutoloader(string $namespace, string $root, string $traits): void

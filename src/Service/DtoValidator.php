@@ -2114,7 +2114,9 @@ final class DtoValidator implements DtoValidatorInterface
         if (is_array($constraints['properties'] ?? null)) {
             $definedPropertyNames = [];
             foreach ($constraints['properties'] as $propName => $propSchema) {
-                if (!is_string($propName) || !is_array($propSchema)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $propName = (string)$propName;
+                if (!is_array($propSchema)) {
                     continue;
                 }
                 $definedPropertyNames[] = $propName;
@@ -2151,7 +2153,9 @@ final class DtoValidator implements DtoValidatorInterface
         $patternMatchedKeys = [];
         if (is_array($constraints['patternProperties'] ?? null)) {
             foreach ($constraints['patternProperties'] as $pattern => $schema) {
-                if (!is_string($pattern) || !is_array($schema)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $pattern = (string)$pattern;
+                if (!is_array($schema)) {
                     continue;
                 }
                 foreach ($value as $key => $itemValue) {
@@ -2238,7 +2242,9 @@ final class DtoValidator implements DtoValidatorInterface
 
         if (array_key_exists('dependentRequired', $constraints) && is_array($constraints['dependentRequired'])) {
             foreach ($constraints['dependentRequired'] as $ifProp => $deps) {
-                if (!is_string($ifProp) || !is_array($deps) || (!array_key_exists($ifProp, $value) && !array_key_exists($ifProp, $undeclaredKeysSent))) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $ifProp = (string)$ifProp;
+                if (!is_array($deps) || (!array_key_exists($ifProp, $value) && !array_key_exists($ifProp, $undeclaredKeysSent))) {
                     continue;
                 }
                 foreach ($deps as $dep) {
@@ -2251,7 +2257,9 @@ final class DtoValidator implements DtoValidatorInterface
 
         if (array_key_exists('dependentSchemas', $constraints) && is_array($constraints['dependentSchemas'])) {
             foreach ($constraints['dependentSchemas'] as $ifProp => $schema) {
-                if (!is_string($ifProp) || !is_array($schema) || !array_key_exists($ifProp, $value)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $ifProp = (string)$ifProp;
+                if (!is_array($schema) || !array_key_exists($ifProp, $value)) {
                     continue;
                 }
                 array_push($errors, ...$this->validateConstraints($subject, $value, $schema, $depth + 1, propertyRulesOwnedByDto: $propertyRulesOwnedByDto));
@@ -2607,7 +2615,9 @@ final class DtoValidator implements DtoValidatorInterface
 
         if (is_array($constraints['dependentSchemas'] ?? null)) {
             foreach ($constraints['dependentSchemas'] as $ifProp => $schema) {
-                if (is_string($ifProp) && array_key_exists($ifProp, $value) && is_array($schema)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $ifProp = (string)$ifProp;
+                if (array_key_exists($ifProp, $value) && is_array($schema)) {
                     $evaluated += $this->collectEvaluatedProperties($value, $schema, $depth + 1, asSubschema: true);
                 }
             }
