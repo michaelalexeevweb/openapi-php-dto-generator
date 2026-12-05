@@ -13,7 +13,6 @@ use LogicException;
 use OpenapiPhpDtoGenerator\Contract\DtoNormalizerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
-use OpenapiPhpDtoGenerator\Contract\JsonShapeAwareValidatorInterface;
 use ReflectionMethod;
 use RuntimeException;
 use stdClass;
@@ -22,7 +21,9 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Throwable;
 use UnitEnum;
 
+use function array_diff_key;
 use function array_filter;
+use function array_is_list;
 use function array_key_exists;
 use function array_map;
 use function array_push;
@@ -108,11 +109,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     isParameter: bool,
      *     isMap: bool,
      *     required: bool,
-     *     inRequestFlagGetter: string|null,
-     *     inPathFlagGetter: string|null,
-     *     inQueryFlagGetter: string|null,
-     *     inHeaderFlagGetter: string|null,
-     *     inCookieFlagGetter: string|null
+     *     providedGetter: string|null
      *   }>,
      *   hasExcludedFromOutput: bool,
      *   aliasesByProperty: array<string, string>,
@@ -137,9 +134,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
 
     private function fieldValidator(): DtoValidatorInterface
     {
-        return $this->fieldValidator ??= $this->constraintValidator instanceof JsonShapeAwareValidatorInterface
-            ? $this->constraintValidator->readingEmptyArraysAsJsonArrays()
-            : $this->constraintValidator;
+        return $this->fieldValidator ??= $this->constraintValidator->readingEmptyArraysAsJsonArrays();
     }
 
     /**
@@ -255,7 +250,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
 
         try {
             // Seed the cycle guard with this root so a self-reference in its own payload is caught.
-            return $this->withEmptyJsonObjectsRestored(
+            return $this->withJsonObjectsRestored(
                 dto: $dto,
                 normalized: $this->applyOutputExclusions($dto, $this->normalizeArrayPayload($result, [spl_object_id($dto) => true])),
             );
@@ -270,22 +265,24 @@ final class DtoNormalizer implements DtoNormalizerInterface
     }
 
     /**
-     * `{}` the deserializer put into an `array`-typed union field (`anyOf: [{type: array}, {type:
-     * object}]`) is the empty PHP array, which `json_encode()` writes as `[]` — the deserializer noted
-     * it in {@see DtoServiceSupport::rememberEmptyJsonObjects()}, and it is written as the object it arrived as.
+     * A JSON object the deserializer put into an `array`-typed union field (`anyOf: [{type: array},
+     * {type: object}]`) as a PHP list — `{}` as `[]`, `{"0": 1}` as `[1]` — which `json_encode()` writes as
+     * a JSON array: the deserializer noted it in {@see DtoServiceSupport::rememberJsonObjects()}, and it is
+     * written as the object it arrived as.
      *
      * @param array<array-key, mixed> $normalized
      * @return array<array-key, mixed>
      */
-    private function withEmptyJsonObjectsRestored(object $dto, array $normalized): array
+    private function withJsonObjectsRestored(object $dto, array $normalized): array
     {
-        $fields = DtoServiceSupport::emptyJsonObjectsOf($dto);
+        $fields = DtoServiceSupport::jsonObjectsOf($dto);
         if ($fields === []) {
             return $normalized;
         }
         foreach ($this->getClassMeta($dto)['getters'] as $getter) {
-            if (array_key_exists($getter['propertyName'], $fields) && ($normalized[$getter['outputName']] ?? null) === []) {
-                $normalized[$getter['outputName']] = new stdClass();
+            $value = $normalized[$getter['outputName']] ?? null;
+            if (array_key_exists($getter['propertyName'], $fields) && is_array($value) && array_is_list($value)) {
+                $normalized[$getter['outputName']] = (object)$value;
             }
         }
 
@@ -307,7 +304,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
             // writeOnly fields and OpenAPI parameter-bound fields (path/query/header/
             // cookie) are request-only — never part of the serialized response payload.
             if ($getter['writeOnly'] || $getter['isParameter']) {
-                unset($normalized[$getter['outputName']]);
+                $normalized = array_diff_key($normalized, [$getter['outputName'] => true]);
             }
         }
         return $normalized;
@@ -482,11 +479,12 @@ final class DtoNormalizer implements DtoNormalizerInterface
                     ) {
                         $value = (object)$value;
                     }
-                    // `{}` the deserializer put into an `array`-typed union field is judged as the
-                    // object it arrived as and is written back as (see withEmptyJsonObjectsRestored()),
-                    // not as the empty list an `array` member with `minItems` would refuse.
-                    if ($value === [] && array_key_exists($propertyName, DtoServiceSupport::emptyJsonObjectsOf($dto))) {
-                        $value = new stdClass();
+                    // A JSON object the deserializer put into an `array`-typed union field as a list is
+                    // judged as the object it arrived as and is written back as (see
+                    // withJsonObjectsRestored()), not as the list an `array` member with `minItems`
+                    // would refuse.
+                    if (is_array($value) && array_is_list($value) && array_key_exists($propertyName, DtoServiceSupport::jsonObjectsOf($dto))) {
+                        $value = (object)$value;
                     }
                     array_push(
                         $errors,
@@ -519,7 +517,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
 
         // Backtrack: this node is no longer an ancestor once its subtree is done, so a
         // sibling reusing the same DTO instance (DAG) is not misreported as a cycle.
-        unset($visited[$dtoId]);
+        $visited = array_diff_key($visited, [$dtoId => true]);
 
         return $errors;
     }
@@ -537,49 +535,25 @@ final class DtoNormalizer implements DtoNormalizerInterface
     }
 
     /**
-     * Returns whether the field backing this getter was provided in the request, based
-     * on the generated inRequest/inPath/inQuery/inHeader/inCookie flags. When no usable
-     * flag getter exists (e.g. the public-getter fallback path) the field is treated as
-     * provided so it is still validated.
+     * Whether the field backing this getter was provided, by its generated `is<Name>Provided()`.
+     * With no usable accessor (e.g. the public-getter fallback path) the field is treated as provided
+     * so it is still validated.
      *
-     * @param array{
-     *   inRequestFlagGetter: string|null,
-     *   inPathFlagGetter: string|null,
-     *   inQueryFlagGetter: string|null,
-     *   inHeaderFlagGetter?: string|null,
-     *   inCookieFlagGetter?: string|null,
-     *   ...
-     * } $getterMeta
+     * @param array{providedGetter: string|null, ...} $getterMeta
      */
     private function fieldWasProvided(object $dto, array $getterMeta): bool
     {
-        $flagGetters = [
-            $getterMeta['inRequestFlagGetter'],
-            $getterMeta['inPathFlagGetter'],
-            $getterMeta['inQueryFlagGetter'],
-            $getterMeta['inHeaderFlagGetter'] ?? null,
-            $getterMeta['inCookieFlagGetter'] ?? null,
-        ];
-
-        $sawUsableFlag = false;
-        foreach ($flagGetters as $flagGetter) {
-            $callable = $flagGetter !== null ? [$dto, $flagGetter] : null;
-            if ($callable === null || !is_callable($callable)) {
-                continue;
-            }
-
-            $sawUsableFlag = true;
-            try {
-                if (call_user_func($callable) === true) {
-                    return true;
-                }
-            } catch (Throwable) {
-                // Can't determine provenance → don't skip, let validation run.
-                return true;
-            }
+        $callable = $getterMeta['providedGetter'] !== null ? [$dto, $getterMeta['providedGetter']] : null;
+        if ($callable === null || !is_callable($callable)) {
+            return true;
         }
 
-        return !$sawUsableFlag;
+        try {
+            return call_user_func($callable) === true;
+        } catch (Throwable) {
+            // Can't determine provenance → don't skip, let validation run.
+            return true;
+        }
     }
 
     /**
@@ -648,9 +622,10 @@ final class DtoNormalizer implements DtoNormalizerInterface
                         schema: $meta['constraintsByField'][$getterMeta['propertyName']] ?? [],
                     );
                 }
-                // `{}` the deserializer put into an `array`-typed union field: see withEmptyJsonObjectsRestored().
-                if ($normalized === [] && array_key_exists($getterMeta['propertyName'], DtoServiceSupport::emptyJsonObjectsOf($dto))) {
-                    $normalized = new stdClass();
+                // A JSON object the deserializer put into an `array`-typed union field as a list: see
+                // withJsonObjectsRestored().
+                if (is_array($normalized) && array_is_list($normalized) && array_key_exists($getterMeta['propertyName'], DtoServiceSupport::jsonObjectsOf($dto))) {
+                    $normalized = (object)$normalized;
                 }
                 $result[$getterMeta['outputName']] = $normalized;
             } catch (Throwable $e) {
@@ -811,7 +786,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
                     // Strip write-only fields of the nested DTO too (mirrors the root path in
                     // tryFastArray). Generated toArray() already omits them, so this is a
                     // belt-and-suspenders guard against an inconsistent hand-written toArray().
-                    $normalized = $this->withEmptyJsonObjectsRestored(
+                    $normalized = $this->withJsonObjectsRestored(
                         dto: $value,
                         normalized: $this->applyOutputExclusions($value, $this->normalizeArrayPayload($arrayValue, $visited)),
                     );
@@ -1150,11 +1125,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     isParameter: bool,
      *     isMap: bool,
      *     required: bool,
-     *     inRequestFlagGetter: string|null,
-     *     inPathFlagGetter: string|null,
-     *     inQueryFlagGetter: string|null,
-     *     inHeaderFlagGetter: string|null,
-     *     inCookieFlagGetter: string|null
+     *     providedGetter: string|null
      *   }>,
      *   hasExcludedFromOutput: bool,
      *   aliasesByProperty: array<string, string>,
@@ -1190,11 +1161,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     isParameter: bool,
      *     isMap: bool,
      *     required: bool,
-     *     inRequestFlagGetter: string|null,
-     *     inPathFlagGetter: string|null,
-     *     inQueryFlagGetter: string|null,
-     *     inHeaderFlagGetter: string|null,
-     *     inCookieFlagGetter: string|null
+     *     providedGetter: string|null
      *   }>,
      *   hasExcludedFromOutput: bool,
      *   aliasesByProperty: array<string, string>,
@@ -1242,7 +1209,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
 
             $metadataArr = is_array($metadata) ? $metadata : [];
             $writeOnly = ($metadataArr['writeOnly'] ?? false) === true;
-            $isParameter = ($metadataArr['isParameter'] ?? false) === true;
+            // Request transport, not payload: a field bound to a path/query/header/cookie parameter.
+            $isParameter = in_array($metadataArr['in'] ?? null, DtoServiceSupport::PARAMETER_LOCATIONS, true);
 
             // The array item type is carried by the normalization map (reflection-free) for any
             // DTO generated by this version — presence of the key means the map is authoritative.
@@ -1266,11 +1234,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
                 // as a JSON object even when its keys are dense integers.
                 'isMap' => is_string($type) && $type === 'object',
                 'required' => ($metadataArr['required'] ?? false) === true,
-                'inRequestFlagGetter' => $this->flagGetterName($metadataArr, 'inRequestFlagGetter'),
-                'inPathFlagGetter' => $this->flagGetterName($metadataArr, 'inPathFlagGetter'),
-                'inQueryFlagGetter' => $this->flagGetterName($metadataArr, 'inQueryFlagGetter'),
-                'inHeaderFlagGetter' => $this->flagGetterName($metadataArr, 'inHeaderFlagGetter'),
-                'inCookieFlagGetter' => $this->flagGetterName($metadataArr, 'inCookieFlagGetter'),
+                'providedGetter' => $this->flagGetterName($metadataArr, 'providedGetter'),
             ];
         }
 
@@ -1308,11 +1272,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     isParameter: bool,
      *     isMap: bool,
      *     required: bool,
-     *     inRequestFlagGetter: string|null,
-     *     inPathFlagGetter: string|null,
-     *     inQueryFlagGetter: string|null,
-     *     inHeaderFlagGetter: string|null,
-     *     inCookieFlagGetter: string|null
+     *     providedGetter: string|null
      *   }>,
      *   hasExcludedFromOutput: bool,
      *   aliasesByProperty: array<string, string>,
@@ -1350,11 +1310,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
                 // No normalization map → no provenance metadata. Treat every getter as
                 // required so validation never silently skips a field on this fallback path.
                 'required' => true,
-                'inRequestFlagGetter' => null,
-                'inPathFlagGetter' => null,
-                'inQueryFlagGetter' => null,
-                'inHeaderFlagGetter' => null,
-                'inCookieFlagGetter' => null,
+                'providedGetter' => null,
             ];
         }
 

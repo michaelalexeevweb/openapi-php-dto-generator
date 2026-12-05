@@ -5,7 +5,7 @@
      * @param array<int, mixed> $rules
      * @return array<int, mixed>
      */
-    private static function withBlankStringValidation(array $rules): array
+    private static function withOpenApiBlankStrings(array $rules): array
     {
         $rules[] = new class($rules) implements \Illuminate\Contracts\Validation\ValidationRule, \Illuminate\Contracts\Validation\ValidatorAwareRule {
             /** Runs for a blank string too, which Laravel skips for an ordinary rule. */

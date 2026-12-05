@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use LogicException;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -147,7 +148,7 @@ final class RawObjectNullStub implements GeneratedDtoInterface
                     'constraints' => self::getConstraints()[$name],
                     'writeOnly' => false,
                     'readOnly' => false,
-                    'isParameter' => false,
+                    'in' => 'body',
                 ],
             ];
         }
@@ -1271,7 +1272,7 @@ final class DtoValidatorTest extends TestCase
             'lowercase t, numeric offset' => ['2024-06-15t12:00:00+02:00', true],
             'fraction, lowercase z' => ['2024-06-15T12:00:00.250z', true],
             'upper case Z' => ['2024-06-15T12:00:00Z', true],
-            'no offset (taken, as the deserializer takes it; strict RFC 3339 is a 3.0 candidate)' => ['2024-06-15T12:00:00', true],
+            'no offset (taken, as the deserializer takes it; 3.0 keeps the lenient reading)' => ['2024-06-15T12:00:00', true],
             'space separator, no offset (taken, as the deserializer takes it)' => ['2024-06-15 12:00:00', true],
             'space separator, offset' => ['2024-06-15 12:00:00Z', false],
             'offset without colon' => ['2024-06-15T12:00:00+0200', false],
@@ -4032,12 +4033,12 @@ final class DtoValidatorTest extends TestCase
      */
     public function testANestedObjectOnlyUnionAdmitsTheObjectContainerOnly(): void
     {
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['oneOf' => [['oneOf' => [['type' => 'object']]]]]));
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['anyOf' => [['anyOf' => [['type' => 'object']]], ['type' => 'string']]]));
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['oneOf' => [['type' => 'object']]]));
-        self::assertFalse(DtoValidator::admitsObjectContainerOnly(['oneOf' => [['oneOf' => [['type' => 'object'], ['type' => 'array']]]]]));
-        self::assertFalse(DtoValidator::admitsObjectContainerOnly(['oneOf' => [['oneOf' => [['type' => 'object'], []]]]]));
-        self::assertFalse(DtoValidator::admitsObjectContainerOnly(['oneOf' => [['type' => 'string']]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['oneOf' => [['oneOf' => [['type' => 'object']]]]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['anyOf' => [['anyOf' => [['type' => 'object']]], ['type' => 'string']]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['oneOf' => [['type' => 'object']]]));
+        self::assertFalse(DtoServiceSupport::admitsObjectContainerOnly(['oneOf' => [['oneOf' => [['type' => 'object'], ['type' => 'array']]]]]));
+        self::assertFalse(DtoServiceSupport::admitsObjectContainerOnly(['oneOf' => [['oneOf' => [['type' => 'object'], []]]]]));
+        self::assertFalse(DtoServiceSupport::admitsObjectContainerOnly(['oneOf' => [['type' => 'string']]]));
     }
 
     /**
@@ -4047,15 +4048,15 @@ final class DtoValidatorTest extends TestCase
      */
     public function testAnAllOfWithAnObjectOnlyMemberAdmitsTheObjectContainerOnly(): void
     {
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['allOf' => [['type' => 'object']]]));
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['allOf' => [['minProperties' => 1], ['type' => 'object']]]));
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['anyOf' => [['allOf' => [['type' => 'object']]], ['type' => 'null']]]));
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['oneOf' => [['allOf' => [['type' => 'object']], 'oneOf' => [['type' => 'object']]]]]));
-        self::assertTrue(DtoValidator::admitsObjectContainerOnly(['allOf' => [['anyOf' => [['type' => 'object'], ['type' => 'null']]]]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['allOf' => [['type' => 'object']]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['allOf' => [['minProperties' => 1], ['type' => 'object']]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['anyOf' => [['allOf' => [['type' => 'object']]], ['type' => 'null']]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['oneOf' => [['allOf' => [['type' => 'object']], 'oneOf' => [['type' => 'object']]]]]));
+        self::assertTrue(DtoServiceSupport::admitsObjectContainerOnly(['allOf' => [['anyOf' => [['type' => 'object'], ['type' => 'null']]]]]));
         // No member that pins an object: the value could still be a list.
-        self::assertFalse(DtoValidator::admitsObjectContainerOnly(['allOf' => [['minProperties' => 1]]]));
-        self::assertFalse(DtoValidator::admitsObjectContainerOnly(['allOf' => [['type' => ['object', 'array']]]]));
-        self::assertFalse(DtoValidator::admitsObjectContainerOnly(['anyOf' => [['allOf' => [['minimum' => 1]]], ['type' => 'object']]]));
+        self::assertFalse(DtoServiceSupport::admitsObjectContainerOnly(['allOf' => [['minProperties' => 1]]]));
+        self::assertFalse(DtoServiceSupport::admitsObjectContainerOnly(['allOf' => [['type' => ['object', 'array']]]]));
+        self::assertFalse(DtoServiceSupport::admitsObjectContainerOnly(['anyOf' => [['allOf' => [['minimum' => 1]]], ['type' => 'object']]]));
     }
 
     /**

@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * Laravel mode (`--attributes=laravel`) — first increment.
+ * Laravel mode (`--mode=laravel`) — first increment.
  *
  * The mode emits a plain DTO carrying `rules()` for the framework's own validator plus
  * `fromValidated()` to build the object from `$request->validated()`. Nothing to install: no
@@ -113,16 +113,16 @@ final class GenerateLaravelDtoTest extends TestCase
         // Keyed by the OpenAPI names — that is what the payload carries.
         // `present`, not `required`: Laravel's `required` rejects `""`, `[]`, `{}` and null, which are
         // all legal values for a required property. See the parity suite.
-        $this->assertStringContainsString("'id' => self::withBlankStringValidation(['present', 'integer', 'min:1'])", $article);
-        $this->assertStringContainsString("'title' => self::withBlankStringValidation(['present', 'string', 'min:3', 'max:80'])", $article);
+        $this->assertStringContainsString("'id' => self::withOpenApiBlankStrings(['present', 'integer', 'min:1'])", $article);
+        $this->assertStringContainsString("'title' => self::withOpenApiBlankStrings(['present', 'string', 'min:3', 'max:80'])", $article);
         // Optional: `sometimes` is what makes PATCH work. NO `nullable` — the schema never said so,
         // and optionality is about the key being absent, not about null being a legal value.
-        $this->assertStringContainsString("'slug' => self::withBlankStringValidation(['sometimes', 'string', 'regex:#^[a-z|0-9-]+\$#uD'])", $article);
+        $this->assertStringContainsString("'slug' => self::withOpenApiBlankStrings(['sometimes', 'string', 'regex:#^[a-z|0-9-]+\$#uD'])", $article);
         // One rule per enum, pinning backing type and members together.
-        $this->assertStringContainsString("'status' => self::withBlankStringValidation(['present', Rule::enum(Status::class)])", $article);
+        $this->assertStringContainsString("'status' => self::withOpenApiBlankStrings(['present', Rule::enum(Status::class)])", $article);
         $this->assertStringContainsString('use Illuminate\Validation\Rule;', $article);
         // `array` alone accepts an associative array, so a JSON array needs `list` too.
-        $this->assertStringContainsString("'tags' => self::withBlankStringValidation(['sometimes', 'list'])", $article);
+        $this->assertStringContainsString("'tags' => self::withOpenApiBlankStrings(['sometimes', 'list'])", $article);
         // A date-time is judged by the interpreter's own reader (the RFC 3339 shape, then the four shared
         // patterns), not by a `date_format` round-trip, which refused `z`, `-00:00` and `.5Z`.
         $this->assertStringContainsString("\$fail('validation.date_format')->translate(['format' => 'Y-m-d\\TH:i:sP'])", $article);
@@ -145,8 +145,8 @@ final class GenerateLaravelDtoTest extends TestCase
         // if the parent has a value" — so only the value rules are emitted for the dotted path. The
         // nested class writes them once, below whatever path a parent holds it at.
         $this->assertStringContainsString("Tag::openApiNestedValidation('tags.*', [self::class])", $article);
-        $this->assertStringContainsString("\$prefix . '.name' => self::withBlankStringValidation(['string', 'min:2'])", $tag);
-        $this->assertStringContainsString("'scores.*' => self::withBlankStringValidation(['integer', 'min:0'])", $article);
+        $this->assertStringContainsString("\$prefix . '.name' => self::withOpenApiBlankStrings(['string', 'min:2'])", $tag);
+        $this->assertStringContainsString("'scores.*' => self::withOpenApiBlankStrings(['integer', 'min:0'])", $article);
     }
 
     public function testFromValidatedHydratesEnumsDatesAndNestedDtos(): void
@@ -383,6 +383,25 @@ final class GenerateLaravelDtoTest extends TestCase
     }
 
     /**
+     * The DTO's docblock names the FormRequest generated for it and its `toDto()`, instead of a recipe
+     * for writing one by hand; a DTO with no FormRequest (a response) shows the validator route.
+     */
+    public function testTheDocblockPointsToTheGeneratedFormRequest(): void
+    {
+        $target = $this->generateEndpointSpec('LvFormDoc');
+
+        $request = (string)file_get_contents($target . '/ArticlesPostRequest.php');
+        $this->assertStringContainsString('public function store(ArticlesPostRequestFormRequest $request)', $request);
+        $this->assertStringContainsString('$dto = $request->toDto();', $request);
+        $this->assertStringNotContainsString('final class StoreRequest extends FormRequest', $request);
+        $this->assertStringNotContainsString('Hook it up once, in the FormRequest', $request);
+
+        $response = (string)file_get_contents($target . '/Articles200.php');
+        $this->assertStringNotContainsString('FormRequest', $response);
+        $this->assertStringContainsString('Articles200::fromValidated($validator->validate());', $response);
+    }
+
+    /**
      * `--no-laravel-form-request`: a project with `illuminate/validation` but no `laravel/framework` has
      * no `FormRequest` to extend, so the request DTOs come alone — with the same `rules()`,
      * `withValidator()` and `fromValidated()` the FormRequest would have delegated to.
@@ -579,19 +598,20 @@ final class GenerateLaravelDtoTest extends TestCase
         // A JSON object whose keys are 0..n-1 is still an object — the check must not overreach.
         $this->assertSame([], $verdict('{"flags":{"0":1,"1":2}}'));
         $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[1,2]}'));
-        // `[]` is how PHP encodes an empty array — `json_encode([])` — so it is what a PHP client sends
-        // for `{}`: the empty object. A non-empty list stays refused (above).
-        $this->assertSame([], $verdict('{"flags":[]}'));
+        // `[]` is a list too, as runtime mode reads it (2.15.169 took it for the `{}` `json_encode([])`
+        // writes); the empty object is `{}`.
+        $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[]}'));
         $this->assertSame([], $verdict('{"flags":{}}'));
     }
 
     /**
-     * An empty JSON array for a `type: object` whose fields are all optional is the empty object a PHP
-     * client sends (`json_encode([])`), on a property, one object further down and as the whole body;
-     * a non-empty list stays refused. Driven through the real validator with the RAW body the
-     * FormRequest hands `withValidator()`.
+     * An empty JSON array for a `type: object` whose fields are all optional is refused on a property,
+     * one object further down, as an object item and as the object member of a union — as runtime mode
+     * refuses it — and taken for the empty object only as the whole body, what `postJson()` sends with
+     * no data. Driven through the real validator with the RAW body the FormRequest hands
+     * `withValidator()`.
      */
-    public function testAnEmptyJsonArrayIsTheEmptyObjectForATypeObject(): void
+    public function testAnEmptyJsonArrayIsRefusedForATypeObjectBelowTheRoot(): void
     {
         $target = $this->outputDirectory . '/LvEmptyObject';
         if (!is_dir($target)) {
@@ -660,14 +680,17 @@ final class GenerateLaravelDtoTest extends TestCase
             return $errors;
         };
 
-        $this->assertSame([], $verdict('{"filters":[]}'));
+        $this->assertSame(['filters expects object, got array.'], $verdict('{"filters":[]}'));
         $this->assertSame([], $verdict('{"filters":{}}'));
-        $this->assertSame([], $verdict('{"outer":{"inner":[]}}'));
-        $this->assertSame([], $verdict('{"outer":[]}'));
-        $this->assertSame([], $verdict('{"keyed":[]}'));
-        $this->assertSame([], $verdict('{"either":[]}'));
-        $this->assertSame([], $verdict('{"deep":[[]]}'));
-        $this->assertSame([], $verdict('{"nested":[]}'));
+        $this->assertSame(['outer.inner expects object, got array.'], $verdict('{"outer":{"inner":[]}}'));
+        $this->assertSame([], $verdict('{"outer":{"inner":{}}}'));
+        $this->assertSame(['outer expects object, got array.'], $verdict('{"outer":[]}'));
+        $this->assertNotSame([], $verdict('{"keyed":[]}'));
+        $this->assertNotSame([], $verdict('{"either":[]}'));
+        $this->assertNotSame([], $verdict('{"deep":[[]]}'));
+        $this->assertSame([], $verdict('{"deep":[{}]}'));
+        $this->assertNotSame([], $verdict('{"nested":[]}'));
+        $this->assertSame([], $verdict('{"nested":{}}'));
         $this->assertNotSame([], $verdict('{"deep":[[1]]}'));
         $this->assertNotSame([], $verdict('{"nested":[1]}'));
         $this->assertNotSame([], $verdict('{"keyed":[1]}'));
@@ -838,7 +861,7 @@ final class GenerateLaravelDtoTest extends TestCase
         $this->assertStringContainsString('use Symfony\Component\HttpFoundation\File\UploadedFile;', $dto);
         $this->assertStringContainsString('private readonly UploadedFile $doc', $dto);
         // The payload must BE a file, or the type hint would be enforced by a TypeError at 500.
-        $this->assertStringContainsString("'doc' => self::withBlankStringValidation(['present', 'file'])", $dto);
+        $this->assertStringContainsString("'doc' => self::withOpenApiBlankStrings(['present', 'file'])", $dto);
         $this->assertNull($this->lintError($target . '/UploadPostRequest.php'));
     }
 
@@ -875,7 +898,7 @@ final class GenerateLaravelDtoTest extends TestCase
 
         $child = (string)file_get_contents($target . '/Child.php');
 
-        $this->assertStringContainsString("\$prefix . '.kind' => self::withBlankStringValidation([Rule::enum(Kind::class)])", $child);
+        $this->assertStringContainsString("\$prefix . '.kind' => self::withOpenApiBlankStrings([Rule::enum(Kind::class)])", $child);
         $this->assertStringContainsString('use Illuminate\Validation\Rule;', $child);
         // The enum lives in the same namespace, so it needs no import — only the facade does.
         $this->assertNull($this->lintError($target . '/Child.php'));

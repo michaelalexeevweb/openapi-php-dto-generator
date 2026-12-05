@@ -76,11 +76,16 @@
     },
     "suggest": {
         "symfony/psr-http-message-bridge": "To deserialize PSR-7 ServerRequest objects via DtoDeserializerPsr7 (non-Symfony stacks: Slim, Mezzio, Laminas, Yii3, …).",
-        "symfony/validator": "To use the generated DTOs in Symfony attribute mode (--attributes=symfony).",
-        "symfony/serializer": "To (de)serialize Symfony attribute-mode DTOs via the Symfony serializer.",
-        "spatie/laravel-data": "To use the generated Data classes in laravel-data mode (--attributes=laravel-data).",
-        "yiisoft/validator": "To use the generated inputs in yii3 mode (--attributes=yii3).",
-        "yiisoft/input-http": "To have yii3 hydrate the generated inputs from the request (--attributes=yii3).",
+        "symfony/validator": "To use the generated DTOs in symfony mode (--mode=symfony).",
+        "symfony/serializer": "To (de)serialize symfony-mode DTOs via the Symfony serializer.",
+        "symfony/serializer-pack": "Symfony mode: brings the phpdoc packages the serializer needs to read the item types of lists.",
+        "phpstan/phpdoc-parser": "Symfony mode without the pack, in require, with phpdocumentor/type-resolver: lets the serializer read list item types (PhpStanExtractor).",
+        "phpdocumentor/reflection-docblock": "Symfony mode without the pack, in require: lets the serializer read list item types (PhpDocExtractor).",
+        "illuminate/validation": "To validate laravel-mode DTOs without laravel/framework (--mode=laravel --no-laravel-form-request).",
+        "spatie/laravel-data": "To use the generated Data classes in laravel-data mode (--mode=laravel-data).",
+        "yiisoft/validator": "To use the generated inputs in yii3 mode (--mode=yii3).",
+        "yiisoft/hydrator-validator": "To run the raw-value checks of yii3-mode inputs through ValidatingHydrator (--mode=yii3).",
+        "yiisoft/input-http": "To have yii3 hydrate the generated inputs from the request (--mode=yii3).",
         "ext-intl": "Required by yiisoft/validator's Date, DateTime and Time rules, which yii3 mode emits for temporal formats."
     },
     "bin": [

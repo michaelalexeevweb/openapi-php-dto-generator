@@ -226,8 +226,8 @@ final class CriticalRegressionTest extends TestCase
             '--file' => $this->root . '/spec.json',
             '--directory' => $this->root . '/out',
             '--namespace' => 'Safe',
-            '--dto-generator-directory' => $this->root . '/blocked',
-            '--dto-generator-namespace' => 'Safe\Common',
+            '--runtime-services-directory' => $this->root . '/blocked',
+            '--runtime-services-namespace' => 'Safe\Common',
         ]);
         self::assertSame(1, $exit);
         self::assertSame('old', file_get_contents($this->root . '/out/old.php'));

@@ -17,7 +17,8 @@ namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
  *
  * - a member of a union with a `discriminator`, and a component such a union names: the discriminator
  *   matches a member by its `$ref` (explicit `mapping`) or by its component NAME (implicit), so wrapping,
- *   extracting or aliasing it changes which member a tag selects;
+ *   extracting or aliasing it changes which member a tag selects — except an alias of a member an explicit
+ *   `mapping` names, where the mapping value names the alias as well;
  * - a schema carrying a `discriminator` is not wrapped in `allOf`: there it reads as an inheritance parent;
  * - 3.0 `nullable: true` beside an `enum` that does not list null: 3.0.3 says null is refused, the
  *   oracle (and part of the ecosystem) says it is taken — no spelling of it is equivalent under both.
@@ -40,6 +41,14 @@ final class SpecRewriter
 
     public const string REORDER_MEMBERS = 'reorderMembers';
 
+    /**
+     * A plain keyword respelled: `type: T` <-> `[T]`, a `type` list reordered, a 3.0 numeric exclusive
+     * bound as the boolean flag, an integer's bounds as whole floats or `multipleOf: 1`, a one-value `enum`
+     * no enum class carries (boolean, null, fraction) as `const`, a vacuous `additionalProperties` / `items` / `required` added, a
+     * string format beside a type without string, `example` as `examples`.
+     */
+    public const string PLAIN_SPELLING = 'plainSpelling';
+
     /** The identity, generated from a file instead of an array: the control of {@see MOVE_TO_OTHER_FILE}. */
     public const string FILE_INPUT = 'fileInput';
 
@@ -52,6 +61,7 @@ final class SpecRewriter
         self::NULLABLE_SPELLING,
         self::SPLIT_SCALAR,
         self::REORDER_MEMBERS,
+        self::PLAIN_SPELLING,
         self::FILE_INPUT,
     ];
 
@@ -122,12 +132,13 @@ final class SpecRewriter
         return match ($rewrite) {
             self::WRAP_ALL_OF => self::wrapAllOf(document: $document, path: $path, schema: $schema),
             self::EXTRACT_COMPONENT => self::extractComponent(document: $document, path: $path, schema: $schema),
-            self::ALIAS_CHAIN => self::aliasChain(document: $document, path: $path, schema: $schema),
+            self::ALIAS_CHAIN => self::aliasChain(document: $document, path: $path, schema: $schema, openApi31: $openApi31),
             self::MOVE_TO_OTHER_FILE => self::moveToOtherFile(document: $document, path: $path),
-            self::ANNOTATE_REF => self::annotateRef(document: $document, path: $path, schema: $schema),
+            self::ANNOTATE_REF => self::annotateRef(document: $document, path: $path, schema: $schema, choice: $choice),
             self::NULLABLE_SPELLING => self::nullableSpelling(document: $document, path: $path, schema: $schema, openApi31: $openApi31, choice: $choice),
             self::SPLIT_SCALAR => self::splitScalar(document: $document, path: $path, schema: $schema, openApi31: $openApi31, choice: $choice),
             self::REORDER_MEMBERS => self::reorderMembers(document: $document, path: $path, schema: $schema, choice: $choice),
+            self::PLAIN_SPELLING => self::plainSpelling(document: $document, path: $path, schema: $schema, openApi31: $openApi31, choice: $choice),
             self::FILE_INPUT => $path === ['components', 'schemas', 'Probe']
                 ? new RewrittenSpec(rewrite: $rewrite, document: $document, externals: [], path: $path, choiceSeed: $choiceSeed, note: 'identity, read from a file', asFile: true)
                 : null,
@@ -254,28 +265,44 @@ final class SpecRewriter
     }
 
     /**
+     * `{$ref: X}` as `{$ref: XAlias}` with `XAlias: {$ref: X}`. A 3.0 `{$ref: X, nullable: true}` names a
+     * nullable alias instead, `XAlias: {$ref: X, nullable: true}` — the same "X or null" under the 3.0
+     * reading this library documents. A member of a discriminated union is matched by its `$ref` only
+     * through an explicit `mapping`: there the member and the mapping value name the alias together; a
+     * member the discriminator matches by its component NAME is skipped.
+     *
      * @param array<string, mixed> $document
      * @param array<int, int|string> $path
      * @param array<mixed> $schema
      */
-    private static function aliasChain(array $document, array $path, array $schema): RewrittenSpec|string|null
+    private static function aliasChain(array $document, array $path, array $schema, bool $openApi31): RewrittenSpec|string|null
     {
         $target = self::localRef($schema);
         if ($target === null) {
             return null;
         }
-        if (self::isDiscriminatedMember(document: $document, path: $path)) {
-            return self::SKIP_DISCRIMINATED_MEMBER;
-        }
         $alias = self::freeName(document: $document, base: $target . 'alias');
-        $document['components']['schemas'][$alias] = ['$ref' => self::LOCAL_PREFIX . $target];
-        $schema['$ref'] = self::LOCAL_PREFIX . $alias;
+        if (self::isDiscriminatedMember(document: $document, path: $path)) {
+            $mappingPath = [...array_slice($path, 0, -2), 'discriminator', 'mapping'];
+            $mapping = self::at(node: $document, path: $mappingPath);
+            if (!is_array($mapping) || !in_array(self::LOCAL_PREFIX . $target, $mapping, true)) {
+                return self::SKIP_DISCRIMINATED_MEMBER;
+            }
+            $retargeted = [];
+            foreach ($mapping as $tag => $ref) {
+                $retargeted[$tag] = $ref === self::LOCAL_PREFIX . $target ? self::LOCAL_PREFIX . $alias : $ref;
+            }
+            $document = self::with(node: $document, path: $mappingPath, value: $retargeted);
+        }
+        $nullable = !$openApi31 && array_keys($schema) === ['$ref', 'nullable'] && $schema['nullable'] === true;
+        $document['components']['schemas'][$alias] = ['$ref' => self::LOCAL_PREFIX . $target] + ($nullable ? ['nullable' => true] : []);
+        $schema = $nullable ? ['$ref' => self::LOCAL_PREFIX . $alias] : array_replace($schema, ['$ref' => self::LOCAL_PREFIX . $alias]);
 
         return self::rewritten(
             rewrite: self::ALIAS_CHAIN,
             document: self::with(node: $document, path: $path, value: $schema),
             path: $path,
-            note: $target . ' -> ' . $alias . ' -> ' . $target,
+            note: $target . ' -> ' . $alias . ($nullable ? ' (nullable)' : '') . ' -> ' . $target,
         );
     }
 
@@ -327,10 +354,26 @@ final class SpecRewriter
      * @param array<int, int|string> $path
      * @param array<mixed> $schema
      */
-    private static function annotateRef(array $document, array $path, array $schema): ?RewrittenSpec
+    private static function annotateRef(array $document, array $path, array $schema, FuzzRandom $choice): RewrittenSpec|string|null
     {
-        if (self::localRef($schema) === null) {
-            return null;
+        $respelled = self::respelledReference(document: $document, path: $path, schema: $schema);
+        $options = [];
+        if (self::localRef($schema) !== null) {
+            $options[] = 'annotate';
+        }
+        if (is_array($respelled)) {
+            $options[] = 'respell';
+        }
+        if ($options === []) {
+            return is_string($respelled) ? $respelled : null;
+        }
+        if (is_array($respelled) && $choice->pick($options) === 'respell') {
+            return self::rewritten(
+                rewrite: self::ANNOTATE_REF,
+                document: self::with(node: $document, path: $path, value: $respelled['schema']),
+                path: $path,
+                note: $respelled['note'],
+            );
         }
         $existing = $schema['description'] ?? null;
         $schema['description'] = (is_string($existing) ? $existing . ' ' : '') . 'An annotated reference.';
@@ -344,8 +387,60 @@ final class SpecRewriter
     }
 
     /**
+     * The other spelling of a reference with keywords beside it — `{$ref: X, S}` <-> `{allOf: [{$ref: X}],
+     * S}`, equal in 3.1 and, under the documented reading (a keyword beside a 3.0 `$ref` is honoured), in
+     * 3.0 — at a use site: not at a component's top (`allOf` = inheritance there), not as a member of a
+     * composition (an `allOf` parent and a union member are found by their `$ref`), not where a
+     * discriminator matches by name. A skip reason, or null where the site is no such reference.
+     *
+     * @param array<string, mixed> $document
+     * @param array<int, int|string> $path
+     * @param array<mixed> $schema
+     * @return array{schema: array<mixed>, note: string}|string|null
+     */
+    private static function respelledReference(array $document, array $path, array $schema): array|string|null
+    {
+        $siblings = array_diff_key($schema, ['$ref' => true, 'allOf' => true]);
+        $wrapped = is_array($schema['allOf'] ?? null) && count($schema['allOf']) === 1 && is_array($schema['allOf'][0] ?? null)
+            && array_keys($schema['allOf'][0]) === ['$ref'] && self::localRef($schema['allOf'][0]) !== null;
+        $bare = self::localRef($schema) !== null && !array_key_exists('allOf', $schema);
+        if ((!$wrapped || array_key_exists('$ref', $schema)) && !$bare) {
+            return null;
+        }
+        if ($siblings === [] || array_key_exists('discriminator', $siblings)) {
+            return null;
+        }
+        // One spelling per meaning only where the siblings annotate (and a 3.0 `nullable`): beside an
+        // asserting keyword the normalizer leaves either spelling as written.
+        $openApi30 = str_starts_with((string)($document['openapi'] ?? '3.1.0'), '3.0');
+        foreach (array_keys($siblings) as $keyword) {
+            $annotates = in_array($keyword, [...self::ANNOTATIONS, 'readOnly', 'writeOnly', 'xml'], true)
+                || str_starts_with((string)$keyword, 'x-')
+                || ($openApi30 && $keyword === 'nullable');
+            if (!$annotates) {
+                return null;
+            }
+        }
+        if (self::isComponent($path)) {
+            return 'reference at a component top';
+        }
+        if (count($path) >= 2 && is_int($path[count($path) - 1]) && in_array($path[count($path) - 2], self::COMPOSITIONS, true)) {
+            return 'reference as a composition member';
+        }
+        $bound = self::discriminatorBound(document: $document, path: $path);
+        if ($bound !== null) {
+            return $bound;
+        }
+        if ($bare) {
+            return ['schema' => ['allOf' => [['$ref' => $schema['$ref']]]] + $siblings, 'note' => '{$ref, S} -> {allOf: [$ref], S}'];
+        }
+
+        return ['schema' => ['$ref' => $schema['allOf'][0]['$ref']] + $siblings, 'note' => '{allOf: [$ref], S} -> {$ref, S}'];
+    }
+
+    /**
      * 3.0: `{type: T, nullable: true, …}` <-> `{allOf: [$ref C], nullable: true}` with C the non-null
-     * core. 3.1: `{type: [T, "null"], …}` <-> `{anyOf|oneOf: [{type: T, …}, {type: "null"}]}`, and
+     * core, and `{oneOf|anyOf: M, nullable: true}` <-> `{allOf: [{oneOf|anyOf: M}], nullable: true}`. 3.1: `{type: [T, "null"], …}` <-> `{anyOf|oneOf: [{type: T, …}, {type: "null"}]}`, and
      * `anyOf` <-> `oneOf` for such a pair when the other member cannot be null.
      *
      * @param array<string, mixed> $document
@@ -366,6 +461,21 @@ final class SpecRewriter
             }
             if (self::allOfRefTarget(document: $document, schema: $schema) !== null) {
                 $options[] = 'allOfRefToInline';
+            }
+            $nullableUnion = self::nullableUnionRespelled(document: $document, path: $path, schema: $schema);
+            if (is_array($nullableUnion)) {
+                $options[] = $nullableUnion['note'];
+            } elseif (is_string($nullableUnion)) {
+                $skip = $nullableUnion;
+            }
+            if (($schema['nullable'] ?? null) === true && array_diff(array_keys($schema), ['allOf', 'nullable', ...self::ANNOTATIONS]) === []) {
+                $respelled = self::respelledReference(document: $document, path: $path, schema: $schema);
+                if (is_array($respelled)) {
+                    $options[] = 'allOfRefToSibling';
+                    $options[] = 'allOfRefToNullableFragment';
+                } elseif (is_string($respelled)) {
+                    $skip = $respelled;
+                }
             }
         } else {
             $type = $schema['type'] ?? null;
@@ -401,6 +511,14 @@ final class SpecRewriter
             $name = self::freeName(document: $document, base: 'Nonnull');
             $document['components']['schemas'][$name] = $core;
             $replacement = $annotations + ['allOf' => [['$ref' => self::LOCAL_PREFIX . $name]], 'nullable' => true];
+        } elseif ($option === 'allOfRefToSibling' || $option === 'allOfRefToNullableFragment') {
+            $reference = ['$ref' => $schema['allOf'][0]['$ref']];
+            $fragments = $choice->chance(0.5) ? [$reference, ['nullable' => true]] : [['nullable' => true], $reference];
+            $replacement = $option === 'allOfRefToSibling'
+                ? $reference + ['nullable' => true] + $annotations
+                : ['allOf' => $fragments] + $annotations;
+        } elseif ($option === 'unionNullableWrapped' || $option === 'unionNullableUnwrapped') {
+            $replacement = (array)(self::nullableUnionRespelled(document: $document, path: $path, schema: $schema)['schema'] ?? []);
         } elseif ($option === 'allOfRefToInline') {
             $target = (array)self::allOfRefTarget(document: $document, schema: $schema);
             $replacement = array_merge(self::withNullInEnum($target), ['nullable' => true], $annotations);
@@ -513,6 +631,116 @@ final class SpecRewriter
     }
 
     /**
+     * One plain keyword of the site written the other way (see {@see PLAIN_SPELLING}), chosen among those
+     * the site offers; `additionalProperties: true` and `items: {}` are not added to a document that says
+     * `unevaluated*`, which reads what they evaluate, nor `additionalProperties: true` to one that says
+     * `minProperties` (Symfony counts keys differently beside it) or to an object without named properties
+     * (there it makes the object a map).
+     *
+     * @param array<string, mixed> $document
+     * @param array<int, int|string> $path
+     * @param array<mixed> $schema
+     */
+    private static function plainSpelling(array $document, array $path, array $schema, bool $openApi31, FuzzRandom $choice): RewrittenSpec|string|null
+    {
+        $type = $schema['type'] ?? null;
+        $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
+        $options = [];
+        if ($openApi31 && is_string($type)) {
+            $options['typeAsList'] = ['type' => [$type]];
+        }
+        if ($openApi31 && is_array($type) && count($type) >= 2) {
+            $options['typeListReordered'] = ['type' => array_reverse($type)];
+        }
+        if (!$openApi31) {
+            foreach (['minimum' => 'exclusiveMinimum', 'maximum' => 'exclusiveMaximum'] as $bound => $exclusive) {
+                $value = $schema[$exclusive] ?? null;
+                if ((is_int($value) || is_float($value)) && !array_key_exists($bound, $schema)) {
+                    $options[$exclusive . 'AsFlag'] = [$bound => $value, $exclusive => true];
+                }
+                if (array_key_exists($bound, $schema) && !array_key_exists($exclusive, $schema)) {
+                    $options[$exclusive . 'False'] = [$exclusive => false];
+                }
+            }
+        }
+        if (in_array('integer', $types, true) && !in_array('number', $types, true)) {
+            $floats = [];
+            foreach (['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'] as $keyword) {
+                if (is_int($schema[$keyword] ?? null)) {
+                    $floats[$keyword] = (float)$schema[$keyword];
+                }
+            }
+            if ($floats !== []) {
+                $options['integerBoundsAsFloats'] = $floats;
+            }
+            if (!array_key_exists('multipleOf', $schema)) {
+                $options['multipleOfOne'] = ['multipleOf' => 1];
+            }
+        }
+        $enum = $schema['enum'] ?? null;
+        if ($openApi31 && is_array($enum) && count($enum) === 1 && array_is_list($enum) && !array_key_exists('const', $schema)) {
+            $value = $enum[0];
+            if (is_bool($value) || $value === null || (is_float($value) && floor($value) !== $value)) {
+                $options['enumAsConst'] = ['const' => $value];
+            }
+        }
+        // `additionalProperties: true` only beside named properties: without them it makes the object a map.
+        $countsKeys = self::mentions(node: $document, keyword: 'unevaluatedProperties') || self::mentions(node: $document, keyword: 'minProperties');
+        $named = is_array($schema['properties'] ?? null) && $schema['properties'] !== [];
+        if (!$countsKeys && $named && $type === 'object' && !array_key_exists('additionalProperties', $schema)) {
+            $options['additionalPropertiesTrue'] = ['additionalProperties' => true];
+        }
+        $evaluates = $countsKeys || self::mentions(node: $document, keyword: 'unevaluatedItems');
+        if (!self::mentions(node: $document, keyword: 'unevaluatedItems') && $type === 'array' && !array_key_exists('items', $schema)) {
+            $options['itemsEmpty'] = ['items' => []];
+        }
+        if ($type === 'object' && !array_key_exists('required', $schema)) {
+            $options['requiredEmpty'] = ['required' => []];
+        }
+        $nonNull = array_diff($types, ['null']);
+        if ($nonNull !== [] && !in_array('string', $nonNull, true) && !array_key_exists('format', $schema)) {
+            $options['stringFormatOnNonString'] = ['format' => 'date'];
+        }
+        if ($openApi31 && array_key_exists('example', $schema) && !array_key_exists('examples', $schema)) {
+            $options['exampleAsExamples'] = ['examples' => [$schema['example']]];
+        }
+        if ($options === []) {
+            return $evaluates && in_array($type, ['object', 'array'], true) ? 'unevaluated keywords or minProperties read additionalProperties / items' : null;
+        }
+        $option = (string)$choice->pick(array_keys($options));
+        // A numeric exclusive bound becomes its bound plus `true` in the same stroke: the key is replaced.
+        $replacement = array_replace($schema, $options[$option]);
+        if ($option === 'enumAsConst' || $option === 'exampleAsExamples') {
+            $dropped = $option === 'enumAsConst' ? 'enum' : 'example';
+            $replacement = array_filter($replacement, static fn(int|string $key): bool => $key !== $dropped, ARRAY_FILTER_USE_KEY);
+        }
+
+        return self::rewritten(
+            rewrite: self::PLAIN_SPELLING,
+            document: self::with(node: $document, path: $path, value: $replacement),
+            path: $path,
+            note: $option,
+        );
+    }
+
+    private static function mentions(mixed $node, string $keyword): bool
+    {
+        if (!is_array($node)) {
+            return false;
+        }
+        if (array_key_exists($keyword, $node)) {
+            return true;
+        }
+        foreach ($node as $value) {
+            if (self::mentions(node: $value, keyword: $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $document
      * @param array<int, int|string> $path
      */
@@ -619,6 +847,52 @@ final class SpecRewriter
     }
 
     /**
+     * 3.0, "one of M, or null" for an inline union M none of whose members can be null: `{oneOf|anyOf: M,
+     * nullable: true}` <-> the idiom `{allOf: [{oneOf|anyOf: M}], nullable: true}` (annotations staying
+     * beside the `nullable`). Below a property, item or map value only, where the normalizer writes both as
+     * one; at a component's top, as a composition member or where a discriminator binds the site it skips.
+     *
+     * @param array<string, mixed> $document
+     * @param array<int, int|string> $path
+     * @param array<mixed> $schema
+     * @return array{schema: array<mixed>, note: string}|string|null
+     */
+    private static function nullableUnionRespelled(array $document, array $path, array $schema): array|string|null
+    {
+        if (($schema['nullable'] ?? null) !== true) {
+            return null;
+        }
+        $annotations = self::annotationsOf($schema);
+        $wrapped = is_array($schema['allOf'] ?? null) && count($schema['allOf']) === 1 && is_array($schema['allOf'][0]) ? $schema['allOf'][0] : null;
+        $union = $wrapped ?? $schema;
+        $unions = array_values(array_intersect(self::UNIONS, array_keys($union)));
+        $rest = $wrapped === null ? ['nullable', ...$unions] : ['nullable', 'allOf'];
+        if (
+            count($unions) !== 1
+            || array_diff(array_keys($schema), [...$rest, ...self::ANNOTATIONS]) !== []
+            || ($wrapped !== null && array_keys($wrapped) !== $unions)
+            || !self::cannotBeNull(document: $document, schema: [$unions[0] => $union[$unions[0]]])
+        ) {
+            return null;
+        }
+        if (self::isComponent($path)) {
+            return 'nullable union at a component top';
+        }
+        if (count($path) >= 2 && is_int($path[count($path) - 1]) && in_array($path[count($path) - 2], self::COMPOSITIONS, true)) {
+            return 'nullable union as a composition member';
+        }
+        $bound = self::discriminatorBound(document: $document, path: $path);
+        if ($bound !== null) {
+            return $bound;
+        }
+        $core = [$unions[0] => $union[$unions[0]]];
+
+        return $wrapped === null
+            ? ['schema' => ['allOf' => [$core], 'nullable' => true] + $annotations, 'note' => 'unionNullableWrapped']
+            : ['schema' => $core + ['nullable' => true] + $annotations, 'note' => 'unionNullableUnwrapped'];
+    }
+
+    /**
      * The `anyOf` / `oneOf` of exactly two members, one of them `{type: "null"}`, with nothing but
      * annotations beside it.
      *
@@ -657,18 +931,29 @@ final class SpecRewriter
 
     /**
      * Whether no value of the schema is null: its own (or, through `$ref`s, its target's) `type` is
-     * one non-null type, and no 3.0 `nullable` widens it.
+     * one non-null type, or it is a union none of whose members can be null — and no 3.0 `nullable`
+     * widens it.
      *
      * @param array<string, mixed> $document
      * @param array<mixed> $schema
      */
-    private static function cannotBeNull(array $document, array $schema): bool
+    private static function cannotBeNull(array $document, array $schema, int $depth = 0): bool
     {
         for ($hop = 0; $hop < self::MAX_REF_HOPS; $hop++) {
             if (($schema['nullable'] ?? null) === true) {
                 return false;
             }
             if (is_string($schema['type'] ?? null) && $schema['type'] !== 'null') {
+                return true;
+            }
+            $unions = array_values(array_intersect(self::UNIONS, array_keys($schema)));
+            if (count($unions) === 1 && is_array($schema[$unions[0]]) && $schema[$unions[0]] !== [] && $depth < self::MAX_REF_HOPS) {
+                foreach ($schema[$unions[0]] as $member) {
+                    if (!is_array($member) || !self::cannotBeNull(document: $document, schema: $member, depth: $depth + 1)) {
+                        return false;
+                    }
+                }
+
                 return true;
             }
             $name = self::localRef($schema);

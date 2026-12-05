@@ -7,11 +7,12 @@ vendor/bin/console openapi:generate-dto \
     --file=openapi.yaml \
     --directory=app/Data \
     --namespace='App\Data' \
-    --attributes=laravel-data
+    --mode=laravel-data
 ```
 
 One [`spatie/laravel-data`](https://github.com/spatie/laravel-data) class per schema, instead of the
-FormRequest + DTO pair the [first-party Laravel mode](README.laravel.md) emits.
+FormRequest + DTO pair the [first-party Laravel mode](README.laravel.md) emits. It writes those classes
+only — nothing else.
 
 ```php
 public function store(Request $request): JsonResponse
@@ -23,13 +24,18 @@ public function store(Request $request): JsonResponse
 ```
 
 **This is the only mode whose output needs a third-party package.** That is why it is opt-in and why
-`--attributes=laravel` remains the default Laravel target: `FormRequest` and the validator ship with the
+`--mode=laravel` remains the default Laravel target: `FormRequest` and the validator ship with the
 framework, so first-party output runs with nothing installed. Reach for this mode when your application
 already uses laravel-data and you want generated classes to look like the ones you write by hand.
 
 ```bash
-composer require spatie/laravel-data
+composer require spatie/laravel-data:^4.23
 ```
+
+**spatie/laravel-data 4.23 or newer**, on Laravel 11.1 or newer — the floor CI installs and the version
+`--mode=laravel-data` targets by default (see [Target versions](README.cli.md#target-versions)).
+A property named by an integer (`'7'`) needs Laravel 12: Laravel 11's validator renumbers that rule key,
+as [README.laravel](README.laravel.md) explains.
 
 
 ## What the generated class looks like
@@ -117,6 +123,19 @@ A `readOnly` property listed under `required` is `Optional` too, for the same re
 requirement on the response alone, so a request may omit it. Until 2.15.36 it was emitted as plainly
 required, and the generated `rules()` said `['present', 'integer']` — a rule asking the client to send
 a field the client does not own.
+
+### A response that leaves a key out
+
+Build it from an ARRAY with laravel-data's own `from()`: a key the array leaves out is `Optional` and
+stays out of `toArray()`, a key set to `null` is written as `null` — the same three states as a request.
+
+```php
+UserResponse::from(['id' => 1, 'nickname' => null])->toArray();   // ['id' => 1, 'nickname' => null]
+UserResponse::from(['id' => 1])->toArray();                       // ['id' => 1]
+```
+
+The constructor writes what it is passed in the same way (`new UserResponse(id: 1, nickname: null)`), as
+`create()` does in the other framework modes; this mode has no `create()` and needs none.
 
 ### No `#[MergeValidationRules]`
 
@@ -288,26 +307,118 @@ value up by the property name and by its input-mapped name, so both spellings ha
 A request body that IS a union of classes with no discriminator — a `$ref` to
 `Shape: {oneOf: [$ref Circle, $ref Square]}`, or the same `oneOf` / `anyOf` written inline in the
 request body, generated as the interface `<Path><Method>Request` — stays the interface the other modes
-emit: there is no tag for `morph()` to switch on, and laravel-data cannot build an interface. Since
-2.15.165 it comes with a `ShapeResolver` that is its entry point:
+emit: there is no tag for `morph()` to switch on, and laravel-data cannot build an interface. The
+interface names its members in document order under the union's keyword:
 
 ```php
-$shape = ShapeResolver::from($request);              // Circle or Square, typed Shape
-$shape = ShapeResolver::validateAndCreate($payload); // the same for a plain array
+interface Shape
+{
+    public const array OPENAPI_UNION_MEMBERS = [
+        'oneOf' => [
+            Circle::class,
+            Square::class,
+        ],
+    ];
+}
 ```
 
-It builds every member as its own `Data` — `Circle::from($request)`, which validates under the default
-`validation_strategy` — and keeps, for `oneOf`, the ONE member the payload passes (passing none, or more
-than one, is a `ValidationException` under `payload`), and for `anyOf` the first member in document
-order that it passes. With `validation_strategy` set to `disabled`, `from($request)` validates nothing and
-every member "passes": use `validateAndCreate()` there. A member reached through a nested union counts
-with that union's classes, so such a body takes the first member that passes, as `anyOf` does. A union
-with a member that is not a plain class — a discriminated union — gets no resolver, and the generator
-says so with a warning. A union of a class and a VALUE (`oneOf: [$ref Circle, {type: string}]`, a component
-or inline) is no interface at all: the union is a value, so only `Circle` is generated, with no `Data`
-class or resolver for the body. The generator warns about that body as well; validate it yourself
-(`Circle::validateAndCreate()` for an object, the value's own check otherwise), or make the body an object
-schema.
+The generator writes DTOs only (since 3.0), so the entry point is a class of the application. Copy this
+one; it serves every such union:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Data;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Builds a payload that is a generated union interface as the member it matches: every member is built
+ * and validated as its own `Data`; `oneOf` keeps the ONE member the payload passes, `anyOf` the first in
+ * document order. Anything else is a `ValidationException` under `payload`.
+ */
+final class UnionData
+{
+    /**
+     * @template T of object
+     * @param class-string<T> $union an interface with `OPENAPI_UNION_MEMBERS`
+     * @return T
+     * @throws ValidationException
+     */
+    public static function from(string $union, Request $request): object
+    {
+        return self::resolve($union, static fn(string $member): object => $member::from($request));
+    }
+
+    /**
+     * A plain array, through `validateAndCreate()`: `from($array)` would build a member without
+     * validating it, and so match every one.
+     *
+     * @template T of object
+     * @param class-string<T> $union
+     * @param array<string, mixed> $payload
+     * @return T
+     * @throws ValidationException
+     */
+    public static function validateAndCreate(string $union, array $payload): object
+    {
+        return self::resolve($union, static fn(string $member): object => $member::validateAndCreate($payload));
+    }
+
+    /**
+     * @param class-string $union
+     * @param Closure(class-string): object $build
+     * @throws ValidationException
+     */
+    private static function resolve(string $union, Closure $build): object
+    {
+        $keyword = array_key_first($union::OPENAPI_UNION_MEMBERS);
+        $members = $union::OPENAPI_UNION_MEMBERS[$keyword];
+        $built = [];
+        foreach ($members as $member) {
+            try {
+                $built[] = $build($member);
+            } catch (ValidationException) {
+                continue;
+            }
+            if ($keyword === 'anyOf') {
+                return $built[0];
+            }
+        }
+        if (count($built) === 1) {
+            return $built[0];
+        }
+
+        $names = implode(', ', array_map(static fn(string $member): string => substr((string)strrchr('\\' . $member, '\\'), 1), $members));
+
+        throw ValidationException::withMessages([
+            'payload' => [$built === []
+                ? 'The payload matches none of ' . $names . '.'
+                : 'The payload matches more than one of ' . $names . '.'],
+        ]);
+    }
+}
+```
+
+```php
+$shape = UnionData::from(Shape::class, $request);              // Circle or Square, typed Shape
+$shape = UnionData::validateAndCreate(Shape::class, $payload); // the same for a plain array
+```
+
+`Circle::from($request)` validates under the default `validation_strategy`; with it set to `disabled`,
+`from($request)` validates nothing and every member "passes": use `validateAndCreate()` there. A member
+of two such unions redeclares the constant, which it would otherwise inherit from both interfaces — a
+fatal error at load. A union with a member that is not a plain class — a discriminated union, a nested
+union — has no member list, and the generator says so with a warning. A union of a class and a VALUE
+(`oneOf: [$ref Circle, {type: string}]`, a component or inline) is no interface at all: the union is a
+value, so only `Circle` is generated, with no `Data` class for the body. The generator warns about that
+body as well; validate it yourself (`Circle::validateAndCreate()` for an object, the value's own check
+otherwise), or make the body an object schema. The recipe runs in the parity suites
+(`tests/Parity/ValidationParityTest.php`, "a body that is a union interface").
 
 ## Where it validates, and where it does not
 
@@ -328,7 +439,7 @@ cookie parameter has no such attribute in laravel-data — merge it into the req
 
 ```php
 $request->merge(['X-Tenant' => $request->header('X-Tenant')]);
-$params = WidgetHeaderParams::from($request);
+$params = WidgetsGetQueryParams::from($request);   // every parameter of the operation, whatever its `in`
 ```
 
 A query parameter arrives as a string, and the class reads it the way OpenAPI writes it in
@@ -341,11 +452,11 @@ strings — `"1"` was no int-backed enum case. A path parameter comes in later, 
 
 A request body sent as a non-empty JSON array is refused under `payload` with `JSON body must be an
 object, got array.`; it decodes to the PHP array an object keyed 0..n-1 does. At the root `[]` is the
-empty object, what `postJson()` sends with no data — and nested too, as `json_encode([])` writes an
-empty PHP array (2.15.147 to 2.15.168 refused it there); a non-empty list stays refused. The raw body
-decides the rest since 2.15.147: `{}` is refused for a list, and `{}` for a union of an object and an
-`array` member is judged as the object. Runtime mode refuses `[]` wherever an object is asked for, at the
-root and nested alike.
+empty object, what `postJson()` sends with no data. Nested, `[]` for a `type: object` property is refused
+since 3.0 (`flags expects object, got array.`), as runtime mode refuses it — the body said list; an empty
+map is sent as `(object)[]`. The raw body decides the rest since 2.15.147: `{}` is refused for a list, and
+`{}` for a union of an object and an `array` member is judged as the object. Runtime mode refuses `[]`
+wherever an object is asked for, at the root and nested alike.
 
 
 ## Divergences from the other modes
@@ -397,9 +508,19 @@ All measured and pinned; the full table with reasons is in
   OBJECT is written `{}` too: the class overrides `transform()` for a nested one (and a list or map of them), and
   `toJson()` / `toResponse()` where the class itself may be empty. `json_encode($dto)` of an empty root
   still gives `[]` — laravel-data declares `jsonSerialize(): array`;
-- drops sub-second precision from a `format: date-time` **response** (its transformer takes one format
-  string, which cannot say "keep the precision the payload carried"); the emitted `#[WithCast]` accepts
-  all four patterns on the way in;
+- writes a `format: date-time` with the microseconds it holds (`.123456`), and without a fraction when it has
+  none — laravel-data's transformer takes one format, so the class's own `transform()` writes the fraction;
+  a `format: date` beside an enum or another scalar goes out as `Y-m-d` the same way. The emitted
+  `#[WithCast]` accepts all four patterns on the way in;
+- holds a free-form value — a property with no type, the members of a `type: object` that names none —
+  as the request body spells it, each object in it a `\stdClass` (as Laravel mode does), so `{}` is written
+  back as `{}` at any depth. Only `from($request)` has that body: a class built from an array, or nested
+  inside another class, holds the decoded arrays, and an empty object there is written `[]`;
+- writes a union of a list and an object held as one `array` (`anyOf: [{type: array}, {type: object}]`)
+  back as the object it was sent — `{}` and `{"0": 1}`, which decoded are the lists `[]` and `[1]` — since
+  3.0: the pipeline notes the property off the request body (an `openApiJsonObjects` constructor argument,
+  as `openApiAbsentDefaults`), and `transform()` writes it as one. The same limit: built from an array or
+  nested inside another class, `{}` is written `[]` and `{"0": 1}` `[1]`;
 - holds STRINGS in a container of dates, and declares `array<string>` rather than
   `array<DateTimeImmutable>`. `#[WithCast]` casts the PROPERTY, never its items — measured against the
   package, `['2026-03-10']` comes back unchanged — and `#[DataCollectionOf]` wants a `Data` class, which
@@ -436,11 +557,17 @@ All measured and pinned; the full table with reasons is in
   enum (`"8812"` was a "Could not cast enum" 500); with `UnitEnum` it stands aside, and the constructor
   picks the case — `Tone::tryFrom()` for a value of the enum's backing type, the scalar as sent
   otherwise — as Laravel mode's hydrator does;
-- accepts a numeric string for `integer` / `number`, and `0`, `1`, `"0"`, `"1"` for `boolean`, in a
-  JSON body. Laravel's own rules are lenient there, and Laravel mode refuses them only by reading the
-  raw body in its `withValidator()`, a check this mode does not make;
+- reads the JSON types of a body from the raw request body in `withValidator()`, as Laravel mode does: a
+  numeric string for `integer` / `number`, and `0`, `1`, `"0"`, `"1"` for `boolean`, are refused in a
+  JSON body (since 3.0; they were accepted before — Laravel's own rules are lenient there). Without a JSON
+  body — a form post, a query string, `validateAndCreate($array)` — the lenient rules stay: those values
+  arrive as strings. The rules stay `numeric` / `boolean` on Laravel 12.21 too, not `:strict`: which wire
+  reaches a class is a question of the request, and a class another document `--ref`s, written by both
+  runs, may arrive as JSON in one document and as a form in the other;
 - refuses a `null` item in a nullable list of DTOs: `#[DataCollectionOf]` builds a class out of every
-  element and has no null case.
+  element and has no null case. A list whose item is a reference or null — `{$ref: Tag, nullable: true}` in
+  3.0, `anyOf: [{$ref: Tag}, {type: 'null'}]` in 3.1 — is held as the decoded arrays instead, checked by
+  the interpreter, and takes the `null`; build `Tag::from($item)` where you need the object.
 
 Apart from the verdicts listed above, the validation vocabulary is identical to the other four modes,
 including `additionalProperties: false` on a DTO-shaped schema, which the two hydrating modes cannot
@@ -539,7 +666,7 @@ readonly properties, so the generated class has no getters:
 | `$dto->isNameProvided()` | `! $dto->name instanceof Optional` |
 | `$dto->getBornOn()` (the string) | `$dto->bornOn->format('Y-m-d')` |
 | `$dto->getBornOnAsDateTime()` | `$dto->bornOn` |
-| `UserRequest::fromValidated($request->validated())` via `UserRequestFormRequest` | `UserRequest::from($request)` |
+| `$request->toDto()` via the generated `UserRequestFormRequest` | `UserRequest::from($request)` |
 | `$dto->toArray()` | `$dto->toArray()` |
 
 Code that wants "the value, or null when it was not sent" — what a Laravel-mode getter returned — reads

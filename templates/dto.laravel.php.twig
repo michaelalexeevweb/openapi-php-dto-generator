@@ -20,6 +20,9 @@ use {{ import }};
 {% if sourceEndpoint is not null %}
  *
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -29,19 +32,15 @@ use {{ import }};
 {% endif %}
 {% if unionMembers is null %}
  *
-{% if laravelFormRequest %}
- * Laravel mode: the class needs nothing installed — `rules()` is fed to the framework's own
- * validator, and `fromValidated()` builds this object from `$request->validated()`:
+{% if generatedFormRequest is not null %}
+ * Laravel mode: the class needs nothing installed. The request it describes has a generated
+ * `{{ generatedFormRequest }}` — type-hint it, and Laravel validates the payload before the action
+ * runs; `toDto()` hands back this object:
  *
- *     final class StoreRequest extends FormRequest
+ *     public function store({{ generatedFormRequest }} $request)
  *     {
- *         public function rules(): array
- *         {
- *             return {{ className }}::rules();
- *         }
+ *         $dto = $request->toDto();
  *     }
- *
- *     $dto = {{ className }}::fromValidated($request->validated());
 {% else %}
  * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
  * validator, and `fromValidated()` builds this object from what it validated:
@@ -54,6 +53,15 @@ use {{ import }};
  *
  * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
  * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+{% endif %}
+{% if payloadAlias|default(null) is not null %}
+ *
+ * `{{ payloadAlias }}` is the payload in wire form, as `fromValidated()` takes it.
+ *
+{% for importedAlias, importedClass in payloadImports %}
+ * @phpstan-import-type {{ importedAlias }} from {{ importedClass }}
+{% endfor %}
+ * @phpstan-type {{ payloadAlias }} {{ payloadShape|raw }}
 {% endif %}
 {% endif %}
  */
@@ -80,6 +88,20 @@ interface {{ className }}
 {% for variant in discriminatorVariants %}
         '{{ variant.value|php_string }}' => {{ variant.className }}::class,
 {% endfor %}
+    ];
+
+{% endif %}
+{% if unionMemberList|default(null) is not null %}
+    /**
+     * The members, in document order, to try a payload against — nothing builds this interface on its
+     * own. `oneOf`: exactly one must accept it; `anyOf`: the first that does is built.
+     */
+    public const array OPENAPI_UNION_MEMBERS = [
+        '{{ unionMemberList.keyword|php_string }}' => [
+{% for member in unionMemberList.members %}
+            {{ member }}::class,
+{% endfor %}
+        ],
     ];
 
 {% endif %}
@@ -127,6 +149,28 @@ interface {{ className }}
 final class {{ className }}{% if implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
 
 {
+{% if interpreterTraitUse|default('') is not empty %}
+{{ interpreterTraitUse }}
+
+{% endif %}
+{% if redeclaresUnionMemberList|default(false) %}
+    /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
+    public const array OPENAPI_UNION_MEMBERS = [];
+
+{% endif %}
+{% if parameterLocations|default([]) is not empty %}
+    /**
+     * The parameters Laravel's validation data does not hold — path, header, cookie — by OpenAPI name,
+     * for code that validates the request without the generated FormRequest to bring in (README.laravel,
+     * "Path, header and cookie parameters"). The query string is in the validation data already.
+     */
+    public const array OPENAPI_PARAMETER_LOCATIONS = [
+{% for name, location in parameterLocations %}
+        '{{ name|php_string }}' => '{{ location|php_string }}',
+{% endfor %}
+    ];
+
+{% endif %}
 {% if ownDiscriminatorProperty|default(null) is not null %}
     /**
      * Restated here because this class is a variant of {{ ownDiscriminatorUnions|join(' and ') }}, and PHP refuses
@@ -152,26 +196,30 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% if optionalParams is not empty %}
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
-     * reads. `fromValidated()` sets it from the payload exactly. A hand-built instance gets every
-     * optional argument that differs from its default: a response built in code must not lose a field
-     * it was given, and every one with a schema default — the value is known either way. A property
-     * the schema lets be null is written by `toArray()` either way; `withProvided()` names any other
-     * key the output needs.
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
      *
      * @var array<int, string>
      */
     private array $providedOpenApiKeys = [];
 
 {% endif %}
-{% set createParams = optionalParams|filter(param => param.schemaNullable and not param.readOnly) %}
-{% if createParams is not empty %}
+{% if listOrMapKeys|default([]) is not empty %}
     /**
-     * Set by `create()`: a nullable optional property left null was not given, and `toArray()` omits it
-     * instead of writing `null`.
+     * The payload keys of a list-or-map value the body sent as a JSON object: held as a PHP list —
+     * `{}` as `[]`, `{"0": 1}` as `[1]` — it is written back as the object. `fromValidated()` reads them
+     * off the `\stdClass` `withValidator()` puts back from the raw body; empty for an object built in code.
+     *
+     * @var array<int, string>
      */
-    private bool $omitsUnsetNulls = false;
+    private array $receivedJsonObjectKeys = [];
 
 {% endif %}
+{% set createParams = optionalParams|filter(param => param.schemaNullable and not param.readOnly) %}
 {% set docParams = params|filter(param => param.docType is not null or param.docDescription is not null) %}
 {% if docParams is not empty %}
     /**
@@ -194,10 +242,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% endfor %}
     ) {
 {% for param in optionalParams %}
-{% if param.defaultExpression is not null and param.defaultExpression != 'null' and not param.readOnly %}
+{% if ((param.defaultExpression is not null and param.defaultExpression != 'null') or param.schemaNullable) and not param.readOnly %}
 {# A schema default makes the value known either way, and the constructor cannot tell an explicit
-   default from an omitted one — so a hand-built instance writes it. `fromValidated()` replaces the
-   list with the payload's own keys, so a request keeps its exact presence. #}
+   default — or an explicit null the schema allows — from an omitted one, so a hand-built instance
+   writes it. `fromValidated()` replaces the list with the payload's own keys, so a request keeps its
+   exact presence. #}
         $this->providedOpenApiKeys[] = '{{ param.openApiName|php_string }}';
 {% elseif param.defaultExpression is not null %}
         if (${{ param.name }} !== {{ param.defaultExpression|raw }}) {
@@ -210,9 +259,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% if createParams is not empty %}
     /**
-     * The constructor for a response built in code: a nullable optional argument left `null` means "not
-     * given", and `toArray()` leaves its key out. The constructor cannot tell that `null` from an
-     * explicit one, so it writes every such key; use it where `null` has to reach the wire.
+     * The constructor by name; a response that leaves a key out: README.laravel, "A response that leaves a key out".
      *
 {% for param in docParams %}
      * @param {{ param.docType ?? param.declaredType }} ${{ param.name }}{{ param.docDescription is not null ? ' ' ~ (param.docDescription|php_doc) : '' }}
@@ -223,21 +270,14 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         {{ param.declaredType }} ${{ param.name }},
 {% endfor %}
 {% for param in optionalParams %}
-        {{ param.declaredType }} ${{ param.name }}{{ param in createParams ? ' = null' : param.default }},
+        {{ param.declaredType }} ${{ param.name }}{{ param.default }},
 {% endfor %}
     ): self {
-        $dto = new self(
+        return new self(
 {% for param in params %}
-{% if param in createParams and param.defaultExpression is not null and param.defaultExpression != 'null' %}
-            {{ param.name }}: ${{ param.name }} ?? {{ param.defaultExpression|raw }},
-{% else %}
             {{ param.name }}: ${{ param.name }},
-{% endif %}
 {% endfor %}
         );
-        $dto->omitsUnsetNulls = true;
-
-        return $dto;
     }
 
 {% endif %}
@@ -273,22 +313,26 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             ],
             self::openApiNestedParts()['rules'],
         );
+{% elseif nestedChildren is not empty %}
+        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
+        // int key, which a spread or `array_merge()` would renumber.
+        return array_replace(
+            [
+{% for rule in rules %}
+                '{{ rule.path|php_string }}' => {{ rule.rules|raw }},
+{% endfor %}
+            ],
+            self::openApiNestedParts()['rules'],
+        );
 {% else %}
         return [
 {% for rule in rules %}
             '{{ rule.path|php_string }}' => {{ rule.rules|raw }},
 {% endfor %}
-{% if nestedChildren is not empty %}
-            ...self::openApiNestedParts()['rules'],
-{% endif %}
         ];
 {% endif %}
     }
 
-{% if rules is not empty %}
-{% include 'laravel.blank-strings.php.twig' %}
-
-{% endif %}
 {% include 'laravel.nested-validation.php.twig' %}
 {% if objectShapePaths is not empty %}
     /**
@@ -299,6 +343,21 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     private const array OPENAPI_OBJECT_PATHS = [
 {% for objectPath in objectShapePaths %}
         '{{ objectPath|php_string }}',
+{% endfor %}
+    ];
+
+{% endif %}
+{% if listOrMapPaths|default([]) is not empty %}
+    /**
+     * Paths of list-or-map values: decoded, the JSON object `{}` or `{"0": 1}` sent there is the PHP
+     * list a JSON array is, so the raw body says which it was. A `*` segment matches every index of an
+     * array.
+     *
+     * @var array<int, string>
+     */
+    private const array OPENAPI_LIST_OR_MAP_PATHS = [
+{% for listOrMapPath in listOrMapPaths %}
+        '{{ listOrMapPath|php_string }}',
 {% endfor %}
     ];
 
@@ -333,7 +392,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
     /**
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
      * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
      * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
      * raw payload the validator already holds.
@@ -349,13 +408,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      * Keeps every container `validated()` returns whole, in the order it was sent.
 {% endif %}
      *
-{% if laravelFormRequest %}
-     * Hook it up once, in the FormRequest:
+{% if generatedFormRequest is not null %}
+     * The generated `{{ generatedFormRequest }}` already calls it. Anywhere else, call it on the
+     * validator before it runs:
      *
-     *     public function withValidator(Validator $validator): void
-     *     {
-     *         {{ className }}::withValidator($validator, $this->getContent());
-     *     }
+     *     {{ className }}::withValidator($validator, $rawBody);
 {% else %}
      * Call it on the validator before it runs:
      *
@@ -380,31 +437,78 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         $validator->excludeUnvalidatedArrayKeys = false;
 {% set readsEmptyContainers = readsEmptyContainers|default(false) %}
 {% set restoresFreeForm = freeFormPaths|default([]) is not empty or recursiveFreeForm|default(false) %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm %}
+{% set restoresListOrMap = listOrMapPaths|default([]) is not empty %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm or restoresListOrMap %}
 
         $validator->after(static function (\Illuminate\Validation\Validator $validator) use ($rawJson): void {
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
             // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
             // literally, so `required: [a.b]` failed against the very key it asks for.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
 {% if readsEmptyContainers %}
             if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withRawJsonObjects($payload, json_decode($rawJson, false));
+                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
             }
 {% if readsRawJsonShapes|default(false) %}
             // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
             self::$openApiJsonShapesKnown = $rawJson !== null && $rawJson !== '';
 {% endif %}
 {% endif %}
+{% if readsRawJsonShapes|default(false) %}
+
+            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
+            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
+            // again even when a check throws. The errors are reported after: reporting one reaches the
+            // translator.
+            $fieldErrors = [];
+{% if hasObjectConstraints %}
+            $objectErrors = [];
+{% endif %}
+            try {
+                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
+                    if (!array_key_exists($property, $payload)) {
+                        continue;
+                    }
+
+                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
+                    }
+                }
+{% if hasObjectConstraints %}
+
+                // What the document states about the OBJECT rather than about one property:
+                // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
+                // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
+                // `required` are not in this schema — the rule map owns them — so
+                // nothing here is reported twice.
+                // The body is a JSON object: with the shapes known, a PHP array is no object any more.
+                $root = self::$openApiJsonShapesKnown ? (object)$payload : $payload;
+                $objectErrors = self::validateOpenApiNode($root, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0);
+{% endif %}
+            } finally {
+                // Hydration asks the interpreter too (which class a union value builds), over the decoded
+                // arrays: there a PHP array is an object again.
+                self::$openApiJsonShapesKnown = false;
+            }
+
+            foreach ($fieldErrors as [$property, $value, $error]) {
+                self::addOpenApiFieldError($validator, $property, $value, $error);
+            }
+{% if hasObjectConstraints %}
+            foreach ($objectErrors as $error) {
+                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            }
+{% endif %}
+{% else %}
 
             foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
                 if (!array_key_exists($property, $payload)) {
                     continue;
                 }
 
-                foreach (self::validateOpenApiNode($payload[$property], $schema, $property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, $property, $payload[$property], $error);
+                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
+                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
                 }
             }
 {% if hasObjectConstraints %}
@@ -414,25 +518,14 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
             // `required` are not in this schema — the rule map owns them — so
             // nothing here is reported twice.
-{% if readsRawJsonShapes|default(false) %}
-            // The body is a JSON object: with the shapes known, a PHP array is no object any more.
-            $root = self::$openApiJsonShapesKnown ? (object)$payload : $payload;
-            foreach (self::validateOpenApiNode($root, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-{% else %}
             foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-{% endif %}
                 $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
             }
 {% endif %}
-{% if readsRawJsonShapes|default(false) %}
-
-            // Hydration asks the interpreter too (which class a union value builds), over the decoded
-            // arrays: there a PHP array is an object again.
-            self::$openApiJsonShapesKnown = false;
 {% endif %}
 {% endif %}
 {% if checksObjectPaths or checksScalarPaths %}
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
 
 {% endif %}
             if ($rawJson !== null && $rawJson !== '') {
@@ -440,15 +533,15 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
 {% endif %}
 {% if readsEmptyContainers %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths %}
 
 {% endif %}
             if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawEmptyLists($validator, json_decode($rawJson, false), '');
+                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
             }
 {% endif %}
 {% if rootIsObject|default(false) %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths or readsEmptyContainers %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or readsEmptyContainers %}
 
 {% endif %}
             // The body is an object: a non-empty JSON array at the root is refused — it decodes to the PHP
@@ -462,13 +555,23 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
 {% endif %}
 {% if restoresFreeForm %}
-{% if interpreterMethodsBlock is not empty or checksObjectPaths or checksScalarPaths or readsEmptyContainers or rootIsObject|default(false) %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or readsEmptyContainers or rootIsObject|default(false) %}
 
 {% endif %}
             // Last, once nothing failed: what `validated()` hands `fromValidated()` keeps the JSON objects
             // of a free-form value as objects, which the decoded payload wrote as PHP arrays.
             if ($rawJson !== null && $rawJson !== '' && $validator->errors()->isEmpty()) {
                 self::withRawFreeFormObjects($validator, json_decode($rawJson, false));
+            }
+{% endif %}
+{% if restoresListOrMap %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or readsEmptyContainers or rootIsObject|default(false) or restoresFreeForm %}
+
+{% endif %}
+            // Last, once nothing failed: a list-or-map value the body sent as a JSON object reaches
+            // `fromValidated()` as the object, which the decoded payload wrote as a PHP list.
+            if ($rawJson !== null && $rawJson !== '' && $validator->errors()->isEmpty()) {
+                self::withRawListOrMapObjects($validator, json_decode($rawJson, false));
             }
 {% endif %}
         });
@@ -546,67 +649,59 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 
 {% endif %}
-
-{% if readsEmptyContainers %}
+{% if listOrMapPaths|default([]) is not empty %}
     /**
-     * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
-     * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
-     * `array` member of a union, and took a JSON array for a `type: object`. Put back, each object is the
-     * object the client sent, and a PHP array left in the payload is a JSON array.
-     *
-     * @param array<array-key, mixed> $data
-     * @return array<array-key, mixed>
+     * Every list-or-map value the raw body sent as a JSON object a `\stdClass` again in the data
+     * `validated()` reads, where the decoded payload holds it as a PHP list: `{}` is the `[]` a JSON
+     * array is, and `{"0": 1}` the `[1]`.
      */
-    private static function withRawJsonObjects(array $data, mixed $raw): array
+    private static function withRawListOrMapObjects(\Illuminate\Validation\Validator $validator, mixed $raw): void
     {
-        if (!$raw instanceof \stdClass && !is_array($raw)) {
+        // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the raw body does not.
+        $wireKey = (fn(): callable => fn(string $key): string => $this->replacePlaceholderInString($key))->call($validator);
+        $data = $validator->getData();
+        foreach (self::OPENAPI_LIST_OR_MAP_PATHS as $path) {
+            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
+            $segments = str_replace('\\.', '.', (array)preg_split('/(?<!\\\\)\\./', $path));
+            $data = self::withRawListOrMapObjectAt($data, $raw, $segments, $wireKey);
+        }
+        (function (array $data): void {
+            $this->data = $data;
+        })->call($validator, $data);
+    }
+
+    /**
+     * @param array<int, string> $segments
+     */
+    private static function withRawListOrMapObjectAt(mixed $data, mixed $raw, array $segments, callable $wireKey): mixed
+    {
+        if ($segments === []) {
+            return $raw instanceof \stdClass && is_array($data) && array_is_list($data) ? (object)$data : $data;
+        }
+        if (!is_array($data)) {
             return $data;
         }
 
-        foreach (is_array($raw) ? $raw : get_object_vars($raw) as $key => $member) {
-            if (!array_key_exists($key, $data) || !is_array($data[$key])) {
-                continue;
-            }
-            $data[$key] = self::withRawJsonObjects($data[$key], $member);
-            if ($member instanceof \stdClass) {
-                $data[$key] = (object)$data[$key];
+        $members = $raw instanceof \stdClass ? get_object_vars($raw) : (is_array($raw) ? $raw : []);
+        foreach ($data as $key => $value) {
+            $wire = $wireKey((string)$key);
+            if (($segments[0] === '*' || $segments[0] === $wire) && array_key_exists($wire, $members)) {
+                $data[$key] = self::withRawListOrMapObjectAt($value, $members[$wire], array_slice($segments, 1), $wireKey);
             }
         }
 
         return $data;
     }
 
-    /**
-     * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
-     * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
-     */
-    private static function assertRawEmptyLists(\Illuminate\Validation\Validator $validator, mixed $raw, string $path): void
-    {
-        if ($raw instanceof \stdClass) {
-            $members = get_object_vars($raw);
-            $pathRules = $validator->getRules()[$path] ?? [];
-            if ($path !== '' && is_array($pathRules) && in_array('list', $pathRules, true) && !$validator->errors()->has($path)) {
-                $validator->addFailure($path, 'list');
-            }
-        } elseif (is_array($raw)) {
-            $members = $raw;
-        } else {
-            return;
-        }
-
-        foreach ($members as $key => $member) {
-            self::assertRawEmptyLists($validator, $member, $path === '' ? (string)$key : $path . '.' . $key);
-        }
-    }
-
 {% endif %}
+
 {% if checksObjectPaths or checksScalarPaths %}
 {% set splitPath %}
 {% if rawPathsEscapeDots %}
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', $path));
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path));
 {% else %}
-            $segments = explode('.', $path);
+            $segments = explode('.', (string)$path);
 {% endif %}
 {% endset %}
     /**
@@ -634,9 +729,9 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
         foreach ({% if reachesRecursion %}[...{{ objectPathsExpression }}, ...$recursivePaths['objectPaths']]{% else %}{{ objectPathsExpression }}{% endif %} as $path) {
 {{ splitPath }}            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
-                // PHP client sends it for an empty object. A non-empty list is no object.
-                if (is_array($node) && $node !== []) {
+                // `[]` too, as runtime mode refuses it: the body says list, and the empty object is `{}`.
+                // Only the root takes `[]` for the empty object — see `withValidator()`.
+                if (is_array($node)) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -644,7 +739,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% endif %}
 {% if checksScalarPaths %}
 
-        foreach ({% if reachesRecursion %}[...{{ scalarPathsExpression }}, ...$recursivePaths['scalarPaths']]{% else %}{{ scalarPathsExpression }}{% endif %} as $path => $type) {
+        foreach ({% if reachesRecursion %}array_replace({{ scalarPathsExpression }}, $recursivePaths['scalarPaths']){% else %}{{ scalarPathsExpression }}{% endif %} as $path => $type) {
 {{ splitPath }}            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
                 // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
                 // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
@@ -714,21 +809,43 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
     /**
-     * @param array<{{ rulesKeyType|default('string') }}, mixed> $data the output of `$request->validated()`
+     * The object from its payload — the output of `$request->validated()`, or an array built in code: a
+     * key the array carries is written by `toArray()`, `null` included, and a key it leaves out is not.
+     *
+     * @param {{ payloadAlias }} $data
      */
     public static function fromValidated(array $data): self
     {
+{% if listOrMapKeys|default([]) is not empty %}
+        // A list-or-map value `withValidator()` handed over as the JSON object the body sent: held as
+        // the array it is, and noted so that `toArray()` writes the object back.
+        $receivedJsonObjectKeys = [];
+        foreach ([{% for key in listOrMapKeys %}'{{ key|php_string }}'{{ loop.last ? '' : ', ' }}{% endfor %}] as $key) {
+            if (array_key_exists($key, $data) && $data[$key] instanceof \stdClass) {
+                $data[$key] = get_object_vars($data[$key]);
+                $receivedJsonObjectKeys[] = $key;
+            }
+        }
+{% endif %}
         $dto = new self(
 {% for hydrator in hydrators %}
             {{ hydrator.name }}: {{ hydrator.expression|raw }},
 {% endfor %}
         );
+{% if listOrMapKeys|default([]) is not empty %}
+        $dto->receivedJsonObjectKeys = $receivedJsonObjectKeys;
+{% endif %}
 {% if optionalParams is not empty %}
+{% if rulesKeyType|default('string') == 'array-key' %}
+        // A key that reads as an integer (a property named `7`) is an int key of `$data`; the provided
+        // keys are the names, compared strictly.
+        $providedKeys = array_map(strval(...), array_keys($data));
+{% endif %}
 {% if ignoredKeys is not empty %}
         // A readOnly key is ignored on the way in, so it does not count as provided either.
-        $dto->providedOpenApiKeys = array_values(array_diff(array_keys($data), [{% for ignored in ignoredKeys %}'{{ ignored|php_string }}'{{ loop.last ? '' : ', ' }}{% endfor %}]));
+        $dto->providedOpenApiKeys = array_values(array_diff({{ rulesKeyType|default('string') == 'array-key' ? '$providedKeys' : 'array_keys($data)' }}, [{% for ignored in ignoredKeys %}'{{ ignored|php_string }}'{{ loop.last ? '' : ', ' }}{% endfor %}]));
 {% else %}
-        $dto->providedOpenApiKeys = array_keys($data);
+        $dto->providedOpenApiKeys = {{ rulesKeyType|default('string') == 'array-key' ? '$providedKeys' : 'array_keys($data)' }};
 {% endif %}
 {% endif %}
 
@@ -737,14 +854,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% for param in params %}
 
 {% if param.temporalGetterBody is not null %}
-    /**
-     * Formatted as the schema declares it — a date stays a date, and a date-time keeps the
-     * sub-second precision the payload carried.
 {% if param.temporalGetterDocType is not null %}
-     *
+    /**
      * @return {{ param.temporalGetterDocType }}
-{% endif %}
      */
+{% endif %}
     public function {{ param.getter }}(): {{ param.temporalGetterReturnType }}
     {
         return {{ param.temporalGetterBody|raw }};
@@ -784,34 +898,23 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      * A copy that reports these OpenAPI keys as provided — for an optional argument the constructor
      * could not tell from an omitted one, such as an explicit `null` where the default is `null`.
      */
+{% if copy_result_attribute() is not empty %}
+    {{ copy_result_attribute() }}
+{% endif %}
     public function withProvided(string ...$openApiNames): static
     {
+{% if syntax('cloneWith') %}
+        return clone($this, ['providedOpenApiKeys' => array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]))]);
+{% else %}
         $copy = clone $this;
         $copy->providedOpenApiKeys = array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]));
 
         return $copy;
+{% endif %}
     }
 {% endif %}
 
-{% if hasObjectConstraints and interpreterMethodsBlock is not empty %}
-    /**
-     * The error-bag key for a message about the object itself. An undeclared key, or a key a dependency
-     * requires, is the field the client got wrong, so it is named; anything else (`minProperties`, `not`,
-     * a conditional) is about the whole payload. Before 2.15.55 every such error had the key `""` and
-     * a message opening on a space.
-     */
-    private static function openApiObjectErrorKey(string $error): string
-    {
-        if (preg_match('/^payload has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1) {
-            return $match[1];
-        }
-
-        // `field "region" is required when code is present` — a dependency names the property it is about.
-        return preg_match('/^field "([^"]+)"/', $error, $match) === 1 ? $match[1] : 'payload';
-    }
-
-{% endif %}
-{% if interpreterMethodsBlock is not empty %}
+{% if usesInterpreter|default(false) %}
     /**
      * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
      * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
@@ -862,7 +965,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% if readsRawJsonShapes|default(false) %}
         // Every JSON object of the raw body reached the interpreter as a `\stdClass`: an array refused for
         // `object` is the JSON array it was, and is reported the way the raw shape check reports one.
-        $leaf = $segments === [] ? $value : ($node[$segments[array_key_last($segments)]] ?? null);
+        $leaf = $segments === [] ? $value : ($node[{{ syntax('arrayFirstLast') ? 'array_last($segments)' : '$segments[array_key_last($segments)]' }}] ?? null);
         if ($claim === 'must be of type object' && is_array($leaf)) {
             $validator->errors()->add($path, sprintf('%s expects object, got array.', $path));
 
@@ -890,114 +993,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
     }
 
-{{ interpreterMethodsBlock|raw }}
-
-{% endif %}
-{% if needsIntCoercionHelper %}
-    /**
-     * JSON Schema 2020-12 §6.1.1 counts a number with a zero fractional part as an integer, so `42.0` is
-     * a valid `integer` payload — and PHP decodes it to a float an `int` property cannot hold. A real
-     * fractional part is left alone: validation has already rejected it.
-     */
-    private static function toIntIfIntegral(mixed $value): mixed
-    {
-        return is_float($value) && is_finite($value) && floor($value) === $value
-            ? (int)$value
-            : $value;
-    }
-
-{% endif %}
-{% if 'int' in scalarCoercionHelpers %}
-    /**
-     * An `int` property's value as Laravel's `integer` rule accepted it: a JSON integer, `42.0`
-     * (JSON Schema §6.1.1), or an integer string — the wire form of a query, path or header value.
-     */
-    private static function toIntValue(mixed $value): mixed
-    {
-        if (is_float($value) && is_finite($value) && floor($value) === $value) {
-            return (int)$value;
-        }
-        if (is_string($value)) {
-            $parsed = filter_var($value, FILTER_VALIDATE_INT);
-
-            return $parsed === false ? $value : $parsed;
-        }
-
-        return $value;
-    }
-
-{% endif %}
-{% if 'float' in scalarCoercionHelpers %}
-    /**
-     * A `float` property's value as Laravel's `numeric` rule accepted it, numeric strings included.
-     */
-    private static function toFloatValue(mixed $value): mixed
-    {
-        return is_int($value) || (is_string($value) && is_numeric($value)) ? (float)$value : $value;
-    }
-
-{% endif %}
-{% if 'bool' in scalarCoercionHelpers %}
-    /**
-     * A `bool` property's value as Laravel's `boolean` rule accepted it: `true`, `false`, `0`, `1`,
-     * `"0"`, `"1"`.
-     */
-    private static function toBoolValue(mixed $value): mixed
-    {
-        return in_array($value, [0, 1, '0', '1'], true) ? (bool)(int)$value : $value;
-    }
-
-{% endif %}
-{% if needsJsonObjectHelper %}
-    /**
-     * A map is a JSON object, at every level: `type: object` says so, and an empty one must encode as
-     * `{}` rather than `[]`. A list stays a list. A generated DTO among the values is written as its
-     * `toArray()` and an enum as its value — `json_encode()` would write the DTO's private state as `{}`.
-     */
-    private static function toJsonObjects(array $value, bool $asObject = true): array|object
-    {
-        $converted = [];
-        foreach ($value as $key => $item) {
-            // A nested value decides for itself: a list stays a list, a keyed array becomes an object.
-            // The caller decides for the value it owns, because an EMPTY map is a list by
-            // `array_is_list()` and must still encode as `{}`.
-            $converted[$key] = match (true) {
-                is_array($item) => self::toJsonObjects($item, !array_is_list($item)),
-                $item instanceof \BackedEnum => $item->value,
-                is_object($item) && method_exists($item, 'toArray') => $item->toArray() ?: new \stdClass(),
-                default => $item,
-            };
-        }
-
-        return $asObject ? (object)$converted : $converted;
-    }
-
-{% endif %}
-{% if needsJsonValueHelper|default(false) %}
-    /**
-     * A value whose type the document leaves open — the items of a list of a union of classes, or a
-     * union of a list and a map — written as the wire needs it, at every level: a generated DTO as its
-     * `toArray()`, an enum as its value, a keyed array as an object, a list as a list.
-     */
-    private static function toJsonValue(mixed $value): mixed
-    {
-        if ($value instanceof \BackedEnum) {
-            return $value->value;
-        }
-        if (is_object($value) && method_exists($value, 'toArray')) {
-            $array = $value->toArray();
-
-            return $array === [] ? new \stdClass() : $array;
-        }
-        if (!is_array($value)) {
-            return $value;
-        }
-
-        $converted = array_map(self::toJsonValue(...), $value);
-
-        return array_is_list($value) ? $converted : (object)$converted;
-    }
-
 {% endif %}
     /**
      * @return array<{{ rulesKeyType|default('string') }}, mixed>
@@ -1022,12 +1017,6 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             $result['{{ param.openApiName|php_string }}'] = {{ param.toArrayExpression|raw }};
         }
 
-{% elseif param.schemaNullable %}
-
-        if (!$this->omitsUnsetNulls || $this->{{ param.providedGetter }}()) {
-            $result['{{ param.openApiName|php_string }}'] = {{ param.toArrayExpression|raw }};
-        }
-
 {% else %}
 
         if ($this->{{ param.providedGetter }}()) {
@@ -1040,15 +1029,5 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         return $result;
     }
 
-    /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
-     *
-     * @return array<{{ rulesKeyType|default('string') }}, mixed>|object
-     */
-    public function jsonSerialize(): array|object
-    {
-        return $this->toArray() ?: (object)[];
-    }
 }
 {% endif %}

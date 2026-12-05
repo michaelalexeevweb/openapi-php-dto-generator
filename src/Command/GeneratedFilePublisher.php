@@ -43,11 +43,15 @@ final class GeneratedFilePublisher
      * @param array<string, string> $files
      * @param list<string> $ownedDirectories
      * @param list<string> $inputFiles the documents being read: an owned directory must not hold one
+     * @param bool $checksParse false where the PHP running the generator is older than the syntax the
+     *        target writes (`--php=8.5` on 8.3): its parser would refuse correct output
      */
-    public function publish(array $files, array $ownedDirectories, array $inputFiles = []): void
+    public function publish(array $files, array $ownedDirectories, array $inputFiles = [], bool $checksParse = true): void
     {
         $this->assertWithinOutputCap($files);
-        $this->assertGeneratedPhpParses($files);
+        if ($checksParse) {
+            $this->assertGeneratedPhpParses($files);
+        }
 
         $normalizedFiles = [];
         foreach ($files as $path => $content) {

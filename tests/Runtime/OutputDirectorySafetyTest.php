@@ -10,7 +10,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * A regenerated directory loses everything in it, so the generator must only ever regenerate one
- * that holds nothing but its own output. `--dto-generator-directory=.` once deleted a whole project
+ * that holds nothing but its own output. `--runtime-services-directory=.` once deleted a whole project
  * and reported success.
  */
 final class OutputDirectorySafetyTest extends TestCase
@@ -50,8 +50,8 @@ final class OutputDirectorySafetyTest extends TestCase
             '--file' => 'spec.json',
             '--directory' => 'gen',
             '--namespace' => 'Zoo\Gen',
-            '--dto-generator-directory' => '.',
-            '--dto-generator-namespace' => 'Zoo\Shared',
+            '--runtime-services-directory' => '.',
+            '--runtime-services-namespace' => 'Zoo\Shared',
         ]);
 
         $this->assertSame(0, $exitCode, $tester->getDisplay());
@@ -73,8 +73,8 @@ final class OutputDirectorySafetyTest extends TestCase
             '--file' => 'spec.json',
             '--directory' => 'gen',
             '--namespace' => 'Zoo\Gen',
-            '--dto-generator-directory' => $this->project . '/shared',
-            '--dto-generator-namespace' => 'Zoo\Shared',
+            '--runtime-services-directory' => $this->project . '/shared',
+            '--runtime-services-namespace' => 'Zoo\Shared',
         ]);
 
         $this->assertSame(0, $exitCode, $tester->getDisplay());

@@ -312,7 +312,7 @@ final class ImportedClassNameCollisionTest extends TestCase
                     }
                     echo 'loaded';
                     PHP,
-                var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
+                var_export(dirname(__DIR__) . '/bootstrap.php', true),
                 var_export(dirname(__DIR__) . '/Laravel/Stub/form-request.php', true),
                 var_export($output, true),
                 var_export($output, true),

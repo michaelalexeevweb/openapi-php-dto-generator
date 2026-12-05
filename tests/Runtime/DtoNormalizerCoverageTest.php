@@ -910,7 +910,7 @@ final class CovNormFlagProvidedDto implements GeneratedDtoInterface
         return null;
     }
 
-    public function isNameInRequest(): bool
+    public function isNameProvided(): bool
     {
         return true;
     }
@@ -939,7 +939,7 @@ final class CovNormFlagProvidedDto implements GeneratedDtoInterface
                 'getter' => 'getName',
                 'type' => 'string',
                 'nullable' => false,
-                'metadata' => ['openApiName' => 'name', 'required' => false, 'inRequestFlagGetter' => 'isNameInRequest'],
+                'metadata' => ['openApiName' => 'name', 'required' => false, 'providedGetter' => 'isNameProvided'],
             ],
         ];
     }
@@ -964,7 +964,7 @@ final class CovNormFlagThrowingDto implements GeneratedDtoInterface
         return null;
     }
 
-    public function isNameInRequest(): bool
+    public function isNameProvided(): bool
     {
         throw new LogicException('flag unavailable');
     }
@@ -993,7 +993,7 @@ final class CovNormFlagThrowingDto implements GeneratedDtoInterface
                 'getter' => 'getName',
                 'type' => 'string',
                 'nullable' => false,
-                'metadata' => ['openApiName' => 'name', 'required' => false, 'inRequestFlagGetter' => 'isNameInRequest'],
+                'metadata' => ['openApiName' => 'name', 'required' => false, 'providedGetter' => 'isNameProvided'],
             ],
         ];
     }

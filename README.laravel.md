@@ -7,7 +7,7 @@ composer openapi:generate-dto -- \
   --file=openapi.yaml \
   --directory=app/Generated \
   --namespace=App\\Generated \
-  --attributes=laravel
+  --mode=laravel
 ```
 
 **Nothing to install.** The emitted code needs `FormRequest` and `illuminate/validation`, which ship
@@ -17,6 +17,11 @@ with the framework — no `spatie/laravel-data`, and no runtime dependency on th
 by installing it) — it is the only way to
 say "a JSON array, not an associative one", and without it `type: array` has no faithful rule at all.
 Everything else the mode emits (`Rule::enum`, `multiple_of`) is older.
+
+> **A property named by an integer (`'7'`) needs Laravel 12.** Laravel 11's `Validator::addRules()` joins
+> the rules with `array_merge_recursive()`, which renumbers an integer key: the rules of `'7'` land on
+> `0`, and every payload fails `present` there. Laravel 12 merges key by key. The generated code reads
+> such a name correctly on both; the framework is the boundary (`NumericPropertyNameParityTest`).
 
 > **Empty strings are changed before validation.** Laravel's default middleware converts `""` to
 > `null`. A required string with `minLength: 1` can therefore report **"must be a string"** instead of
@@ -34,6 +39,10 @@ Every schema becomes a DTO. A DTO that describes an INCOMING payload also gets a
 (inline or `$ref`-ed to a component) and an operation's parameters. A schema reached only from a
 response gets none: there is no request to validate. The decision comes from where the walker met the
 schema, not from its name, so `User200` is judged by the same rule as everything else.
+
+The DTO's docblock names its generated FormRequest and `toDto()` (since 3.0; before, it showed a
+FormRequest to write by hand even where one was generated). A DTO without one shows the
+`illuminate/validation` route: `rules()`, `withValidator()`, `fromValidated()`.
 
 **`withValidator()` is always there and always forwarded** (since 2.15.64). It runs the interpreter
 when the schema needs one, and in every DTO it switches off `excludeUnvalidatedArrayKeys`: otherwise
@@ -163,7 +172,7 @@ $factory = new Factory(new Translator(
 ));
 
 // What FormRequest::validationData() would gather: the query string and the body, plus every path,
-// header or cookie parameter the operation declares, under its OpenAPI name.
+// header or cookie parameter the DTO lists in OPENAPI_PARAMETER_LOCATIONS, under its OpenAPI name.
 $data = [...$query, ...$body, 'articleId' => $routeParameters['articleId']];
 
 $validator = $factory->make($data, ArticlesPostRequest::rules());
@@ -211,7 +220,7 @@ easy to get wrong and are therefore worth knowing:
 | `Rule::enum(Status::class)` | pins the backing type and the members in one rule, with the generated enum as the single source of the values |
 | `list`, not `array` | `list` is `is_array() && array_is_list()`, so `array` beside it only doubled the message for a scalar. `array` is the rule for `type: object` |
 | `min:` / `max:` for integer bounds, lengths and counts | the same rule means length, value or count depending on the type rule beside it, so an unpinned `oneOf` gets no bounds — the interpreter takes them instead. Numeric bounds on `number` also use the interpreter because Laravel rounds floats when converting them to strings |
-| …and never for an EXCLUSIVE bound | `min:` is inclusive and Laravel has no exclusive spelling. A `minimum: 3` carrying `exclusiveMinimum: true` (the OpenAPI 3.0 form) therefore goes to the interpreter WHOLE. Emitting `min:3` for it also took the keyword away from the interpreter, and the boundary value was accepted where every other mode refused it |
+| …and never for an EXCLUSIVE bound | `min:` is inclusive and Laravel has no exclusive spelling. A `minimum: 3` carrying `exclusiveMinimum: true` (the OpenAPI 3.0 form, read as `exclusiveMinimum: 3` since 3.0) therefore goes to the interpreter WHOLE. Emitting `min:3` for it also took the keyword away from the interpreter, and the boundary value was accepted where every other mode refused it |
 | no `distinct` for `uniqueItems` | the rule is right about WHETHER and wrong about HOW MANY: it reports once per offending ELEMENT, so one duplicated pair produced two `validation.distinct` messages where every other mode reports the array's single violation once. `uniqueItems` belongs to the interpreter in every mode — which already owned it for object items, since `distinct` cannot compare those |
 | an `int` property is hydrated through a coercion | `42.0` IS an integer per JSON Schema 2020-12 §6.1.1, Laravel's `integer` rule agrees, and PHP still decodes it to a float — so `fromValidated()` converts a zero-fraction float rather than dying with a TypeError after a passing validation |
 
@@ -230,9 +239,9 @@ Three consequences worth stating plainly:
 
 - **a violation is reported once.** The interpreter only carries what the rules did not take, so a
   payload breaking `minLength` gets Laravel's message, not two messages;
-- **a schema that needs nothing beyond rules gets no interpreter constants** — its `withValidator()`
-  only keeps containers whole and refuses a root JSON array. 17 of the 72 DTOs in the demo corpus
-  carry an interpreter;
+- **a schema that needs nothing beyond rules gets no interpreter** (`OPENAPI_VALIDATION_CONSTRAINTS`) —
+  its `withValidator()` only keeps containers whole, checks the JSON types against the raw body and
+  refuses a root JSON array. 22 of the 81 DTOs generated from `example-3.0.yaml` carry an interpreter;
 - **an error sits under the field it is about**, as a rule's error does: a key missing inside a
   variant is `shape.radius`, a list item `levels.0`. A claim a rule also makes — a missing key, a
   wrong type, a value outside an enum — is reported as that rule (`The shape.radius field must be
@@ -252,11 +261,14 @@ The generated FormRequest passes it for you. With the raw body in hand, a non-em
 for a `type: object` property is refused (`flags expects object, got array.`) while a JSON object keyed
 `0..n-1` still passes. The EMPTY containers are told apart the same way: `{}` is refused for a list, and
 `{}` for a union of an object and an `array` member is judged as the object. An empty `[]` for a
-`type: object` property is the empty object: `json_encode([])` is `[]`, so it is what a PHP client sends
-for `{}` (2.15.147 to 2.15.168 refused it). A union with an `array` member takes `[]` as the list.
-Symfony and yii3 mode accept `[]` for an object too; runtime mode refuses it — see the
-[support matrix](README.support-matrix.md#divergences). Omit the argument and these checks are
-skipped — everything else runs.
+`type: object` property is refused as well since 3.0 (`flags expects object, got array.`), as runtime mode
+refuses it: the body said list, and the empty object is `{}` — a PHP client encoding an empty map sends
+`(object)[]` or `new \stdClass()`. A union with an `array` member takes `[]` as the list. Symfony and yii3
+mode, handed the body decoded, still take `[]` for an object — see the
+[support matrix](README.support-matrix.md#divergences). A union of a list and an object held as one
+`array` (`anyOf: [{type: array}, {type: object}]`) keeps the object it was sent: `{}` and `{"0": 1}` are
+written back as sent, not as `[]` and `[1]` — `fromValidated()` notes the keys, nested classes included.
+Omit the argument and these checks are skipped — everything else runs.
 
 ### Closed objects are enforced
 
@@ -281,13 +293,12 @@ $dto->isNicknameProvided();   // true — sent, explicitly as null
 
 No sentinel value and no setter is involved, which makes this the simplest of the emitted presence
 implementations. `toArray()` omits a property that was never provided, so a PATCH response mirrors the
-request — except one the schema lets be null, which is always written, `null` included, as in Symfony
-mode. Only a DTO built by `create()` leaves such a key out (see "The response direction").
+request — one the schema lets be null included: absent stays absent, `null` is written as `null` (before
+3.0 such a key was written as `null` either way).
 
 An optional property with a schema `default` is that default when the key is absent —
 `getKind()` returns `Kind::All`, not `null` — and its type admits `null` only if the schema does.
-`isKindProvided()` still says the key was not sent, and `toArray()` still leaves it out unless the schema
-lets the property be null. A default PHP has no constant for — an object (`{type: object, default:
+`isKindProvided()` still says the key was not sent, and `toArray()` still leaves it out. A default PHP has no constant for — an object (`{type: object, default:
 {...}}`, a `$ref` with a `default`) or a union — is not applied: such a property is an ordinary optional
 one, nullable and `null` when the key is absent, as in the other modes. A REQUIRED
 property with a default stays required: the default does not make the key optional, as in Symfony mode.
@@ -344,13 +355,61 @@ equalled the default:
 (new JobResponse(id: 1, title: 'A', rank: 1))->toArray();                     // ..., rank: 1
 ```
 
-Where a nullable optional field must stay OUT unless it was given — a client that treats any key as
-set — build it with `create()`. It takes the same arguments, and a nullable optional one left `null`
-means "not given": its key is omitted. A class gets `create()` when it has such a field.
+`create()`, where a class has a nullable optional field, is the same constructor by name, and like it
+writes what it is passed: `notes: null` is `"notes": null`. Before 3.0 it read a null argument as "not
+given" and left the key out; a response that leaves a key out is now built from an array — see the next
+section.
 
 ```php
-JobResponse::create(id: 1, title: 'A', url: 'https://example.test')->toArray(); // id, title, url, rank: 1
-JobResponse::create(id: 1, title: 'A')->withProvided('notes')->toArray();       // id, title, notes: null, rank: 1
+JobResponse::create(id: 1, title: 'A', notes: null)->toArray(); // id, title, url: null, notes: null, rank: 1
+```
+
+### A response that leaves a key out
+
+Build the DTO from an ARRAY with `fromValidated()`, the path a request takes: the keys the array carries
+are what `toArray()` writes. An absent key is omitted; a key set to `null` is written as `null`.
+
+```php
+// `url` and `notes` nullable, `rank` an integer with default 1
+JobResponse::fromValidated(['id' => 1, 'title' => 'A'])->toArray();                 // id, title
+JobResponse::fromValidated(['id' => 1, 'title' => 'A', 'notes' => null])->toArray(); // id, title, notes: null
+```
+
+The array is the payload in WIRE form — an enum as its value, a date as its string, a nested object as an
+array — and `fromValidated()` says exactly which one in its docblock: every class declares
+`@phpstan-type <Class>Payload array{…}` and takes `@param <Class>Payload $data`. A required key is
+`key: T`, an optional one `key?: T`, a nullable value `?T` (`T|null`); a nested object is the child's own
+payload (`@phpstan-import-type`), a list `list<…>`, a map `array<array-key, …>` (a JSON key that reads as a
+number is an int key once PHP holds it). So PHPStan checks the call:
+
+```php
+JobResponse::fromValidated(['id' => 1]);                          // reported: 'title' missing
+JobResponse::fromValidated(['id' => 'one', 'title' => 'A']);      // reported: 'id' is int
+JobResponse::fromValidated(['id' => 1, 'title' => 'A', 'nots' => null]);  // reported with sealed shapes
+```
+
+A typo key is reported once array shapes are sealed — PHPStan's `bleedingEdge.neon` today, the default
+in PHPStan 3; PHPStan 2 alone reads `array{…}` as open and lets an extra key through. A shape PHPStan
+cannot spell exactly is wider, never narrower:
+
+- a class that reaches itself: PHPStan refuses a type alias that refers back to itself ("circular
+  definition"), so a self-reference is `array<string, mixed>`, and in a cycle of classes the edge whose
+  target sorts after its owner is too — `Widget` ⇄ `Gadget` keeps `part: GadgetPayload` and widens
+  Gadget's `owner`;
+- a union of classes is the union of their payloads; a union with no member to name is
+  `array<string, mixed>`;
+- a query, path, header or cookie value is a string on the wire, so a parameters DTO takes `int` as
+  `int|numeric-string`, `bool` as `bool|string`;
+- a number is `float|int` (a JSON `2` decodes to an int);
+- a key holding `*/` would end the docblock: such a class's payload is `array<string, mixed>`.
+
+`$request->validated()` is `array<string, mixed>` to PHPStan, so passing it straight to `fromValidated()`
+is reported at level max; the generated FormRequest's `toDto()` is the typed way in.
+
+To mark a key as given on a DTO already built, `withProvided()` names it:
+
+```php
+JobResponse::create(id: 1, title: 'A')->withProvided('rank')->toArray();
 ```
 
 A container the generator cannot type — a list whose items are a union of classes, or a union of a list
@@ -362,15 +421,22 @@ as a list.
 Laravel validates the query string and the body. The generated FormRequest adds a parameter declared
 `in: path`, `in: header` or `in: cookie` to its validation data under the OpenAPI name — a path parameter
 as it appeared in the URL, before route model binding — so its rules see it; before 2.15.55 its `present`
-rule failed on every request. A value of one scalar type (`integer`, `number`, `boolean`) arrives as a
+rule failed on every request. The DTO lists those parameters in `OPENAPI_PARAMETER_LOCATIONS`
+(OpenAPI name => `in`, since 3.0), for code that validates the request without the generated
+FormRequest. A value of one scalar type (`integer`, `number`, `boolean`) arrives as a
 string and is hydrated into the declared PHP type.
 
 Laravel's own type rules are lenient in the BODY too: `integer` passes `"5"`, `boolean` passes `0`, `1`,
 `"0"` and `"1"`. For a JSON body `withValidator()` reads the raw body and refuses those with Laravel's own
 message (`The score field must be an integer.`), as every other strict mode does; `42.0` stays a valid
-integer, as JSON Schema says. The strict rule variants are not used: they arrived in Laravel 12.22, above
-this mode's floor, and `integer:strict` refuses `42.0`. A form body has no JSON types, so there a value is
-accepted and hydrated as the declared type.
+integer, as JSON Schema says. A form body has no JSON types, so there a value is accepted and hydrated as
+the declared type.
+
+So `rules()` alone — `$request->validate(Widget::rules())` without `withValidator()` — keeps Laravel's
+lenient reading on every target; Laravel 12.21's `boolean:strict` / `numeric:strict` are not written. Which
+wire reaches a class is a question of the request, not of the class: a class another document `--ref`s is
+written by both runs, and may arrive as JSON in one document and as a form in the other. The raw-body check
+answers per request, so the shared file is the same whichever run wrote it.
 
 ### Query parameters as the document serializes them
 
@@ -391,9 +457,8 @@ $validator = Validator::make($data, WidgetsQueryParams::rules());
 A request body sent as a non-empty JSON array is refused under `payload` with `JSON body must be an
 object, got array.` It decodes to the PHP array an object keyed 0..n-1 does, so with every property
 optional it passed before 2.15.101. At the root `[]` is the empty object: Laravel's `postJson()` with no
-data sends it. Nested, `[]` is the empty object as well (see above). Runtime mode refuses
-`[]` wherever an object is asked for, at the root and nested alike — it decodes the body itself and still
-tells `[]` from `{}`.
+data sends it. Nested, `[]` is refused since 3.0 (see above), as runtime mode refuses it; runtime mode
+refuses it at the root too — it decodes the body itself and still tells `[]` from `{}`.
 
 ### Errors about the object itself
 
@@ -439,8 +504,11 @@ A member reached through a nested union (`oneOf: [$ref Circle, {anyOf: [...]}]`)
 union's classes, so such a body takes the first member that passes, as `anyOf` does. A union with a
 member that is not a plain class — a discriminated union — gets no FormRequest, and the generator says
 so with a warning; a union of a class and a scalar has no class at all (see
-[What this mode does not do](#what-this-mode-does-not-do)) and is warned about too. There the choice is yours, typically the first variant whose rules
-pass:
+[What this mode does not do](#what-this-mode-does-not-do)) and is warned about too. The interface
+names the members it tries in `OPENAPI_UNION_MEMBERS` (`['oneOf' => [Circle::class, Square::class]]`,
+since 3.0), for code that validates the body without the generated FormRequest; a member of two such
+unions redeclares the constant, which it would otherwise inherit from both interfaces — a fatal error at
+load. Where there is no member list the choice is yours, typically the first variant whose rules pass:
 
 ```php
 foreach ([AddNote::class, AddTag::class] as $variant) {
@@ -452,6 +520,213 @@ foreach ([AddNote::class, AddTag::class] as $variant) {
 }
 throw ValidationException::withMessages(['payload' => 'matches no variant']);
 ```
+
+### One FormRequest base class instead of the generated ones
+
+The generated `<Dto>FormRequest` is one file per request payload. An application that would rather
+keep ONE FormRequest of its own can generate with `--no-laravel-form-request` and copy the class below
+once instead. It reads from the DTO what a generated FormRequest is given at generation time —
+`rules()`, `withValidator()` with the raw body, the path, header and cookie parameters the DTO lists in
+`OPENAPI_PARAMETER_LOCATIONS`, the query spellings `normalizeOpenApiParameters()` reads, a union's
+`VARIANTS` or `OPENAPI_UNION_MEMBERS` — and hands back the DTO from `toDto()`, so it behaves as the
+generated one does for every request payload that has one.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Requests;
+
+use Illuminate\Contracts\Validation\Factory;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
+use LogicException;
+
+/**
+ * The FormRequest of a generated DTO. Extend it once per request payload and name the DTO; Laravel then
+ * resolves and validates the request before the action runs, and `toDto()` hands back the DTO.
+ *
+ * The DTO may also be a generated union interface: one with a discriminator (`VARIANTS`) takes the
+ * variant the payload names, one without (`OPENAPI_UNION_MEMBERS`) the member the payload passes —
+ * exactly one for `oneOf`, the first in document order for `anyOf`.
+ */
+abstract class OpenApiFormRequest extends FormRequest
+{
+    /** @var list<class-string>|null the members the payload passes, worked out once per request */
+    private ?array $matchingMembers = null;
+
+    /**
+     * The generated DTO, or union interface, this request validates.
+     *
+     * @return class-string
+     */
+    abstract protected function dtoClass(): string;
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rules(): array
+    {
+        $dto = $this->dtoClass();
+        $target = $this->target();
+        if ($target !== null) {
+            return $target::rules();
+        }
+
+        // No variant to take the rules from: the discriminator itself is what is wrong.
+        return defined($dto . '::VARIANTS')
+            ? [$dto::DISCRIMINATOR_PROPERTY => ['present', Rule::in(array_map('strval', array_keys($dto::VARIANTS)))]]
+            : [];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $target = $this->target();
+        if ($target !== null) {
+            // The raw body goes along: `type: object` versus `type: array` is decided by the wire shape.
+            $target::withValidator($validator, $this->getContent());
+
+            return;
+        }
+
+        $validator->excludeUnvalidatedArrayKeys = false;
+        $dto = $this->dtoClass();
+        if (defined($dto . '::OPENAPI_UNION_MEMBERS')) {
+            $keyword = (string)array_key_first($dto::OPENAPI_UNION_MEMBERS);
+            $names = implode(', ', array_map(
+                static fn(string $member): string => substr((string)strrchr('\\' . $member, '\\'), 1),
+                $dto::OPENAPI_UNION_MEMBERS[$keyword],
+            ));
+            $message = $this->matchingMembers() === []
+                ? 'The payload matches none of ' . $names . '.'
+                : 'The payload matches more than one of ' . $names . '.';
+            $validator->after(static function (Validator $validator) use ($message): void {
+                $validator->errors()->add('payload', $message);
+            });
+        }
+    }
+
+    /**
+     * The query string and the body, plus the path, header and cookie parameters the DTO declares,
+     * under their OpenAPI names — a path parameter as it appeared in the URL, before route model
+     * binding — read as the document serializes them (`?ids=1,2`, `?active=true`).
+     *
+     * @return array<string, mixed>
+     */
+    public function validationData(): array
+    {
+        $data = parent::validationData();
+        $dto = $this->dtoClass();
+        foreach (defined($dto . '::OPENAPI_PARAMETER_LOCATIONS') ? $dto::OPENAPI_PARAMETER_LOCATIONS : [] as $name => $in) {
+            $value = match ($in) {
+                'path' => $this->route()?->originalParameter($name),
+                'header' => $this->headers->has($name) ? $this->header($name) : null,
+                'cookie' => $this->cookies->has($name) ? $this->cookie($name) : null,
+                default => null,
+            };
+            if ($value !== null) {
+                $data[$name] = $value;
+            }
+        }
+
+        return method_exists($dto, 'normalizeOpenApiParameters') ? $dto::normalizeOpenApiParameters($data) : $data;
+    }
+
+    /**
+     * The validated payload as the DTO — the variant or member it is, for a union. `validated()` returns
+     * only the keys that were sent, which is what the DTO's `isXxxProvided()` reads.
+     */
+    public function toDto(): object
+    {
+        $target = $this->target() ?? throw new LogicException('A validated payload always names a class.');
+
+        return $target::fromValidated($this->validated());
+    }
+
+    /**
+     * The class the payload is built as: the DTO itself, the variant its discriminator names, or the one
+     * union member it passes. Null when there is none.
+     *
+     * @return class-string|null
+     */
+    private function target(): ?string
+    {
+        $dto = $this->dtoClass();
+        if (!interface_exists($dto)) {
+            return $dto;
+        }
+        if (defined($dto . '::VARIANTS')) {
+            $value = $this->input($dto::DISCRIMINATOR_PROPERTY);
+
+            return is_string($value) ? $dto::VARIANTS[$value] ?? null : null;
+        }
+        if (!defined($dto . '::OPENAPI_UNION_MEMBERS')) {
+            return null;
+        }
+        $matching = $this->matchingMembers();
+        if (array_key_first($dto::OPENAPI_UNION_MEMBERS) === 'oneOf') {
+            return count($matching) === 1 ? $matching[0] : null;
+        }
+
+        return $matching[0] ?? null;
+    }
+
+    /**
+     * Every member of an undiscriminated union whose own rules and schema checks the payload passes, each
+     * on a validator of its own; `anyOf` stops at the first.
+     *
+     * @return list<class-string>
+     */
+    private function matchingMembers(): array
+    {
+        $dto = $this->dtoClass();
+        if ($this->matchingMembers !== null || !defined($dto . '::OPENAPI_UNION_MEMBERS')) {
+            return $this->matchingMembers ?? [];
+        }
+
+        $keyword = array_key_first($dto::OPENAPI_UNION_MEMBERS);
+        $factory = $this->container->make(Factory::class);
+        $matching = [];
+        foreach ($dto::OPENAPI_UNION_MEMBERS[$keyword] as $member) {
+            $validator = $factory->make($this->validationData(), $member::rules());
+            $member::withValidator($validator, $this->getContent());
+            if ($validator->passes()) {
+                $matching[] = $member;
+                if ($keyword === 'anyOf') {
+                    break;
+                }
+            }
+        }
+
+        return $this->matchingMembers = $matching;
+    }
+}
+```
+
+Then one small class per request payload names its DTO:
+
+```php
+use App\Generated\UserPostRequest;
+use App\Http\Requests\OpenApiFormRequest;
+
+final class StoreUser extends OpenApiFormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user()->can('create', User::class);
+    }
+
+    protected function dtoClass(): string
+    {
+        return UserPostRequest::class;
+    }
+}
+```
+
+
+The recipe is driven through the real validator by `tests/Laravel/LaravelFormRequestRecipeTest.php`.
 
 ### A body that is a list
 
@@ -514,9 +789,9 @@ Three ways to build a DTO, one per intent:
 
 | you want | build with |
 |---|---|
-| every field you pass written, a nullable one you left out written as `null` | `new X(...)` |
-| a nullable optional field you left `null` absent from the output | `X::create(...)` |
-| one more key written although it was not given | `->withProvided('key')` on either |
+| every field you pass written, a nullable one you left out written as `null` | `new X(...)`, or `X::create(...)` by name |
+| a key left out of the output | `X::fromValidated([...])` with only the keys to write (see [A response that leaves a key out](#a-response-that-leaves-a-key-out)) |
+| one more key written although it was not given | `->withProvided('key')` on any of them |
 
 A single constructor cannot tell `null` from "not passed" without a marker type of its own, which the
 generated code does not add — so pick by intent, per builder.
@@ -549,7 +824,7 @@ use a FormRequest of your own with `authorize()` that delegates to the DTO's `ru
 | a `spatie/laravel-data` class | that is the separate [laravel-data mode](README.laravel-data.md); this mode stays first-party |
 | a request body that is a union of a class and a value (`oneOf: [$ref Circle, {type: string}]`, a component or inline) | no class can stand for it — the union is a value, so only `Circle` is generated and there is no FormRequest. The generator warns about such a body; validate it with `Circle::rules()` and the value's own check yourself, or make the body an object schema |
 | a top-level array request body | `type: array` at the root of a body is a list, not a class: its ITEM gets a DTO, the list gets no FormRequest. Validate each item with that DTO's `rules()`, `withValidator()` and `fromValidated()` — the generator emits DTOs only, the framework does the rest |
-| one FormRequest per operation | the parameters and the body are separate DTOs, so an operation with both gets `<Operation>QueryParamsFormRequest` and `<Operation>RequestFormRequest`, and the action takes two arguments. The `QueryParams` class also carries the path parameters; its name is shared by every mode and stays until a major version |
+| one FormRequest per operation | the parameters and the body are separate DTOs, so an operation with both gets `<Operation>QueryParamsFormRequest` and `<Operation>RequestFormRequest`, and the action takes two arguments. The `QueryParams` class also carries the path, header and cookie parameters; its name is shared by every mode |
 
 ## Verification
 

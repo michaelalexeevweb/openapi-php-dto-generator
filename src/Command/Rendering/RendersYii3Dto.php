@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Rendering;
 
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
-use RuntimeException;
 
 /**
  * yii3-mode emitter: one `yiisoft/input-http` input class per schema, decorated with
@@ -134,6 +133,27 @@ trait RendersYii3Dto
     private string $yii3RenderNamespace = '';
 
     /**
+     * The class whose properties are being rendered, set by `renderYii3DtoClass()`: whether its values
+     * arrive as JSON decides between the strict and the text reading of a scalar, see
+     * `yii3ReadsJsonScalars()`.
+     */
+    private string $yii3RulesOwner = '';
+
+    /**
+     * The classes whose values may arrive as text, see `yii3StringWireClasses()`; null until asked,
+     * reset with every generation.
+     *
+     * @var array<string, true>|null
+     */
+    private ?array $yii3StringWireCache = null;
+
+    /**
+     * Set while a trait is rendered: its bytes may not depend on the document's class names, so every
+     * library class is spelled out and left to the trait file's own imports.
+     */
+    private bool $yii3LibFullyQualified = false;
+
+    /**
      * The public static check a list-of-objects property's raw `#[Validate]` calls — see
      * `yii3ValidationAttributes()`.
      */
@@ -144,6 +164,24 @@ trait RendersYii3Dto
      * `yii3ValidationAttributes()`.
      */
     private const string YII3_OBJECT_ITEM_METHOD = 'validateOpenApiObjectItem';
+
+    /**
+     * The public static check the raw `Integer` of an integer property runs next: that the digits fit
+     * an int — see `yii3IntegerRangeMethodBody()`.
+     */
+    private const string YII3_INTEGER_RANGE_METHOD = 'validateOpenApiIntegerRange';
+
+    /**
+     * The public static check the raw rule of an integer or number property of a JSON class runs first:
+     * that the value arrived as a JSON number, not as text — see `yii3JsonNumberMethodBody()`.
+     */
+    private const string YII3_JSON_NUMBER_METHOD = 'validateOpenApiJsonNumber';
+
+    /**
+     * The public static check a query or path list runs on what its source read, before
+     * `ToArrayOfStrings` flattens it — see `yii3ParameterListReader()`.
+     */
+    private const string YII3_PARAMETER_LIST_METHOD = 'validateOpenApiParameterList';
 
     /**
      * The prefix of the public static `multipleOf` check a numeric union member's raw rule calls, the
@@ -180,6 +218,7 @@ trait RendersYii3Dto
         'Request' => 'Yiisoft\Input\Http\Attribute\Parameter\Request',
         'Result' => 'Yiisoft\Validator\Result',
         'RulesProviderInterface' => 'Yiisoft\Validator\RulesProviderInterface',
+        'ToArrayOfStrings' => 'Yiisoft\Hydrator\Attribute\Parameter\ToArrayOfStrings',
         'ToDateTime' => 'Yiisoft\Hydrator\Attribute\Parameter\ToDateTime',
         'UploadedFileInterface' => 'Psr\Http\Message\UploadedFileInterface',
         'UploadedFiles' => 'Yiisoft\Input\Http\Attribute\Parameter\UploadedFiles',
@@ -199,7 +238,7 @@ trait RendersYii3Dto
     {
         $fqcn ??= self::YII3_LIBRARY_CLASSES[$shortName] ?? $shortName;
 
-        return $this->namespaceDeclaresClass($shortName, $this->yii3RenderNamespace)
+        return $this->yii3LibFullyQualified || $this->namespaceDeclaresClass($shortName, $this->yii3RenderNamespace)
             ? '\\' . $fqcn
             : $shortName;
     }
@@ -221,6 +260,7 @@ trait RendersYii3Dto
         bool $isAbstract = false,
     ): string {
         $this->yii3RenderNamespace = $namespace;
+        $this->yii3RulesOwner = $className;
 
         // Same reasoning as the other attribute modes: a oneOf/anyOf schema is a TYPE, not a data
         // class, so it becomes an interface its members implement.
@@ -274,11 +314,6 @@ trait RendersYii3Dto
             $parameters[$index]['getter'] = $getter;
         }
 
-        $phpToOpenApiNameMap = [];
-        foreach ($properties as $property) {
-            $phpToOpenApiNameMap[$property['name']] = $property['openApiName'];
-        }
-
         // `allowScalarKeywords: true`, unlike Symfony mode. That mode passes false because it has a
         // native `#[Assert\*]` for every scalar keyword; this one does not — `multipleOf`, `const` and
         // most `format` values have no yiisoft rule at all, and with false they were dropped from the
@@ -321,29 +356,13 @@ trait RendersYii3Dto
                 constraints: $this->withUnevaluatedPropertiesEvaluated(constraints: $interpreterConstraints, className: $className),
                 properties: $properties,
             ),
-            phpToOpenApiNameMap: $phpToOpenApiNameMap,
-            // NOT hardcoded to false. The payload view hands the interpreter what the object HOLDS —
-            // a generated backed enum, a DateTimeImmutable — not the scalar the client sent, and
-            // without these flags the interpreter compares an enum instance against `enum: ['a','b']`
-            // and rejects a perfectly valid member. Measured: `{"f":"a"}` came back invalid.
-            valueKinds: $this->interpreterValueKinds($className, array_map(
-                callback: static fn(array $parameter): array => [
-                    'name' => $parameter['name'],
-                    'declaredType' => $parameter['propertyType'],
-                    'docType' => $parameter['docType'],
-                ],
-                array: $parameters,
-            )),
-            parameters: $parameters,
         );
 
-        // ALWAYS emitted when the interpreter does not already carry one: `getData()` and
-        // `getPropertyValue()` read through it, and an enclosing DTO's callback reads a nested one
-        // through it too. A class of no properties as well: `getData()` called it all the same, and an
-        // object composed of nothing the class could hold died on the undefined method — a 500.
-        $standalonePayload = $interpreter['entered']
-            ? ''
-            : $this->renderYii3StandalonePayloadMethod($parameters);
+        // ALWAYS emitted: the payload view the interpreter reads, `getData()` writes from and an enclosing
+        // DTO's callback reads a nested one through. A class of no properties as well: `getData()` called
+        // it all the same, and an object composed of nothing the class could hold died on the undefined
+        // method — a 500.
+        $payloadReads = $this->renderYii3PayloadReadsConstant($parameters);
 
         $classAttributes = $this->yii3ClassAttributes(
             className: $className,
@@ -351,10 +370,6 @@ trait RendersYii3Dto
             sourceImports: $sourceImports,
             entersInterpreter: $interpreter['entered'],
         );
-        if ($interpreter['entered']) {
-            $ruleImports[] = 'Yiisoft\Validator\Result';
-            $ruleImports[] = 'Yiisoft\Validator\ValidationContext';
-        }
 
         // Computed BEFORE the imports are written: without this the union interface is emitted and
         // nothing implements it, so a property typed by the union could never hold a branch.
@@ -372,22 +387,22 @@ trait RendersYii3Dto
         // "skipped intentionally", so a class implementing only `DataSetInterface` validates NOTHING
         // (a missing required property was accepted). `getRules()` re-exposes the attributes, so the
         // class still reads as attribute-driven.
-        // The globals the data-set methods use are IMPORTED, not spelled `\Foo` inline: every other
-        // name in the emitted file is imported, and a bare `ReflectionProperty` inside a namespaced
-        // class would resolve locally.
-        $useStatements[] = 'BackedEnum';
-        $useStatements[] = 'DateTimeInterface';
-        $useStatements[] = 'ReflectionProperty';
+        // The data-set methods themselves are the wire-format trait's (`renderYii3WireFormatTrait()`).
         $useStatements[] = 'Yiisoft\Validator\DataSetInterface';
         $useStatements[] = 'Yiisoft\Validator\RulesProviderInterface';
-        $useStatements[] = 'Yiisoft\Validator\Helper\ObjectParser';
         $implements[] = $this->yii3Lib('DataSetInterface');
         $implements[] = $this->yii3Lib('RulesProviderInterface');
         // `json_encode()` of a list holding these wrote the PHP objects — a date as
         // `{"date": …, "timezone_type": 3}`, an enum as `{}` — where every other mode writes the wire form.
         $useStatements[] = 'JsonSerializable';
-        $useStatements[] = 'stdClass';
         $implements[] = $this->yii3Lib('JsonSerializable');
+        // `new stdClass()` is the "not passed" marker of a constructor argument that may be null.
+        foreach ($parameters as $parameter) {
+            if ($parameter['constructorMarkerType'] !== null || $parameter['createMarker']) {
+                $useStatements[] = 'stdClass';
+                break;
+            }
+        }
 
         // Every DECISION is above this line; what follows is the shape of the file, and the shape
         // lives in the template — the same border the other four modes draw. It was the odd one out
@@ -407,13 +422,6 @@ trait RendersYii3Dto
             }
         }
 
-        // `create()` builds into a local variable, which must not share its name with an argument.
-        $createVariable = 'dto';
-        $argumentNames = array_column($parameters, 'name');
-        for ($suffix = 2; in_array($createVariable, $argumentNames, true); $suffix++) {
-            $createVariable = 'dto' . $suffix;
-        }
-
         $listShapeBlock = $this->yii3ListShapeMethod($parameters, $ruleImports);
 
         return $this->renderPhpTemplate('dto.yii3.php.twig', [
@@ -421,6 +429,7 @@ trait RendersYii3Dto
             'className' => $className,
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'imports' => $this->yii3SortedImports($useStatements, $ruleImports, $sourceImports),
@@ -429,20 +438,12 @@ trait RendersYii3Dto
             'implements' => $implements,
             'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
             'params' => $parameters,
-            'createVariable' => $createVariable,
             'temporalParams' => $temporalParams,
             'shapedParams' => $shapedParams,
+            'interpreterTraitUse' => $this->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
-            'interpreterMethodsBlock' => $interpreter['entered'] ? rtrim($interpreter['methods'], "\n") : '',
-            // The payload view is a BLOCK rather than markup in the template, because the interpreter
-            // repackaging splices the very same method into its own string — one source, two places it
-            // can land.
-            'standalonePayloadBlock' => rtrim($standalonePayload, "\n"),
+            'payloadReadsBlock' => $payloadReads,
             'listShapeBlock' => $listShapeBlock,
-            'libObjectParser' => $this->yii3Lib('ObjectParser'),
-            'libReflectionProperty' => $this->yii3Lib('ReflectionProperty'),
-            'libBackedEnum' => $this->yii3Lib('BackedEnum'),
-            'libDateTimeInterface' => $this->yii3Lib('DateTimeInterface'),
             'libStdClass' => $this->yii3Lib('stdClass', 'stdClass'),
             // Only the class branch of the template; the interface branch is entered above.
             'unionMembers' => null,
@@ -460,16 +461,8 @@ trait RendersYii3Dto
      */
     private function yii3ListShapeMethod(array $parameters, array &$ruleImports): string
     {
-        $called = [];
-        foreach ($parameters as $parameter) {
-            foreach ($parameter['attributes'] as $attribute) {
-                foreach ([self::YII3_LIST_SHAPE_METHOD, self::YII3_OBJECT_ITEM_METHOD] as $method) {
-                    if (str_contains($attribute, "'" . $method . "'")) {
-                        $called[$method] = true;
-                    }
-                }
-            }
-        }
+        // The fixed checks — list shape, object item, JSON number, integer range, parameter list — and
+        // the exact-multiple helper are the wire-format trait's; only a divisor's own check is the class's.
         $divisors = [];
         foreach ($parameters as $parameter) {
             foreach ($parameter['attributes'] as $attribute) {
@@ -482,26 +475,17 @@ trait RendersYii3Dto
                 }
             }
         }
-        if ($called === [] && $divisors === []) {
+        if ($divisors === []) {
             return '';
         }
         $ruleImports[] = 'Yiisoft\Validator\Result';
         $ruleImports[] = 'Yiisoft\Validator\ValidationContext';
         $blocks = [];
-        if (array_key_exists(self::YII3_LIST_SHAPE_METHOD, $called)) {
-            $blocks[] = $this->yii3ListShapeMethodBody();
-        }
-        if (array_key_exists(self::YII3_OBJECT_ITEM_METHOD, $called)) {
-            $blocks[] = $this->yii3ObjectItemMethodBody();
-        }
         foreach ($divisors as $spelledDivisor) {
             $blocks[] = $this->yii3MultipleOfMethodBody(
                 spelledDivisor: $spelledDivisor,
                 divisor: strtr($spelledDivisor, array_flip(self::YII3_MULTIPLE_OF_NAME_SPELLING)),
             );
-        }
-        if ($divisors !== []) {
-            $blocks[] = $this->yii3RawMultipleHelperBody();
         }
 
         return implode("\n\n", $blocks);
@@ -550,6 +534,89 @@ trait RendersYii3Dto
                     \$result = new {$this->yii3Lib('Result')}();
                     if (!is_object(\$value) && (!is_array(\$value) || (\$value !== [] && array_is_list(\$value)))) {
                         \$result->addError('{Property} must be an object.', ['Property' => \$context->getCapitalizedTranslatedProperty()]);
+                    }
+
+                    return \$result;
+                }
+            PHP;
+    }
+
+    /**
+     * The JSON type check `yii3ListShapeMethod()` emits, run before the raw `Integer` or `Number` of a
+     * class whose values arrive as JSON (`yii3ReadsJsonScalars()`): both rules take a numeric string,
+     * which a query or a form sends for a number and a JSON body never does — `{"size": "5"}` was stored
+     * as 5. A boolean the rules refuse themselves.
+     */
+    private function yii3JsonNumberMethodBody(): string
+    {
+        $method = self::YII3_JSON_NUMBER_METHOD;
+
+        return <<<PHP
+                /**
+                 * Whether a number in a JSON body was sent as one: `"5"` is text there, which the hydrator's
+                 * cast would read as the number 5.
+                 */
+                public static function {$method}(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
+                {
+                    \$result = new {$this->yii3Lib('Result')}();
+                    if (is_string(\$value)) {
+                        \$result->addError('{Property} must be a number, not a string.', ['Property' => \$context->getCapitalizedTranslatedProperty()]);
+                    }
+
+                    return \$result;
+                }
+            PHP;
+    }
+
+    /**
+     * The range check `yii3ListShapeMethod()` emits, run after the raw `Integer`: that rule takes any run
+     * of digits, and the hydrator's `(int)` saturates one past the range — `?perPage=99999999999999999999`
+     * was stored as PHP_INT_MAX and passed. A numeric string past the range reads as a float in
+     * arithmetic, one inside it as an int. A number past it is a float the `Integer` rule refuses already.
+     */
+    private function yii3IntegerRangeMethodBody(): string
+    {
+        $method = self::YII3_INTEGER_RANGE_METHOD;
+        $message = $this->phpStringLiteral('{Property} must be within the integer range (' . PHP_INT_MIN . ' to ' . PHP_INT_MAX . ').');
+
+        return <<<PHP
+                /**
+                 * Whether an integer sent as text fits an int: the hydrator's cast turns one past the range
+                 * into PHP_INT_MAX or PHP_INT_MIN, a value the client never sent.
+                 */
+                public static function {$method}(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
+                {
+                    \$result = new {$this->yii3Lib('Result')}();
+                    if (is_string(\$value) && is_numeric(\$value) && !is_int(\$value + 0)) {
+                        \$result->addError({$message}, ['Property' => \$context->getCapitalizedTranslatedProperty()]);
+                    }
+
+                    return \$result;
+                }
+            PHP;
+    }
+
+    /**
+     * The check `yii3ParameterListReader()` puts before the reader: a query or path list read as an array
+     * holds text items, one per key; an item that is an array itself (`?labels[0][]=x`) is no item the
+     * list's scalar schema admits, and `ToArrayOfStrings` would make it `''`. Refused under its index.
+     */
+    private function yii3ParameterListMethodBody(): string
+    {
+        $method = self::YII3_PARAMETER_LIST_METHOD;
+
+        return <<<PHP
+                /**
+                 * Whether every item of a query or path list is text: one that is an array itself would be read
+                 * as an empty string.
+                 */
+                public static function {$method}(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
+                {
+                    \$result = new {$this->yii3Lib('Result')}();
+                    foreach (is_array(\$value) ? \$value : [] as \$index => \$item) {
+                        if (!is_scalar(\$item) && \$item !== null) {
+                            \$result->addError('{Property} must be a scalar.', ['Property' => \$context->getCapitalizedTranslatedProperty()], [\$index]);
+                        }
                     }
 
                     return \$result;
@@ -675,9 +742,10 @@ trait RendersYii3Dto
      * @param array<int, string> $useStatements
      * @return array{attributes: array<int, string>, declaration: string, docType: string|null,
      *     tracksPresence: bool, propertyType: string, name: string, openApiName: string,
-     *     getter: string, getterType: string, payloadValue: string, getterValue: string,
+     *     getter: string, getterType: string, payloadRead: string|null, getterValue: string,
      *     getterDocType: string|null, default: string|null, createType: string, createValue: string,
      *     createDocType: string|null, createMarker: bool, createMarkerType: string|null,
+     *     constructorMarkerType: string|null,
      *     providedGetter: string, writeOnly: bool, temporalFormat: string|null, wireShape: string|null}
      */
     private function renderYii3Parameter(
@@ -693,6 +761,9 @@ trait RendersYii3Dto
         $source = $this->yii3SourceAttribute($property, $sourceImports);
         if ($source !== null) {
             $attributes[] = $source;
+            foreach ($this->yii3ParameterListReader($property, $sourceImports) as $listReader) {
+                $attributes[] = $listReader;
+            }
         }
 
         // The hydrator fills by PHP PROPERTY NAME. A schema whose name differs (`first_name`,
@@ -953,23 +1024,14 @@ trait RendersYii3Dto
         // itself through a cascade, which a map does not have here. Its wire form is what the hydrated
         // array is too, so both are checked alike. A wire boolean reads as the boolean its string names;
         // anything else stays as it came, for the interpreter to refuse.
-        $payloadValue = $wireBoolean
-            ? sprintf("match (\$this->%1\$s) { 'true', '1' => true, 'false', '0' => false, default => \$this->%1\$s }", $property['name'])
-            : $wireItems ?? '$this->' . $property['name'];
+        // How it reads is named, not written out: the wire-format trait's `openApiPayloadValue()` does it.
+        $payloadRead = $wireBoolean ? 'bool' : ($itemCast['read'] ?? null);
         $held = $this->yii3HoldsUnbuiltObjects($property['type'])
             ?? ($this->yii3CountsKeysOfABuiltUnionMember($property) ? 'value' : null);
-        $dataSet = $this->yii3Lib('DataSetInterface');
         if ($held === 'value') {
-            $payloadValue = sprintf('$this->%1$s instanceof %2$s ? $this->%1$s->getData() : $this->%1$s', $property['name'], $dataSet);
+            $payloadRead = 'data';
         } elseif ($held === 'items') {
-            $payloadValue = sprintf(
-                'array_map(static fn(mixed $item): mixed => $item instanceof %2$s ? $item->getData() : $item, $this->%1$s)',
-                $property['name'],
-                $dataSet,
-            );
-            if (str_contains($propertyType, 'null') || str_starts_with($propertyType, '?')) {
-                $payloadValue = sprintf('$this->%s === null ? null : %s', $property['name'], $payloadValue);
-            }
+            $payloadRead = 'dataItems';
         }
 
         // An optional property the SCHEMA lets be null has two things to say a `null` default cannot tell
@@ -985,10 +1047,55 @@ trait RendersYii3Dto
             $createMarkerType = (str_starts_with($createType, '?') ? substr($createType, 1) . '|null' : $createType)
                 . '|' . $this->yii3Lib('stdClass', 'stdClass');
         }
+        // The constructor takes every argument as optional — the hydrator calls it with none and fills the
+        // properties itself — so a REQUIRED property needs the same marker: null may be a value it holds,
+        // and left out it must stay absent for the validator to report, as a payload without the key.
+        $constructorMarkerType = $createMarkerType;
+        if (!$createMarker && $this->propertyIsRequiredOnInput($property)) {
+            $constructorMarkerType = match (true) {
+                $createType === 'mixed' => 'mixed',
+                str_starts_with($createType, '?') => substr($createType, 1) . '|null',
+                default => $createType,
+            };
+            if ($createType !== 'mixed') {
+                $constructorMarkerType .= '|' . $this->yii3Lib('stdClass', 'stdClass');
+            }
+        }
+
+        // A body integer is also declared `float`, so the native caster keeps a JSON float as it came.
+        // Cast to `int` it was `(int)1e20`, which PHP 8.5 warns about ("not representable as an int"):
+        // an application promoting warnings answered `{"count": 1e20}` with a 500, though the raw
+        // `#[Validate]` had refused it — a failed raw rule does not stop the cast. The validation payload
+        // hands out the int; a float past the range stays a float there, for the interpreter to refuse.
+        // The getter must never throw, and a float out of a method declared `int` is a TypeError, so a
+        // float no int holds reads as `null` where the getter may answer null (or a default follows),
+        // and otherwise saturates to PHP_INT_MAX / PHP_INT_MIN: the type stays `int` for every valid
+        // object, and only a value validation has already refused is ever replaced.
+        $declaredType = $propertyType;
+        $heldIntegerFloat = $this->yii3HeldIntegerFloatType($property, $propertyType);
+        if ($heldIntegerFloat !== null) {
+            $declaredType = $heldIntegerFloat;
+            $getterMembers = explode('|', ltrim($getterType, '?'));
+            $getterAnswersNull = str_starts_with($getterType, '?')
+                || in_array('null', $getterMembers, true)
+                || ($default !== null && str_ends_with($getterValue, ' ?? ' . $default));
+            // The upper bound is exclusive: (float)PHP_INT_MAX is already 2^63.
+            $getterHeldValue = sprintf(
+                '(is_float($this->%1$s) ? ($this->%1$s >= PHP_INT_MIN && $this->%1$s < -(float)PHP_INT_MIN ? (int)$this->%1$s : %2$s) : $this->%1$s)',
+                $property['name'],
+                $getterAnswersNull ? 'null' : sprintf('($this->%s > 0 ? PHP_INT_MAX : PHP_INT_MIN)', $property['name']),
+            );
+            $getterValue = (string)preg_replace(
+                pattern: '/\$this->' . preg_quote($property['name'], '/') . '(?![A-Za-z0-9_])/',
+                replacement: addcslashes($getterHeldValue, '\$'),
+                subject: $getterValue,
+            );
+            $payloadRead ??= 'int';
+        }
 
         return [
             'attributes' => $attributes,
-            'declaration' => 'public readonly ' . $propertyType . ' $' . $property['name'] . ';',
+            'declaration' => 'public readonly ' . $declaredType . ' $' . $property['name'] . ';',
             'docType' => $docType,
             'tracksPresence' => !$this->propertyIsRequiredOnInput($property),
             'propertyType' => $propertyType,
@@ -996,7 +1103,7 @@ trait RendersYii3Dto
             'openApiName' => $property['openApiName'],
             'getter' => 'get' . ucfirst($property['name']),
             'getterType' => $getterType,
-            'payloadValue' => $payloadValue,
+            'payloadRead' => $payloadRead,
             'getterValue' => $getterValue,
             'getterDocType' => $getterDocType,
             // What an absent key reads as: the schema `default`, as every other mode gives it.
@@ -1008,6 +1115,7 @@ trait RendersYii3Dto
             'createValue' => $createValue,
             'createMarker' => $createMarker,
             'createMarkerType' => $createMarkerType,
+            'constructorMarkerType' => $constructorMarkerType,
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
             'writeOnly' => ($property['writeOnly'] ?? false) === true || ($property['readOnly'] ?? false) === true,
             'temporalFormat' => $this->yii3TemporalFormat($property, $propertyType),
@@ -1065,6 +1173,13 @@ trait RendersYii3Dto
             // needs — without it a `date` array is written back as a list of date-times.
             $items = $constraints['items'] ?? $constraints['additionalProperties'] ?? null;
             $format = is_array($items) ? ($items['format'] ?? null) : null;
+            if (!is_string($format) && is_array($items)) {
+                // …and an item behind a composition names it in ITS branches — `items: {oneOf:
+                // [{format: date}]}` — not in the property's: read there, a date item was written
+                // back as a date-time, while the plain `items: {format: date}` kept its date.
+                $branchFormats = $this->yii3TemporalFormats($items);
+                $format = count($branchFormats) === 1 ? $branchFormats[0] : null;
+            }
         }
         if (!is_string($format)) {
             // A union names it in its branches — `oneOf: [{format: date}, {type: null}]` — and a date
@@ -1101,6 +1216,71 @@ trait RendersYii3Dto
         }
 
         return null;
+    }
+
+    /**
+     * How a query or path list arrives as text, read into the list it spells — or null for any other
+     * property. The hydrator cannot cast a string to `array`, so it skipped the property: `?ids=3`, the
+     * `form` spelling of `[3]`, read as "not sent", and `?ids=abc` passed the same way. `ToArrayOfStrings`
+     * wraps a lone value of an exploded list and splits a delimited one on the delimiter its `style`
+     * names; PHP's own `ids[]=3` arrives as a list and is kept. The items stay text, read as their type
+     * by the getter and checked by the interpreter, as before.
+     *
+     * Two attributes, in this order. First a raw `#[Validate]` of what the source read: `ToArrayOfStrings`
+     * turns an item that is no scalar into `''` — `?labels[0][]=x` was the list `['']`, accepted — so the
+     * nested item is refused before it is flattened (`validateOpenApiParameterList()`). Then the reader.
+     * An exploded list drops an empty value: `?ids=` is no item, as the runtime reads it — `[]`, not
+     * `['']`. A delimited one keeps it (`removeEmpty` would drop the empty items of `?ids=1,,2` too, which
+     * the runtime keeps), the boundary README.support-matrix states.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $sourceImports
+     * @return list<string>
+     */
+    private function yii3ParameterListReader(array $property, array &$sourceImports): array
+    {
+        $item = $this->yii3ListItemTypeOf($property['type']);
+        if ($item === null || $this->isMapType(ltrim($property['type'], '?'))) {
+            return [];
+        }
+        $item = ltrim($item, '?');
+        if (!in_array($item, ['int', 'float', 'bool', 'string'], true) && !array_key_exists($item, $this->enumSchemas)) {
+            return [];
+        }
+
+        $inPath = ($property['inPath'] ?? false) === true;
+        $style = $property['parameterStyle'] ?? ($inPath ? 'simple' : 'form');
+        $explode = $property['parameterExplode'] ?? $style === 'form';
+        // The separator is a regular expression to the resolver.
+        $separator = match (true) {
+            $style === 'form' && $explode => null,
+            $style === 'form', $style === 'simple' => ',',
+            $style === 'spaceDelimited' => ' ',
+            $style === 'pipeDelimited' => '\|',
+            default => false,
+        };
+        if ($separator === false) {
+            return [];
+        }
+
+        $sourceImports[] = self::YII3_LIBRARY_CLASSES['ToArrayOfStrings'];
+        $sourceImports[] = self::YII3_LIBRARY_CLASSES['Validate'];
+        $sourceImports[] = self::YII3_LIBRARY_CLASSES['Callback'];
+        $sourceImports[] = self::YII3_LIBRARY_CLASSES['WhenNull'];
+        $arguments = $separator === null
+            ? 'splitResolvedValue: false, removeEmpty: true'
+            : 'separator: ' . $this->phpStringLiteral($separator);
+
+        return [
+            sprintf(
+                "#[%s(new %s(callback: [self::class, '%s'], skipOnEmpty: new %s()))]",
+                $this->yii3Lib('Validate'),
+                $this->yii3Lib('Callback'),
+                self::YII3_PARAMETER_LIST_METHOD,
+                $this->yii3Lib('WhenNull'),
+            ),
+            sprintf('#[%s(%s)]', $this->yii3Lib('ToArrayOfStrings'), $arguments),
+        ];
     }
 
     /**
@@ -1326,6 +1506,10 @@ trait RendersYii3Dto
             || ($property['inPath'] ?? false) === true
             || ($property['inHeader'] ?? false) === true
             || ($property['inCookie'] ?? false) === true;
+        // A JSON body says `true` and `5`: there `"1"`, `1` and `"0"` are no boolean and `"5"` no number,
+        // and the lenient rules took them — the cast then stored true and 5. Strict where the class reads
+        // JSON; a parameter, a form or multipart body and the classes they reach arrive as text.
+        $readsJson = !$isParameter && $this->yii3ReadsJsonScalars();
         // A REQUIRED property the schema does not let be null is declared non-nullable, and the cast
         // turns a null into `''` or 0 before anything else sees it — `{"name": null}` created a record
         // with an empty name, every rule having skipped the null. Here only a MISSING key is skipped
@@ -1348,6 +1532,7 @@ trait RendersYii3Dto
                 temporalFormats: $this->yii3TemporalFormats($constraints),
                 ruleImports: $ruleImports,
                 numericKeywordsOf: $readsIntegerAsTimestamp ? $constraints : [],
+                readsJson: $readsJson,
             )
             : null;
         // An OPTIONAL object, enum or such a union the schema does not let be null is the exception:
@@ -1368,7 +1553,16 @@ trait RendersYii3Dto
         }
         $skip = $refusesNull ? 'WhenMissing' : 'WhenNull';
         if ($typeRule !== null && $this->yii3TypeRuleApplies($property) && !($isParameter && $typeRule === 'BooleanValue')) {
-            $attributes[] = $this->yii3RawRule(rule: $typeRule, arguments: [], skip: $skip, ruleImports: $ruleImports);
+            $typeRules = [['rule' => $typeRule, 'arguments' => $readsJson && $typeRule === 'BooleanValue' ? ['trueValue: true', 'falseValue: false', 'strict: true'] : []]];
+            if ($readsJson && in_array($typeRule, ['Integer', 'Number'], true)) {
+                $ruleImports[] = $this->yii3RuleClass('Callback');
+                array_unshift($typeRules, ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_JSON_NUMBER_METHOD)]]);
+            }
+            if ($typeRule === 'Integer') {
+                $ruleImports[] = $this->yii3RuleClass('Callback');
+                $typeRules[] = ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_INTEGER_RANGE_METHOD)]];
+            }
+            $attributes[] = $this->yii3RawRuleChain(rules: $typeRules, skip: $skip, ruleImports: $ruleImports);
         }
 
         if ($memberRules !== null) {
@@ -1390,10 +1584,10 @@ trait RendersYii3Dto
         // `EnumTypeCaster` cannot cast a value outside the list, so the hydrator skips the property and
         // it stays uninitialised — for an OPTIONAL one that reads as "not sent": `?level=nonsense`
         // answered as if the filter were absent. The raw value is checked against the cases instead.
-        // Strict in a body, which is JSON and says `1`; a parameter arrives as text and says `"1"`.
+        // Strict in a JSON body, which says `1`; a parameter or a form field arrives as text and says `"1"`.
         if ($enum !== null) {
-            $arguments = ['[' . implode(', ', $this->yii3EnumInValues(values: $enum['values'], strict: !$isParameter)) . ']'];
-            if (!$isParameter) {
+            $arguments = ['[' . implode(', ', $this->yii3EnumInValues(values: $enum['values'], strict: $readsJson)) . ']'];
+            if ($readsJson) {
                 $arguments[] = 'strict: true';
             }
             $attributes[] = $this->yii3RawRuleChain(
@@ -1401,6 +1595,27 @@ trait RendersYii3Dto
                 skip: $skip,
                 ruleImports: $ruleImports,
             );
+        }
+
+        // An integer or number `enum` the PHP type does not name — `type: [integer, "null"], enum: [6, 9,
+        // null]`, held as `?int` — is checked by the interpreter on the CAST value, and the lenient raw
+        // type rule takes `"6"`: the string passed where the enum-class spelling refused it. The raw value
+        // is checked against the listed values instead, strictly in a JSON body as for an enum class.
+        $inlineEnum = $constraints['enum'] ?? null;
+        if (
+            $enum === null
+            && $readsJson
+            && is_array($inlineEnum)
+            && in_array($heldClass, ['int', 'float'], true)
+        ) {
+            $listed = array_values(array_filter($inlineEnum, static fn(mixed $value): bool => is_int($value) || is_float($value)));
+            if ($listed !== [] && count($listed) === count(array_filter($inlineEnum, static fn(mixed $value): bool => $value !== null))) {
+                $attributes[] = $this->yii3RawRuleChain(
+                    rules: [['rule' => 'In', 'arguments' => ['[' . implode(', ', $this->yii3EnumInValues(values: $listed, strict: true)) . ']', 'strict: true']]],
+                    skip: $skip,
+                    ruleImports: $ruleImports,
+                );
+            }
         }
 
         // The same loss for a date: `#[ToDateTime]` that parses nothing leaves the property uninitialised,
@@ -1546,25 +1761,11 @@ trait RendersYii3Dto
      */
     private function yii3UndeclaredRequiredNames(string $heldType, array $constraints): array
     {
-        $class = $this->shortClassName($heldType);
-        $definition = $this->dtoSchemas[$class] ?? null;
-        if (!is_array($definition) || $this->yii3IsUnionInterface($class) || ($definition['additionalProperties'] ?? null) === false) {
+        if ($this->yii3IsUnionInterface($this->shortClassName($heldType))) {
             return [];
         }
-        $required = [];
-        foreach ([$constraints, $definition] as $schema) {
-            $parts = [$schema, ...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [])];
-            foreach ($parts as $part) {
-                foreach (is_array($part) && is_array($part['required'] ?? null) ? $part['required'] : [] as $name) {
-                    if (is_string($name)) {
-                        $required[] = $name;
-                    }
-                }
-            }
-        }
-        $declared = array_column($this->getSchemaProperties($class), 'openApiName');
 
-        return array_values(array_unique(array_diff($required, $declared)));
+        return $this->undeclaredRequiredNamesOfHeldClass(heldType: $heldType, constraints: $constraints);
     }
 
     /**
@@ -1823,7 +2024,7 @@ trait RendersYii3Dto
      *                                                 keywords are checked here, its branches carrying them
      * @return array<string, string>|null
      */
-    private function yii3RawUnionMemberRules(string $type, array $temporalFormats, array &$ruleImports, array $numericKeywordsOf = []): ?array
+    private function yii3RawUnionMemberRules(string $type, array $temporalFormats, array &$ruleImports, array $numericKeywordsOf = [], bool $readsJson = false): ?array
     {
         $members = [];
         // Counted apart from the rules: a class and an `array` member share one `new Each()`, and
@@ -1907,6 +2108,14 @@ trait RendersYii3Dto
             $memberRule = $member === 'bool'
                 ? 'new ' . $this->yii3Lib($scalar[0], $fqcn) . '(trueValue: true, falseValue: false, strict: true)'
                 : 'new ' . $this->yii3Lib($scalar[0], $fqcn) . '()';
+            // A numeric member of a JSON class takes a JSON number alone, as the property's own rule does:
+            // `Integer` and `Number` take `"5"`. Beside a string member the string is that member's anyway.
+            $jsonNumber = $readsJson && in_array($member, ['int', 'float'], true) && !in_array('string', $this->yii3TypeMembers($type), true)
+                ? [sprintf("new %s(callback: [self::class, '%s'])", $this->yii3Lib('Callback', $this->yii3RuleClass('Callback')), self::YII3_JSON_NUMBER_METHOD)]
+                : [];
+            if ($jsonNumber !== []) {
+                $ruleImports[] = $this->yii3RuleClass('Callback');
+            }
             // A numeric member carries its branch's enum and bounds: beside a date member and an
             // array-typed one no `#[ToString]` protects the int, `#[ToDateTime]` reads it as a Unix
             // timestamp, and `{"raven": 4}` was held as 1970-01-01T00:00:04 against `enum: [3]`.
@@ -1917,10 +2126,10 @@ trait RendersYii3Dto
                     ruleImports: $ruleImports,
                 )
                 : [];
-            if ($keywordRules !== []) {
+            if ($keywordRules !== [] || $jsonNumber !== []) {
                 $compositeFqcn = $this->yii3RuleClass('Composite');
                 $ruleImports[] = $compositeFqcn;
-                $memberRule = sprintf('new %s([%s])', $this->yii3Lib('Composite', $compositeFqcn), implode(', ', [$memberRule, ...$keywordRules]));
+                $memberRule = sprintf('new %s([%s])', $this->yii3Lib('Composite', $compositeFqcn), implode(', ', [...$jsonNumber, $memberRule, ...$keywordRules]));
             }
             $members[$memberRule] = $scalar[1];
         }
@@ -2365,6 +2574,7 @@ trait RendersYii3Dto
             'className' => $className,
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             // A non-null `unionMembers` is what selects the interface branch of the template — the
@@ -2468,152 +2678,89 @@ trait RendersYii3Dto
     }
 
     /**
-     * The interpreter, packaged for Yii3 — the THIRD packaging of the one implementation emitted by
-     * {@see RendersSchemaInterpreter::renderInterpreterBlock()}.
-     *
-     * Yii3 validates an OBJECT, so this takes the Symfony packaging (`payloadIsHydratedObject: true`,
-     * one entry per object, `toOpenApiValidationPayload()` as the view) and changes only the failure
-     * reporter and the attribute that enters it:
+     * The interpreter, packaged for Yii3: this class's schema constant and the entry the class-level
+     * `#[Callback(method:)]` calls. The walker is the shared trait ({@see renderYii3ValidationTrait()}),
+     * which reports through `Result::addErrorWithoutPostProcessing()`:
      *
      *     Symfony   #[Assert\Callback]      $context->buildViolation($error)->addViolation()
      *     Laravel   withValidator(), static $validator->errors()->add(...)
      *     Yii3      #[Callback(method:)]    $result->addErrorWithoutPostProcessing($error)
      *
-     * The interpreter itself is untouched: it yields error STRINGS, which is exactly the seam that
-     * lets three packagings share one implementation.
-     *
      * @param array<string, mixed> $constraints
-     * @param array<string, string> $phpToOpenApiNameMap
-     * @param array{enum: bool, temporal: bool} $valueKinds
-     * @param array<int, array{name: string, openApiName: string, tracksPresence: bool, propertyType: string, docType: string|null, getter: string, getterType: string, payloadValue: string, getterValue: string, providedGetter: string, writeOnly: bool, temporalFormat: string|null}> $parameters
      * @return array{consts: string, methods: string, entered: bool}
      */
-    private function renderYii3InterpreterBlock(
-        array $constraints,
-        array $phpToOpenApiNameMap,
-        array $valueKinds,
-        array $parameters,
-    ): array {
-        if ($constraints === []) {
+    private function renderYii3InterpreterBlock(array $constraints): array
+    {
+        $consts = $this->renderInterpreterConstants(constraints: $constraints);
+        if ($consts === '') {
             return ['consts' => '', 'methods' => '', 'entered' => false];
         }
 
-        $block = $this->renderInterpreterBlock(
-            constraints: $constraints,
-            phpToOpenApiNameMap: $phpToOpenApiNameMap,
-            // No presence flags: Symfony records presence in a boolean property, this mode reads it
-            // off an uninitialised one. The payload view written below asks `hasProperty()` instead.
-            providedFlags: [],
-            valueKinds: $valueKinds,
-            // This mode swaps in its own payload view below, so the name map and the presence flags
-            // the Symfony one reads are dead the moment it is written. They were emitted into every
-            // generated class and read by nothing.
-            ownsPayloadView: true,
-            // The union around a nested class is not judged on its payload view here: see the parameter.
-            judgesUnionsAroundNestedDtos: false,
-        );
-
-        if ($block['methods'] === '') {
-            return ['consts' => '', 'methods' => '', 'entered' => false];
-        }
-
-        return [
-            'consts' => $block['consts'],
-            'methods' => $this->yii3RepackageInterpreterEntry($block['methods'], $parameters),
-            'entered' => true,
-        ];
+        // The entry the class-level `#[Callback(method:)]` names, `validateOpenApiConstraints()`, is the
+        // validation trait's, like the walker it enters.
+        return ['consts' => $consts, 'methods' => '', 'entered' => true];
     }
 
     /**
-     * Swaps the Symfony entry method for the Yii3 one.
-     *
-     * A string rewrite rather than a parameter on the shared renderer: with two callers a seam did not
-     * pay (which is why `EmitsOpenApiInterpreter` was folded away), and with three the entry point is
-     * still the ONLY difference — the interpreter body below it is identical, character for character.
-     *
-     * @param array<int, array{name: string, openApiName: string, tracksPresence: bool, propertyType: string, docType: string|null, getter: string, getterType: string, payloadValue: string, getterValue: string, providedGetter: string, writeOnly: bool, temporalFormat: string|null}> $parameters
+     * The validation trait of yii3 mode: the interpreter every DTO of a namespace shares, plus the
+     * result builder its `#[Callback]` entry returns.
      */
-    private function yii3RepackageInterpreterEntry(string $methods, array $parameters): string
+    private function renderYii3ValidationTrait(string $namespace): string
     {
-        $symfonyEntry = <<<'PHP'
-    #[Assert\Callback]
-    public function validateOpenApiConstraints(\Symfony\Component\Validator\Context\ExecutionContextInterface $context): void
+        $reporter = <<<'PHP'
+    /**
+     * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
+     */
+    private function validateOpenApiConstraints(mixed $value, \Yiisoft\Validator\Rule\Callback $rule, \Yiisoft\Validator\ValidationContext $context): \Yiisoft\Validator\Result
     {
-        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), self::OPENAPI_VALIDATION_CONSTRAINTS, 'payload', 0) as $error) {
-            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
+        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
+    }
+
+    /**
+     * Judges this DTO's payload view against `$schema`; the paths are set by the interpreter rather
+     * than by a property label.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function openApiValidationResult(array $schema): \Yiisoft\Validator\Result
+    {
+        $result = new \Yiisoft\Validator\Result();
+        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
             $path = self::openApiViolationPath($error);
-            if ($path !== null) {
-                $violation->atPath($path);
-            }
-            $violation->addViolation();
-        }
-    }
-PHP;
-
-        // The three framework classes named in this signature go through yii3Lib() like every other,
-        // so a document that owns `Result`, `Callback` or `ValidationContext` still gets a file that
-        // loads. {@see NamesLibraryClasses}
-        $yii3Entry = <<<PHP
-    /**
-     * Entered once per object by the class-level #[Callback]: `\$value` IS this DTO, and the paths are
-     * set by the interpreter rather than by a property label.
-     */
-    private function validateOpenApiConstraints(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
-    {
-        \$result = new {$this->yii3Lib('Result')}();
-        foreach (\$this->validateOpenApiNode(\$this->toOpenApiValidationPayload(), self::OPENAPI_VALIDATION_CONSTRAINTS, 'payload', 0) as \$error) {
-            \$path = self::openApiViolationPath(\$error);
             // `ids[0].name` is the keys `ids`, 0, `name` — the value path `Each` writes for an item.
             // The sentence is final text: it quotes the schema (`must equal {"a":1}`, a `^a{2}$`) and
             // the payload's own keys, and the validator's formatters read every `{…}` as a placeholder
             // — the one picked without ext-intl threw on it, mid-validation.
-            \$result->addErrorWithoutPostProcessing(
-                message: str_ends_with(\$error, '.') ? \$error : \$error . '.',
-                valuePath: \$path === null ? [] : array_map(
-                    callback: static fn (string \$key): int|string => ctype_digit(\$key) ? (int)\$key : \$key,
-                    array: preg_split('/[.\\[\\]]+/', \$path, -1, \\PREG_SPLIT_NO_EMPTY) ?: [],
+            $result->addErrorWithoutPostProcessing(
+                message: str_ends_with($error, '.') ? $error : $error . '.',
+                valuePath: $path === null ? [] : array_map(
+                    callback: static fn (string $key): int|string => ctype_digit($key) ? (int)$key : $key,
+                    array: preg_split('/[.\[\]]+/', $path, -1, \PREG_SPLIT_NO_EMPTY) ?: [],
                 ),
             );
         }
 
-        return \$result;
+        return $result;
     }
 PHP;
 
-        // A string rewrite has one failure mode, and it is silent: edit the Symfony entry over there
-        // and the needle stops matching here, so the Yii3 class keeps Symfony's `#[Assert\Callback]`
-        // and its `ExecutionContextInterface` — a file that does not even load. That happened, and the
-        // parity suite caught it two steps later. Say so at the source instead.
-        if (!str_contains($methods, $symfonyEntry)) {
-            throw new RuntimeException(
-                message: 'The Symfony interpreter entry this mode swaps out has changed shape. Update the '
-                . '`$symfonyEntry` heredoc in ' . __METHOD__ . ' to match '
-                . 'RendersSchemaInterpreter::renderInterpreterBlock() again.',
-            );
-        }
-
-        $methods = str_replace($symfonyEntry, $yii3Entry, $methods);
-
-        // Symfony's payload view reads BOOLEAN presence flags (`self::OPENAPI_PROVIDED_FLAGS`), which
-        // this mode does not emit — presence here is an uninitialised property. Left in place it put
-        // an absent optional into the payload anyway, and the interpreter then reported nonsense like
-        // `field "children" must be of type array` for a payload that simply omitted `children`.
-        // Measured; it broke every recursive-schema case at every depth.
-        $start = strpos($methods, '    /**');
-        $payloadAt = strpos($methods, 'public function toOpenApiValidationPayload(): array');
-        if ($payloadAt === false || $start === false) {
-            return $methods;
-        }
-
-        $docStart = strrpos(substr($methods, 0, $payloadAt), '    /**');
-        $bodyEnd = strpos($methods, "\n    }", $payloadAt);
-        if ($docStart === false || $bodyEnd === false) {
-            return $methods;
-        }
-
-        return substr($methods, 0, $docStart)
-            . $this->renderYii3StandalonePayloadMethod($parameters)
-            . substr($methods, $bodyEnd + strlen("\n    }"));
+        return $this->renderInterpreterTraitFile(
+            namespace: $namespace,
+            purpose: ' * The OpenAPI schema interpreter of the yii3-mode DTOs: it checks what the rule attributes cannot'
+                . "\n * say — `oneOf`, `not`, `if`, a discriminator — through the DTO's class-level `#[Callback]`.",
+            methods: $reporter . "\n\n" . $this->renderEveryInterpreterBranch(
+                // The payload view hands the interpreter what the object HOLDS — a generated backed enum,
+                // a DateTimeImmutable — not the scalar the client sent.
+                valueKinds: ['enum' => true, 'temporal' => true],
+                payloadIsHydratedObject: true,
+                resolvesRecursiveRefs: false,
+                // A union of classes is held as the decoded array here, and its native rules read the
+                // keys the payload view does not hold.
+                judgesUnionsAroundNestedDtos: false,
+                readsDateTimeLeniently: false,
+                readsRawJsonShapes: false,
+            ),
+        );
     }
 
     /**
@@ -2707,49 +2854,58 @@ PHP;
     }
 
     /**
-     * The payload view: what the object received, under the names the schema uses.
-     *
-     * An enclosing DTO's callback reads a nested one through here, and `getData()` returns it as the
-     * data set. An absent optional is left OUT — `hasProperty()` decides, so the interpreter never
-     * sees a property the payload did not carry.
-     *
-     * @param array<int, array{name: string, openApiName: string, tracksPresence: bool, propertyType: string, docType: string|null, getter: string, getterType: string, payloadValue: string, getterValue: string, providedGetter: string, writeOnly: bool, temporalFormat: string|null}> $parameters
+     * The wire-format trait of yii3 mode: the data-set contract every input class meets the same way
+     * (`getRules()`, `hasProperty()`, `getPropertyValue()`, `getData()`), its JSON form, the presence
+     * copies, and the raw checks a property's `#[Callback]` names. The class keeps the constants they
+     * read: `OPENAPI_PROPERTY_NAMES`, `OPENAPI_WRITE_ONLY`, `OPENAPI_TEMPORAL_FORMATS`, `OPENAPI_WIRE_SHAPES`.
      */
-    private function renderYii3StandalonePayloadMethod(array $parameters): string
+    private function renderYii3WireFormatTrait(string $namespace): string
+    {
+        $this->yii3LibFullyQualified = true;
+        try {
+            $methods = rtrim($this->renderTwig('trait.yii3.wire-format.php.twig', []))
+                . "\n\n" . implode("\n\n", [
+                    $this->yii3ListShapeMethodBody(),
+                    $this->yii3ObjectItemMethodBody(),
+                    $this->yii3JsonNumberMethodBody(),
+                    $this->yii3IntegerRangeMethodBody(),
+                    $this->yii3ParameterListMethodBody(),
+                    $this->yii3RawMultipleHelperBody(),
+                ]);
+        } finally {
+            $this->yii3LibFullyQualified = false;
+        }
+
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: $this->wireFormatTraitName(),
+            purpose: ' * What the yii3-mode input classes share around their data: the data-set contract the validator'
+                . "\n * reads, the wire form `getData()` and `json_encode()` write, the presence copies, and the raw"
+                . "\n * input checks a property's `#[Callback]` names. The class keeps the constants they read.",
+            body: $methods,
+        );
+    }
+
+    /**
+     * The payload view's data: OpenAPI name => how its held value is read (see the wire-format trait's
+     * `openApiPayloadValue()`), for the properties read other than as held. The loop is the trait's
+     * `toOpenApiValidationPayload()`, over `OPENAPI_PROPERTY_NAMES`.
+     *
+     * @param array<int, array{openApiName: string, payloadRead: string|null}> $parameters
+     */
+    private function renderYii3PayloadReadsConstant(array $parameters): string
     {
         $lines = [];
         foreach ($parameters as $parameter) {
-            $key = $this->phpStringLiteral($parameter['openApiName']);
-
-            // EVERY property is guarded, required ones included. Reading an uninitialised typed
-            // property throws `must not be accessed before initialization`, and with no constructor a
-            // missing REQUIRED key leaves exactly that — so an unguarded read turned a payload the
-            // interpreter should have rejected with "Required parameter … not found" into an uncaught
-            // PHP Error. Measured on six shapes; every one of them crashed.
-            $lines[] = sprintf('        if ($this->hasProperty(%s)) {', $key);
-            $lines[] = sprintf('            $payload[%s] = %s;', $key, $parameter['payloadValue']);
-            $lines[] = '        }';
+            if ($parameter['payloadRead'] !== null) {
+                $lines[] = sprintf('        %s => %s,', $this->phpStringLiteral($parameter['openApiName']), $this->phpStringLiteral($parameter['payloadRead']));
+            }
         }
+        $comment = "    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */\n";
 
-        $body = implode("\n", $lines);
-
-        return <<<PHP
-    /**
-     * This DTO as an OpenAPI-named payload: what it received, under the names the schema uses.
-     * Machinery for the generated validation, not an API to call.
-     *
-     * @internal
-     *
-     * @return array<string, mixed>
-     */
-    public function toOpenApiValidationPayload(): array
-    {
-        \$payload = [];
-{$body}
-
-        return \$payload;
-    }
-PHP;
+        return $lines === []
+            ? $comment . '    private const array OPENAPI_PAYLOAD_READS = [];'
+            : $comment . "    private const array OPENAPI_PAYLOAD_READS = [\n" . implode("\n", $lines) . "\n    ];";
     }
 
     /**
@@ -2777,7 +2933,7 @@ PHP;
         }
 
         $merged = $schemaDefinition;
-        unset($merged['allOf']);
+        $merged = array_diff_key($merged, ['allOf' => true]);
 
         foreach ($allOf as $branch) {
             if (!is_array($branch)) {
@@ -3076,7 +3232,7 @@ PHP;
     private function yii3SchemaAllowsNull(array $property): bool
     {
         $schema = $property['constraints'] ?? [];
-        if (($schema['nullable'] ?? false) === true) {
+        if ($this->schemaClassifier->honoursNullable($schema)) {
             return true;
         }
 
@@ -3237,6 +3393,167 @@ PHP;
             && $type !== 'DateTimeImmutable'
             && !array_key_exists($type, $this->enumSchemas)
             && !array_key_exists($type, $this->dtoSchemas);
+    }
+
+    /**
+     * Whether the class being rendered reads its scalars as JSON: `true` and `5`, never `"1"` or `"5"`.
+     * Not a class a value reaches as text — a parameters class, a form or multipart body and every class
+     * they reach (`yii3StringWireClasses()`) — where `"1"` IS the boolean and `"5"` the integer.
+     *
+     * The rules sit on the class itself, and a class of a document another one `--ref`s is written by
+     * both runs. A raw rule cannot ask where its value came from — `ValidateResolver` hands it the one
+     * value, never the request — so the reading is fixed when the file is written, by the class's OWN
+     * document's operations, which both runs read alike. Another document's form body or parameter
+     * reaching it reads it as its own document does (README.yii3, the JSON class boundary).
+     */
+    private function yii3ReadsJsonScalars(): bool
+    {
+        return !array_key_exists($this->yii3RulesOwner, $this->yii3StringWireClasses());
+    }
+
+    /**
+     * The classes a value reaches as text, each decided by its own document: the components its
+     * operations send as text (`textWireComponentClasses()`), this run's own parameters classes and
+     * inline form bodies, and every generated class of the SAME document the hydrator builds or checks
+     * from them — a class a property's type names (alone, in a union, as a list or map item), the members
+     * of a union interface, and the classes a `oneOf` / `anyOf` or a discriminator names.
+     *
+     * @return array<string, true>
+     */
+    private function yii3StringWireClasses(): array
+    {
+        if ($this->yii3StringWireCache !== null) {
+            return $this->yii3StringWireCache;
+        }
+
+        $queue = [];
+        foreach (array_keys($this->dtoSchemas) as $className) {
+            if (array_key_exists($className, $this->textWireComponentClasses($this->yii3DocumentOf($className)))) {
+                $queue[] = $className;
+            }
+        }
+        // A parameters class and an inline body belong to an operation of this run's own document: no
+        // other run writes them. A component sent as a body is among the document's own text wires above.
+        $operationRoots = array_keys($this->parameterPayloadClasses);
+        foreach (array_keys($this->requestPayloadClasses) as $className) {
+            $mediaTypes = $this->requestBodyMediaTypes[$className] ?? [];
+            $jsonOnly = $mediaTypes !== [];
+            foreach ($mediaTypes as $mediaType) {
+                $jsonOnly = $jsonOnly && $this->isJsonMediaTypeName($mediaType);
+            }
+            if (!$jsonOnly) {
+                $operationRoots[] = $className;
+            }
+        }
+        foreach ($operationRoots as $className) {
+            if (!array_key_exists($className, $this->yii3DocumentComponentClasses($this->yii3DocumentOf($className)))) {
+                $queue[] = $className;
+            }
+        }
+
+        $reached = [];
+        while ($queue !== []) {
+            $className = array_pop($queue);
+            if (array_key_exists($className, $reached)) {
+                continue;
+            }
+            $reached[$className] = true;
+            $next = $this->yii3ClassesImplementing($className);
+            foreach ($this->discriminatorSchemas[$className]['mapping'] ?? [] as $member) {
+                $next[] = $member;
+            }
+            foreach ($this->getSchemaProperties($className) as $property) {
+                preg_match_all('/[A-Za-z_][A-Za-z0-9_\\\]*/', $property['type'], $names);
+                foreach ($names[0] as $name) {
+                    $next[] = $this->shortClassName($name);
+                }
+            }
+            $schema = $this->dtoSchemas[$className] ?? null;
+            foreach (['oneOf', 'anyOf'] as $keyword) {
+                $branches = is_array($schema) && is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [];
+                foreach ($branches as $branch) {
+                    $ref = is_array($branch) ? $branch['$ref'] ?? null : null;
+                    if (is_string($ref)) {
+                        $next[] = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->getSchemaSourceFile($className));
+                    }
+                }
+            }
+            foreach ($next as $nextClass) {
+                if (
+                    array_key_exists($nextClass, $this->dtoSchemas)
+                    && !array_key_exists($nextClass, $reached)
+                    && $this->yii3DocumentOf($nextClass) === $this->yii3DocumentOf($className)
+                ) {
+                    $queue[] = $nextClass;
+                }
+            }
+        }
+
+        return $this->yii3StringWireCache = $reached;
+    }
+
+    /**
+     * The document a class was declared in, as `$preparedDocuments` keys it: its file, `''` for an array
+     * document.
+     */
+    private function yii3DocumentOf(string $className): string
+    {
+        return $this->getSchemaSourceFile($className) ?? $this->rootSpecFile ?? '';
+    }
+
+    /**
+     * The classes a document's `components.schemas` declare.
+     *
+     * @return array<string, true>
+     */
+    private function yii3DocumentComponentClasses(string $document): array
+    {
+        $components = $this->preparedDocuments[$document]['components'] ?? null;
+        $schemas = is_array($components) && is_array($components['schemas'] ?? null) ? $components['schemas'] : [];
+        $classes = [];
+        foreach (array_keys($schemas) as $schemaName) {
+            $classes[$this->schemaClassName((string)$schemaName)] = true;
+        }
+
+        return $classes;
+    }
+
+    /**
+     * The type a body property holding an `int` is DECLARED with: the same plus `float`, or null when
+     * the hydrator never casts a float to `int` for it. A parameter arrives as text, which the cast
+     * reads without a warning; a body is JSON, where `1e20`, `9223372036854775808` and `1e400` decode
+     * to floats no `int` can hold.
+     *
+     * @param SchemaProperty $property
+     */
+    private function yii3HeldIntegerFloatType(array $property, string $propertyType): ?string
+    {
+        if (
+            ($property['inQuery'] ?? false) === true
+            || ($property['inPath'] ?? false) === true
+            || ($property['inHeader'] ?? false) === true
+            || ($property['inCookie'] ?? false) === true
+        ) {
+            return null;
+        }
+        $members = explode('|', ltrim($propertyType, '?'));
+        // A `string` member takes the float first and casts it without a warning; a `float` member
+        // keeps it already.
+        if (!in_array('int', $members, true) || in_array('float', $members, true) || in_array('string', $members, true)) {
+            return null;
+        }
+        $widened = [];
+        foreach ($members as $member) {
+            $widened[] = $member;
+            if ($member === 'int') {
+                $widened[] = 'float';
+            }
+        }
+        if (str_starts_with($propertyType, '?')) {
+            $widened[] = 'null';
+        }
+
+        return implode('|', $widened);
     }
 
     /**
@@ -3496,7 +3813,7 @@ PHP;
         // The single-member wrapper `allOf: [{$ref: Mauve}]` names the same component: left as it was,
         // the union stayed the component's and its `allOf`-built object member was cut to `{type: object}`.
         $ref = $this->referenceOrSingleRefAllOf($propertySchema);
-        $nullable = ($propertySchema['nullable'] ?? null) === true;
+        $nullable = $this->schemaClassifier->honoursNullable($propertySchema);
         if ($ref === null) {
             return $propertySchema;
         }
@@ -3755,7 +4072,7 @@ PHP;
                 // The branch's 3.0 `nullable` stays with the members: `{allOf: [{$ref: Kind}], nullable:
                 // true}` written out as the bare enum refused the very null the branch admits.
                 $branches[] = is_array($definition) && is_array($definition['enum'] ?? null)
-                    ? $definition + ['x-php-inline-enum' => true] + (($branch['nullable'] ?? null) === true ? ['nullable' => true] : [])
+                    ? $definition + ['x-php-inline-enum' => true] + ($this->schemaClassifier->honoursNullable($branch) ? ['nullable' => true] : [])
                     : $branch;
             }
             $schema[$keyword] = $branches;
@@ -3780,7 +4097,7 @@ PHP;
     {
         $union = $this->yii3UnionValueSchema($schema);
         if ($union !== null) {
-            return $union + (($schema['nullable'] ?? false) === true ? ['nullable' => true] : []);
+            return $union + ($this->schemaClassifier->honoursNullable($schema) ? ['nullable' => true] : []);
         }
 
         foreach (['oneOf', 'anyOf'] as $keyword) {
@@ -3893,7 +4210,7 @@ PHP;
 
         foreach (['oneOf', 'anyOf'] as $keyword) {
             if (is_array($union[$keyword] ?? null) && $union[$keyword] !== []) {
-                $nullable = ($schema['nullable'] ?? false) === true;
+                $nullable = $this->schemaClassifier->honoursNullable($schema);
                 $members = [];
                 foreach ($union[$keyword] as $member) {
                     $member = is_array($member) ? $member : [];
@@ -3939,7 +4256,7 @@ PHP;
     {
         foreach ($members as $member) {
             $type = $member['type'] ?? null;
-            if ($type === 'null' || (is_array($type) && in_array('null', $type, true)) || ($member['nullable'] ?? null) === true) {
+            if ($type === 'null' || (is_array($type) && in_array('null', $type, true)) || $this->schemaClassifier->honoursNullable($member)) {
                 return true;
             }
         }
@@ -4252,7 +4569,7 @@ PHP;
      * Null for a body, and for items that are text anyway.
      *
      * @param SchemaProperty $property
-     * @return array{cast: string, held: string}|null
+     * @return array{cast: string, held: string, read: string}|null
      */
     private function yii3WireItemCast(array $property): ?array
     {
@@ -4274,7 +4591,9 @@ PHP;
             $readAs = $this->enumSchemas[$readAs]['type'];
         }
         $cast = match ($readAs) {
-            'int' => "is_string(\$item) && preg_match('/^-?\\d+$/D', \$item) === 1 ? (int)\$item : \$item",
+            // `+ 0` reads digits past the range as a float, which the interpreter refuses; `(int)` made
+            // them PHP_INT_MAX.
+            'int' => "is_string(\$item) && preg_match('/^-?\\d+$/D', \$item) === 1 && is_int(\$item + 0) ? \$item + 0 : \$item",
             'float' => 'is_string($item) && is_numeric($item) ? (float)$item : $item',
             'bool' => "match (\$item) { 'true', '1' => true, 'false', '0' => false, default => \$item }",
             default => null,
@@ -4286,6 +4605,7 @@ PHP;
         return [
             'cast' => 'static fn(mixed $item): mixed => ' . $cast,
             'held' => $readAs . '|string' . ($nullableItem ? '|null' : ''),
+            'read' => $readAs . 'Items',
         ];
     }
 
@@ -4294,7 +4614,7 @@ PHP;
      * one number type and `1.0` IS the integer 1, decoded to a float: an int member is listed as both.
      * A lenient one (a parameter, sent as text) compares loosely and needs only the member.
      *
-     * @param array<int, int|string> $values
+     * @param array<int, float|int|string> $values
      * @return list<string>
      */
     private function yii3EnumInValues(array $values, bool $strict): array

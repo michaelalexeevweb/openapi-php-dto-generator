@@ -77,6 +77,22 @@ final class AbsenceTest extends TestCase
     }
 
     /**
+     * The README recipe for a response that leaves a key out: `from()` an array. An absent key is
+     * `Optional` and stays out of `toArray()`, a null is written as null; the constructor writes what it
+     * is passed the same way, as `create()` does in every other mode.
+     */
+    public function testFromAnArrayWritesTheKeysTheArrayCarries(): void
+    {
+        $namespace = $this->generate();
+        $cardClass = $namespace . '\Card';
+
+        $this->assertSame(['id' => 1, 'memo' => null, 'status' => 'unassigned'], $this->wire($cardClass::from(['id' => 1, 'memo' => null])->toArray()));
+        $this->assertSame(['id' => 1, 'status' => 'unassigned'], $this->wire($cardClass::from(['id' => 1])->toArray()));
+        $this->assertSame(['id' => 1, 'memo' => null, 'status' => 'unassigned'], $this->wire((new $cardClass(id: 1, memo: null))->toArray()));
+        $this->assertSame(['id' => 1, 'status' => 'unassigned'], $this->wire((new $cardClass(id: 1))->toArray()));
+    }
+
+    /**
      * @return array<mixed>
      */
     private function wire(mixed $value): array
@@ -104,6 +120,7 @@ final class AbsenceTest extends TestCase
                             'id' => ['type' => 'integer'],
                             'extra' => [],
                             'note' => ['description' => 'anything at all'],
+                            'memo' => ['type' => 'string', 'nullable' => true],
                             'status' => ['type' => 'string', 'enum' => ['open', 'unassigned'], 'default' => 'unassigned'],
                         ],
                     ],

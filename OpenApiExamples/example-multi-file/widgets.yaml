@@ -1,0 +1,22 @@
+openapi: 3.0.3
+info:
+  title: Widgets
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Frame:
+      type: object
+      required: [material]
+      properties:
+        material:
+          type: string
+          enum: [oak, steel, glass]
+        border:
+          $ref: '#/components/schemas/WidgetSize'
+        tint:
+          $ref: './shared/colours.yaml#/components/schemas/Colour'
+    WidgetSize:
+      type: integer
+      minimum: 1
+      maximum: 100

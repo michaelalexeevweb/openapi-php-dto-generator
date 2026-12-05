@@ -25,6 +25,9 @@ use RuntimeException;
  */
 trait RendersLaravelDto
 {
+    /** The wire-format trait's helpers a class may call; one called means the class `use`s the trait. */
+    private const array LARAVEL_WIRE_FORMAT_TRAIT_HELPERS = ['openApiIntIfIntegral', 'openApiIntValue', 'openApiFloatValue', 'openApiBoolValue', 'openApiJsonObjects', 'openApiJsonValue'];
+
     /**
      * Whether a rendered class carries the interpreter, so its FormRequest knows whether there is a
      * `withValidator()` to forward. Filled while the DTO is rendered, read when its FormRequest is.
@@ -32,6 +35,14 @@ trait RendersLaravelDto
      * @var array<string, bool>
      */
     private array $laravelClassesWithInterpreter = [];
+
+    /**
+     * The classes each class's payload shape names (through union members), for telling a cyclic edge
+     * from a plain one. Reset per run with the other caches.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $laravelPayloadEdgesCache = [];
 
     /**
      * @param array<int, SchemaProperty> $properties
@@ -74,14 +85,33 @@ trait RendersLaravelDto
         $objectShapePaths = [];
         $scalarTypePaths = [];
         $freeFormPaths = [];
+        $listOrMapPaths = [];
+        $listOrMapKeys = [];
         $nestedChildren = [];
         // A parameters DTO is handed the request BODY as `$rawJson` by its FormRequest; a body field that
         // happens to share a parameter's name says nothing about that parameter.
         $readsRawBody = !array_key_exists($className, $this->parameterPayloadClasses);
 
+        $payloadImports = [];
+        $payloadEntries = [];
         foreach ($properties as $property) {
             $param = $this->resolveLaravelParam($property, $namespace);
             $params[] = $param;
+            $payloadType = $this->laravelPayloadPropertyType(
+                property: $property,
+                ownerClass: $className,
+                namespace: $namespace,
+                imports: $payloadImports,
+            );
+            // Two parameters of one name in different places (a query `tenant` and a header `tenant`) are
+            // one key of the validated array: it is optional unless both require it, and either type.
+            $earlier = $payloadEntries[$property['openApiName']] ?? null;
+            $payloadEntries[$property['openApiName']] = $earlier === null
+                ? ['optional' => !$param['required'], 'type' => $payloadType]
+                : [
+                    'optional' => $earlier['optional'] || !$param['required'],
+                    'type' => $earlier['type'] === $payloadType ? $payloadType : $earlier['type'] . '|' . $payloadType,
+                ];
             $rules[] = [
                 'path' => $this->laravelPathSegment($property['openApiName']),
                 'rules' => $this->laravelRulesLiteral($this->laravelRulesForProperty($property, true)),
@@ -109,6 +139,14 @@ trait RendersLaravelDto
                 foreach ($this->laravelFreeFormPaths(property: $property, prefix: '', visitedClasses: [$className], depth: 0) as $freeFormPath) {
                     $freeFormPaths[] = $freeFormPath;
                 }
+            }
+            if ($readsRawBody) {
+                foreach ($this->laravelListOrMapPaths(property: $property, prefix: '', visitedClasses: [$className], depth: 0) as $listOrMapPath) {
+                    $listOrMapPaths[] = $listOrMapPath;
+                }
+            }
+            if ($this->holdsJsonObjectAsList($property) && ($property['writeOnly'] ?? null) !== true) {
+                $listOrMapKeys[] = $property['openApiName'];
             }
             $hydrators[] = $this->laravelHydratorFor($property, $param);
             if (($property['readOnly'] ?? null) === true) {
@@ -147,7 +185,7 @@ trait RendersLaravelDto
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
-        $hasWithValidator = $interpreter['methods'] !== '' || $checksPaths;
+        $hasWithValidator = $interpreter['consts'] !== '' || $checksPaths;
         $this->laravelClassesWithInterpreter[$className] = $hasWithValidator;
         // `withValidator()` is emitted for every class now (it keeps `validated()` containers whole). The
         // template names the validator, the FormRequest base and PHP's own classes in full, so a schema
@@ -165,7 +203,8 @@ trait RendersLaravelDto
                 array: array_keys($this->laravelReachableClasses($className)),
                 callback: fn(string $reached): bool => $this->laravelNestedValidationPlan($reached)['freeFormPaths'] !== [],
             ) !== [];
-        if (($checksPaths || $readsEmptyContainers || $freeFormPaths !== [] || $recursiveFreeForm) && !$this->namespaceDeclaresClass('stdClass', $namespace)) {
+        $listOrMapPaths = array_values(array_unique($listOrMapPaths));
+        if (($checksPaths || $freeFormPaths !== [] || $recursiveFreeForm || $listOrMapPaths !== [] || $listOrMapKeys !== []) && !$this->namespaceDeclaresClass('stdClass', $namespace)) {
             $useStatements[] = 'stdClass';
         }
 
@@ -189,50 +228,75 @@ trait RendersLaravelDto
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        return $this->renderPhpTemplate('dto.laravel.php.twig', [
-            'namespace' => $namespace,
-            'imports' => $useStatements,
-            'className' => $className,
-            'parameterReads' => $this->laravelParameterReads($properties),
-            'rulesKeyType' => $this->laravelRulesKeyType(array_column($rules, 'path')),
-            'rootIsObject' => $readsRawBody && array_key_exists($className, $this->requestPayloadClasses),
-            'implementedInterfaces' => $implementedInterfaces,
-            'ownDiscriminatorProperty' => $ownDiscriminator['property'] ?? null,
-            'ownDiscriminatorVariants' => $ownVariants,
-            'ownDiscriminatorUnions' => array_map($this->shortClassName(...), $ownDiscriminator['unions'] ?? []),
-            'interpreterConstsBlock' => $interpreter['consts'],
-            // Emit the object-level pass only where the document actually states something about the
-            // object: otherwise every class with an interpreter would carry three inert lines.
-            'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
-            'interpreterMethodsBlock' => $interpreter['methods'],
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
-            'params' => $params,
-            'toArrayParams' => $this->inSchemaOrder($className, $params),
-            'rules' => $rules,
-            'hydrators' => $hydrators,
-            'ignoredKeys' => $ignoredKeys,
-            'needsJsonObjectHelper' => $this->laravelNeedsJsonObjectHelper($properties),
-            'needsJsonValueHelper' => $this->laravelNeedsJsonValueHelper($properties),
-            'needsIntCoercionHelper' => $this->laravelNeedsIntCoercionHelper($params),
-            'scalarCoercionHelpers' => $this->laravelScalarCoercionHelpers($params),
-            'objectShapePaths' => $objectShapePaths,
-            'scalarTypePaths' => $scalarTypePaths,
-            'readsEmptyContainers' => $readsEmptyContainers,
-            'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
-            'freeFormPaths' => $freeFormPaths,
-            'recursiveFreeForm' => $recursiveFreeForm,
-            'collectsFreeFormPaths' => $readsRawBody,
-            'laravelFormRequest' => $this->laravelFormRequest,
-            'rawPathsEscapeDots' => $nestedVars['nestedPathsEscapeDots'] || array_filter(
-                array: [...$objectShapePaths, ...array_keys($scalarTypePaths)],
-                callback: static fn(string $rawPath): bool => str_contains($rawPath, '\.'),
-            ) !== [],
-            ...$nestedVars,
-            'unionMembers' => null,
-            'interfaceExtends' => [],
-        ]);
+        return $this->withGeneratedTraitUses(
+            php: $this->renderPhpTemplate('dto.laravel.php.twig', [
+                'namespace' => $namespace,
+                'imports' => $useStatements,
+                'className' => $className,
+                'parameterReads' => $this->laravelParameterReads($properties),
+                'rulesKeyType' => $this->laravelRulesKeyType(array_column($rules, 'path')),
+                'rootIsObject' => $readsRawBody && array_key_exists($className, $this->requestPayloadClasses),
+                'implementedInterfaces' => $implementedInterfaces,
+                'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
+                'parameterLocations' => $this->laravelParameterLocations($className),
+                'ownDiscriminatorProperty' => $ownDiscriminator['property'] ?? null,
+                'ownDiscriminatorVariants' => $ownVariants,
+                'ownDiscriminatorUnions' => array_map($this->shortClassName(...), $ownDiscriminator['unions'] ?? []),
+                'interpreterConstsBlock' => $interpreter['consts'],
+                // Emit the object-level pass only where the document actually states something about the
+                // object: otherwise every class with an interpreter would carry three inert lines.
+                'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
+                'usesInterpreter' => $interpreter['consts'] !== '',
+                'interpreterTraitUse' => self::GENERATED_TRAIT_USES_PLACEHOLDER,
+                'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+                'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
+                'sourceSpecLink' => $this->resolveSpecLink($className),
+                'sourceRelated' => $this->relatedByClass[$className] ?? null,
+                'params' => $params,
+                'toArrayParams' => $this->inSchemaOrder($className, $params),
+                'payloadAlias' => $this->laravelPayloadAlias($className),
+                // A key holding `*/` would close the docblock the shape sits in; such a payload is the wider
+                // `array<string, mixed>`.
+                'payloadShape' => array_filter(array_column($properties, 'openApiName'), static fn(string $name): bool => str_contains($name, '*/')) !== []
+                    ? 'array<string, mixed>'
+                    : $this->laravelPayloadShape(
+                        entries: $payloadEntries,
+                        order: array_column($this->inSchemaOrder($className, $params), 'openApiName'),
+                    ),
+                'payloadImports' => $payloadImports,
+                'rules' => $rules,
+                'hydrators' => $hydrators,
+                'ignoredKeys' => $ignoredKeys,
+                'needsJsonObjectHelper' => $this->laravelNeedsJsonObjectHelper($properties),
+                'needsJsonValueHelper' => $this->laravelNeedsJsonValueHelper($properties),
+                'needsIntCoercionHelper' => $this->laravelNeedsIntCoercionHelper($params),
+                'scalarCoercionHelpers' => $this->laravelScalarCoercionHelpers($params),
+                'objectShapePaths' => $objectShapePaths,
+                'scalarTypePaths' => $scalarTypePaths,
+                'readsEmptyContainers' => $readsEmptyContainers,
+                'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
+                'freeFormPaths' => $freeFormPaths,
+                'recursiveFreeForm' => $recursiveFreeForm,
+                'listOrMapPaths' => $listOrMapPaths,
+                'listOrMapKeys' => $listOrMapKeys,
+                'collectsFreeFormPaths' => $readsRawBody,
+                // The DTO's docblock points to the FormRequest generated for it, where there is one, rather
+                // than showing how to write one by hand.
+                'generatedFormRequest' => $this->laravelEmitsFormRequestFor($className) ? $className . 'FormRequest' : null,
+                'rawPathsEscapeDots' => $nestedVars['nestedPathsEscapeDots'] || array_filter(
+                    array: [...$objectShapePaths, ...array_keys($scalarTypePaths)],
+                    callback: static fn(string $rawPath): bool => str_contains($rawPath, '\.'),
+                ) !== [],
+                ...$nestedVars,
+                'unionMembers' => null,
+                'interfaceExtends' => [],
+            ]),
+            usesValidation: $interpreter['consts'] !== '',
+            // Every DTO implements `JsonSerializable` through it.
+            usesWireFormat: true,
+            validationHelpers: [],
+            wireHelpers: [...self::LARAVEL_SHARED_TRAIT_HELPERS, ...self::LARAVEL_WIRE_FORMAT_TRAIT_HELPERS],
+        );
     }
 
     /**
@@ -367,6 +431,7 @@ trait RendersLaravelDto
             'className' => $className,
             'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
             'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
             'sourceSpecLink' => $this->resolveSpecLink($className),
             'sourceRelated' => $this->relatedByClass[$className] ?? null,
             'params' => [],
@@ -387,11 +452,14 @@ trait RendersLaravelDto
             'rawPathsSelectMembers' => false,
             'checksObjectPaths' => false,
             'checksScalarPaths' => false,
-            'laravelFormRequest' => $this->laravelFormRequest,
+            'generatedFormRequest' => null,
             'rawPathsEscapeDots' => false,
             'interpreterConstsBlock' => '',
             'hasObjectConstraints' => false,
-            'interpreterMethodsBlock' => '',
+            // What code validating without the generated FormRequest tries a body that IS this union against
+            // (README.laravel, "One FormRequest base class instead of the generated ones"); a member of two
+            // such unions redeclares the constant.
+            'unionMemberList' => $this->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
             // Rendered as an interface; the discriminator is documented, not enforced here (nothing
             // in Laravel resolves a polymorphic payload on its own).
             'unionMembers' => $unionTypes,
@@ -400,6 +468,322 @@ trait RendersLaravelDto
                 ? $discriminator['propertyName']
                 : null,
         ]);
+    }
+
+    /**
+     * The name of the `@phpstan-type` a class declares for the array `fromValidated()` takes:
+     * `<Class>Payload`, with a numeric suffix where a generated class already carries that name — an
+     * alias PHPStan reads beside a class of the same name is a different type in every file.
+     */
+    private function laravelPayloadAlias(string $className): string
+    {
+        $short = $this->shortClassName($className);
+        $alias = $short . 'Payload';
+        for ($suffix = 2; array_key_exists($alias, $this->dtoSchemas) || array_key_exists($alias, $this->enumSchemas); $suffix++) {
+            $alias = $short . 'Payload' . $suffix;
+        }
+
+        return $alias;
+    }
+
+    /**
+     * The `array{…}` of a class's payload, a key once each, in schema order.
+     *
+     * @param array<string, array{optional: bool, type: string}> $entries
+     * @param array<int, string> $order
+     */
+    private function laravelPayloadShape(array $entries, array $order): string
+    {
+        $written = [];
+        foreach ($order as $openApiName) {
+            $entry = $entries[$openApiName] ?? null;
+            if ($entry === null || array_key_exists($openApiName, $written)) {
+                continue;
+            }
+            $written[$openApiName] = sprintf(
+                '%s%s: %s',
+                $this->laravelPayloadKey($openApiName),
+                $entry['optional'] ? '?' : '',
+                $entry['type'],
+            );
+        }
+
+        return sprintf('array{%s}', implode(', ', $written));
+    }
+
+    /**
+     * A key of an array shape: bare where PHPStan reads it as a name, quoted (`'first-name'`) anywhere
+     * else.
+     */
+    private function laravelPayloadKey(string $openApiName): string
+    {
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $openApiName) === 1
+            ? $openApiName
+            : $this->phpStringLiteral($openApiName);
+    }
+
+    /**
+     * The WIRE type of one payload key: what the JSON carries, not what the DTO holds — an enum is its
+     * backing value, a date its string, a nested object the shape of its own class. Null only where the
+     * schema allows it, so an optional key is `key?: T`, not `key?: ?T`.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, string> $imports alias => class, the shapes this one imports
+     */
+    private function laravelPayloadPropertyType(array $property, string $ownerClass, string $namespace, array &$imports): string
+    {
+        $schemaNullable = $property['schemaNullable'] ?? $property['nullable'];
+        $type = $this->laravelPayloadType(
+            type: $property['type'],
+            ownerClass: $ownerClass,
+            namespace: $namespace,
+            imports: $imports,
+            // A query, path, header or cookie value is a string on the wire, and Laravel's rules hand it
+            // over as one: `?page=5` reaches `fromValidated()` as `'5'`.
+            stringScalars: array_key_exists($ownerClass, $this->parameterPayloadClasses),
+        );
+        $members = $this->laravelPayloadTopLevelMembers($type);
+        $withoutNull = array_values(array_filter($members, static fn(string $member): bool => $member !== 'null'));
+        if ($withoutNull === [] || in_array('mixed', $withoutNull, true)) {
+            return 'mixed';
+        }
+        if ($schemaNullable === true) {
+            $withoutNull[] = 'null';
+        }
+
+        return implode('|', array_values(array_unique($withoutNull)));
+    }
+
+    /**
+     * The wire form of a generator type string: `?array<string, ?Swatch>` is
+     * `array<array-key, SwatchPayload|null>|null`.
+     *
+     * A map is `array<array-key, …>`: a JSON key that reads as a number (`"702"`) is an int key once
+     * PHP holds it, so `array<string, …>` would refuse a payload the document allows.
+     *
+     * @param array<string, string> $imports alias => class
+     */
+    private function laravelPayloadType(string $type, string $ownerClass, string $namespace, array &$imports, bool $stringScalars): string
+    {
+        $type = trim($type);
+        $nullable = str_starts_with($type, '?');
+        $mapped = [];
+        foreach ($this->laravelPayloadTopLevelMembers(ltrim($type, '?')) as $member) {
+            $memberType = $this->laravelPayloadMemberType(
+                member: $member,
+                ownerClass: $ownerClass,
+                namespace: $namespace,
+                imports: $imports,
+                stringScalars: $stringScalars,
+            );
+            foreach ($this->laravelPayloadTopLevelMembers($memberType) as $piece) {
+                $mapped[] = $piece;
+            }
+        }
+        if ($nullable) {
+            $mapped[] = 'null';
+        }
+
+        return implode('|', array_values(array_unique($mapped)));
+    }
+
+    /**
+     * @param array<string, string> $imports alias => class
+     */
+    private function laravelPayloadMemberType(string $member, string $ownerClass, string $namespace, array &$imports, bool $stringScalars): string
+    {
+        if (preg_match('/^array<(.+)>$/s', $member, $generic) === 1) {
+            $arguments = $this->laravelPayloadTopLevelMembers($generic[1], ',');
+            $value = $this->laravelPayloadType(
+                type: $arguments[count($arguments) - 1],
+                ownerClass: $ownerClass,
+                namespace: $namespace,
+                imports: $imports,
+                stringScalars: $stringScalars,
+            );
+
+            return count($arguments) === 1 ? sprintf('list<%s>', $value) : sprintf('array<array-key, %s>', $value);
+        }
+
+        $short = $this->shortClassName($member);
+
+        return match (true) {
+            in_array($member, ['null', 'mixed', 'string'], true) => $member,
+            $member === 'int' => $stringScalars ? 'int|numeric-string' : 'int',
+            // A JSON `2` is an integer to PHP, and a float property takes it.
+            $member === 'float' => $stringScalars ? 'float|int|numeric-string' : 'float|int',
+            $member === 'bool' => $stringScalars ? 'bool|string' : 'bool',
+            in_array($member, ['array', 'iterable'], true) => 'array<mixed>',
+            $member === 'object' => 'object',
+            $short === 'DateTimeImmutable' => 'string',
+            array_key_exists($short, $this->enumSchemas) => $this->enumSchemas[$short]['type'] === 'int'
+                ? ($stringScalars ? 'int|numeric-string' : 'int')
+                : 'string',
+            array_key_exists($short, $this->dtoSchemas) => $this->laravelPayloadOfClass(
+                className: $short,
+                ownerClass: $ownerClass,
+                imports: $imports,
+                visiting: [],
+            ),
+            default => $this->formatPhpTypeForNamespace($member, $namespace),
+        };
+    }
+
+    /**
+     * The payload of a nested generated class: its imported `<Class>Payload`, or for a union interface
+     * the union of its members' payloads.
+     *
+     * PHPStan refuses a type alias that reaches itself ("Circular definition"), through an import
+     * included. So a class that names itself, and an edge between two classes that reach each other
+     * whose target sorts AFTER its owner, is the wider `array<string, mixed>` instead. Inside a cycle
+     * the remaining edges all point down the name order, so none of them closes a loop again, and
+     * every other edge keeps its shape: `Widget` ⇄ `Gadget` keeps `part: GadgetPayload` and widens
+     * `owner` alone.
+     *
+     * @param array<string, string> $imports alias => class
+     * @param list<string> $visiting the union interfaces already entered
+     */
+    private function laravelPayloadOfClass(string $className, string $ownerClass, array &$imports, array $visiting): string
+    {
+        $members = $this->laravelPayloadUnionMembers($className);
+        if ($members !== null) {
+            if ($members === [] || in_array($className, $visiting, true)) {
+                return 'array<string, mixed>';
+            }
+            $shapes = [];
+            foreach ($members as $memberClass) {
+                $shapes[] = $this->laravelPayloadOfClass(
+                    className: $this->shortClassName($memberClass),
+                    ownerClass: $ownerClass,
+                    imports: $imports,
+                    visiting: [...$visiting, $className],
+                );
+            }
+
+            return implode('|', array_values(array_unique($shapes)));
+        }
+
+        if ($className === $ownerClass || (strcmp($ownerClass, $className) < 0 && $this->laravelPayloadReaches($className, $ownerClass))) {
+            return 'array<string, mixed>';
+        }
+        $alias = $this->laravelPayloadAlias($className);
+        $imports[$alias] = $this->laravelDtoClassRef($className);
+
+        return $alias;
+    }
+
+    /**
+     * The member classes of a class rendered as an interface — a union component, a discriminated base
+     * — or null for a class of its own, which declares a payload.
+     *
+     * @return list<string>|null
+     */
+    private function laravelPayloadUnionMembers(string $className): ?array
+    {
+        if (
+            $this->laravelIsAllOfDiscriminatorBase($className)
+            || (array_key_exists($className, $this->discriminatorSchemas) && $this->laravelDiscriminatorBaseIsInterface($className))
+        ) {
+            return array_values(array_map($this->shortClassName(...), $this->discriminatorSchemas[$className]['mapping']));
+        }
+        $schema = $this->dtoSchemas[$className] ?? null;
+        if (is_array($schema) && $this->rendersAsUnion($schema)) {
+            return array_map($this->shortClassName(...), $this->laravelUnionComponentMembers($className));
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the payload of `$from` names `$to`, directly or through other payloads.
+     */
+    private function laravelPayloadReaches(string $from, string $to): bool
+    {
+        $seen = [$from => true];
+        $queue = [$from];
+        while ($queue !== []) {
+            $current = array_pop($queue);
+            foreach ($this->laravelPayloadEdges($current) as $next) {
+                if ($next === $to) {
+                    return true;
+                }
+                if (!array_key_exists($next, $seen)) {
+                    $seen[$next] = true;
+                    $queue[] = $next;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The generated classes one class's payload names, union interfaces read through to their members.
+     * A superset is safe here — it only turns an edge wider — so every class a property type mentions
+     * counts.
+     *
+     * @return list<string>
+     */
+    private function laravelPayloadEdges(string $className): array
+    {
+        if (array_key_exists($className, $this->laravelPayloadEdgesCache)) {
+            return $this->laravelPayloadEdgesCache[$className];
+        }
+        $this->laravelPayloadEdgesCache[$className] = [];
+
+        $edges = [];
+        $members = $this->laravelPayloadUnionMembers($className);
+        if ($members !== null) {
+            $edges = $members;
+        } else {
+            foreach ($this->getSchemaProperties($className) as $property) {
+                preg_match_all('/[A-Za-z_\\\][A-Za-z0-9_\\\]*/', $property['type'], $names);
+                foreach ($names[0] as $name) {
+                    $short = $this->shortClassName($name);
+                    if (array_key_exists($short, $this->dtoSchemas)) {
+                        $edges[] = $short;
+                    }
+                }
+            }
+        }
+        $expanded = [];
+        foreach (array_values(array_unique($edges)) as $edge) {
+            $expanded[] = $edge;
+            foreach ($this->laravelPayloadUnionMembers($edge) ?? [] as $member) {
+                $expanded[] = $member;
+            }
+        }
+
+        return $this->laravelPayloadEdgesCache[$className] = array_values(array_unique($expanded));
+    }
+
+    /**
+     * The members of a type string split at `$separator` outside `<…>` and `{…}`.
+     *
+     * @return list<string>
+     */
+    private function laravelPayloadTopLevelMembers(string $type, string $separator = '|'): array
+    {
+        $members = [];
+        $depth = 0;
+        $current = '';
+        foreach (str_split($type) as $character) {
+            $depth += match ($character) {
+                '<', '{' => 1,
+                '>', '}' => -1,
+                default => 0,
+            };
+            if ($character === $separator && $depth === 0) {
+                $members[] = trim($current);
+                $current = '';
+
+                continue;
+            }
+            $current .= $character;
+        }
+        $members[] = trim($current);
+
+        return array_values(array_filter($members, static fn(string $member): bool => $member !== ''));
     }
 
     /**
@@ -560,11 +944,11 @@ trait RendersLaravelDto
         // TypeError — a 500 after the validator said yes. A union such as `int|string` is left alone:
         // there `"5"` is a legitimate string.
         $raw = match ($param['scalarCoercion']) {
-            'int' => sprintf('self::toIntValue(%s)', $raw),
-            'float' => sprintf('self::toFloatValue(%s)', $raw),
-            'bool' => sprintf('self::toBoolValue(%s)', $raw),
+            'int' => sprintf('self::openApiIntValue(%s)', $raw),
+            'float' => sprintf('self::openApiFloatValue(%s)', $raw),
+            'bool' => sprintf('self::openApiBoolValue(%s)', $raw),
             default => $this->laravelPropertyAcceptsInt($param['declaredType'])
-                ? sprintf('self::toIntIfIntegral(%s)', $raw)
+                ? sprintf('self::openApiIntIfIntegral(%s)', $raw)
                 : $raw,
         };
         // `BoxA|DateTimeImmutable`: a string that is no enum case is the date. Parsed behind the
@@ -672,13 +1056,13 @@ trait RendersLaravelDto
                 'array_map(static fn(int|string|null $item): ?%1$s => $item === null ? null : %1$s::from(%3$s), %2$s)',
                 $this->shortClassName($itemClass),
                 $containerRaw,
-                $this->laravelIsIntBackedEnum($itemClass) ? 'self::toIntValue($item)' : '$item',
+                $this->laravelIsIntBackedEnum($itemClass) ? 'self::openApiIntValue($item)' : '$item',
             ),
             $itemClass !== null && $this->laravelIsEnumClass($itemClass) => sprintf(
                 'array_map(static fn(int|string $item): %1$s => %1$s::from(%3$s), %2$s)',
                 $this->shortClassName($itemClass),
                 $containerRaw,
-                $this->laravelIsIntBackedEnum($itemClass) ? 'self::toIntValue($item)' : '$item',
+                $this->laravelIsIntBackedEnum($itemClass) ? 'self::openApiIntValue($item)' : '$item',
             ),
             // The ITEM is built exactly the way a scalar nested value is — through the one place
             // that knows a discriminated union base is an interface with no `fromValidated()` to
@@ -705,7 +1089,7 @@ trait RendersLaravelDto
             // query string carries `?ids[]=3` as `["3"]`, which passed `ids.*: integer` and reached a
             // property documented `array<int>` as strings.
             $param['itemScalarCoercion'] !== null => sprintf(
-                'array_map(self::to%sValue(...), %s)',
+                'array_map(self::openApi%sValue(...), %s)',
                 ucfirst($param['itemScalarCoercion']),
                 $containerRaw,
             ),
@@ -800,14 +1184,14 @@ trait RendersLaravelDto
 
         $isMap = static fn(string $container): bool => preg_match('/^\??array<\s*(?:string|int)\s*,/', $container) === 1;
         $row = $isMap($outer)
-            ? sprintf('self::toJsonObjects(array_map(%s, $row))', $itemMapper)
+            ? sprintf('self::openApiJsonObjects(array_map(%s, $row))', $itemMapper)
             : sprintf('array_map(%s, array_values($row))', $itemMapper);
         $rowClosure = str_starts_with($outer, '?')
             ? sprintf('static fn(?array $row): array|object|null => $row === null ? null : %s', $row)
             : sprintf('static fn(array $row): array|object => %s', $row);
 
         return $isMap($type)
-            ? sprintf('self::toJsonObjects(array_map(%s, %s))', $rowClosure, $access)
+            ? sprintf('self::openApiJsonObjects(array_map(%s, %s))', $rowClosure, $access)
             : sprintf('array_map(%s, array_values(%s))', $rowClosure, $access);
     }
 
@@ -884,8 +1268,8 @@ trait RendersLaravelDto
             }
 
             return $nullable
-                ? sprintf('%s === null ? null : self::toJsonObjects(%s)', $propertyAccess, $formatted)
-                : sprintf('self::toJsonObjects(%s)', $formatted);
+                ? sprintf('%s === null ? null : self::openApiJsonObjects(%s)', $propertyAccess, $formatted)
+                : sprintf('self::openApiJsonObjects(%s)', $formatted);
         }
 
         if ($this->laravelEnumClass($property) !== null) {
@@ -903,12 +1287,12 @@ trait RendersLaravelDto
         // casts for exactly that reason. Nothing third-party sits in the way here. The cast is deep: a
         // free-form value can nest maps at any level, and each one is an object on the wire.
         if (($property['isMap'] ?? null) === true) {
-            // `toJsonObjects()` converts ARRAYS and hands anything else back untouched, so a map whose
+            // `openApiJsonObjects()` converts ARRAYS and hands anything else back untouched, so a map whose
             // VALUES are DTOs or enums has to be flattened first — otherwise the objects reach
             // `json_encode()`, which sees only public state and writes `{}` for a DTO whose properties
             // are private. `array_map()` over one array keeps the string keys, so the map survives.
             // A value the document types as an object — `{type: object}`, or an object member of a
-            // union without an array one — is `{}` when empty; `toJsonObjects()` alone wrote the empty
+            // union without an array one — is `{}` when empty; `openApiJsonObjects()` alone wrote the empty
             // value back as `[]`, since `array_is_list([])` holds.
             $valueClass = $this->laravelDtoItemClass($property);
             $objectValues = $valueClass === null ? $this->laravelObjectItemWriter($property) : null;
@@ -919,8 +1303,8 @@ trait RendersLaravelDto
             };
 
             return $nullable
-                ? sprintf('%s === null ? null : self::toJsonObjects(%s)', $propertyAccess, $mapped)
-                : sprintf('self::toJsonObjects(%s)', $mapped);
+                ? sprintf('%s === null ? null : self::openApiJsonObjects(%s)', $propertyAccess, $mapped)
+                : sprintf('self::openApiJsonObjects(%s)', $mapped);
         }
 
         if ($this->laravelDtoClass($property) !== null || $this->laravelInlineDiscriminator($property) !== null) {
@@ -936,7 +1320,7 @@ trait RendersLaravelDto
             $itemSchema = $this->laravelConstraintsFor($property)['items'] ?? null;
             $mapper = sprintf(
                 'static fn(?array $item): ?object => $item === null ? null : %s',
-                is_array($itemSchema) ? $this->laravelObjectFromSchema($itemSchema, '$item', 0) : 'self::toJsonObjects($item)',
+                is_array($itemSchema) ? $this->laravelObjectFromSchema($itemSchema, '$item', 0) : 'self::openApiJsonObjects($item)',
             );
 
             return $nullable
@@ -955,7 +1339,7 @@ trait RendersLaravelDto
 
         // A list whose items are objects only through a union or an `allOf`, or one list further down
         // (`items: {anyOf: [{type: object}, {type: integer}]}`, `items: {type: array, items: {type:
-        // object}}`): an empty item is `{}`. `toJsonValue()` cannot tell it from an empty list and
+        // object}}`): an empty item is `{}`. `openApiJsonValue()` cannot tell it from an empty list and
         // wrote `[]`; the writer asks the schema instead.
         $objectItems = $this->laravelObjectItemWriter($property);
         if ($objectItems !== null) {
@@ -965,14 +1349,26 @@ trait RendersLaravelDto
         }
 
         // A container whose type says nothing about its items — the items are a union of classes, or
-        // the property itself is a union of a list and a map — is written through `toJsonValue()`: a
+        // the property itself is a union of a list and a map — is written through `openApiJsonValue()`: a
         // DTO item as its `toArray()`, which `json_encode()` would otherwise write as `{}` from private
         // state. A union that admits a map goes out keyed as the value is, as in runtime mode;
         // `array_values()` turned `{"702": "label"}` into `["label"]`.
         if ($this->laravelIsUntypedContainer($property)) {
             $wire = ($property['isShapeUnion'] ?? false) === true
-                ? sprintf('self::toJsonValue(%s)', $propertyAccess)
-                : sprintf('array_map(self::toJsonValue(...), array_values(%s))', $propertyAccess);
+                ? sprintf('self::openApiJsonValue(%s)', $propertyAccess)
+                : sprintf('array_map(self::openApiJsonValue(...), array_values(%s))', $propertyAccess);
+            // A list-or-map union holds `{}` and `{"0": 1}` as the PHP lists `[]` and `[1]`;
+            // `fromValidated()` noted the keys the body sent an object for.
+            if ($this->holdsJsonObjectAsList($property)) {
+                $wire = sprintf(
+                    '(in_array(%s, $this->receivedJsonObjectKeys, true) && is_array(%s) && array_is_list(%s) ? (object)%s : %s)',
+                    $this->phpStringLiteral($property['openApiName']),
+                    $propertyAccess,
+                    $propertyAccess,
+                    $wire,
+                    $wire,
+                );
+            }
 
             return $nullable ? sprintf('%s === null ? null : %s', $propertyAccess, $wire) : $wire;
         }
@@ -992,7 +1388,7 @@ trait RendersLaravelDto
             // `anyOf: [{anyOf: [{type: object}, {type: boolean}]}, {type: array}]`: the object member sits
             // in a nested union, and `array_values()` wrote `{"a": 1}` back as `[1]`. The array may be
             // either, so it goes out keyed as it is.
-            $admittedTypes = $this->laravelAdmittedJsonTypes($this->laravelConstraintsFor($property));
+            $admittedTypes = $this->admittedJsonTypes($this->laravelConstraintsFor($property));
             if (count($topLevelMembers) > 1 && $admittedTypes !== null && in_array('object', $admittedTypes, true)) {
                 return $propertyAccess;
             }
@@ -1054,7 +1450,7 @@ trait RendersLaravelDto
     /**
      * The expression that writes the array `$access`, which the document types as an object with
      * schema `$schema`, as a JSON object. Where the schema says what its VALUES are — a map of objects,
-     * a map of lists of objects — each value is written by that schema too: `toJsonObjects()` alone
+     * a map of lists of objects — each value is written by that schema too: `openApiJsonObjects()` alone
      * guessed every level below with `array_is_list()`, and an empty object two containers down went
      * out as `[]`.
      *
@@ -1069,12 +1465,12 @@ trait RendersLaravelDto
             : null;
 
         return $valueWriter === null
-            ? sprintf('self::toJsonObjects(%s)', $access)
+            ? sprintf('self::openApiJsonObjects(%s)', $access)
             : sprintf('(object)array_map(%s, %s)', $valueWriter, $access);
     }
 
     /**
-     * The closure that writes one value by its schema when the schema says something `toJsonObjects()`
+     * The closure that writes one value by its schema when the schema says something `openApiJsonObjects()`
      * cannot see — an object, or a list that holds one at some depth — or null when the value can be
      * left to it.
      *
@@ -1082,7 +1478,7 @@ trait RendersLaravelDto
      */
     private function laravelValueFromSchema(array $schema, int $depth): ?string
     {
-        $types = $depth > self::LARAVEL_SHAPE_PATH_DEPTH ? null : $this->laravelAdmittedJsonTypes($schema);
+        $types = $depth > self::LARAVEL_SHAPE_PATH_DEPTH ? null : $this->admittedJsonTypes($schema);
         if ($types === null) {
             return null;
         }
@@ -1092,7 +1488,7 @@ trait RendersLaravelDto
             return sprintf(
                 'static fn(mixed $item): mixed => is_array($item) ? %s : %s',
                 $this->laravelObjectFromSchema($schema, '$item', $depth),
-                $composed ? 'self::toJsonValue($item)' : '$item',
+                $composed ? 'self::openApiJsonValue($item)' : '$item',
             );
         }
         $items = $schema['items'] ?? null;
@@ -1111,7 +1507,7 @@ trait RendersLaravelDto
      * and no array — `{type: object}`, `anyOf: [{type: object}, {type: integer}]`, `allOf: [{type:
      * object}]` — possibly under further lists (`items: {type: array, items: {type: object}}`). An
      * array there IS the object, so it is written as one, `{}` when empty; anything else goes through
-     * `toJsonValue()`. Null when the container is not such a list or map, or the items could also be
+     * `openApiJsonValue()`. Null when the container is not such a list or map, or the items could also be
      * an array: a union with an array member is left to the value, as before.
      *
      * @param SchemaProperty $property
@@ -1123,7 +1519,7 @@ trait RendersLaravelDto
         }
         $constraints = $this->laravelConstraintsFor($property);
         $isMap = ($property['isMap'] ?? null) === true;
-        $containerTypes = $this->laravelAdmittedJsonTypes($constraints);
+        $containerTypes = $this->admittedJsonTypes($constraints);
         if ($containerTypes === null || array_values(array_diff($containerTypes, ['null'])) !== [$isMap ? 'object' : 'array']) {
             return null;
         }
@@ -1131,7 +1527,7 @@ trait RendersLaravelDto
         $schema = $constraints[$isMap ? 'additionalProperties' : 'items'] ?? null;
         $depth = 0;
         while (is_array($schema)) {
-            $types = $this->laravelAdmittedJsonTypes($schema);
+            $types = $this->admittedJsonTypes($schema);
             if ($types === null) {
                 return null;
             }
@@ -1139,12 +1535,12 @@ trait RendersLaravelDto
                 // A list of `{type: object}` items, at the top, is already written by the list-of-maps
                 // mapper; this writer is for what that one does not reach.
                 // A union member beside the object may be a generated class or an enum, which
-                // `toJsonValue()` writes; a plain `type: object` leaves nothing but null beside an array.
+                // `openApiJsonValue()` writes; a plain `type: object` leaves nothing but null beside an array.
                 $composed = array_intersect(['anyOf', 'oneOf', 'allOf'], array_keys($schema)) !== [];
                 $writer = sprintf(
                     'static fn(mixed $item): mixed => is_array($item) ? %s : %s',
                     $this->laravelObjectFromSchema($schema, '$item', 0),
-                    $composed ? 'self::toJsonValue($item)' : '$item',
+                    $composed ? 'self::openApiJsonValue($item)' : '$item',
                 );
                 for ($level = 0; $level < $depth; $level++) {
                     $writer = sprintf('static fn(mixed $row): mixed => is_array($row) ? array_map(%s, array_values($row)) : $row', $writer);
@@ -1178,7 +1574,7 @@ trait RendersLaravelDto
     private function laravelNeedsJsonValueHelper(array $properties): bool
     {
         foreach ($properties as $property) {
-            if (($property['writeOnly'] ?? null) !== true && ($this->laravelIsUntypedContainer($property) || str_contains($this->laravelToArrayExpression($property), 'self::toJsonValue('))) {
+            if (($property['writeOnly'] ?? null) !== true && ($this->laravelIsUntypedContainer($property) || str_contains($this->laravelToArrayExpression($property), 'self::openApiJsonValue('))) {
                 return true;
             }
         }
@@ -1220,7 +1616,7 @@ trait RendersLaravelDto
         // write as `{}` — typed by the interface every Laravel DTO implements rather than by the item
         // class. Laravel mode flattens `allOf`, so a variant `allOf: [$ref Base, {…}]` does NOT extend
         // `Base`, yet the schema admits it wherever `Base` is: typed `Base $item`, a map of variants was
-        // a TypeError in `toArray()`. `toJsonObjects()` leaves a non-array alone, so a cast item survives
+        // a TypeError in `toArray()`. `openApiJsonObjects()` leaves a non-array alone, so a cast item survives
         // the map cast that follows it.
         return $itemNullable
             ? 'static fn(?JsonSerializable $item): mixed => $item?->jsonSerialize()'
@@ -1241,6 +1637,33 @@ trait RendersLaravelDto
     {
         $this->laravelClassesWithInterpreter = [];
         $this->laravelRecursiveFolds = [];
+    }
+
+    /**
+     * The path, header and cookie parameters of a parameters DTO, OpenAPI name => `in`, in document
+     * order: Laravel validates the query string and the body only, so the code validating the request
+     * has to bring these in itself — without them a required one's `present` rule fails on every
+     * request. Empty for any other class.
+     *
+     * @return array<string, string>
+     */
+    private function laravelParameterLocations(string $className): array
+    {
+        if (!array_key_exists($className, $this->parameterPayloadClasses)) {
+            return [];
+        }
+        $locations = [];
+        $properties = $this->dtoSchemas[$className]['properties'] ?? [];
+        foreach (is_array($properties) ? $properties : [] as $name => $schema) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $name = (string)$name;
+            $in = is_array($schema) ? ($schema['x-parameter-in'] ?? null) : null;
+            if (in_array($in, ['path', 'header', 'cookie'], true)) {
+                $locations[$name] = $in;
+            }
+        }
+
+        return $locations;
     }
 
     /**
@@ -1279,12 +1702,8 @@ trait RendersLaravelDto
         // `header` or `cookie` is elsewhere, and without being brought in its `present` rule failed
         // on every request — the FormRequest answered 422 whatever was sent.
         $located = ['path' => [], 'header' => [], 'cookie' => []];
-        $properties = $this->dtoSchemas[$dtoClassName]['properties'] ?? [];
-        foreach (is_array($properties) ? $properties : [] as $name => $schema) {
-            $in = is_array($schema) ? ($schema['x-parameter-in'] ?? null) : null;
-            if (is_string($name) && is_string($in) && array_key_exists($in, $located)) {
-                $located[$in][] = $name;
-            }
+        foreach ($this->laravelParameterLocations($dtoClassName) as $name => $in) {
+            $located[$in][] = $name;
         }
 
         return $this->renderPhpTemplate('formrequest.laravel.php.twig', [
@@ -1292,6 +1711,7 @@ trait RendersLaravelDto
             'imports' => $imports,
             'className' => $dtoClassName . 'FormRequest',
             'dtoClassName' => $dtoClassName,
+            'payloadAlias' => $this->laravelPayloadAlias($dtoClassName),
             'hasInterpreter' => $hasInterpreter,
             'pathParameters' => $located['path'],
             'headerParameters' => $located['header'],
@@ -1636,5 +2056,21 @@ trait RendersLaravelDto
         }
 
         return false;
+    }
+
+    /**
+     * The wire-format trait of this mode, one copy per namespace — see `renderGeneratedTraitFile()`.
+     */
+    private function renderLaravelWireFormatTrait(string $namespace): string
+    {
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: $this->wireFormatTraitName(),
+            purpose: ' * How the Laravel-mode DTOs read a validated value and write themselves to JSON: the scalar'
+                . "\n * coercions `fromValidated()` applies, the JSON-object writers `toArray()` uses, and"
+                . "\n * `jsonSerialize()`; and the blank-string rule every rule list is wrapped in, with the raw-body"
+                . "\n * checks `withValidator()` runs.",
+            body: rtrim($this->renderTwig('trait.laravel.shared-helpers.php.twig', [])) . "\n\n" . rtrim($this->renderTwig('trait.laravel.wire-format.php.twig', [])),
+        );
     }
 }

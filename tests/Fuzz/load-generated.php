@@ -16,7 +16,7 @@ declare(strict_types=1);
  * autoloader costs twenty generations.
  */
 
-require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require dirname(__DIR__) . '/bootstrap.php';
 
 while (($line = fgets(STDIN)) !== false) {
     [$directory, $namespace] = explode("\t", rtrim($line, "\n"));

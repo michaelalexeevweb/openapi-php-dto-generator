@@ -17,29 +17,66 @@ Back to the [README](README.md).
 ## Generate DTO classes from YAML OpenAPI spec
 
 **Default — use the runtime services straight from the installed package.** Omit the
-`--dto-generator-*` options: the generated DTOs reference the runtime classes from
+`--runtime-services-*` options: the generated DTOs reference the runtime classes from
 `vendor/` (`OpenapiPhpDtoGenerator\Contract\…`), so nothing is copied and updates come
 through `composer update`:
 
 ```bash
 composer openapi:generate-dto -- \
-  --file=OpenApiExamples/test.yaml \
+  --file=OpenApiExamples/example-3.0.yaml \
   --directory=generated/test \
   --namespace=Generated\\Test
 ```
 
 **Optional — vendor a private copy of the runtime services** into your project (e.g. to
-commit them or decouple from the package). Pass `--dto-generator-directory`; the generated
+commit them or decouple from the package). Pass `--runtime-services-directory`; the generated
 DTOs then reference that copied namespace instead of `vendor/`:
 
 ```bash
 composer openapi:generate-dto -- \
-  --file=OpenApiExamples/test.yaml \
+  --file=OpenApiExamples/example-3.0.yaml \
   --directory=generated/test \
   --namespace=Generated\\Test \
-  --dto-generator-directory=Common \
-  --dto-generator-namespace=Generated\\Common
+  --runtime-services-directory=Common \
+  --runtime-services-namespace=Generated\\Common
 ```
+
+**Framework modes — one copy of the shared traits.** A symfony, laravel, laravel-data or yii3 DTO keeps
+its own schema in constants and `use`s the mode's traits (`OpenApi<Mode>Validation`,
+`OpenApi<Mode>WireFormat`) for the code every DTO shares. By default each namespace of DTOs gets its own
+copy next to them — with many documents or `--ref` targets that is one identical copy per namespace.
+`--traits-directory` writes them once instead, and every DTO imports them from there:
+
+```bash
+composer openapi:generate-dto -- \
+  --file=specs/orders/api.yml \
+  --directory=src/Generated/Orders \
+  --namespace=App\\Generated\\Orders \
+  --mode=symfony \
+  --traits-directory=src/Generated/Traits \
+  --traits-namespace=App\\Generated\\Traits
+```
+
+```php
+namespace App\Generated\Orders;
+
+use App\Generated\Traits\OpenApiSymfonyValidation;
+
+final class Order
+{
+    use OpenApiSymfonyValidation;
+```
+
+A trait's bytes depend only on the mode and the target versions, never on the document, so every run and
+every document that points at the same directory writes the same file. The directory is shared, not
+owned: only the trait files are written there, a file of that name that is not generated is refused, and
+a schema class of the same name in the traits namespace stops the run.
+
+**Switching an existing project to `--traits-directory`:** after the switch, delete the old
+`OpenApi*Validation.php` / `OpenApi*WireFormat.php` copies next to your DTOs. `--directory` is regenerated
+whole, so its copies go by themselves, but a `--ref` target directory is never cleaned: its copies stay
+behind, unused, and still declare the traits in that namespace. The run names each one it finds there
+with a warning.
 
 Parameters:
 
@@ -48,12 +85,17 @@ Parameters:
 | `--file` | `-f` | ✅ | Path to OpenAPI spec file (YAML or JSON), or a mask (`specs/*/api.yml`) that generates every matching document in one run, with `{1}`, `{2}`… in `--directory` and `--namespace` — see [Many documents in one run](#many-documents-in-one-run). |
 | `--directory` | `-d` | ✅ | Output directory for generated DTOs. It is regenerated whole — what is not generated is deleted — so it must hold nothing else: the working directory or one above it, a project root (`.git`, `composer.json`) and a directory holding the document are refused. |
 | `--namespace` | | | Explicit DTO namespace (derived from `--directory` if omitted) |
-| `--dto-generator-directory` | | | **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. |
-| `--dto-generator-namespace` | | | Namespace for the copied runtime services. Only has effect together with `--dto-generator-directory`. |
-| `--attributes` | | | Generation mode: `runtime` (default — DTOs use this library's runtime), `symfony` (DTOs decorated with Symfony Validator/Serializer attributes), `laravel` (a plain DTO plus a `FormRequest` with `rules()`), `laravel-data` (one `spatie/laravel-data` class per schema) or `yii3` (a `yiisoft/input-http` class per schema). See [Five modes](README.md#five-modes). |
-| `--with-psr7` | | | Also copy the PSR-7 deserializer (`DtoDeserializerPsr7`) when vendoring the runtime via `--dto-generator-directory`. Requires `symfony/psr-http-message-bridge` in the consuming project. |
-| `--symfony-path-params` | | | With `--attributes=symfony`: also generate `<Operation>PathParams`, a DTO of the operation's path parameters, for a value resolver of your own. See [Path parameters as a DTO](README.symfony.md#path-parameters-as-a-dto). Ignored with a warning in other modes. |
-| `--laravel-form-request` / `--no-laravel-form-request` | | | With `--attributes=laravel`: on by default. `--no-laravel-form-request` writes the DTOs without their `<Dto>FormRequest`, for a project with `illuminate/validation` but no `laravel/framework`. See [Without `laravel/framework`](README.laravel.md#without-laravelframework). Ignored with a warning in other modes. |
+| `--runtime-services-directory` | | | Runtime mode. **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. Ignored with a warning in the framework modes. Was `--dto-generator-directory` in 2.x. |
+| `--runtime-services-namespace` | | | Namespace for the copied runtime services. Only has effect together with `--runtime-services-directory`; derived from the directory if omitted. Was `--dto-generator-namespace` in 2.x. |
+| `--traits-directory` | | | Framework modes. Write the mode's shared traits (`OpenApi<Mode>Validation`, `OpenApi<Mode>WireFormat`) once into this directory — relative to the current working directory, or absolute — and import them into every DTO, instead of one copy next to the DTOs of each namespace (the default). See [Framework modes — one copy of the shared traits](#generate-dto-classes-from-yaml-openapi-spec). Ignored with a warning in runtime mode. |
+| `--traits-namespace` | | | Namespace of `--traits-directory`; derived from the directory if omitted (`src/Generated/Traits` → `Src\Generated\Traits`). |
+| `--dto-generator-directory`, `--dto-generator-namespace` | | | **Renamed in 3.0** — fail with exit code 1. Use `--runtime-services-directory` / `--runtime-services-namespace`. |
+| `--mode` | | | Generation mode, optionally with the lowest version of its framework the code must run on: `<mode>[:<version>]`. Modes: `runtime` (default — DTOs use this library's runtime), `symfony` (DTOs decorated with Symfony Validator/Serializer attributes), `laravel` (a plain DTO plus a `FormRequest` with `rules()`), `laravel-data` (one `spatie/laravel-data` class per schema) or `yii3` (a `yiisoft/input-http` class per schema). See [Five modes](README.md#five-modes). The version is a major (`symfony:8` = 8.0) or major.minor (`symfony:8.2`); `runtime` takes none. Without one, the oldest supported version — see [Target versions](#target-versions). A version below that floor (symfony 7.4, laravel 11.1, laravel-data 4.23) is refused with exit code 1: `--mode=symfony:7.1`, `laravel:10`, `laravel-data:3`. yii3 names no single package version, so its version is not checked. |
+| `--php` | | | The lowest PHP version the generated code must run on (`8.4`, `8.5`). Default and floor 8.3 — the generated code uses typed class constants, so `--php=8.2` or lower is refused with exit code 1. See [Target versions](#target-versions). |
+| `--attributes` | | | **Removed in 3.0** — fails with exit code 1. Use `--mode` (`--attributes=symfony` is `--mode=symfony`); see [UPGRADE-3.0](UPGRADE-3.0.md). |
+| `--with-psr7` | | | Also copy the PSR-7 deserializer (`DtoDeserializerPsr7`) when vendoring the runtime via `--runtime-services-directory`. Requires `symfony/psr-http-message-bridge` in the consuming project. |
+| `--symfony-path-params` | | | With `--mode=symfony`: also generate `<Operation>PathParams`, a DTO of the operation's path parameters, for a value resolver of your own. See [Path parameters as a DTO](README.symfony.md#path-parameters-as-a-dto). Ignored with a warning in other modes. |
+| `--laravel-form-request` / `--no-laravel-form-request` | | | With `--mode=laravel`: on by default. `--no-laravel-form-request` writes the DTOs without their `<Dto>FormRequest`, for a project with `illuminate/validation` but no `laravel/framework`. See [Without `laravel/framework`](README.laravel.md#without-laravelframework). Ignored with a warning in other modes. |
 | `--ref` | | | Placement for an external `$ref` spec file, directory **or mask**: `<refFileOrDir>=<directory>=<namespace>`. A directory key maps every ref'd file inside it; a mask (`specs/*/common`) maps every directory it matches, with `{1}`, `{2}`… in the directory and namespace — see [Masks](#masks). Repeatable. The older two-part `<refFileOrDir>=<directory>` still works and takes its namespace from `--ref-namespace`. |
 | `--ref-namespace` | | | Namespace for a two-part `--ref`: `<refFileOrDir>=<namespace>`, same key. Repeatable. Not used with the three-part `--ref`. |
 | `--only` | | | Generate only the classes whose name matches this mask (`Order`, `Order*`), and every class they need. Repeatable. See [Part of a document](#part-of-a-document). |
@@ -70,12 +112,12 @@ Without `--ref`, a class from another document goes under the output directory, 
 gives: the document's directory relative to the root one, each segment in class-name case —
 `models/money.yml` becomes `<namespace>\Models` in `<directory>/Models/`. A `common` directory follows the
 `Common` convention instead when the output path has a segment to rebase it on, as long as the place it
-rebases to is inside a directory you chose (`--directory`, `--dto-generator-directory`, a `--ref` target).
+rebases to is inside a directory you chose (`--directory`, `--runtime-services-directory`, a `--ref` target).
 
 **A document may only read what you let it read, and only write where you said.** A `$ref` is resolved
 inside the root document's directory and below it; one that leaves it (`../shared/money.yml`, an absolute
 path, a link pointing out) is refused until you map that directory with `--ref`. Nothing a run writes lands
-outside `--directory`, `--dto-generator-directory` and the `--ref` targets: when the `common` convention
+outside `--directory`, `--runtime-services-directory`, `--traits-directory` and the `--ref` targets: when the `common` convention
 would, the run stops before writing and prints the `--ref` that puts the classes in that same place. Both
 guard against a document you did not write. To put a document's classes anywhere else — one place shared
 by several root documents, say — map its directory with `--ref`:
@@ -93,6 +135,21 @@ form spreads the same mapping over `--ref` and `--ref-namespace`, matched by key
 forms can be mixed. Mapping one key two different ways — two `--ref`s, or a three-part `--ref` plus a `--ref-namespace` —
 stops generation instead of letting one of them win. A path or namespace that itself contains `=` cannot be
 given in the three-part form.
+
+A class in such a shared place is written by every run that reaches it, so each run writes it the same way:
+**as its own document reads it.** Whether it is a request body — its FormRequest (laravel), `#[FromBody]`
+(yii3), the root-array check (laravel, laravel-data), the media types runtime mode keeps a JSON-only body to
+— comes from its own document's operations, never from the referring one's. An operation that posts such a
+class uses it as that document declares it; when that document never receives the class as a body, or not
+under the operation's media type, the run warns: declare the body in the class's own document too, or give
+the operation a schema of its own.
+
+The same holds for the setters symfony mode gives a class for a key a use site requires and the class does
+not declare (`hood: {allOf: [$ref Hood], required: [fin]}`): only the use sites in the class's own document
+count. A referring document that requires such a key of a shared class (`lid: {allOf: [{$ref:
+ext.yaml#/…/Hood}], required: [ear]}`) gets no setter for it, so the serializer drops `ear` and symfony
+refuses a payload that sends it; the run warns. Declare the key on the class, or require it in the class's
+own document.
 
 ### Masks
 
@@ -120,6 +177,48 @@ masks match stops generation — map it with an exact key or narrow the masks. A
 wildcard segment, or on a key without one, is refused before anything is generated. Quote the value, so
 the shell leaves the `*` alone.
 
+## Target versions
+
+The generated code is written for a TARGET: the lowest PHP and the lowest framework version it must run
+on. A newer target lets the generator use a newer language or framework feature where that makes the
+output better.
+
+The target comes from the command line ALONE. Without a version it is the minimum one:
+
+| Option | Default |
+|---|---|
+| `--php` | 8.3 |
+| `--mode=symfony` | symfony 7.4 |
+| `--mode=laravel` | Laravel 11.1 |
+| `--mode=laravel-data` | spatie/laravel-data 4.23 |
+| `--mode=yii3` | the oldest supported yiisoft packages: validator 2.6, hydrator 1.6, hydrator-validator 2.0, input-http 1.0 |
+
+Nothing is read from your composer.json or anything else on the machine, so the same command writes the
+same code on any machine — a CI runner, a colleague's laptop, a project that has just bumped a constraint.
+Every feature below is opt-in: it is on only when you name a version that has it, `--php=8.4` or
+`--mode=symfony:8.2`. A version that is not a major or major.minor number is an error, and so is a version
+on `--mode=runtime` (runtime DTOs depend on no framework; use `--php`). So is a version below the defaults
+above (`--php=8.2`, `--mode=symfony:7.1`, `laravel:10`, `laravel-data:3`): the code would still be the
+minimum profile's, which does not run there. The yii3 version is not checked — it names no single package.
+
+| Feature | Needs | Mode | What changes |
+|---|---|---|---|
+| A list or map of a discriminated union beside a scalar built by the serializer | symfony/serializer 8.2 | symfony | `items: {oneOf: [$ref Shape, {type: string}]}` — one discriminated union component (an interface with `#[DiscriminatorMap]`) beside `string` / `boolean` members — is typed `array<Shape\|string>` (a map `array<string, Shape\|string>`) with `#[Assert\Valid]`, and the serializer builds each object item through the discriminator: the getter hands out `Circle` / `Square` objects instead of decoded arrays. Below 8.2 the serializer does not denormalize union collection items, so the property stays a bare `array`. The verdict on every payload is the same; a tag the map does not name, or a member's missing field, is now a denormalization error at the item's path (`shapes[1]`, `shapes[0].side`). Not covered: a list of lists of the union (8.2 leaves those items decoded), an inline `oneOf` of classes with a `discriminator` (no interface carries its map, and `array<Circle\|Square>` is tried member by member, not by the tag), and an `integer` / `number` member (`42.0`). |
+| Shorter PHP 8.4 syntax in the generated method bodies | PHP 8.4 | symfony, laravel, laravel-data, yii3 | `new Foo($this)->bar()` instead of `(new Foo($this))->bar()`, and `array_any()` instead of a `foreach` that returns or breaks on its first hit (`$matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => …)`). A pure rewrite: every payload gets the same verdict, message and DTO as from the 8.3 output. Runtime DTOs carry no such code, so `--php` does not change them. Property hooks and asymmetric visibility are not used. |
+| Shorter PHP 8.5 syntax, and `#[NoDiscard]` on a copy method | PHP 8.5 | runtime, laravel, laravel-data, yii3 | A method that returns a changed copy is written `return clone($this, ['providedOpenApiKeys' => …]);` instead of a cloned `$copy` assigned and returned (laravel `withProvided()`, runtime `withUndeclaredProperties()`), and the last segment of a path is `array_last($segments)` instead of `$segments[array_key_last($segments)]` (laravel, laravel-data). Every method that returns a changed copy — `withProvided()` (laravel, yii3), `withoutProperty()` (yii3), `withUndeclaredProperties()` (runtime) — carries `#[NoDiscard]`, so `$dto->withProvided('note');` with its result dropped, a call that changes nothing, warns. The rest is a pure rewrite: same verdicts, messages and DTOs as the 8.3 output. The pipe operator is not used: no generated expression gets shorter with it. A generator running on an older PHP writes the same files, but cannot parse-check them itself. |
+
+Any version number is accepted — a feature is on when the target reaches its threshold, so a version this
+table has never heard of is simply a higher one.
+
+A PHP version above 8.5 changes nothing beyond 8.5's. A `deprecated: true` property keeps only the `@deprecated` docblock tag on every target — a request DTO's
+deprecated input is still read by the server, and PHP 8.4's `#[\Deprecated]` would warn it for doing
+exactly that.
+
+No Laravel version changes the output. Laravel 12.21's `boolean:strict` / `numeric:strict` are not written:
+a class another document `--ref`s is written by its own run and by the referring one, and a JSON body may
+reach it in one document and a form in the other — a static rule cannot be right for both, and the two runs
+must write one file. Both Laravel modes read the JSON types from the raw body in `withValidator()` instead.
+
 ## Many documents in one run
 
 A `--file` with `*`, `?` or `[…]` in it is a mask: one run generates every file it matches. `{1}`, `{2}`… in
@@ -144,8 +243,8 @@ The result is what one run per document would give — every document is generat
 same options — in one process, published together:
 
 - a document that fails stops the run before anything is written, and the error names the document;
-- two documents may emit the same file — a `--ref`'d document both use, a shared `--dto-generator-directory`
-  — as long as the bytes are the same; different contents at one path stop the run;
+- two documents may emit the same file — a `--ref`'d document both use, a shared `--runtime-services-directory`
+  or `--traits-directory` — as long as the bytes are the same; different contents at one path stop the run;
 - a mask that matches no file, or a `{n}` past the mask's last wildcard segment (or with a plain `--file`),
   is refused before anything is generated;
 - each document's `--directory` belongs to the run as described below; the directory of a document that

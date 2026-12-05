@@ -2,7 +2,7 @@
 
 [← back to the main README](README.md) · other modes: [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [yii3](README.yii3.md) · [support matrix](README.support-matrix.md) · [performance](README.performance.md)
 
-The default mode (`--attributes=runtime`, or simply omitted). DTOs implement `GeneratedDtoInterface`
+The default mode (`--mode=runtime`, or simply omitted). DTOs implement `GeneratedDtoInterface`
 and carry metadata methods; **this library's own services** do the work:
 
 | Service | Job |
@@ -13,17 +13,17 @@ and carry metadata methods; **this library's own services** do the work:
 
 ```bash
 composer openapi:generate-dto -- \
-  --file=OpenApiExamples/test.yaml \
+  --file=OpenApiExamples/example-3.0.yaml \
   --directory=generated/test \
   --namespace=Generated\\Test
-  # --attributes=runtime is the default
+  # --mode=runtime is the default
 ```
 
 ```php
-// generated in runtime mode (illustrative excerpt, not a class from test.yaml)
+// generated in runtime mode (illustrative excerpt, not a class from example-3.0.yaml)
 final class User implements GeneratedDtoInterface, Stringable
 {
-    // presence flags per property and source: $emailInRequest, $emailInQuery, $emailInPath, … (what was actually sent)
+    // one presence flag per property: $nameProvided, $emailProvided, … (what was actually sent)
 
     /**
      * @param string $name
@@ -36,7 +36,7 @@ final class User implements GeneratedDtoInterface, Stringable
         private readonly string|UnsetValue|null $email = UnsetValue::UNSET,
         private readonly Address|UnsetValue|null $address = UnsetValue::UNSET,
     ) {
-        $this->emailInRequest = $email !== UnsetValue::UNSET; // presence tracking (PATCH-friendly)
+        $this->emailProvided = $email !== UnsetValue::UNSET; // presence tracking (PATCH-friendly)
         // …
     }
 
@@ -50,7 +50,7 @@ final class User implements GeneratedDtoInterface, Stringable
         return $this->email !== UnsetValue::UNSET ? $this->email : null;
     }
 
-    // + isNameInRequest()/isNameRequired()/…, toArray(), jsonSerialize(),
+    // + isNameProvided()/isEmailProvided()/…, toArray(), jsonSerialize(),
     //   getNormalizationMap(), getAliases(), getConstraints() — consumed by the runtime services
 }
 ```
@@ -177,7 +177,7 @@ An optional property defaults to the `UnsetValue::UNSET` sentinel, so the DTO di
 "the client did not send this key" from "the client sent `null`":
 
 ```php
-if ($dto->isEmailInRequest()) {
+if ($dto->isEmailProvided()) {
     $user->setEmail($dto->getEmail()); // only touch what was actually sent
 }
 ```
@@ -188,12 +188,15 @@ default instead, and admits no null: `int|UnsetValue $page = 1`, `getPage(): int
 reads as the default. With `nullable: true` it stays `int|UnsetValue|null` and `?int`. A parameter with
 such a default is `int $limit = 10`, `getLimit(): int`.
 
-A parameter records where it came from instead: ask `isPageInQuery()` (or `…InPath()`, `…InHeader()`,
-`…InCookie()`) for a parameter, `isXInRequest()` for a body field.
+A parameter answers the same `isPageProvided()`: its location is fixed by the document, so "was it
+sent" is the whole question. Whether a property is `required`, and where a request carries it, live in
+`getNormalizationMap()` (`'required' => true`, `'in' => 'query'`). Only a name the document declares in
+SEVERAL locations — `id` in the path and in a cookie, emitted as `$id` and `$idCookie` — also gets one
+`is<Name>In<Location>()` per location, named after the wire name: `isIdInPath()`, `isIdInCookie()`.
 
 Symfony mode answers the same question with
 [`isXxxProvided()`](README.symfony.md#presence-tracking-patch--partial-updates), recorded by the
-setter; here it is a property of the object itself, and the DTO stays immutable.
+setter (or read off the value a `PropertyNormalizer` wrote); here it is a property of the object itself, and the DTO stays immutable.
 
 ### Binding parameters the way the spec says
 
@@ -202,7 +205,7 @@ serialization rules before casting:
 
 | Spec | Behaviour |
 |---|---|
-| `in: path` / `query` / `header` / `cookie` | the property is read ONLY from that source (`getParameterSources()`) |
+| `in: path` / `query` / `header` / `cookie` | the property is read ONLY from that source (the `in` of its `getNormalizationMap()` row) |
 | `deprecated` on a schema or an operation | the generated CLASS carries `@deprecated`, not only the property that declares it: a deprecated schema marks its own class, and a deprecated operation marks the request, parameter and response classes it produces (since 2.15.33) |
 | a parameter's `content` in a media type the runtime cannot decode | generation warns. Only JSON media types are decoded for a parameter, plus `application/x-www-form-urlencoded` for `in: querystring`; anything else emits a class the deserializer cannot fill |
 | a Path Item written as `$ref` | resolved from `#/components/pathItems/<name>` or `#/paths/<escaped path>`; keys the referencing item declares itself win. An EXTERNAL path item reference is refused with a message saying so — valid OpenAPI, not implemented here (since 2.15.32) |
@@ -234,7 +237,7 @@ OpenAPI puts that requirement on the response alone, so a request may omit it. I
 parameter therefore carries the `UnsetValue` sentinel and sits after the required ones, which means
 **construct these DTOs with named arguments**: a `readOnly` property declared before a required one
 moves behind it, and positional code binds different arguments than it used to (since 2.15.29 — before
-it, such a class could not be deserialized at all). `isXRequired()`, the key in `toArray()` and the
+it, such a class could not be deserialized at all). `'required'` in `getNormalizationMap()`, the key in `toArray()` and the
 `validate()` verdict are unchanged: the requirement still holds, on the response.
 
 Since 2.15.36 **every mode reads it this way.** Until then the rule was runtime-only, and the other
@@ -245,31 +248,27 @@ laravel and yii3 type it nullable, laravel-data types it `int|Optional`.
 
 ### Dates, and containers of dates
 
-`format: date` / `date-time` becomes a `DateTimeImmutable` property, and the reader gets two getters:
-the primary one formats the value the way the schema declares it, the `AsDateTime` twin hands back the
-object.
+`format: date` / `date-time` is a `DateTimeImmutable` — wherever it sits and however the document
+spells it: a plain property, `allOf: [{format: date}]`, a `oneOf` / `anyOf` branch, `type: [string,
+null]`, an item of a list or a value of a map. The getter hands back the object (since 3.0; before it the
+plain spelling's getter returned the formatted string and a `getXAsDateTime()` twin returned the object,
+while a wrapped spelling of the same schema already returned the object):
 
 ```php
-$dto->getOn();               // "2026-03-10"  — a `format: date` stays a date
-$dto->getAt();               // "2026-03-10T12:00:00.123456+03:00" — precision preserved
-$dto->getAtAsDateTime();     // the DateTimeImmutable
-```
+$dto->getOn();               // DateTimeImmutable — `format: date`
+$dto->getAt();               // DateTimeImmutable — `format: date-time`, sub-seconds kept
 
-A CONTAINER of dates gets the same pair, per item, and a map keeps its keys:
-
-```php
 // items: {type: string, format: date}
-$dto->getDates();            // ["2026-03-10", "2026-03-11"]
-$dto->getDatesAsDateTime();  // [DateTimeImmutable, DateTimeImmutable]
+$dto->getDates();            // [DateTimeImmutable, DateTimeImmutable]
 
 // additionalProperties: {type: string, format: date}
-$dto->getDatesByDay();       // ["mon" => "2026-03-09"]
-$dto->getDatesByDayAsDateTime();
+$dto->getDatesByDay();       // ["mon" => DateTimeImmutable]
 ```
 
-Serialization goes through the formatting getter, so `toArray()`, `toJson()` and `DtoNormalizer` all
-write what the schema asked for rather than the objects the property holds. Whether the items really
-are dates depends on the mode — see
+The wire form is the schema's: `toArray()`, `toJson()` and `DtoNormalizer` write `"2026-03-10"` for a
+`date` and `"2026-03-10T12:00:00.123456+03:00"` for a `date-time` (precision preserved), per item for a
+container, keys kept for a map. Reading stays as lenient as before. Whether the items of a container
+really are dates depends on the mode — see
 [Temporal container items](README.support-matrix.md#temporal-container-items).
 
 ### Containers inside containers
@@ -354,7 +353,7 @@ PSR-7 support requires the bridge in your project:
 composer require symfony/psr-http-message-bridge
 ```
 
-When vendoring the runtime into your project (`--dto-generator-directory`), pass `--with-psr7` to
+When vendoring the runtime into your project (`--runtime-services-directory`), pass `--with-psr7` to
 also copy `DtoDeserializerPsr7` alongside the other runtime services.
 
 ### Laravel
@@ -378,10 +377,63 @@ class UserController
 }
 ```
 
+## Long-running servers (FrankenPHP worker, RoadRunner, Swoole)
+
+A worker serves request after request from one PHP process, and Swoole runs several requests of one
+process as coroutines, so whatever a request leaves in static state the next one — or a concurrent one —
+sees. 3.0 keeps nothing of a request there.
+
+**What is static: metadata caches, nothing else.** The runtime services hold fourteen static caches
+(`DtoDeserializer`, `DtoNormalizer`, `DtoValidator`, `DtoServiceSupport`). Each is keyed by a class, an
+enum, a declared type name, a DTO source file or a `pattern` the document wrote, and holds what is derived
+from it alone: reflection, field maps, the emitted constraint literals, enum cases, compiled regexes. None
+is keyed by or holds a request value, so they stop growing once every class and pattern has been seen —
+their size is bounded by your API, not by traffic. The decoded body, the errors and the DTO being built
+are local to each call.
+
+**Why that is safe in a sequential worker.** The same class gives the same entry whichever request
+asked first, so a warm cache answers exactly as a cold one. One `DtoDeserializer` / `DtoNormalizer` from
+the container serves every request: what a call keeps while it runs (whether it decoded the body itself,
+the open union trials) lives on a private copy of the deserializer made for that call, and the
+validator's own per-call record is saved and restored in a `finally`.
+
+**Why it is safe in coroutines.** A coroutine switches only at I/O. The services read the request they
+are handed and do one file read of their own: a generated class's source, for its `use` imports, the
+first time a class whose docblock names an item class is met — once per class per process. A cache entry
+is computed and stored without a switch in between, and two coroutines that both miss compute and store
+the same value, so there is no lost update and no lock. The per-call copy above is what makes the one
+read harmless: before 3.0 the call state sat on the shared instance, so a request that started while
+another waited on that read and outlived it went on with the state the other one put back — a JSON `[]`
+for an object was taken for `{}`. `tests/Runtime/CoroutineInterleavingTest` replays that with fibers.
+
+**Request notes live in the DTO.** What the deserializer learns about a body that the typed fields cannot
+hold — a `{}` that a list-or-object field holds as `[]`, the undeclared keys a use-site `required` asks
+for — is kept on the DTO itself (`receivedJsonObjects`, `receivedUndeclaredKeys`) since 3.0. 2.x kept
+them in static `WeakMap`s keyed by the DTO: freed with it, but process-wide state all the same. A `clone`
+carries the notes along now.
+
+**The generated classes.** A DTO of any mode declares no static property — with one exception: a Laravel or
+laravel-data DTO whose `withValidator()` reads the raw JSON body has a `private static bool
+$openApiJsonShapesKnown`. It is raised only around the interpreter's pure-CPU pass — no I/O, no callback
+— lowered in a `finally`, and the errors are reported after it is down (reporting reaches the
+translator, which may load a file). Before 3.0 it stayed up while the errors were reported, so a
+coroutine switch there let another request lower it and the first one judge the rest of its payload with
+the shapes unknown. Symfony and yii3 DTOs are plain data; their framework's services do the rest.
+
+**Enforced by two tests.** `tests/Runtime/StaticStateGuardTest` reads the runtime services and contracts
+and the generated output of every golden snapshot (every mode, corpus and profile) and fails on a static
+property or a function-local `static $x` that its allow-list does not name, each entry with its one-line
+reason. `tests/Runtime/LongRunningProcessTest` serves 1500 interleaved requests — valid and refused, `{}`
+and `[]`, `null` and absent, undeclared keys, a discriminated union, dates, an enum, a map of objects,
+query and path parameters — in one process through the runtime services, the real Symfony serializer and
+validator, and Laravel's validator, with the services built once; every outcome must equal a fresh
+process's answer to the same request, the caches must not grow after the first pass, and the heap must
+stay within 128 KB.
+
 ## Trade-offs
 
 - The DTOs depend on this package at runtime (or on a vendored copy of the services — see
-  `--dto-generator-directory`).
+  `--runtime-services-directory`).
 - Validation failures are one aggregated exception, not a `ConstraintViolationList`. A Symfony
   application that wants violations should use [Symfony mode](README.symfony.md).
 - A map normalizes to `stdClass` so it always encodes as a JSON object — an empty one as `{}`,
@@ -399,11 +451,8 @@ class UserController
   object from the empty array. `toArray()` keeps the honest PHP view and still returns `[]`; every
   JSON exit casts. `DtoNormalizer::toJson()` and `validateAndNormalizeToJson()` since 2.15.27, the
   DTO's own exits from the start.
-- The per-class caches are static and populated without locking, which is safe in a long-running
-  runtime (Swoole / RoadRunner / FrankenPHP): every entry is derived from the class alone, so two
-  coroutines racing on the first request for one class compute and store the same value. Nothing
-  request-scoped is cached — the decoded body is local to each deserialization call, including when
-  the same service handles identical request bodies.
+- The per-class caches are static and filled without locking — safe on a long-running server, see
+  [Long-running servers](#long-running-servers-frankenphp-worker-roadrunner-swoole).
 
 The schema semantics every mode shares (list vs object, branch order in `oneOf`/`anyOf`,
 `unevaluated*`, `content*`, `$defs`, extended formats) are in

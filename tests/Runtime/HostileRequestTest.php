@@ -356,7 +356,7 @@ final class HostileRequestTest extends TestCase
                     server: ['CONTENT_TYPE' => $contentType],
                     content: 'name=ab&shape=round',
                 );
-                $this->assertRefused(request: $request, class: $namespace . '\\' . $class, message: 'Required parameter "name" not found');
+                $this->assertRefused(request: $request, class: $namespace . '\\' . $class, message: 'must be application/json, got Content-Type "' . $contentType . '"');
             }
         }
     }
@@ -393,9 +393,72 @@ final class HostileRequestTest extends TestCase
     }
 
     /**
+     * A JSON-only body whose fields are all optional has nothing missing to fail on, so a form post
+     * came out as an empty DTO. Any body that is not JSON is now refused for it — raw content, form
+     * fields or uploads alike — naming the Content-Type that arrived; no body at all is still an empty
+     * object, and every JSON spelling is still read.
+     */
+    public function testJsonOnlyBodyWithOnlyOptionalFieldsRefusesANonJsonBody(): void
+    {
+        $namespace = $this->generateJsonAndFormBodies();
+        $class = $namespace . '\NotesPostRequest';
+
+        foreach (['application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'text/plain', ''] as $contentType) {
+            $request = Request::create(
+                uri: '/notes',
+                method: 'POST',
+                server: $contentType === '' ? [] : ['CONTENT_TYPE' => $contentType],
+                content: 'title=ab',
+            );
+            if ($contentType === '') {
+                // `Request::create()` gives every POST a form Content-Type; a client may send none.
+                $request->headers->remove('Content-Type');
+            }
+            $expected = $contentType === '' ? 'Content-Type absent' : sprintf('Content-Type "%s"', $contentType);
+            $this->assertRefused(request: $request, class: $class, message: 'must be application/json, got ' . $expected);
+        }
+
+        $fieldsOnly = Request::create(uri: '/notes', method: 'POST', parameters: ['title' => 'ab']);
+        $this->assertRefused(request: $fieldsOnly, class: $class, message: 'must be application/json');
+
+        $upload = $this->root . '/note.txt';
+        file_put_contents($upload, 'alpha');
+        $filesOnly = Request::create(
+            uri: '/notes',
+            method: 'POST',
+            files: ['attachment' => new UploadedFile(path: $upload, originalName: 'note.txt', test: true)],
+            server: ['CONTENT_TYPE' => 'multipart/form-data; boundary=x'],
+        );
+        $this->assertRefused(request: $filesOnly, class: $class, message: 'must be application/json');
+
+        $empty = Request::create(uri: '/notes?title=ab', method: 'POST');
+        $this->assertSame('{}', (new DtoDeserializer())->deserialize($empty, $class)->toJson());
+
+        foreach (['application/json; charset=utf-8', 'application/vnd.x+json'] as $contentType) {
+            $json = Request::create(
+                uri: '/notes?title=zz',
+                method: 'POST',
+                server: ['CONTENT_TYPE' => $contentType],
+                content: '{"title":"ab"}',
+            );
+            $this->assertSame(expected: '{"title":"ab"}', actual: (new DtoDeserializer())->deserialize($json, $class)->toJson(), message: $contentType);
+        }
+
+        $form = Request::create(
+            uri: '/forms',
+            method: 'POST',
+            parameters: ['name' => 'ab'],
+            server: ['CONTENT_TYPE' => 'application/x-www-form-urlencoded'],
+            content: 'name=ab',
+        );
+        $this->assertSame('{"name":"ab"}', (new DtoDeserializer())->deserialize($form, $namespace . '\FormsPostRequest')->toJson());
+    }
+
+    /**
      * A multipart post carries uploads beside its fields, and a cross-site form can send them as
      * freely. A JSON body has no file in it, so a JSON-only body takes none, even for a property
-     * typed as one (`format: binary`); a body the document declares as multipart keeps its files.
+     * typed as one (`format: binary`): the multipart post is refused as a whole. A body the document
+     * declares as multipart keeps its files.
      */
     public function testJsonOnlyBodyIsNotFilledFromUploadedFiles(): void
     {
@@ -403,18 +466,18 @@ final class HostileRequestTest extends TestCase
         $upload = $this->root . '/upload.txt';
         file_put_contents($upload, 'alpha');
 
-        foreach (['BlobsPostRequest' => false, 'BlobsFormPostRequest' => true] as $class => $filled) {
-            $request = Request::create(
-                uri: '/blobs',
-                method: 'POST',
-                parameters: ['label' => 'ab'],
-                files: ['blob' => new UploadedFile(path: $upload, originalName: 'upload.txt', test: true)],
-                server: ['CONTENT_TYPE' => 'multipart/form-data; boundary=x'],
-            );
-            $dto = (new DtoDeserializer())->deserialize($request, $namespace . '\\' . $class);
-            $this->assertSame(expected: $filled, actual: $dto->getBlob() instanceof UploadedFile, message: $class);
-            $this->assertSame(expected: $filled ? 'ab' : null, actual: $dto->getLabel(), message: $class);
-        }
+        $request = fn(): Request => Request::create(
+            uri: '/blobs',
+            method: 'POST',
+            parameters: ['label' => 'ab'],
+            files: ['blob' => new UploadedFile(path: $upload, originalName: 'upload.txt', test: true)],
+            server: ['CONTENT_TYPE' => 'multipart/form-data; boundary=x'],
+        );
+        $this->assertRefused(request: $request(), class: $namespace . '\BlobsPostRequest', message: 'must be application/json');
+
+        $dto = (new DtoDeserializer())->deserialize($request(), $namespace . '\BlobsFormPostRequest');
+        $this->assertInstanceOf(UploadedFile::class, $dto->getBlob());
+        $this->assertSame('ab', $dto->getLabel());
     }
 
     /**
@@ -526,7 +589,7 @@ final class HostileRequestTest extends TestCase
                 server: ['CONTENT_TYPE' => $contentType],
                 content: 'name=ab&shape=round',
             );
-            $this->assertRefused(request: $form, class: $namespace . '\\' . $class, message: 'Required parameter "name" not found');
+            $this->assertRefused(request: $form, class: $namespace . '\\' . $class, message: 'must be application/json, got Content-Type "' . $contentType . '"');
         }
 
         $json = Request::create(
@@ -987,6 +1050,13 @@ final class HostileRequestTest extends TestCase
                 ]],
                 '/blobs' => ['post' => [
                     'requestBody' => ['content' => ['application/json' => ['schema' => $blob]]],
+                    'responses' => ['200' => ['description' => 'ok']],
+                ]],
+                '/notes' => ['post' => [
+                    'requestBody' => ['content' => ['application/json' => ['schema' => [
+                        'type' => 'object',
+                        'properties' => ['title' => ['type' => 'string'], 'attachment' => ['type' => 'string']],
+                    ]]]],
                     'responses' => ['200' => ['description' => 'ok']],
                 ]],
                 '/blobs/form' => ['post' => [

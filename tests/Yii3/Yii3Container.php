@@ -104,8 +104,12 @@ final class Yii3Container implements ContainerInterface
     /**
      * The same hydration, handing back the input itself — for what its getters answer.
      *
+     * `$attributes` are the request's own — what a router puts there for the path parameters, and
+     * what `#[Request]` reads.
+     *
      * @param array<string, mixed> $payload
      * @param array<string, mixed> $query
+     * @param array<string, mixed> $attributes
      */
     public function hydrateValidatedInput(
         string $class,
@@ -114,10 +118,13 @@ final class Yii3Container implements ContainerInterface
         string $uri = '/',
         array $query = [],
         bool $nestedPaths = false,
+        array $attributes = [],
     ): AbstractInput {
-        $this->requestProvider->set(
-            request: (new ServerRequest($method, $uri))->withParsedBody($payload)->withQueryParams($query),
-        );
+        $request = (new ServerRequest($method, $uri))->withParsedBody($payload)->withQueryParams($query);
+        foreach ($attributes as $name => $value) {
+            $request = $request->withAttribute($name, $value);
+        }
+        $this->requestProvider->set(request: $request);
         $validator = $this->instances[ValidatorInterface::class];
         $resolver = $this->instances[ValidateResolver::class];
         if (!$validator instanceof ValidatorInterface || !$resolver instanceof ValidateResolver) {

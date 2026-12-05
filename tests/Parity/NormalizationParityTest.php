@@ -16,6 +16,7 @@ use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use OpenapiPhpDtoGenerator\Tests\LaravelData\LaravelDataContainer;
+use OpenapiPhpDtoGenerator\Tests\Recipe\ReadmeRecipe;
 use OpenapiPhpDtoGenerator\Tests\Yii3\Yii3Container;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -312,8 +313,9 @@ final class NormalizationParityTest extends TestCase
                 'symfony' => ['s' => 'a'],
             ],
             // An absent optional property the schema lets be null, beside one it does not. Laravel mode's
-            // `fromValidated()` writes such a property as `null`, as Symfony mode does; only `create()`
-            // leaves it out (README.support-matrix, "an unprovided optional property in `toArray()`").
+            // `fromValidated()` wrote such a property as `null` until 3.0; it now leaves out every key the
+            // payload did not carry. Symfony mode wrote it as `null` too until 3.0, and still does without
+            // the README's `OmitUnsetFieldsNormalizer` recipe.
             'nullable optional property, absent' => [
                 'schema' => self::object(
                     properties: [
@@ -328,16 +330,7 @@ final class NormalizationParityTest extends TestCase
                 'extra' => ['Circle' => self::object(['radius' => ['type' => 'number']], ['radius'])],
                 'json' => '{"colour":"red"}',
                 'runtime' => ['colour' => 'red'],
-                'symfony' => ['colour' => 'red', 'hue' => null, 'ring' => null, 'disc' => null],
-                'reason' => 'the stock serializer has no way to say ABSENT on the way out: a null the schema '
-                    . 'allows is written, one it does not is dropped through `#[Context]`',
-                'diverges' => [
-                    'laravel' => [
-                        'like' => 'symfony',
-                        'reason' => 'a DTO built by `fromValidated()` writes a property the schema lets be null '
-                            . 'whether or not it was sent; only one built by `create()` leaves the key out',
-                    ],
-                ],
+                'symfony' => ['colour' => 'red'],
             ],
             'explicit null is kept by both' => [
                 'schema' => self::object(['s' => ['type' => 'string'], 'opt' => ['type' => ['string', 'null']]], ['s', 'opt']),
@@ -368,15 +361,6 @@ final class NormalizationParityTest extends TestCase
                 'json' => '{"at":"2026-03-10T12:00:00.123456+03:00"}',
                 'runtime' => ['at' => '2026-03-10T12:00:00.123456+03:00'],
                 'symfony' => ['at' => '2026-03-10T12:00:00.123456+03:00'],
-                'diverges' => [
-                    'laravel-data' => [
-                        'expected' => ['at' => '2026-03-10T12:00:00+03:00'],
-                        'reason' => 'a laravel-data transformer takes ONE format string, so it cannot '
-                            . 'say "keep the sub-second precision the payload carried" — the emitted '
-                            . '#[WithCast] accepts all four patterns on the way in, and the way out is '
-                            . 'ATOM',
-                    ],
-                ],
             ],
             'array of dates stays dates' => [
                 'schema' => self::object(
@@ -394,6 +378,23 @@ final class NormalizationParityTest extends TestCase
                 'json' => '{"on":["2026-03-10"]}',
                 'runtime' => ['on' => ['2026-03-10']],
                 'symfony' => ['on' => ['2026-03-10']],
+            ],
+            // The same dates spelled behind a composition: an `items` / map value wrapped in a
+            // one-member `allOf` / `oneOf`, or paired with `null`. Each is the plain `format: date`
+            // item (3.0), and was a list of wire strings (every mode) or written back as
+            // date-times (yii3) before.
+            'a wrapped list of dates stays dates' => [
+                'schema' => self::object(
+                    properties: [
+                        'ant' => ['type' => 'array', 'items' => ['allOf' => [['type' => 'string', 'format' => 'date']]]],
+                        'bee' => ['type' => 'array', 'items' => ['oneOf' => [['type' => 'string', 'format' => 'date']]]],
+                        'cod' => ['type' => 'array', 'items' => ['anyOf' => [['type' => 'string', 'format' => 'date'], ['type' => 'null']]]],
+                    ],
+                    required: ['ant', 'bee', 'cod'],
+                ),
+                'json' => '{"ant":["2026-03-10"],"bee":["2026-03-11"],"cod":["2026-03-12"]}',
+                'runtime' => ['ant' => ['2026-03-10'], 'bee' => ['2026-03-11'], 'cod' => ['2026-03-12']],
+                'symfony' => ['ant' => ['2026-03-10'], 'bee' => ['2026-03-11'], 'cod' => ['2026-03-12']],
             ],
             // Symfony built the list into an empty first class, its items lost.
             'a list beside two classes keeps its items' => [
@@ -460,10 +461,7 @@ final class NormalizationParityTest extends TestCase
                 'schema' => self::object(['s' => ['type' => 'string'], 'any' => ['description' => 'anything']], ['s']),
                 'json' => '{"s":"a"}',
                 'runtime' => ['s' => 'a'],
-                'symfony' => ['s' => 'a', 'any' => null],
-                'reason' => 'an untyped property admits null, so Symfony mode cannot drop a null from it '
-                    . 'as "never set" the way it does for a typed optional property. laravel-data holds '
-                    . '`Optional` in its `mixed` for the missing key (since 2.15.168) and leaves it out',
+                'symfony' => ['s' => 'a'],
             ],
             // The same untyped shape when its schema refuses null: there a null CAN only mean "never set",
             // and writing it produced `"pin": null` — a response its own `const` refuses on the way back
@@ -497,14 +495,12 @@ final class NormalizationParityTest extends TestCase
                 'schema' => self::object(['s' => ['type' => 'string'], 'pin' => ['const' => null]], ['s']),
                 'json' => '{"s":"a"}',
                 'runtime' => ['s' => 'a'],
-                'symfony' => ['s' => 'a', 'pin' => null],
-                'reason' => 'a null const admits null, so Symfony mode cannot drop it as "never set" — '
-                    . 'the untyped case above',
+                'symfony' => ['s' => 'a'],
             ],
-            // A `default` is what the SERVER may assume, not something the wire said. Runtime, Laravel
-            // and yii3 report the key as absent while the getter answers the default; Symfony and
-            // laravel-data fill the property from the constructor default and write it — Symfony for want
-            // of presence tracking, laravel-data because the default replaces its `Optional`.
+            // A `default` is what the SERVER may assume, not something the wire said. Runtime, Laravel,
+            // yii3 and Symfony (through the README's `OmitUnsetFieldsNormalizer` recipe) report the key
+            // as absent while the getter answers the default; laravel-data fills the property from the
+            // constructor default and writes it, because the default replaces its `Optional`.
             'optional property with a default, absent' => [
                 'schema' => self::object(
                     properties: ['id' => ['type' => 'integer'], 'limit' => ['type' => 'integer', 'default' => 25]],
@@ -512,17 +508,14 @@ final class NormalizationParityTest extends TestCase
                 ),
                 'json' => '{"id":1}',
                 'runtime' => ['id' => 1],
-                'symfony' => ['id' => 1, 'limit' => 25],
-                'reason' => 'the constructor default IS the Symfony DTO\'s value for an absent key, so a '
-                    . 'schema default is indistinguishable from one the client sent — the response '
-                    . 'direction of the same missing presence tracking',
+                'symfony' => ['id' => 1],
                 'diverges' => [
                     'laravel-data' => [
                         'expected' => ['id' => 1, 'limit' => 25],
                         'reason' => 'the schema default is the constructor default, which laravel-data takes for '
                             . 'an absent key, so the property holds 25 rather than `Optional` — what the '
                             . 'application reads is the default, as in the other modes, and `toArray()` '
-                            . 'writes the value it holds, as Symfony mode does.',
+                            . 'writes the value it holds.',
                     ],
                 ],
             ],
@@ -538,10 +531,7 @@ final class NormalizationParityTest extends TestCase
                 ),
                 'json' => '{"id":1}',
                 'runtime' => ['id' => 1],
-                'symfony' => ['id' => 1, 'on' => '2020-01-01'],
-                'reason' => 'the same absent-with-a-default difference as the integer case above: the '
-                    . 'default IS the Symfony DTO\'s value, and it has no presence tracking to tell '
-                    . 'that apart from a date the client sent',
+                'symfony' => ['id' => 1],
                 'diverges' => [
                     'laravel-data' => [
                         'expected' => ['id' => 1, 'on' => '2020-01-01'],
@@ -564,9 +554,10 @@ final class NormalizationParityTest extends TestCase
                             . 'nested [] are the same value by the time anything of ours looks',
                     ],
                     'laravel-data' => [
-                        'like' => 'symfony',
-                        'reason' => 'laravel-data keeps the PHP array for a map with keys, as Symfony '
-                            . 'does — the same JSON; only an empty map is written as {}',
+                        'expected' => ['any' => ['k' => [1, ['#object' => ['z' => null]]]]],
+                        'reason' => 'the property is the PHP array of its members, as Symfony holds it, '
+                            . 'and every object below them is the stdClass the request body spells — '
+                            . 'the same JSON as runtime, a nested {} included',
                     ],
                 ],
             ],
@@ -618,6 +609,24 @@ final class NormalizationParityTest extends TestCase
                     ],
                 ],
             ],
+            // The map-value spelling of the wrapped dates above.
+            'a wrapped map of dates stays dates' => [
+                'schema' => self::object(
+                    properties: [
+                        'doe' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['type' => 'string', 'format' => 'date']]]],
+                        'eel' => ['type' => 'object', 'additionalProperties' => ['anyOf' => [['type' => 'string', 'format' => 'date'], ['type' => 'null']]]],
+                    ],
+                    required: ['doe', 'eel'],
+                ),
+                'json' => '{"doe":{"k":"2026-03-13"},"eel":{"k":"2026-03-14"}}',
+                'runtime' => ['doe' => ['#object' => ['k' => '2026-03-13']], 'eel' => ['#object' => ['k' => '2026-03-14']]],
+                'symfony' => ['doe' => ['k' => '2026-03-13'], 'eel' => ['k' => '2026-03-14']],
+                'reason' => 'the same stdClass-versus-array difference as "map of dates"',
+                'diverges' => [
+                    'yii3' => ['like' => 'symfony', 'reason' => 'a map with keys stays a PHP array, as in "map of dates"'],
+                    'laravel-data' => ['like' => 'symfony', 'reason' => 'a map with keys stays a PHP array, as in "map of dates"'],
+                ],
+            ],
             'map of enums' => [
                 'schema' => self::object(
                     properties: ['es' => ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'enum' => ['a', 'b']]]],
@@ -659,7 +668,7 @@ final class NormalizationParityTest extends TestCase
                     'laravel' => [
                         'expected' => ['kids' => ['#object' => ['a' => ['#object' => ['id' => 1]], 'b' => ['#object' => ['id' => 2]]]]],
                         'reason' => 'laravel casts a map DEEP, on purpose: a free-form value can nest '
-                            . 'maps at any level, so `toJsonObjects()` recurses and turns every keyed '
+                            . 'maps at any level, so `openApiJsonObjects()` recurses and turns every keyed '
                             . 'sub-array into an object — including the array the nested DTO\'s own '
                             . '`toArray()` just produced. Runtime casts only the map it owns and leaves '
                             . 'that array alone. Identical JSON while the nested object has keys; they '
@@ -916,12 +925,10 @@ final class NormalizationParityTest extends TestCase
                 'extra' => ['Child' => self::object(['id' => ['type' => 'integer']])],
                 'json' => '{"kid":{}}',
                 'runtime' => ['kid' => ['#object' => []]],
-                'symfony' => ['kid' => []],
                 // laravel-data transforms an empty nested `Data` to `[]` as well; the generated class
-                // puts the object back in its own `transform()`.
-                'reason' => 'the serializer has no notion of the wire shape either: an object with '
-                    . 'nothing to write leaves as `[]` unless the caller passes '
-                    . 'AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS',
+                // puts the object back in its own `transform()`. Symfony's property carries
+                // `PRESERVE_EMPTY_OBJECTS` since 3.0; it wrote `[]` before.
+                'symfony' => ['kid' => ['#object' => []]],
             ],
             'deep nesting' => [
                 'schema' => self::object(['a' => ['$ref' => '#/components/schemas/A']], ['a']),
@@ -1051,7 +1058,8 @@ final class NormalizationParityTest extends TestCase
                 'symfony' => ['shape' => [self::QUOTED_WIRE_NAME => self::QUOTED_VALUE, 'r' => 3]],
             ],
             // The default reaches the output only where the constructor default fills an absent key — see
-            // "optional property with a default, absent" — and there it must be the document's string.
+            // "optional property with a default, absent" (laravel-data) — and there it must be the
+            // document's string. Symfony mode writes it too without the generated normalizer.
             'quoted default, absent' => [
                 'schema' => self::object(
                     properties: ['id' => ['type' => 'integer'], 'note' => ['type' => 'string', 'default' => self::QUOTED_VALUE]],
@@ -1059,9 +1067,7 @@ final class NormalizationParityTest extends TestCase
                 ),
                 'json' => '{"id":1}',
                 'runtime' => ['id' => 1],
-                'symfony' => ['id' => 1, 'note' => self::QUOTED_VALUE],
-                'reason' => 'the constructor default IS the Symfony DTO\'s value for an absent key — see '
-                    . '"optional property with a default, absent"',
+                'symfony' => ['id' => 1],
                 'diverges' => [
                     'laravel-data' => [
                         'expected' => ['id' => 1, 'note' => self::QUOTED_VALUE],
@@ -1179,14 +1185,6 @@ final class NormalizationParityTest extends TestCase
                 'json' => '{"day":"2024-01-02","eve":{"hour":3}}',
                 'runtime' => ['day' => '2024-01-02', 'eve' => ['hour' => 3]],
                 'symfony' => ['day' => '2024-01-02', 'eve' => ['hour' => 3]],
-                'diverges' => [
-                    'laravel-data' => [
-                        'expected' => ['day' => '2024-01-02T00:00:00+00:00', 'eve' => ['hour' => 3]],
-                        'reason' => 'a date inside a union goes out through laravel-data\'s global '
-                            . 'DateTimeInterface transformer (config data.date_format): a property '
-                            . 'transformer would be handed the union\'s other members as well',
-                    ],
-                ],
             ],
             'enum beside an object member' => [
                 'schema' => self::object([
@@ -1490,8 +1488,9 @@ final class NormalizationParityTest extends TestCase
      */
     private function symfonyNormalization(array $spec, string $key, string $json): array
     {
-        $fqcn = $this->generate($spec, $this->namespaceFor(GenerationMode::Symfony, $key), 'symfony');
-        $serializer = $this->serializer();
+        $namespace = $this->namespaceFor(GenerationMode::Symfony, $key);
+        $fqcn = $this->generate($spec, $namespace, 'symfony');
+        $serializer = $this->serializer($namespace);
 
         /** @var array<string, mixed> $normalized */
         $normalized = $this->canonicalize($serializer->normalize($serializer->deserialize($json, $fqcn, 'json')));
@@ -1499,13 +1498,23 @@ final class NormalizationParityTest extends TestCase
         return $normalized;
     }
 
-    private function serializer(): Serializer
+    /**
+     * The stock serializer with the README's normalizer recipe in front for the namespace the run
+     * generated into, as an application registers it (README.symfony, "Absent optional fields in the response").
+     */
+    private function serializer(string $namespace): Serializer
     {
         $classMetadataFactory = new ClassMetadataFactory(new AttributeLoader());
         $typeExtractor = new PropertyInfoExtractor([], [new PhpDocExtractor(), new ReflectionExtractor()]);
+        $omitUnsetFields = ReadmeRecipe::load(
+            readme: 'README.symfony.md',
+            heading: '## Absent optional fields in the response',
+            className: 'OmitUnsetFieldsNormalizer',
+        );
 
         return new Serializer(
             normalizers: [
+                new $omitUnsetFields($namespace . '\\'),
                 new BackedEnumNormalizer(),
                 new DateTimeNormalizer(),
                 new ObjectNormalizer(

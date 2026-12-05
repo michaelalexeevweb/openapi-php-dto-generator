@@ -29,6 +29,18 @@ namespace OpenapiPhpDtoGenerator\Command\Rendering;
 final class QualifiedNameImports
 {
     /**
+     * The docblock tags whose first word (or balanced type expression) is a type.
+     */
+    private const array TYPE_FIRST_TAGS = [
+        'param', 'param-out', 'return', 'var', 'throws', 'property', 'property-read', 'property-write',
+        'extends', 'implements', 'use', 'mixin', 'template-extends', 'template-implements', 'template-use',
+        'see', 'uses', 'covers',
+    ];
+
+    /** The docblock tags whose words after the tag are a template parameter and its bound. */
+    private const array TEMPLATE_TAGS = ['template', 'template-covariant', 'template-contravariant'];
+
+    /**
      * @param list<string> $reservedShortNames classes generated into the file's namespace, which no
      *                                         import may shadow
      */
@@ -262,10 +274,10 @@ final class QualifiedNameImports
      * these names would change what that mention means.
      *
      * A member (`$this->validator`), a function or constant being declared or called, and a named
-     * argument's label are not class names and do not count; nor does a lowercase word in docblock prose
-     * ("the framework's validator"), nor an attribute named in prose (`#[Context]`), which is the
-     * library's attribute the file imports, never a class of the document. Anything else is counted
-     * rather than proven: a false hit only costs that import a longer alias.
+     * argument's label are not class names and do not count; nor does docblock PROSE — "Deprecated, use
+     * …" once kept the global class `Deprecated` fully qualified in the one file whose description began
+     * that way. In a docblock only a type position counts ({@see docblockTypeNames()}). Anything else is counted rather
+     * than proven: a false hit only costs that import a longer alias.
      *
      * @param list<array{0: int, 1: string, 2: int}|string> $tokens
      * @param array<string, string> $imports alias => fully-qualified name
@@ -294,8 +306,8 @@ final class QualifiedNameImports
                 }
             } elseif ($token[0] === T_NAME_QUALIFIED) {
                 $mentioned[strtolower(explode('\\', $token[1])[0])] = true;
-            } elseif ($token[0] === T_DOC_COMMENT && preg_match_all('/(?<![\w\\\$])(?<!#\[)[A-Z]\w*/', $token[1], $words) > 0) {
-                foreach ($words[0] as $word) {
+            } elseif ($token[0] === T_DOC_COMMENT) {
+                foreach (self::docblockTypeNames($token[1]) as $word) {
                     $mentioned[strtolower($word)] = true;
                 }
             }
@@ -303,10 +315,131 @@ final class QualifiedNameImports
 
         // An existing import is the meaning the file already gives that name, not a competing one.
         foreach (array_keys($imports) as $alias) {
-            unset($mentioned[strtolower($alias)]);
+            $mentioned = array_diff_key($mentioned, [strtolower($alias) => true]);
         }
 
         return $mentioned;
+    }
+
+    /**
+     * Every Capitalized name a docblock writes in a TYPE position — `@param`, `@return`, `@var`,
+     * `@throws`, `@property`, `@method`, the `@phpstan-*` and `@psalm-*` types and type aliases,
+     * `@extends`/`@implements`/`@template` bounds, `@see X`, `{@see X}` and `{@link X}`. Prose names no
+     * class: a description is free text, and a word there resolves to nothing.
+     *
+     * Only the first segment of a qualified name counts (`Foo\Bar` mentions `Foo`), a fully qualified one
+     * not at all, and neither do an array-shape key, a variable or a string literal.
+     *
+     * @return list<string>
+     */
+    private static function docblockTypeNames(string $docblock): array
+    {
+        // The comment text with its `/**`, `*/` and leading `*` gone, newlines kept.
+        $text = (string)preg_replace(['/^\/\*\*/', '/\*\/$/', '/^[ \t]*\*(?!\/)[ \t]?/m'], '', $docblock);
+
+        $expressions = [];
+        preg_match_all('/\{@(?:see|link)\s+([^\s}]+)/', $text, $inline);
+        foreach ($inline[1] as $reference) {
+            $expressions[] = $reference;
+        }
+
+        preg_match_all('/^[ \t]*@([\w-]+)(.*?)(?=^[ \t]*@|\z)/ms', $text, $tags, PREG_SET_ORDER);
+        foreach ($tags as $tag) {
+            $name = strtolower((string)preg_replace('/^(?:phpstan|psalm)-/', '', $tag[1]));
+            $isToolTag = $name !== strtolower($tag[1]);
+            $body = ltrim($tag[2]);
+            if (in_array($name, self::TEMPLATE_TAGS, true)) {
+                // `T`, `T of Bound`, `T as Bound`, `T = Default`: the parameter is a type name too.
+                if (preg_match('/^(\w+)\s*(?:(?:of|as)\s+|=\s*)?/', $body, $head) === 1) {
+                    $expressions[] = $head[1];
+                    $expressions[] = self::leadingTypeExpression(substr($body, strlen($head[0])));
+                }
+            } elseif ($name === 'type') {
+                // `@phpstan-type Alias array{…}` or `@phpstan-type Alias = array{…}`.
+                if (preg_match('/^(\w+)\s*=?\s*/', $body, $head) === 1) {
+                    $expressions[] = $head[1];
+                    $expressions[] = self::leadingTypeExpression(substr($body, strlen($head[0])));
+                }
+            } elseif ($name === 'import-type') {
+                // `@phpstan-import-type Alias from Owner as Local`.
+                if (preg_match('/^(\w+)\s+from\s+([\w\\\]+)(?:\s+as\s+(\w+))?/', $body, $head) === 1) {
+                    array_push($expressions, ...array_slice($head, 1));
+                }
+            } elseif ($name === 'method') {
+                // The signature up to its closing parenthesis; what follows is prose.
+                $expressions[] = self::leadingTypeExpression($body, untilParameterList: true);
+            } elseif ($isToolTag || in_array($name, self::TYPE_FIRST_TAGS, true)) {
+                $expressions[] = self::leadingTypeExpression($body);
+            }
+        }
+
+        $names = [];
+        foreach ($expressions as $expression) {
+            // Strings, variables and array-shape keys (`key:`, `key?:`, `'Key':`) name no class.
+            $expression = (string)preg_replace(
+                pattern: ['/([\'"]).*?\1\??:(?!:)/s', '/([\'"]).*?\1/s', '/\$\w+/', '/\b\w+\??:(?!:)/'],
+                replacement: ' ',
+                subject: $expression,
+            );
+            if (preg_match_all('/(?<![\w\\\$-])[A-Z]\w*/', $expression, $words) > 0) {
+                array_push($names, ...$words[0]);
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * The type expression at the start of `$text`: up to the first whitespace outside brackets, so
+     * `array<string, Foo>` and a multi-line `array{…}` are read whole and the description after them is
+     * not. A union or intersection written with spaces (`Foo | Bar`) and a callable's return type
+     * (`callable(Foo): Bar`) continue it. With `$untilParameterList` (a `@method` signature) it reads on
+     * past spaces until the parameter list closes.
+     */
+    private static function leadingTypeExpression(string $text, bool $untilParameterList = false): string
+    {
+        $length = strlen($text);
+        $depth = 0;
+        $quote = null;
+        $sawParameterList = false;
+        for ($position = 0; $position < $length; ++$position) {
+            $character = $text[$position];
+            if ($quote !== null) {
+                $quote = $character === $quote ? null : $quote;
+
+                continue;
+            }
+            if ($character === '\'' || $character === '"') {
+                $quote = $character;
+            } elseif (str_contains('<{([', $character)) {
+                ++$depth;
+            } elseif (str_contains('>})]', $character) && $depth > 0) {
+                --$depth;
+                $sawParameterList = $sawParameterList || ($character === ')' && $depth === 0);
+                if ($untilParameterList && $sawParameterList) {
+                    return substr($text, 0, $position + 1);
+                }
+            } elseif ($depth === 0 && ctype_space($character)) {
+                if ($untilParameterList) {
+                    if ($character === "\n") {
+                        return substr($text, 0, $position);
+                    }
+
+                    continue;
+                }
+                $before = rtrim(substr($text, 0, $position));
+                $after = ltrim(substr($text, $position));
+                $continues = str_ends_with($before, '|') || str_ends_with($before, '&')
+                    || str_starts_with($after, '|') || str_starts_with($after, '&')
+                    || (str_ends_with($before, ')') && str_starts_with($after, ':'))
+                    || str_ends_with($before, '):');
+                if (!$continues) {
+                    return substr($text, 0, $position);
+                }
+            }
+        }
+
+        return $text;
     }
 
     /**

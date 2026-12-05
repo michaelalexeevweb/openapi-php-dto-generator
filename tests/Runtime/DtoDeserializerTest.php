@@ -241,19 +241,6 @@ final class DtoDeserializerTest extends TestCase
         $this->deserializer->deserialize($request, BooleanDto::class);
     }
 
-    public function testDeserializeFallsBackWhenRequiredMethodTouchesUninitializedProperty(): void
-    {
-        // A non-static isXRequired() that reads an uninitialized typed property throws a PHP
-        // Error on the constructor-less instance used for reflection. That artifact must NOT
-        // surface as a 500 — the deserializer falls back to PHP type inference instead.
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => 'Bob']));
-        $request->headers->set('Content-Type', 'application/json');
-
-        $dto = $this->deserializer->deserialize($request, RequiredMethodTouchesUninitPropDto::class);
-
-        $this->assertSame('Bob', $dto->getName());
-    }
-
     public function testDeserializeBoolRejectsArrayValueFromNonJsonSource(): void
     {
         // A multi-value query/form field (enabled[]=1&enabled[]=2) arrives as an array on
@@ -329,9 +316,9 @@ final class DtoDeserializerTest extends TestCase
         $dto = $this->deserializer->deserialize($request, TrackableFieldsDto::class);
 
         $this->assertInstanceOf(TrackableFieldsDto::class, $dto);
-        $this->assertTrue($dto->isIdInRequest());
-        $this->assertTrue($dto->isNameInRequest());
-        $this->assertFalse($dto->isDescriptionInRequest());
+        $this->assertTrue($dto->isIdProvided());
+        $this->assertTrue($dto->isNameProvided());
+        $this->assertFalse($dto->isDescriptionProvided());
     }
 
     public function testDeserializeTracksQueryAndPathParameters(): void
@@ -341,17 +328,14 @@ final class DtoDeserializerTest extends TestCase
         $dto = $this->deserializer->deserialize($request, TrackableMixedDto::class);
 
         $this->assertInstanceOf(TrackableMixedDto::class, $dto);
-        $this->assertTrue($dto->isUserIdInRequest());
-        $this->assertTrue($dto->isPageInRequest());
-        $this->assertFalse($dto->isLimitInRequest());
-        $this->assertTrue($dto->isUserIdInPath());
-        $this->assertTrue($dto->isPageInQuery());
-        $this->assertFalse($dto->isLimitInQuery());
+        $this->assertTrue($dto->isUserIdProvided());
+        $this->assertTrue($dto->isPageProvided());
+        $this->assertFalse($dto->isLimitProvided());
     }
 
     public function testDeserializeReadsHeaderAndCookieBoundParams(): void
     {
-        // token → header, session → cookie, page → query (per getParameterSources()).
+        // token → header, session → cookie, page → query (per the `in` of each map row).
         $request = new Request(
             query: ['page' => '5'],
             request: [],
@@ -366,10 +350,9 @@ final class DtoDeserializerTest extends TestCase
         $this->assertSame('tok-1', $dto->getToken());
         $this->assertSame('sess-1', $dto->getSession());
         $this->assertSame(5, $dto->getPage());
-        $this->assertTrue($dto->isTokenInHeader());
-        $this->assertTrue($dto->isSessionInCookie());
-        $this->assertTrue($dto->isPageInQuery());
-        $this->assertFalse($dto->isTokenInQuery());
+        $this->assertTrue($dto->isTokenProvided());
+        $this->assertTrue($dto->isSessionProvided());
+        $this->assertTrue($dto->isPageProvided());
     }
 
     /**
@@ -381,7 +364,7 @@ final class DtoDeserializerTest extends TestCase
      * by this suite, because a GENERATED parameter class binds every one of its properties, so the
      * resolver returns from its first branch and never reaches the waterfall below it.
      *
-     * A class with a PARTIAL `getParameterSources()` is the shape that does reach it: the bound
+     * A class with a PARTIAL map of `in` locations is the shape that does reach it: the bound
      * property disqualifies the class from the inline path, and the unbound ones fall through to the
      * resolver. That is a hand-written DTO — the generator does not emit one — but the deserializer
      * is a public service and accepts any DTO, so the copy is reachable and now measured.
@@ -566,7 +549,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeOptionalNonNullableNoDefaultReportsValidationError(): void
     {
-        // foo is optional (isFooRequired() → false), non-nullable, no default. When absent
+        // foo is optional (`required: false` in the map), non-nullable, no default. When absent
         // the deserializer must surface a clear validation error rather than pushing null
         // into newInstanceArgs() and triggering an opaque TypeError.
         $this->expectException(RuntimeException::class);
@@ -583,7 +566,7 @@ final class DtoDeserializerTest extends TestCase
 
         $this->assertInstanceOf(DefaultValueMixedDto::class, $dto);
         $this->assertSame(10, $dto->getLimit());
-        $this->assertFalse($dto->isLimitInRequest());
+        $this->assertFalse($dto->isLimitProvided());
     }
 
     public function testDeserializeThrowsExceptionWhenObjectPassedInsteadOfArray(): void
@@ -856,7 +839,7 @@ final class DtoDeserializerTest extends TestCase
 
         $this->assertInstanceOf(AliasRequestDto::class, $dto);
         $this->assertSame('yes', $dto->getTest_process());
-        $this->assertTrue($dto->isTest_processInRequest());
+        $this->assertTrue($dto->isTest_processProvided());
     }
 
     public function testDeserializeMarksCamelCaseFlagForUppercaseSpecName(): void
@@ -870,7 +853,7 @@ final class DtoDeserializerTest extends TestCase
 
         $this->assertInstanceOf(UppercaseFlagRequestDto::class, $dto);
         $this->assertSame('test - name', $dto->getTEST_NAME());
-        $this->assertTrue($dto->isTestNameInRequest());
+        $this->assertTrue($dto->isTestNameProvided());
     }
 
     public function testDeserializeKeepsAdditionalPropertiesMapValues(): void
@@ -985,7 +968,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeAcceptsExplicitNullForSchemaNullableField(): void
     {
-        // nullable: true in schema + isXxxRequired() = true → explicit null in JSON is valid
+        // nullable: true in schema + `required: true` in the map → explicit null in JSON is valid
         $request = new Request([], [], [], [], [], [], json_encode([
             'name' => null,
         ]));
@@ -998,7 +981,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsWhenRequiredNullableFieldIsOmitted(): void
     {
-        // nullable: true in schema + isXxxRequired() = true → the key MUST be present;
+        // nullable: true in schema + `required: true` in the map → the key MUST be present;
         // omitting it entirely is an error even though the PHP type is nullable.
         $request = new Request([], [], [], [], [], [], '{}');
         $request->headers->set('Content-Type', 'application/json');
@@ -1091,30 +1074,6 @@ final class DtoDeserializerTest extends TestCase
         $this->assertInstanceOf(SimpleTestDto::class, $dto->user);
         $this->assertSame(5, $dto->user->id);
         $this->assertSame('Bob', $dto->user->name);
-    }
-
-    public function testIsRequiredDetectionIgnoresCommentContainingReturnTrue(): void
-    {
-        // isTitleRequired() body has "return true;" only in a comment → field must be treated as optional
-        $request = new Request([], [], [], [], [], [], '{}');
-        $request->headers->set('Content-Type', 'application/json');
-
-        $dto = $this->deserializer->deserialize($request, RequiredFlagCommentFalsePositiveDto::class);
-
-        $this->assertNull($dto->getTitle());
-        $this->assertFalse($dto->isTitleInRequest());
-    }
-
-    public function testIsRequiredDetectionIgnoresDeadBranchReturnTrue(): void
-    {
-        // isTitleRequired() has `if (false) { return true; }` → field must be optional
-        $request = new Request([], [], [], [], [], [], '{}');
-        $request->headers->set('Content-Type', 'application/json');
-
-        $dto = $this->deserializer->deserialize($request, RequiredFlagDeadBranchFalsePositiveDto::class);
-
-        $this->assertNull($dto->getTitle());
-        $this->assertFalse($dto->isTitleInRequest());
     }
 
     public function testDeserializeFloatFromQueryString(): void
@@ -1394,24 +1353,13 @@ final class OptionalQueryParamsDto
         return $this->limit;
     }
 
-    public function isPageRequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return true;
-    }
-
-    public function isPageInQuery(): bool
-    {
-        return true;
-    }
-
-    public function isLimitRequired(): bool
-    {
-        return false;
-    }
-
-    public function isLimitInQuery(): bool
-    {
-        return true;
+        return [
+            'page' => ['metadata' => ['required' => true]],
+            'limit' => ['metadata' => ['required' => false]],
+        ];
     }
 }
 
@@ -1468,11 +1416,11 @@ final class BooleanDto
 final class TrackableFieldsDto
 {
     private int $id;
-    private bool $idWasProvidedInRequest = false;
+    private bool $idProvided = false;
     private string $name;
-    private bool $nameWasProvidedInRequest = false;
+    private bool $nameProvided = false;
     private ?string $description;
-    private bool $descriptionWasProvidedInRequest = false;
+    private bool $descriptionProvided = false;
 
     public function __construct(
         int $id,
@@ -1499,51 +1447,30 @@ final class TrackableFieldsDto
         return $this->description;
     }
 
-    public function isIdInRequest(): bool
+    public function isIdProvided(): bool
     {
-        return $this->idWasProvidedInRequest;
+        return $this->idProvided;
     }
 
-    public function markAsIdProvidedInRequest(): void
+    public function isNameProvided(): bool
     {
-        $this->idWasProvidedInRequest = true;
+        return $this->nameProvided;
     }
 
-    public function isNameInRequest(): bool
+    public function isDescriptionProvided(): bool
     {
-        return $this->nameWasProvidedInRequest;
-    }
-
-    public function markAsNameProvidedInRequest(): void
-    {
-        $this->nameWasProvidedInRequest = true;
-    }
-
-    public function isDescriptionInRequest(): bool
-    {
-        return $this->descriptionWasProvidedInRequest;
-    }
-
-    public function markAsDescriptionProvidedInRequest(): void
-    {
-        $this->descriptionWasProvidedInRequest = true;
+        return $this->descriptionProvided;
     }
 }
 
 final class TrackableMixedDto
 {
     private int $userId;
-    private bool $userIdWasProvidedInRequest = false;
-    private bool $userIdInPath = false;
-    private bool $userIdInQuery = false;
+    private bool $userIdProvided = false;
     private int $page;
-    private bool $pageWasProvidedInRequest = false;
-    private bool $pageInPath = false;
-    private bool $pageInQuery = false;
+    private bool $pageProvided = false;
     private ?int $limit;
-    private bool $limitWasProvidedInRequest = false;
-    private bool $limitInPath = false;
-    private bool $limitInQuery = false;
+    private bool $limitProvided = false;
 
     public function __construct(
         int $userId,
@@ -1570,49 +1497,19 @@ final class TrackableMixedDto
         return $this->limit;
     }
 
-    public function isUserIdInRequest(): bool
+    public function isUserIdProvided(): bool
     {
-        return $this->userIdWasProvidedInRequest;
+        return $this->userIdProvided;
     }
 
-    public function markAsUserIdProvidedInRequest(): void
+    public function isPageProvided(): bool
     {
-        $this->userIdWasProvidedInRequest = true;
+        return $this->pageProvided;
     }
 
-    public function isPageInRequest(): bool
+    public function isLimitProvided(): bool
     {
-        return $this->pageWasProvidedInRequest;
-    }
-
-    public function markAsPageProvidedInRequest(): void
-    {
-        $this->pageWasProvidedInRequest = true;
-    }
-
-    public function isLimitInRequest(): bool
-    {
-        return $this->limitWasProvidedInRequest;
-    }
-
-    public function isUserIdInPath(): bool
-    {
-        return $this->userIdInPath;
-    }
-
-    public function isPageInQuery(): bool
-    {
-        return $this->pageInQuery;
-    }
-
-    public function isLimitInQuery(): bool
-    {
-        return $this->limitInQuery;
-    }
-
-    public function markAsLimitProvidedInRequest(): void
-    {
-        $this->limitWasProvidedInRequest = true;
+        return $this->limitProvided;
     }
 }
 
@@ -1649,7 +1546,7 @@ final class NestedArrayDto
 
 final class DefaultValueMixedDto
 {
-    private bool $limitWasProvidedInRequest = false;
+    private bool $limitProvided = false;
 
     public function __construct(
         private int $userId,
@@ -1663,14 +1560,9 @@ final class DefaultValueMixedDto
         return $this->limit;
     }
 
-    public function isLimitInRequest(): bool
+    public function isLimitProvided(): bool
     {
-        return $this->limitWasProvidedInRequest;
-    }
-
-    public function markAsLimitProvidedInRequest(): void
-    {
-        $this->limitWasProvidedInRequest = true;
+        return $this->limitProvided;
     }
 }
 
@@ -1848,7 +1740,7 @@ final class UnionIdDto
 
 final class AliasRequestDto
 {
-    private bool $test_processInRequest = false;
+    private bool $test_processProvided = false;
 
     public function __construct(
         private string $test_process,
@@ -1860,9 +1752,9 @@ final class AliasRequestDto
         return $this->test_process;
     }
 
-    public function isTest_processInRequest(): bool
+    public function isTest_processProvided(): bool
     {
-        return $this->test_processInRequest;
+        return $this->test_processProvided;
     }
 
     /** @return array<string, string> */
@@ -1876,7 +1768,7 @@ final class AliasRequestDto
 
 final class UppercaseFlagRequestDto
 {
-    private bool $testNameInRequest = false;
+    private bool $testNameProvided = false;
 
     public function __construct(
         private string $TEST_NAME,
@@ -1888,9 +1780,9 @@ final class UppercaseFlagRequestDto
         return $this->TEST_NAME;
     }
 
-    public function isTestNameInRequest(): bool
+    public function isTestNameProvided(): bool
     {
-        return $this->testNameInRequest;
+        return $this->testNameProvided;
     }
 }
 
@@ -2020,16 +1912,19 @@ final class SchemaNullableDto
         return $this->name;
     }
 
-    public function isNameRequired(): bool
-    {
-        return true;
-    }
-
     /** @return array<string, array<string, mixed>> */
     public static function getConstraints(): array
     {
         return [
             'name' => ['nullable' => true],
+        ];
+    }
+
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
+    {
+        return [
+            'name' => ['metadata' => ['required' => true]],
         ];
     }
 }
@@ -2079,66 +1974,6 @@ final class WrapperDto
     public function __construct(
         public SimpleTestDto $user,
     ) {
-    }
-}
-
-// DTO where isXRequired() returns true, but body contains "return true;" in a comment
-// Old str_contains: false-positive (sees "return true;" in comment)
-// New token-based: correctly detects NO top-level return true; → treats field as optional
-final class RequiredFlagCommentFalsePositiveDto
-{
-    private bool $titleInRequest = false;
-
-    public function __construct(
-        private ?string $title = null,
-    ) {
-    }
-
-    public function getTitle(): ?string
-    {
-        return $this->title;
-    }
-
-    public function isTitleInRequest(): bool
-    {
-        return $this->titleInRequest;
-    }
-
-    public function isTitleRequired(): bool
-    {
-        // We do NOT return true; here — this comment used to trick str_contains
-        return false;
-    }
-}
-
-// DTO where isXRequired() has a dead-branch "return true;" inside if (false)
-// Old str_contains: false-positive
-// New token-based: correctly skips depth > 1 → treats field as not-required
-final class RequiredFlagDeadBranchFalsePositiveDto
-{
-    private bool $titleInRequest = false;
-
-    public function __construct(
-        private ?string $title = null,
-    ) {
-    }
-
-    public function getTitle(): ?string
-    {
-        return $this->title;
-    }
-
-    public function isTitleInRequest(): bool
-    {
-        return $this->titleInRequest;
-    }
-
-    public function isTitleRequired(): bool
-    {
-        if (false) {
-            return true;
-        }
-        return false;
     }
 }
 
@@ -2333,11 +2168,6 @@ final class Oas31NullableDto
         return $this->name;
     }
 
-    public function isNameRequired(): bool
-    {
-        return true;
-    }
-
     /** @return array<string, array<string, mixed>> */
     public static function getConstraints(): array
     {
@@ -2345,21 +2175,25 @@ final class Oas31NullableDto
             'name' => ['type' => ['string', 'null']],
         ];
     }
+
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
+    {
+        return [
+            'name' => ['metadata' => ['required' => true]],
+        ];
+    }
 }
 
 /**
  * Mirrors generated output for a DTO whose properties are bound to explicit OpenAPI
- * sources via getParameterSources(): token→header, session→cookie, page→query.
+ * sources via the `in` of its map rows: token→header, session→cookie, page→query.
  */
 final class SourceBoundDto
 {
-    private bool $tokenInHeader = false;
-    private bool $tokenInQuery = false;
-    private bool $tokenInRequest = false;
-    private bool $sessionInCookie = false;
-    private bool $sessionInRequest = false;
-    private bool $pageInQuery = false;
-    private bool $pageInRequest = false;
+    private bool $tokenProvided = false;
+    private bool $sessionProvided = false;
+    private bool $pageProvided = false;
 
     public function __construct(
         private readonly string $token,
@@ -2383,39 +2217,34 @@ final class SourceBoundDto
         return $this->page;
     }
 
-    public function isTokenInHeader(): bool
+    public function isTokenProvided(): bool
     {
-        return $this->tokenInHeader;
+        return $this->tokenProvided;
     }
 
-    public function isTokenInQuery(): bool
+    public function isSessionProvided(): bool
     {
-        return $this->tokenInQuery;
+        return $this->sessionProvided;
     }
 
-    public function isSessionInCookie(): bool
+    public function isPageProvided(): bool
     {
-        return $this->sessionInCookie;
+        return $this->pageProvided;
     }
 
-    public function isPageInQuery(): bool
-    {
-        return $this->pageInQuery;
-    }
-
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
         return [
-            'token' => 'header',
-            'session' => 'cookie',
-            'page' => 'query',
+            'token' => ['metadata' => ['in' => 'header']],
+            'session' => ['metadata' => ['in' => 'cookie']],
+            'page' => ['metadata' => ['in' => 'query']],
         ];
     }
 }
 
 /**
- * A DTO whose `getParameterSources()` covers only SOME of its properties.
+ * A DTO whose map binds only SOME of its properties.
  *
  * The generator never emits this shape — it puts every parameter of an operation in one class and
  * binds all of them — but a hand-written DTO may, and it is the only shape that reaches the source
@@ -2463,10 +2292,12 @@ final class PartiallyBoundDto
         return $this->fromForm;
     }
 
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return ['token' => 'header'];
+        return [
+            'token' => ['metadata' => ['in' => 'header']],
+        ];
     }
 }
 
@@ -2490,10 +2321,12 @@ final class PartiallyBoundOptionalDto
         return $this->missing;
     }
 
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return ['token' => 'header'];
+        return [
+            'token' => ['metadata' => ['in' => 'header']],
+        ];
     }
 }
 
@@ -2514,10 +2347,12 @@ final class PartiallyBoundNoFileDto
         return $this->fromPath;
     }
 
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return ['token' => 'header'];
+        return [
+            'token' => ['metadata' => ['in' => 'header']],
+        ];
     }
 }
 
@@ -2585,15 +2420,15 @@ final class StyledArrayDto
         return $this->exploded;
     }
 
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
         return [
-            'csv' => 'query',
-            'spaced' => 'query',
-            'piped' => 'query',
-            'headerList' => 'header',
-            'exploded' => 'query',
+            'csv' => ['metadata' => ['in' => 'query']],
+            'spaced' => ['metadata' => ['in' => 'query']],
+            'piped' => ['metadata' => ['in' => 'query']],
+            'headerList' => ['metadata' => ['in' => 'header']],
+            'exploded' => ['metadata' => ['in' => 'query']],
         ];
     }
 
@@ -2610,27 +2445,6 @@ final class StyledArrayDto
     }
 }
 
-final class RequiredMethodTouchesUninitPropDto
-{
-    private string $uninitialized;
-
-    public function __construct(
-        private readonly string $name,
-    ) {
-    }
-
-    public function getName(): string
-    {
-        return $this->name;
-    }
-
-    public function isNameRequired(): bool
-    {
-        // Reading an uninitialized typed property throws Error on a constructor-less instance.
-        return $this->uninitialized === '';
-    }
-}
-
 final class OptionalNonNullableNoDefaultDto
 {
     public function __construct(
@@ -2638,9 +2452,12 @@ final class OptionalNonNullableNoDefaultDto
     ) {
     }
 
-    public static function isFooRequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return false;
+        return [
+            'foo' => ['metadata' => ['required' => false]],
+        ];
     }
 }
 
@@ -2661,10 +2478,12 @@ final class StyledIntArrayDto
         return $this->nums;
     }
 
-    /** @return array<string, string> */
-    public static function getParameterSources(): array
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return ['nums' => 'query'];
+        return [
+            'nums' => ['metadata' => ['in' => 'query']],
+        ];
     }
 
     /** @return array<string, array{style: string, explode: bool}> */

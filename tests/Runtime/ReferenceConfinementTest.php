@@ -14,7 +14,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 /**
  * A document and the files beside it may come from someone else; the directories a run reads from and
  * writes to are the user's. A `$ref` reads only below the root document's directory or from a directory
- * a `--ref` names, and every generated file lands in `--directory`, `--dto-generator-directory` or a
+ * a `--ref` names, and every generated file lands in `--directory`, `--runtime-services-directory` or a
  * `--ref` target — a document's file NAME once picked an ancestor of `--directory` to write into.
  */
 final class ReferenceConfinementTest extends TestCase
@@ -142,7 +142,7 @@ final class ReferenceConfinementTest extends TestCase
             '--file' => 'spec/zzz.yaml',
             '--directory' => 'out',
             '--namespace' => 'Widgets' . $mode->tag(),
-            '--attributes' => $mode->value,
+            '--mode' => $mode->value,
             '--ref' => ['shared=gen/Shared=Widgets' . $mode->tag() . '\Shared'],
         ]);
 
@@ -206,12 +206,18 @@ final class ReferenceConfinementTest extends TestCase
             return;
         }
 
-        $this->assertSame(expected: ['.', '..', 'Tint.php'], actual: scandir($this->root . '/gen/Shared'));
+        // The validation trait a DTO there uses is written beside it; it is no class of the document.
+        $withoutTrait = static fn(array|false $listed): array => array_values(array_filter(
+            array: $listed === false ? [] : $listed,
+            callback: static fn(string $file): bool => preg_match('/^OpenApi\w+(?:Validation|WireFormat)\.php$/', $file) !== 1,
+        ));
+        $this->assertSame(expected: ['.', '..', 'Tint.php'], actual: $withoutTrait(scandir($this->root . '/gen/Shared')));
         $this->assertStringContainsString(
             needle: 'namespace ' . $namespace . '\Shared;',
             haystack: (string)file_get_contents($this->root . '/gen/Shared/Tint.php'),
         );
-        $this->assertSame(expected: ['.', '..', 'Holder.php'], actual: scandir($this->root . '/out'));
+        // DTOs only, in every mode: nothing beside the root document's classes (and their validation trait).
+        $this->assertSame(expected: ['.', '..', 'Holder.php'], actual: $withoutTrait(scandir($this->root . '/out')));
     }
 
     /**
@@ -297,7 +303,7 @@ final class ReferenceConfinementTest extends TestCase
             '--file' => $this->root . '/vendorspec/api.yaml',
             '--directory' => 'src/Api/Generated/Petstore',
             '--namespace' => 'App\Api\Generated\Petstore',
-            '--attributes' => $mode->value,
+            '--mode' => $mode->value,
         ]);
 
         $this->assertSame(1, $exitCode, $tester->getDisplay());
@@ -339,7 +345,7 @@ final class ReferenceConfinementTest extends TestCase
 
     /**
      * Where the rebased directory is inside a directory the user chose — here the runtime services'
-     * `--dto-generator-directory` — the convention still places the classes there.
+     * `--runtime-services-directory` — the convention still places the classes there.
      */
     public function testCommonConventionInsideAChosenDirectoryStillApplies(): void
     {
@@ -353,8 +359,8 @@ final class ReferenceConfinementTest extends TestCase
             '--file' => $this->root . '/spec/module.yaml',
             '--directory' => 'gen/Module/Schemas',
             '--namespace' => 'Shop\Gen\Module\Schemas',
-            '--dto-generator-directory' => 'gen/Common',
-            '--dto-generator-namespace' => 'Shop\Gen\Common',
+            '--runtime-services-directory' => 'gen/Common',
+            '--runtime-services-namespace' => 'Shop\Gen\Common',
         ]);
 
         $this->assertSame(0, $exitCode, $tester->getDisplay());

@@ -130,6 +130,36 @@ final class EmptyJsonContainerTest extends TestCase
         yield 'empty objects in a list of dtos' => ['{"inners":[{"fox":{}},{"fox":[]}]}', '{"inners":[{"fox":{}},{"fox":[]}]}'];
     }
 
+    /**
+     * The note that a field arrived as a JSON object describes what was RECEIVED: once the adder appends
+     * an item, the field holds a list built in code, and the note is dropped. `{}` plus `5` was written
+     * back as `{"0":5}`.
+     */
+    #[DataProvider('mutatedListOrObjectBodies')]
+    public function testAnAdderDropsTheNoteThatTheFieldArrivedAsAnObject(string $json, string $written): void
+    {
+        self::generate();
+        $request = Request::create(
+            uri: '/',
+            method: 'POST',
+            server: ['CONTENT_TYPE' => 'application/json'],
+            content: $json,
+        );
+        $dto = (new DtoDeserializer())->deserialize($request, 'EmptyJsonContainer\Probe');
+        $this->assertInstanceOf(expected: Probe::class, actual: $dto);
+        $dto->getInner()?->addItemToFox(5);
+
+        $this->assertSame(expected: $written, actual: json_encode((new DtoNormalizer())->validateAndNormalizeToArray($dto), JSON_THROW_ON_ERROR), message: 'DtoNormalizer');
+        $this->assertSame(expected: $written, actual: json_encode($dto->toArray(), JSON_THROW_ON_ERROR), message: 'toArray()');
+    }
+
+    public static function mutatedListOrObjectBodies(): iterable
+    {
+        yield 'empty object' => ['{"inner":{"fox":{}}}', '{"inner":{"fox":[5]}}'];
+        yield 'object keyed 0' => ['{"inner":{"fox":{"0":1}}}', '{"inner":{"fox":[1,5]}}'];
+        yield 'list' => ['{"inner":{"fox":[1]}}', '{"inner":{"fox":[1,5]}}'];
+    }
+
     public function testAValueHandedOverDecodedKeepsReadingAnEmptyArrayAsAnObject(): void
     {
         self::generate();

@@ -185,8 +185,8 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $outDir,
             '--namespace' => 'Cli\Generated',
-            '--dto-generator-directory' => $generatorDir,
-            '--dto-generator-namespace' => 'Cli\Common',
+            '--runtime-services-directory' => $generatorDir,
+            '--runtime-services-namespace' => 'Cli\Common',
         ]);
 
         $this->assertSame(0, $exitCode);
@@ -199,11 +199,11 @@ final class GenerateDtoCommandCoverageTest extends TestCase
     }
 
     /**
-     * A list-or-object union's `toArray()` asks `DtoServiceSupport` whether its `[]` arrived as
-     * `{}`: from the vendored copy when the services are vendored, from the package otherwise — and a
-     * class without such a union names it nowhere.
+     * A list-or-object union's `toArray()` reads whether its `[]` arrived as `{}` from the DTO's own
+     * note, so the DTO names no service class, vendored or packaged — and a class without such a
+     * union does not declare the note.
      */
-    public function testAListOrObjectUnionNamesTheEmptyObjectNotesWhereTheServicesLive(): void
+    public function testAListOrObjectUnionKeepsTheEmptyObjectNoteInTheDto(): void
     {
         $spec = $this->writeSpec(
             contents: <<<'YAML'
@@ -234,12 +234,15 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $vendored,
             '--namespace' => 'Cli\Kennels',
-            '--dto-generator-directory' => $this->outputDirectory . '/cli-list-or-object-common',
-            '--dto-generator-namespace' => 'Cli\KennelCommon',
+            '--runtime-services-directory' => $this->outputDirectory . '/cli-list-or-object-common',
+            '--runtime-services-namespace' => 'Cli\KennelCommon',
         ]);
         $this->assertSame(0, $exitCode);
-        $this->assertStringContainsString('use Cli\KennelCommon\DtoServiceSupport;', (string)file_get_contents($vendored . '/Kennel.php'));
-        $this->assertStringNotContainsString('DtoServiceSupport', (string)file_get_contents($vendored . '/Perch.php'));
+        $kennel = (string)file_get_contents($vendored . '/Kennel.php');
+        $this->assertStringNotContainsString('DtoServiceSupport', $kennel);
+        $this->assertStringContainsString('private array $receivedJsonObjects = [];', $kennel);
+        $this->assertStringContainsString("array_key_exists('fox', \$this->receivedJsonObjects)", $kennel);
+        $this->assertStringNotContainsString('receivedJsonObjects', (string)file_get_contents($vendored . '/Perch.php'));
 
         $packaged = $this->outputDirectory . '/cli-list-or-object-packaged';
         $exitCode = $this->buildTester()->execute([
@@ -248,7 +251,70 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--namespace' => 'Cli\PackagedKennels',
         ]);
         $this->assertSame(0, $exitCode);
-        $this->assertStringContainsString('use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;', (string)file_get_contents($packaged . '/Kennel.php'));
+        $this->assertStringNotContainsString('DtoServiceSupport', (string)file_get_contents($packaged . '/Kennel.php'));
+    }
+
+    /**
+     * A named `--runtime-services-directory` is shared with the consumer, so each service replaces only
+     * itself — but a service an earlier version copied and this one no longer does is removed, when the
+     * file there is that copy: same namespace, the class its file is named after. Left behind, it named
+     * classes that are gone. The consumer's own files, and a same-named file of another namespace, stay.
+     */
+    public function testANamedServicesDirectoryLosesTheServicesThisVersionNoLongerCopies(): void
+    {
+        $spec = $this->writeSpec(
+            contents: <<<'YAML'
+                openapi: 3.0.3
+                info:
+                  title: CLI retired services
+                  version: 1.0.0
+                paths: { }
+                components:
+                  schemas:
+                    Perch:
+                      type: object
+                      properties:
+                        wren: {type: string}
+                YAML,
+        );
+        $common = $this->outputDirectory . '/cli-retired-common';
+        mkdir($common, 0777, true);
+        $vendored = static fn(string $kind, string $name): string => "<?php\n\nnamespace Cli\\PerchCommon;\n\n" . $kind . ' ' . $name . "\n{\n}\n";
+        file_put_contents($common . '/EmptyJsonObjectFields.php', $vendored('final class', 'EmptyJsonObjectFields'));
+        file_put_contents($common . '/JsonShapeAwareValidatorInterface.php', $vendored('interface', 'JsonShapeAwareValidatorInterface'));
+        file_put_contents($common . '/DtoDeserializerPsr7.php', $vendored('final class', 'DtoDeserializerPsr7'));
+        file_put_contents($common . '/Tool.php', $vendored('final class', 'Tool'));
+        $foreign = $this->outputDirectory . '/cli-retired-foreign';
+
+        $exitCode = $this->buildTester()->execute([
+            '--file' => $spec,
+            '--directory' => $this->outputDirectory . '/cli-retired',
+            '--namespace' => 'Cli\Perches',
+            '--runtime-services-directory' => $common,
+            '--runtime-services-namespace' => 'Cli\PerchCommon',
+        ]);
+        $this->assertSame(0, $exitCode);
+
+        $listed = scandir($common);
+        $this->assertIsArray($listed);
+        $this->assertNotContains('EmptyJsonObjectFields.php', $listed);
+        $this->assertNotContains('JsonShapeAwareValidatorInterface.php', $listed);
+        $this->assertNotContains('DtoDeserializerPsr7.php', $listed, 'copied by a run with --with-psr7, not by this one');
+        $this->assertContains('Tool.php', $listed);
+        $this->assertContains('DtoValidator.php', $listed);
+
+        // Another namespace's file of that name is not this generator's copy.
+        mkdir($foreign, 0777, true);
+        file_put_contents($foreign . '/EmptyJsonObjectFields.php', $vendored('final class', 'EmptyJsonObjectFields'));
+        $exitCode = $this->buildTester()->execute([
+            '--file' => $spec,
+            '--directory' => $this->outputDirectory . '/cli-retired-two',
+            '--namespace' => 'Cli\OtherPerches',
+            '--runtime-services-directory' => $foreign,
+            '--runtime-services-namespace' => 'Cli\OtherCommon',
+        ]);
+        $this->assertSame(0, $exitCode);
+        $this->assertFileExists($foreign . '/EmptyJsonObjectFields.php');
     }
 
     public function testExecuteDerivesGeneratorNamespaceFromCustomDirectory(): void
@@ -279,7 +345,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $exitCode = $tester->execute([
             '--file' => $spec,
             '--directory' => $outDir,
-            '--dto-generator-directory' => $generatorDir,
+            '--runtime-services-directory' => $generatorDir,
         ]);
 
         $this->assertSame(0, $exitCode);
@@ -770,11 +836,10 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             ],
         ];
 
-        // A nullable enum is accepted. It cannot be a backed enum (a case cannot be null), so it is
-        // a scalar alias: no class of its own, and the values are checked as an enum constraint
-        // wherever it is referenced — see testNamedScalarSchemasAreTypeAliasesNotEmptyClasses.
+        // A nullable enum is accepted, and is an enum class of its other members: the null belongs to
+        // the nullability, and a property naming it is `?Choice`.
         $this->generator->generateFromArray($spec(['a', null], true), $this->outputDirectory, 'NsNullEnum');
-        $this->assertFileDoesNotExist($this->outputDirectory . '/Choice.php');
+        $this->assertFileExists($this->outputDirectory . '/Choice.php');
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Enum schema Choice declares type string but contains the bool value true');
@@ -1035,10 +1100,10 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $this->assertStringContainsString('$verbose', $content);
         // Header parameters are now supported and bound to the 'header' source.
         $this->assertStringContainsString('$ignoredHeader', $content);
-        $this->assertStringContainsString('public function isIgnoredHeaderInHeader(): bool', $content);
-        $this->assertStringContainsString("\$sources['ignoredHeader'] = 'header';", $content);
-        $this->assertStringContainsString("\$sources['id'] = 'path';", $content);
-        $this->assertStringContainsString("\$sources['verbose'] = 'query';", $content);
+        $this->assertStringContainsString('public function isIgnoredHeaderProvided(): bool', $content);
+        foreach (['IgnoredHeader' => 'header', 'Id' => 'path', 'Verbose' => 'query'] as $suffix => $location) {
+            $this->assertStringContainsString("'in' => '{$location}',\n                'providedGetter' => 'is{$suffix}Provided',", $content);
+        }
     }
 
     public function testCollidingPathParameterEndpointsGenerateDistinctQueryParams(): void
@@ -1223,7 +1288,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         // The `Route:` line sits inside the auto-generated notice block, above the class. Generating
         // from an in-memory array (no spec file) carries no `Spec:` line.
         $this->assertMatchesRegularExpression(
-            pattern: '~Do not edit this file manually\.\n \*\n \* Route: GET /widgets/\{id}/actions\n \*/~',
+            pattern: '~Do not edit this file manually\.\n \*\n \* Route: GET /widgets/\{id}/actions\n \* All parameters of `GET /widgets/\{id}/actions`: path\.\n \*/~',
             string: $queryParams,
         );
         $this->assertStringNotContainsString('Spec:', $queryParams);
@@ -1330,7 +1395,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         // Route reference followed by the spec as a PhpStorm-navigable @see path, relative to this
         // generated file's directory (spec-out/ -> ../spec-src/orders.yaml).
         $this->assertMatchesRegularExpression(
-            pattern: '~ \* Route: GET /orders/shipment-report/\{date}\n \* Spec: @see \.\./spec-src/orders\.yaml\n~',
+            pattern: '~ \* Route: GET /orders/shipment-report/\{date}\n \* All parameters of `GET /orders/shipment-report/\{date}`: path\.\n \* Spec: @see \.\./spec-src/orders\.yaml\n~',
             string: $content,
         );
 
@@ -1383,13 +1448,13 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $out,
             '--namespace' => 'NsYii3Doc',
-            '--attributes' => 'yii3',
+            '--mode' => 'yii3',
         ]);
         $this->assertSame(0, $exitCode, $tester->getDisplay());
 
         $params = (string)file_get_contents($out . '/WidgetsGetQueryParams.php');
         $this->assertMatchesRegularExpression(
-            pattern: '~/\*\*\n \* NOTE: This DTO is auto-generated from an OpenAPI schema\.\n \* Do not edit this file manually\.\n \*\n \* Route: GET /widgets/\{id}\n \* Spec: @see \.\./yii3-src/widgets\.yaml\n \*/\n~',
+            pattern: '~/\*\*\n \* NOTE: This DTO is auto-generated from an OpenAPI schema\.\n \* Do not edit this file manually\.\n \*\n \* Route: GET /widgets/\{id}\n \* All parameters of `GET /widgets/\{id}`: path\.\n \* Spec: @see \.\./yii3-src/widgets\.yaml\n \*/\n~',
             string: $params,
         );
 
@@ -1664,7 +1729,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
     public function testExecuteDefaultsToRuntimeModeAndSucceeds(): void
     {
-        // No --attributes → mode defaults to runtime; a valid spec generates successfully.
+        // No --mode → mode defaults to runtime; a valid spec generates successfully.
         $tester = $this->buildTester();
         $exitCode = $tester->execute([
             '--file' => __DIR__ . '/../fixtures/additional-properties.yaml',
@@ -1677,13 +1742,13 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
     public function testExecuteDtoGeneratorDirectoryDefaultsToCommon(): void
     {
-        // --dto-generator-directory present without a value → defaults to "Common" and copies
+        // --runtime-services-directory present without a value → defaults to "Common" and copies
         // the runtime services there.
         $tester = $this->buildTester();
         $exitCode = $tester->execute([
             '--file' => __DIR__ . '/../fixtures/additional-properties.yaml',
             '--directory' => $this->outputDirectory . '/cli-common',
-            '--dto-generator-directory' => null,
+            '--runtime-services-directory' => null,
         ]);
 
         $this->assertSame(0, $exitCode);
@@ -1696,7 +1761,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $exitCode = $tester->execute([
             '--file' => __DIR__ . '/../fixtures/additional-properties.yaml',
             '--directory' => $this->outputDirectory . '/cli-psr7',
-            '--dto-generator-directory' => null,
+            '--runtime-services-directory' => null,
             '--with-psr7' => true,
         ]);
 
@@ -1716,7 +1781,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
         $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
         $this->assertSame(0, $exitCode);
-        $this->assertStringContainsString('--with-psr7 is ignored without --dto-generator-directory', $display);
+        $this->assertStringContainsString('--with-psr7 is ignored without --runtime-services-directory', $display);
         $this->assertStringNotContainsString('PSR-7 deserializer copied', $display);
         $this->assertFileDoesNotExist($this->outputDirectory . '/cli-psr7-vendor/Common/DtoDeserializerPsr7.php');
     }
@@ -1743,9 +1808,13 @@ final class GenerateDtoCommandCoverageTest extends TestCase
      */
     public static function ignoredOptionProvider(): iterable
     {
-        yield 'symfony path params in runtime mode' => [['--symfony-path-params' => true], 'Option --symfony-path-params is ignored with --attributes=runtime'];
-        yield 'no form request in symfony mode' => [['--attributes' => 'symfony', '--no-laravel-form-request' => true], 'Option --no-laravel-form-request is ignored with --attributes=symfony'];
-        yield 'services directory in symfony mode' => [['--attributes' => 'symfony', '--dto-generator-directory' => null], 'Option --dto-generator-directory is ignored with --attributes=symfony'];
+        yield 'symfony path params in runtime mode' => [['--symfony-path-params' => true], 'Option --symfony-path-params is ignored with --mode=runtime'];
+        yield 'no form request in symfony mode' => [['--mode' => 'symfony', '--no-laravel-form-request' => true], 'Option --no-laravel-form-request is ignored with --mode=symfony'];
+        yield 'services directory in symfony mode' => [['--mode' => 'symfony', '--runtime-services-directory' => null], 'Options --runtime-services-directory and --runtime-services-namespace are ignored with --mode=symfony'];
+        yield 'services namespace in laravel mode' => [['--mode' => 'laravel', '--runtime-services-namespace' => 'Cli\Common'], 'Options --runtime-services-directory and --runtime-services-namespace are ignored with --mode=laravel'];
+        yield 'traits directory in runtime mode' => [['--traits-directory' => 'cli-ignored-traits'], 'Options --traits-directory and --traits-namespace are ignored with --mode=runtime'];
+        yield 'traits namespace in runtime mode' => [['--traits-namespace' => 'Cli\Traits'], 'Options --traits-directory and --traits-namespace are ignored with --mode=runtime'];
+        yield 'traits namespace without a directory' => [['--mode' => 'symfony', '--traits-namespace' => 'Cli\Traits'], 'Option --traits-namespace is ignored without --traits-directory'];
     }
 
     #[DataProvider('wrongKindNodeProvider')]

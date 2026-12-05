@@ -158,7 +158,7 @@ final class DocumentSelectionTest extends TestCase
             '--file' => 'specs/*/api.json',
             '--directory' => 'masked/{1}',
             '--namespace' => 'Acme\{1}',
-            '--attributes' => $mode->value,
+            '--mode' => $mode->value,
             '--ref' => ['specs/common=masked/Common=Acme\Common'],
         ]);
         $this->assertSame(0, $masked->getStatusCode(), $masked->getDisplay());
@@ -168,7 +168,7 @@ final class DocumentSelectionTest extends TestCase
                 '--file' => 'specs/' . $service . '/api.json',
                 '--directory' => 'single/' . $segment,
                 '--namespace' => 'Acme\\' . $segment,
-                '--attributes' => $mode->value,
+                '--mode' => $mode->value,
                 '--ref' => ['specs/common=single/Common=Acme\Common'],
             ]);
             $this->assertSame(0, $single->getStatusCode(), $single->getDisplay());
@@ -240,7 +240,7 @@ final class DocumentSelectionTest extends TestCase
     public function testOnlyKeepsWhatTheSelectedClassesNeed(GenerationMode $mode): void
     {
         $this->writeSelectionDocument();
-        $everything = $this->generatedFiles(['--attributes' => $mode->value]);
+        $everything = $this->generatedFiles(['--mode' => $mode->value]);
         $needed = array_values(array_filter(
             array: $everything,
             callback: static fn(string $file): bool => !str_starts_with($file, 'Unrelated'),
@@ -248,14 +248,18 @@ final class DocumentSelectionTest extends TestCase
         $this->assertContains('Item.php', $needed);
         $this->assertContains('Unrelated.php', $everything);
 
-        $this->assertSame($needed, $this->generatedFiles(['--attributes' => $mode->value, '--only' => ['Holder']]));
+        $this->assertSame($needed, $this->generatedFiles(['--mode' => $mode->value, '--only' => ['Holder']]));
         foreach ($needed as $file) {
             $this->assertSame('', $this->lintError('out/' . $file), $file);
         }
-        $this->assertSame($needed, $this->generatedFiles(['--attributes' => $mode->value, '--exclude' => ['unrelated*']]));
+        $this->assertSame($needed, $this->generatedFiles(['--mode' => $mode->value, '--exclude' => ['unrelated*']]));
         $this->assertSame(
             expected: ['Unrelated.php', 'UnrelatedChild.php'],
-            actual: $this->generatedFiles(['--attributes' => $mode->value, '--only' => ['Unrelated']]),
+            // The validation trait goes wherever a kept DTO uses it; it is no class of the document.
+            actual: array_values(array_filter(
+                array: $this->generatedFiles(['--mode' => $mode->value, '--only' => ['Unrelated']]),
+                callback: static fn(string $file): bool => preg_match('/^OpenApi\w+(?:Validation|WireFormat)\.php$/', $file) !== 1,
+            )),
         );
     }
 

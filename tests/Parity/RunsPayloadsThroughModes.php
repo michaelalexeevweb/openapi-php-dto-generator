@@ -15,10 +15,12 @@ use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory;
 use Illuminate\Validation\ValidationException;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Target\Target;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use OpenapiPhpDtoGenerator\Tests\LaravelData\LaravelDataContainer;
+use OpenapiPhpDtoGenerator\Tests\Recipe\ReadmeRecipe;
 use OpenapiPhpDtoGenerator\Tests\Yii3\Yii3Container;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
@@ -64,6 +66,12 @@ trait RunsPayloadsThroughModes
      * @var array<string, mixed>
      */
     private array $siblingDocuments = [];
+
+    /**
+     * Whether the traits go next to the DTOs, one copy per namespace, instead of one shared namespace per
+     * mode and target — for a test that reads the generated directory as a whole.
+     */
+    private bool $traitsBesideTheDtos = false;
 
     /**
      * The context `#[MapRequestPayload]` deserializes with (`RequestPayloadValueResolver::CONTEXT_DESERIALIZE`):
@@ -312,6 +320,20 @@ trait RunsPayloadsThroughModes
     }
 
     /**
+     * README.laravel-data's entry point for a body that is a union without a discriminator.
+     *
+     * @return class-string
+     */
+    private static function laravelDataUnionRecipe(): string
+    {
+        return ReadmeRecipe::load(
+            readme: 'README.laravel-data.md',
+            heading: '### A body that is a union without a discriminator',
+            className: 'UnionData',
+        );
+    }
+
+    /**
      * laravel-data mode goes through the package's own entry point, and through a REQUEST: its default
      * `validation_strategy` is `OnlyRequests`, so `from($array)` would hydrate without validating anything.
      * The request is also where the emitted interpreter finds the raw body it needs. The built Data is
@@ -325,9 +347,10 @@ trait RunsPayloadsThroughModes
             json: $json,
             work: static function (LaravelRequest $request) use ($fqcn): PayloadOutcome {
                 try {
-                    // A body that IS an undiscriminated union: an interface, built by its resolver.
-                    $dto = interface_exists($fqcn) && class_exists($fqcn . 'Resolver')
-                        ? call_user_func([$fqcn . 'Resolver', 'from'], $request)
+                    // A body that IS an undiscriminated union: an interface, built by README.laravel-data's
+                    // `UnionData` recipe from the members it names.
+                    $dto = interface_exists($fqcn)
+                        ? call_user_func([self::laravelDataUnionRecipe(), 'from'], $fqcn, $request)
                         : $fqcn::from($request);
                 } catch (ValidationException $refusal) {
                     return PayloadOutcome::refused(
@@ -446,9 +469,10 @@ trait RunsPayloadsThroughModes
 
     /**
      * @param array<string, mixed> $spec
+     * @param Target|null $profileTarget the emitter profile's target; null for the minimum profile
      * @return class-string
      */
-    private function generate(array $spec, string $namespace, string $mode): string
+    private function generate(array $spec, string $namespace, string $mode, ?Target $profileTarget = null): string
     {
         $target = $this->outputDirectory . '/' . $namespace;
         if (!is_dir($target)) {
@@ -460,18 +484,28 @@ trait RunsPayloadsThroughModes
         if ($mode === 'laravel' && !class_exists(FormRequest::class)) {
             require_once dirname(__DIR__) . '/Laravel/Stub/form-request.php';
         }
+        $generator = new GenerateDtoCommand();
+        if ($profileTarget !== null) {
+            $generator->useTarget($profileTarget);
+        }
+        $traitsNamespace = $this->useSharedTraits(generator: $generator, mode: $mode, profileTarget: $profileTarget);
         if ($this->siblingDocuments === []) {
-            (new GenerateDtoCommand())->generateFromArray($spec, $target, $namespace, $mode);
+            $generator->generateFromArray($spec, $target, $namespace, $mode);
         } else {
             $documents = $this->outputDirectory . '/documents-' . $namespace;
             if (!is_dir($documents)) {
                 mkdir($documents, 0o755, true);
             }
             foreach (['spec.json' => $spec] + $this->siblingDocuments as $fileName => $document) {
+                // A sibling may sit in a directory of its own (`shared/colours.json`).
+                if (!is_dir(dirname($documents . '/' . $fileName))) {
+                    mkdir(dirname($documents . '/' . $fileName), 0o755, true);
+                }
                 file_put_contents($documents . '/' . $fileName, json_encode($document, JSON_THROW_ON_ERROR));
             }
-            (new GenerateDtoCommand())->generateFromFile($documents . '/spec.json', $target, $namespace, $mode);
+            $generator->generateFromFile($documents . '/spec.json', $target, $namespace, $mode);
         }
+        $this->assertSharedTraitsUnchanged($traitsNamespace);
         $this->registerGeneratedAutoloader(namespace: $namespace, target: $target);
         foreach (glob($target . '/*.php') ?: [] as $file) {
             require_once $file;
@@ -481,6 +515,39 @@ trait RunsPayloadsThroughModes
         $fqcn = $namespace . '\Probe';
 
         return $fqcn;
+    }
+
+    /**
+     * The traits of a framework mode go into one namespace per mode and target, as `--traits-directory`
+     * writes them, so the process compiles each trait once: a copy per spec namespace cost ~370 KB each,
+     * and the suite generates thousands of namespaces. Null for runtime mode, which has no traits.
+     */
+    private function useSharedTraits(GenerateDtoCommand $generator, string $mode, ?Target $profileTarget): ?string
+    {
+        if ($mode === 'runtime' || $this->traitsBesideTheDtos) {
+            return null;
+        }
+        $key = $profileTarget === null ? 'Minimum' : 'T' . substr(md5(serialize($profileTarget)), 0, 10);
+        $namespace = 'ParitySharedTraits\\' . str_replace('-', '', ucwords($mode, '-')) . $key;
+        $directory = $this->outputDirectory . '/shared-traits/' . str_replace('\\', '/', $namespace);
+        $generator->useSharedTraits(directory: $directory, namespace: $namespace);
+        SharedParityTraits::place(namespace: $namespace, directory: $directory);
+
+        return $namespace;
+    }
+
+    /**
+     * A trait is compiled once per process, so a run that wrote different bytes for it would be judged
+     * by the first one: that is a failure of its own, not a silent pass.
+     */
+    private function assertSharedTraitsUnchanged(?string $traitsNamespace): void
+    {
+        if ($traitsNamespace === null) {
+            return;
+        }
+        foreach (SharedParityTraits::loadedIn($traitsNamespace) as $file => $loaded) {
+            $this->assertSame($loaded, (string)file_get_contents($file), basename($file) . ' changed within the process');
+        }
     }
 
     /**

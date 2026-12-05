@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info:
+  title: Colours
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Colour:
+      type: string
+      enum: [crimson, azure, amber]
+    HexCode:
+      type: string
+      pattern: '^#[0-9a-f]{6}$'
+      example: '#a1b2c3'
+    Palette:
+      type: object
+      required: [primary]
+      properties:
+        primary:
+          $ref: '#/components/schemas/Colour'
+        accents:
+          type: array
+          items:
+            $ref: '#/components/schemas/HexCode'
+        swatchSize:
+          $ref: '../widgets.yaml#/components/schemas/WidgetSize'
+    Shade:
+      $ref: '#/components/schemas/Colour'
+    FrameSize:
+      $ref: '../widgets.yaml#/components/schemas/WidgetSize'

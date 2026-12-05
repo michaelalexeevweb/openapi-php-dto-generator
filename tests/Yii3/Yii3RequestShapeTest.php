@@ -280,8 +280,9 @@ final class Yii3RequestShapeTest extends TestCase
         self::assertArrayHasKey('active', $verdict(['score' => 1, 'active' => 'yes']));
         self::assertSame([], $verdict(['score' => 2, 'label' => 'a', 'ratio' => 1.5, 'active' => true]));
         self::assertSame([], $verdict(['score' => null]));
-        // A numeric string is what a query, a form or a database row carries; the cast reads it right.
-        self::assertSame([], $verdict(['score' => '2', 'ratio' => '1.5']));
+        // A numeric string is what a query or a form carries, and the cast reads it right there; in a
+        // JSON class it is text, not a number, since 3.0 — `Yii3JsonScalarTypeTest`.
+        self::assertSame(['score', 'ratio'], array_keys($verdict(['score' => '2', 'ratio' => '1.5'])));
     }
 
     public function testAPropertyNamedWithADotIsReadByItsLiteralKey(): void
@@ -349,6 +350,73 @@ final class Yii3RequestShapeTest extends TestCase
         $noKind = $envelope::create(success: true, items: []);
         self::assertFalse($noKind->isKindProvided());
         self::assertTrue($noKind->withProvided('kind')->isKindProvided());
+    }
+
+    /**
+     * The README recipe for a response that leaves a key out: the object built from an ARRAY by the
+     * framework's own hydrator. An absent key stays out of `getData()`, a null is written as null — and
+     * a key the class does not declare is dropped without a word, which the README warns about.
+     */
+    public function testTheHydratorRecipeWritesTheKeysTheArrayCarries(): void
+    {
+        $namespace = $this->generate([
+            'Notice' => [
+                'type' => 'object',
+                'required' => ['status'],
+                'properties' => [
+                    'status' => ['type' => 'string'],
+                    'message' => ['type' => ['string', 'null']],
+                    'level' => ['type' => 'integer'],
+                ],
+            ],
+        ]);
+        $notice = $namespace . '\Notice';
+        $hydrator = (new Yii3Container())->hydrator();
+
+        self::assertSame(['status' => 'ok', 'message' => null], $hydrator->create($notice, ['status' => 'ok', 'message' => null])->getData());
+        self::assertSame(['status' => 'ok'], $hydrator->create($notice, ['status' => 'ok'])->getData());
+        self::assertSame(['status' => 'ok'], $hydrator->create($notice, ['status' => 'ok', 'mesage' => 'typo'])->getData());
+        self::assertSame(['status' => 'ok', 'message' => null], $notice::create(status: 'ok', message: null)->getData());
+    }
+
+    public function testTheConstructorTakesNamedArgumentsAndTheHydratorStillRecordsAbsence(): void
+    {
+        $namespace = $this->generate([
+            'Parcel' => [
+                'type' => 'object',
+                'required' => ['label', 'weight', 'note'],
+                'properties' => [
+                    'label' => ['type' => 'string', 'minLength' => 2],
+                    'weight' => ['type' => 'integer'],
+                    'note' => ['type' => ['string', 'null']],
+                    'colour' => ['type' => ['string', 'null']],
+                    'size' => ['type' => 'integer'],
+                ],
+            ],
+        ]);
+        $parcel = $namespace . '\Parcel';
+        $container = new Yii3Container();
+
+        // By hand: every argument by name, a nullable one written as null, a left-out one absent.
+        $built = new $parcel(label: 'box', weight: 3, note: null, colour: null);
+        self::assertSame(['label' => 'box', 'weight' => 3, 'note' => null, 'colour' => null], $built->getData());
+        self::assertFalse($built->isSizeProvided());
+        self::assertTrue($built->isColourProvided());
+        self::assertEquals($parcel::create(label: 'box', weight: 3, note: null, colour: null), $built);
+        self::assertSame([], $this->messages($container->validate($built)));
+
+        // A required argument left out stays absent, and the validator reports it as for a payload.
+        $missing = new $parcel(label: 'box', note: 'n');
+        self::assertFalse($container->validate($missing)->isValid());
+        self::assertArrayNotHasKey('weight', $missing->getData());
+
+        // The hydrator calls the constructor with no argument and fills the properties itself.
+        $hydrated = $container->hydrate($parcel, ['label' => 'box', 'weight' => 3, 'note' => 'n']);
+        self::assertFalse($hydrated->isColourProvided());
+        self::assertFalse($hydrated->isSizeProvided());
+        self::assertSame(['label' => 'box', 'weight' => 3, 'note' => 'n'], $hydrated->getData());
+        self::assertTrue($container->validate($hydrated)->isValid());
+        self::assertFalse($container->validate($container->hydrate($parcel, ['label' => 'b', 'weight' => 3, 'note' => 'n']))->isValid());
     }
 
     public function testCreateTakesBuiltObjectsWhereTheHydratorLeavesArrays(): void
@@ -893,6 +961,8 @@ final class Yii3RequestShapeTest extends TestCase
         self::assertSame([11, 22], $input->getIds());
         self::assertSame([1.5, 2.0], $input->getWeights());
         self::assertSame([true, false], $input->getFlags());
+        // The validation payload reads them the same way, through `OPENAPI_PAYLOAD_READS`.
+        self::assertSame(['ids' => [11, 22], 'weights' => [1.5, 2.0], 'flags' => [true, false]], $input->toOpenApiValidationPayload());
 
         $refused = $this->messages(
             result: (new Yii3Container())->hydrateValidated(class: $class, payload: [], method: 'GET', query: ['ids' => ['11', 'abc'], 'weights' => ['x'], 'flags' => ['maybe']]),
@@ -1297,7 +1367,8 @@ final class Yii3RequestShapeTest extends TestCase
     }
 
     /**
-     * Nothing but the DTOs is generated: no sentinel type, no marker class, no helper of ours.
+     * Nothing but the DTOs is generated: no sentinel type, no marker class, no helper of ours — save the
+     * validation trait the DTOs of a namespace share, which is part of their output.
      */
     public function testNoHelperTypesAreGeneratedBesideTheDtos(): void
     {
@@ -1314,6 +1385,6 @@ final class Yii3RequestShapeTest extends TestCase
             array: (array)glob($this->outputDirectory . '/' . $namespace . '/*.php'),
         );
 
-        self::assertSame(['Probe.php'], $files);
+        self::assertSame(['OpenApiYii3Validation.php', 'OpenApiYii3WireFormat.php', 'Probe.php'], $files);
     }
 }

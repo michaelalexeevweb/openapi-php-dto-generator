@@ -466,6 +466,18 @@ final class KnownDivergences
             ],
             [
                 'modes' => [GenerationMode::Symfony],
+                'category' => 'wrong-refuse',
+                'kinds' => ['valid'],
+                // The same, met by a JSON list sent for a union of classes (`unionClassMember`): decoded, it is
+                // the map keyed 0, 1, … the class that sorts first is built from and refuses — so a spelling
+                // whose first class takes that map accepts the list, and one whose first class does not
+                // refuses it, by member order alone (metamorphic seed 101576, `reorderMembers`).
+                'tagsAll' => ['unionClassMember', 'objectOfPair'],
+                'spelling' => true,
+                'row' => 'support matrix: "an object only a member whose class name does not sort first of an inline undiscriminated union of classes accepts" (symfony builds the class it tries first, out of a JSON list too)',
+            ],
+            [
+                'modes' => [GenerationMode::Symfony],
                 'category' => 'wrong-accept',
                 // An object BOTH object members of a `oneOf` accept: the serializer builds only the class
                 // it tries first and drops the other member's keys, so the validator never sees the
@@ -476,14 +488,6 @@ final class KnownDivergences
                 // qualified: a component moved to another file sorts by the `--ref` namespace it lands in.
                 'spelling' => true,
                 'row' => 'support matrix: "an object only a member whose class name does not sort first of an inline undiscriminated union of classes accepts" (symfony builds one member, and an object both members accept reaches the validator as that member alone)',
-            ],
-            [
-                'modes' => [GenerationMode::Symfony],
-                'category' => 'wrong-refuse',
-                'kinds' => ['valid'],
-                // An enum one is held as the string it arrives as since 2.15.166, and its null accepted.
-                'tagsAny' => ['nullItem:nullable-temporal', 'nullMapValue:nullable-temporal'],
-                'row' => 'support matrix: "a `null` ITEM of a nullable list of dates", or a `null` VALUE of such a map (symfony refuses)',
             ],
             [
                 'modes' => [GenerationMode::LaravelData],

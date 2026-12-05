@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Rendering;
 
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
+
 /**
  * Rendering decisions every attribute mode shares: the order properties are declared in, the union
  * interfaces a class implements, a property's doc description, how a temporal value is read back.
@@ -18,6 +20,28 @@ namespace OpenapiPhpDtoGenerator\Command\Rendering;
  */
 trait RendersCommonDtoParts
 {
+    /**
+     * What `textWireComponentClasses()` answered per document, reset with every generation.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $textWireComponentCache = [];
+
+    /**
+     * Whether a property is a union of a list and an object its PHP type holds as one `array`
+     * (`anyOf: [{type: array}, {type: object}]`): there `{}` is the empty PHP array `[]` is, and
+     * `{"0": 1}` the list `[1]` is, so only what the body sent says which to write back. A union whose
+     * only container is the object writes every array as one and needs no note.
+     *
+     * @param SchemaProperty $property
+     */
+    private function holdsJsonObjectAsList(array $property): bool
+    {
+        return ($property['isShapeUnion'] ?? false) === true
+            && !(is_array($property['constraints'] ?? null) && DtoServiceSupport::admitsObjectContainerOnly($property['constraints']))
+            && preg_match('/(?<![A-Za-z0-9_\\\])(array|mixed)(?![A-Za-z0-9_])/', $property['type']) === 1;
+    }
+
     /**
      * The params in the order the schema declares the properties, which is the order `toArray()` writes
      * the keys in. The constructor needs required parameters first, so `$params` is in that order
@@ -83,6 +107,27 @@ trait RendersCommonDtoParts
         }
 
         return ['keyword' => $keyword, 'members' => array_values($unionTypes)];
+    }
+
+    /**
+     * `undiscriminatedUnionMemberList()` as the template writes it: the member classes spelled for the
+     * namespace the interface is rendered in. Null for a discriminated union.
+     *
+     * @param array<string> $unionTypes
+     * @param array<string, mixed>|null $discriminator
+     * @return array{keyword: string, members: list<string>}|null
+     */
+    private function unionMemberListFor(string $className, array $unionTypes, ?array $discriminator, string $namespace): ?array
+    {
+        $memberList = $discriminator === null ? $this->undiscriminatedUnionMemberList($className, $unionTypes) : null;
+
+        return $memberList === null ? null : [
+            'keyword' => $memberList['keyword'],
+            'members' => array_map(
+                callback: fn(string $member): string => $this->formatClassNameForNamespace($member, $namespace),
+                array: $memberList['members'],
+            ),
+        ];
     }
 
     /**
@@ -1291,6 +1336,38 @@ trait RendersCommonDtoParts
     }
 
     /**
+     * The names a property's value is required to carry that its class declares no property for, read
+     * from the property's own `required` (and its `allOf` members') and from the class's:
+     * `hood: {allOf: [$ref Hood], required: [fin]}` with no `fin` among Hood's properties. Empty for a
+     * value that is no generated class, and for a closed one, which refuses such a key anyway.
+     *
+     * @param array<string, mixed> $constraints
+     * @return list<string>
+     */
+    private function undeclaredRequiredNamesOfHeldClass(string $heldType, array $constraints): array
+    {
+        $class = $this->shortClassName($heldType);
+        $definition = $this->dtoSchemas[$class] ?? null;
+        if (!is_array($definition) || ($definition['additionalProperties'] ?? null) === false) {
+            return [];
+        }
+        $required = [];
+        foreach ([$constraints, $definition] as $schema) {
+            $parts = [$schema, ...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [])];
+            foreach ($parts as $part) {
+                foreach (is_array($part) && is_array($part['required'] ?? null) ? $part['required'] : [] as $name) {
+                    if (is_string($name)) {
+                        $required[] = $name;
+                    }
+                }
+            }
+        }
+        $declared = array_column($this->getSchemaProperties($class), 'openApiName');
+
+        return array_values(array_unique(array_diff($required, $declared)));
+    }
+
+    /**
      * The names a class's `required` lists — its own, those of its inline `allOf` branches and those of
      * the components its `allOf` references — that none of those schemas declares in `properties`.
      * A union class judges itself branch by branch elsewhere and gets none here.
@@ -1374,8 +1451,16 @@ trait RendersCommonDtoParts
         if ($type === 'array') {
             $schemaType = $constraints['type'] ?? null;
 
-            return $schemaType === 'object' || (is_array($schemaType) && in_array('object', $schemaType, true) && !in_array('array', $schemaType, true))
-                ? 'object'
+            if ($schemaType === 'object' || (is_array($schemaType) && in_array('object', $schemaType, true) && !in_array('array', $schemaType, true))) {
+                return 'object';
+            }
+            // `items: {anyOf: [{type: object}, {type: integer}]}`: an array item IS the object member,
+            // and an empty one went out as `[]`.
+            $items = $constraints['items'] ?? null;
+            $itemTypes = $schemaType === 'array' && is_array($items) ? $this->admittedJsonTypes($items) : null;
+
+            return $itemTypes !== null && in_array('object', $itemTypes, true) && !in_array('array', $itemTypes, true)
+                ? 'list<object>'
                 : null;
         }
         if (str_starts_with($type, 'array<') && str_ends_with($type, '>')) {
@@ -1402,10 +1487,242 @@ trait RendersCommonDtoParts
             return $itemShape === null ? null : 'list<' . $itemShape . '>';
         }
 
+        // `anyOf: [{type: object}, {type: string}]` is `array|string`: an array there IS the object
+        // member, and an empty one went out as `[]`.
+        $members = array_values(array_diff(explode('|', $type), ['null']));
+        if (count($members) > 1 && in_array('array', $members, true)) {
+            $admitted = $this->admittedJsonTypes($constraints);
+
+            return $admitted !== null && in_array('object', $admitted, true) && !in_array('array', $admitted, true)
+                ? 'object'
+                : null;
+        }
+
         // A generated class — an object on the wire, held as itself or as the decoded array inside a
         // container of them.
         return !str_contains($type, '|') && array_key_exists($this->shortClassName($type), $this->dtoSchemas)
             ? 'object'
             : null;
+    }
+
+    /**
+     * The JSON types a subschema admits, read through its nested `allOf` (every part must hold, so the
+     * types the typed parts share) and `anyOf` / `oneOf` (any member may, so all of them); `null` when
+     * that cannot be told — a member with no type, a `$ref`.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>|null
+     */
+    private function admittedJsonTypes(array $schema): ?array
+    {
+        $type = $schema['type'] ?? null;
+        if (is_string($type)) {
+            $types = [$type];
+        } elseif (is_array($type) && $type !== []) {
+            $types = array_values(array_filter(array: $type, callback: 'is_string'));
+        } else {
+            $types = null;
+        }
+        // `integer` is a `number`; the two only matter here as "not a container".
+        $types = $types !== null && in_array('number', $types, true) ? [...$types, 'integer'] : $types;
+
+        foreach (['anyOf', 'oneOf'] as $keyword) {
+            $members = $schema[$keyword] ?? null;
+            if (!is_array($members) || $members === []) {
+                continue;
+            }
+            $admitted = [];
+            foreach ($members as $member) {
+                $memberTypes = is_array($member) ? $this->admittedJsonTypes($member) : null;
+                if ($memberTypes === null) {
+                    $admitted = null;
+
+                    break;
+                }
+                $admitted = [...$admitted, ...$memberTypes];
+            }
+            if ($admitted !== null) {
+                $types = $types === null ? $admitted : array_values(array_intersect($types, $admitted));
+            }
+        }
+
+        $parts = $schema['allOf'] ?? null;
+        foreach (is_array($parts) ? $parts : [] as $part) {
+            $partTypes = is_array($part) ? $this->admittedJsonTypes($part) : null;
+            if ($partTypes !== null) {
+                $types = $types === null ? $partTypes : array_values(array_intersect($types, $partTypes));
+            }
+        }
+
+        return $types === null ? null : array_values(array_unique($types));
+    }
+
+    /**
+     * The classes a value reaches as TEXT, not as JSON, decided by ONE document: the components its own
+     * operations send as a query, path, header or cookie parameter, or in a request body under a media
+     * type that is not JSON — a form, a multipart body — and every component those reach in the same
+     * document. `"1"` is a boolean there and `"5"` an integer; in a JSON body neither is.
+     *
+     * Read off the document as written (`$preparedDocuments`), not off the operations this run builds
+     * classes for: a class of a document that another one `--ref`s is written by both runs, and the run
+     * that references it sees none of its document's operations. Each run reads the same document the
+     * same way, so the two runs write the same file. Another document's operations count for nothing
+     * here — they decide its own classes.
+     *
+     * @return array<string, true> class names
+     */
+    private function textWireComponentClasses(string $document): array
+    {
+        if (array_key_exists($document, $this->textWireComponentCache)) {
+            return $this->textWireComponentCache[$document];
+        }
+
+        $openApi = $this->preparedDocuments[$document] ?? [];
+        $schemas = [];
+        foreach (['paths', 'webhooks'] as $section) {
+            $pathItems = is_array($openApi[$section] ?? null) ? $openApi[$section] : [];
+            foreach ($pathItems as $pathItem) {
+                $this->collectTextWireSchemas(openApi: $openApi, pathItem: $pathItem, schemas: $schemas, depth: 0);
+            }
+        }
+
+        $reached = [];
+        $visited = [];
+        while ($schemas !== []) {
+            $node = array_pop($schemas);
+            if (!is_array($node)) {
+                continue;
+            }
+            $refs = [];
+            if (is_string($node['$ref'] ?? null)) {
+                $refs[] = $node['$ref'];
+            }
+            $discriminator = $node['discriminator'] ?? null;
+            $mapping = is_array($discriminator) && is_array($discriminator['mapping'] ?? null) ? $discriminator['mapping'] : [];
+            foreach ($mapping as $target) {
+                // A mapping value is a reference or, without a `/`, a bare component name.
+                if (is_string($target)) {
+                    $refs[] = str_contains($target, '/') ? $target : '#/components/schemas/' . $target;
+                }
+            }
+            foreach ($refs as $ref) {
+                // A reference into another file names a class its own document decides.
+                if (!str_starts_with($ref, '#') || array_key_exists($ref, $visited)) {
+                    continue;
+                }
+                $visited[$ref] = true;
+                if (str_starts_with($ref, '#/components/schemas/') && !str_contains($this->componentNameInPointer($ref), '/')) {
+                    $reached[$this->schemaClassName($this->componentNameInPointer($ref))] = true;
+                }
+                $schemas[] = $this->textWireLocalTarget(openApi: $openApi, ref: $ref);
+            }
+            foreach ($node as $value) {
+                if (is_array($value)) {
+                    $schemas[] = $value;
+                }
+            }
+        }
+
+        return $this->textWireComponentCache[$document] = $reached;
+    }
+
+    /**
+     * Adds the schemas a path item's operations receive as text to `$schemas`: every parameter's, and
+     * a request body's under each media type that is not JSON. Callbacks are path items too.
+     *
+     * @param array<mixed> $openApi
+     * @param list<mixed> $schemas
+     */
+    private function collectTextWireSchemas(array $openApi, mixed $pathItem, array &$schemas, int $depth): void
+    {
+        $pathItem = $this->textWireResolved(openApi: $openApi, node: $pathItem);
+        if ($pathItem === null || $depth > 8) {
+            return;
+        }
+
+        $operations = [];
+        foreach ($pathItem as $method => $operation) {
+            if (is_string($method) && $this->isHttpMethod($method) && is_array($operation)) {
+                $operations[] = $operation;
+            }
+        }
+        $additional = is_array($pathItem['additionalOperations'] ?? null) ? $pathItem['additionalOperations'] : [];
+        foreach ($additional as $operation) {
+            if (is_array($operation)) {
+                $operations[] = $operation;
+            }
+        }
+
+        $parameters = is_array($pathItem['parameters'] ?? null) ? $pathItem['parameters'] : [];
+        foreach ($operations as $operation) {
+            $parameters = [...$parameters, ...(is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [])];
+            $body = $this->textWireResolved(openApi: $openApi, node: $operation['requestBody'] ?? null);
+            $content = $body !== null && is_array($body['content'] ?? null) ? $body['content'] : [];
+            foreach ($content as $mediaType => $media) {
+                if (is_string($mediaType) && !$this->isJsonMediaTypeName($mediaType) && is_array($media)) {
+                    $schemas[] = $media['schema'] ?? null;
+                }
+            }
+            $callbacks = is_array($operation['callbacks'] ?? null) ? $operation['callbacks'] : [];
+            foreach ($callbacks as $callback) {
+                $callback = $this->textWireResolved(openApi: $openApi, node: $callback) ?? [];
+                foreach ($callback as $callbackPathItem) {
+                    $this->collectTextWireSchemas(openApi: $openApi, pathItem: $callbackPathItem, schemas: $schemas, depth: $depth + 1);
+                }
+            }
+        }
+        foreach ($parameters as $parameter) {
+            $parameter = $this->textWireResolved(openApi: $openApi, node: $parameter);
+            if ($parameter === null) {
+                continue;
+            }
+            $schemas[] = $parameter['schema'] ?? null;
+            $content = is_array($parameter['content'] ?? null) ? $parameter['content'] : [];
+            foreach ($content as $media) {
+                $schemas[] = is_array($media) ? $media['schema'] ?? null : null;
+            }
+        }
+    }
+
+    /**
+     * A node, or what its local `$ref` points at — a parameter, a request body or a path item kept
+     * among the components. Null for anything that is no object.
+     *
+     * @param array<mixed> $openApi
+     * @return array<mixed>|null
+     */
+    private function textWireResolved(array $openApi, mixed $node): ?array
+    {
+        for ($hops = 0; is_array($node) && is_string($node['$ref'] ?? null) && $hops < 8; $hops++) {
+            $node = $this->textWireLocalTarget(openApi: $openApi, ref: $node['$ref']);
+        }
+
+        return is_array($node) ? $node : null;
+    }
+
+    /**
+     * What a local JSON pointer (`#/components/schemas/Toy`) points at in the document, or null.
+     *
+     * @param array<mixed> $openApi
+     */
+    private function textWireLocalTarget(array $openApi, string $ref): mixed
+    {
+        if (!str_starts_with($ref, '#')) {
+            return null;
+        }
+
+        $node = $openApi;
+        foreach (explode('/', substr($ref, 1)) as $index => $segment) {
+            if ($index === 0 && $segment === '') {
+                continue;
+            }
+            $key = str_replace(['~1', '~0'], ['/', '~'], rawurldecode($segment));
+            if (!is_array($node) || !array_key_exists($key, $node)) {
+                return null;
+            }
+            $node = $node[$key];
+        }
+
+        return $node;
     }
 }

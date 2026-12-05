@@ -42,7 +42,7 @@ use Symfony\Component\Serializer\Serializer;
  * (private property + setter-recorded flag) nothing compared the two implementations.
  *
  * The APIs differ on purpose and the test speaks both: runtime reports provenance per source
- * (`isNicknameInRequest()` — it also binds path/query/header/cookie), Symfony has one flag per
+ * (`isNicknameProvided()` — it also binds path/query/header/cookie), Symfony has one flag per
  * optional property (`isNicknameProvided()`). What must agree is the ANSWER: absent is false, present
  * is true, and "present as null" counts as present in both.
  */
@@ -148,8 +148,8 @@ final class PresenceParityTest extends TestCase
         $dto = $this->runtimeDto(self::patchSpec(), 'Patch', $json);
 
         return [
-            'nickname' => $dto->isNicknameInRequest(),
-            'note' => $dto->isNoteInRequest(),
+            'nickname' => $dto->isNicknameProvided(),
+            'note' => $dto->isNoteProvided(),
         ];
     }
 
@@ -252,7 +252,7 @@ final class PresenceParityTest extends TestCase
 
         return match ($mode) {
             GenerationMode::Runtime => [
-                'serverId' => $this->runtimeDto($spec, 'Probe', $json)->isServerIdInRequest(),
+                'serverId' => $this->runtimeDto($spec, 'Probe', $json)->isServerIdProvided(),
             ],
             GenerationMode::Symfony => [
                 'serverId' => $this->symfonyDto($spec, 'Probe', $json)->isServerIdProvided(),
@@ -357,7 +357,7 @@ final class PresenceParityTest extends TestCase
     {
         $child = $this->runtimeDto(self::nestedSpec(), 'Owner', $json)->getChild();
 
-        return ['kept' => $child->isKeptInRequest(), 'dropped' => $child->isDroppedInRequest()];
+        return ['kept' => $child->isKeptProvided(), 'dropped' => $child->isDroppedProvided()];
     }
 
     /**

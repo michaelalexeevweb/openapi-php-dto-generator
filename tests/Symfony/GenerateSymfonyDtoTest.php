@@ -114,9 +114,9 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringContainsString('#[Assert\Length(min: 2, max: 50)]', $content);
         $this->assertStringContainsString('#[Assert\Range(min: 0, max: 120)]', $content);
         $this->assertStringContainsString('#[Assert\GreaterThan(0)]', $content);
-        $this->assertStringContainsString('#[Assert\DivisibleBy(0.5)]', $content);
+        $this->assertStringContainsString('#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(0.5)])]', $content);
         $this->assertStringContainsString('#[Assert\Count(min: 1, max: 5)]', $content);
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringContainsString('#[Assert\Valid]', $content);
         $this->assertStringContainsString('private readonly string $name;', $content);
     }
@@ -343,7 +343,7 @@ final class GenerateSymfonyDtoTest extends TestCase
 
         $content = (string)file_get_contents($this->outputDirectory . '/Simple.php');
         $this->assertStringNotContainsString('use OpenapiPhpDtoGenerator\Service\DtoValidator;', $content);
-        $this->assertStringNotContainsString('#[Assert\Callback]', $content);
+        $this->assertStringNotContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $content);
     }
 
@@ -404,7 +404,7 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertGreaterThan(0, count($violations));
     }
 
-    public function testCallbackCodeSpreadsErrorsAndSkipsUnusedTrackingVariables(): void
+    public function testTheDtoCarriesItsConstantsAndTheTraitCarriesTheWalker(): void
     {
         $spec = [
             'openapi' => '3.1.0',
@@ -429,19 +429,22 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenLeanCallback', 'symfony');
         $content = (string)file_get_contents($this->outputDirectory . '/Lean.php');
 
-        // Errors are collected with array unpacking, never array_merge.
-        $this->assertStringContainsString('$errors = [', $content);
-        $this->assertStringNotContainsString('array_merge(', $content);
-
-        // additionalProperties / unevaluatedProperties / unevaluatedItems / prefixItems are absent,
-        // so their bookkeeping variables must not be emitted at all.
+        // The DTO keeps its schema constant and the entry Symfony calls; the walker is the shared trait.
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
+        $this->assertStringContainsString('private const array OPENAPI_VALIDATION_CONSTRAINTS', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
+        $this->assertStringNotContainsString('function validateOpenApiNode', $content);
         $this->assertStringNotContainsString('$definedProperties', $content);
-        $this->assertStringNotContainsString('$patternMatchedProperties', $content);
-        $this->assertStringNotContainsString('$evaluatedItemIndices', $content);
-        $this->assertStringNotContainsString('$prefixCount', $content);
+        $this->assertStringNotContainsString('OPENAPI_MAX_VALIDATION_DEPTH', $content);
+
+        // Errors are collected with array unpacking, never array_merge.
+        $trait = (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php');
+        $this->assertStringContainsString('trait OpenApiSymfonyValidation', $trait);
+        $this->assertStringContainsString('$errors = [', $trait);
+        $this->assertStringNotContainsString('array_merge(', $trait);
     }
 
-    public function testCallbackTrackingVariablesAreEmittedWhenTheirKeywordsAreUsed(): void
+    public function testTheTraitCarriesEveryTrackingVariable(): void
     {
         $spec = [
             'openapi' => '3.1.0',
@@ -471,13 +474,13 @@ final class GenerateSymfonyDtoTest extends TestCase
         ];
 
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenFullCallback', 'symfony');
-        $content = (string)file_get_contents($this->outputDirectory . '/Full.php');
+        $content = (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php');
 
         $this->assertStringContainsString('$definedProperties = [];', $content);
         $this->assertStringContainsString('$patternMatchedProperties = [];', $content);
         $this->assertStringContainsString('$evaluatedItemIndices = [];', $content);
         $this->assertStringContainsString('$prefixCount = 0;', $content);
-        $this->assertStringContainsString('[...$definedProperties, ...$patternMatchedProperties]', $content);
+        $this->assertStringContainsString('$definedProperties + $patternMatchedProperties', $content);
     }
 
     public function testCallbackHelperClassesAreImportedNotFullyQualified(): void
@@ -504,21 +507,26 @@ final class GenerateSymfonyDtoTest extends TestCase
 
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenImports', 'symfony');
         $content = (string)file_get_contents($this->outputDirectory . '/Stamped.php');
+        $trait = (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php');
 
-        $this->assertStringContainsString('use DateTimeInterface;', $content);
-        $this->assertStringContainsString('instanceof DateTimeInterface', $content);
+        $this->assertStringContainsString('use DateTimeInterface;', $trait);
+        $this->assertStringContainsString('instanceof DateTimeInterface', $trait);
+        $this->assertStringNotContainsString('\DateTimeInterface', $trait);
         $this->assertStringNotContainsString('\DateTimeInterface', $content);
 
-        // This DTO cannot hold a generated enum, so the unwrapping branch is not emitted at all.
-        $this->assertStringNotContainsString('BackedEnum', $content);
-
         // Nested DTO values are read through their own public payload method, not via reflection.
-        $this->assertStringNotContainsString('Reflection', $content);
-        $this->assertStringContainsString('public function toOpenApiValidationPayload(): array', $content);
-        $this->assertStringContainsString("method_exists(\$value, 'toOpenApiValidationPayload')", $content);
+        $this->assertStringNotContainsString('Reflection', $trait);
+        // The method is the wire-format trait's; the DTO carries the data it reads.
+        $this->assertStringContainsString('private const array OPENAPI_PAYLOAD = [', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyWireFormat;', $content);
+        $this->assertStringContainsString(
+            'public function toOpenApiValidationPayload(): array',
+            (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyWireFormat.php'),
+        );
+        $this->assertStringContainsString("method_exists(\$value, 'toOpenApiValidationPayload')", $trait);
     }
 
-    public function testEnumUnwrappingIsEmittedOnlyForDtosThatCanHoldEnums(): void
+    public function testTheTraitUnwrapsAnEnumTheDtoHolds(): void
     {
         $spec = [
             'openapi' => '3.1.0',
@@ -541,15 +549,14 @@ final class GenerateSymfonyDtoTest extends TestCase
         ];
 
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenEnumUnwrap', 'symfony');
-        $content = (string)file_get_contents($this->outputDirectory . '/Tagged.php');
+        $content = (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php');
 
         $this->assertStringContainsString('use BackedEnum;', $content);
         $this->assertStringContainsString('instanceof BackedEnum', $content);
-        // No date/date-time anywhere, so the temporal branch stays out.
-        $this->assertStringNotContainsString('DateTimeInterface', $content);
+        $this->assertStringNotContainsString('BackedEnum', (string)file_get_contents($this->outputDirectory . '/Tagged.php'));
     }
 
-    public function testCallbackEmitsOnlyTheKeywordValuesTheSpecUses(): void
+    public function testTheDtoCarriesNoBranchOfTheWalker(): void
     {
         $spec = [
             'openapi' => '3.1.0',
@@ -573,22 +580,14 @@ final class GenerateSymfonyDtoTest extends TestCase
 
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenNarrow', 'symfony');
         $content = (string)file_get_contents($this->outputDirectory . '/Narrow.php');
+        $trait = (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php');
 
-        // type: only `string` is ever asserted — no arms for the other JSON types, no union branch.
-        $this->assertStringContainsString("'string' => is_string(\$value)", $content);
-        $this->assertStringNotContainsString("'integer' => is_int(\$value)", $content);
-        $this->assertStringNotContainsString('is_array($type)', $content);
-
-        // format: only the duration helper, none of the other format checks.
-        $this->assertStringContainsString('isValidOpenApiDuration', $content);
-        $this->assertStringNotContainsString('isValidOpenApiUuid', $content);
-        $this->assertStringNotContainsString('FILTER_VALIDATE_EMAIL', $content);
-
-        // no numeric format, no content encoding, no maxContains in the spec
-        $this->assertStringNotContainsString('validateOpenApiNumericFormat', $content);
-        $this->assertStringNotContainsString('decodeOpenApiContent', $content);
-        $this->assertStringNotContainsString('maxContains', $content);
-        $this->assertStringContainsString('$minContains = 1;', $content);
+        // The class states its keywords; every branch that reads them is the trait's, one copy for all.
+        $this->assertStringContainsString("'format' => 'duration'", $content);
+        foreach (["'string' => is_string(\$value)", 'isValidOpenApiDuration', 'decodeOpenApiContent'] as $branch) {
+            $this->assertStringNotContainsString($branch, $content);
+            $this->assertStringContainsString($branch, $trait);
+        }
     }
 
     public function testNestedDtoPayloadKeepsOpenApiNamesWithoutReflection(): void
@@ -850,15 +849,15 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $content);
         $this->assertStringNotContainsString('Assert\Callback', $content);
         $this->assertStringNotContainsString('validateOpenApiNode', $content);
-        $this->assertStringNotContainsString('toIntConstraint', $content);
-        $this->assertStringNotContainsString('toNumericConstraint', $content);
+        $this->assertStringNotContainsString('openApiIntConstraint', $content);
+        $this->assertStringNotContainsString('openApiNumericConstraint', $content);
         $this->assertStringNotContainsString('ExecutionContextInterface', $content);
 
         $this->assertStringContainsString('private readonly int $id;', $content);
         $this->assertStringContainsString('private readonly DateTimeImmutable $createdAt;', $content);
     }
 
-    public function testCallbackHelpersFollowTheKeywordsInUse(): void
+    public function testAPatternBelowNotEntersTheSharedWalker(): void
     {
         $spec = [
             'openapi' => '3.1.0',
@@ -882,12 +881,11 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenHelperGating', 'symfony');
         $content = (string)file_get_contents($this->outputDirectory . '/Patterned.php');
 
-        // A pattern inside `not` needs the callback, but neither the length nor the numeric reader.
-        $this->assertStringContainsString('must match pattern', $content);
-        $this->assertStringNotContainsString('toIntConstraint', $content);
-        $this->assertStringNotContainsString('toNumericConstraint', $content);
-        $this->assertStringNotContainsString('mb_strlen', $content);
-        $this->assertStringNotContainsString('isValidOpenApiStringFormat', $content);
+        // A pattern inside `not` needs the callback; the helpers that read it are the trait's.
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
+        $this->assertStringNotContainsString('must match pattern', $content);
+        $this->assertStringNotContainsString('openApiIntConstraint', $content);
+        $this->assertStringContainsString('must match pattern', (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php'));
     }
 
     public function testGeneratedCallbackKeepsSingleBlankLinesBetweenBlocks(): void

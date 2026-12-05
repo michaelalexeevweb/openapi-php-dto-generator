@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
-use OpenapiPhpDtoGenerator\Service\DtoValidator;
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -23,7 +23,7 @@ final class ValidationMessageShapeTest extends TestCase
     #[DataProvider('messageProvider')]
     public function testAMessageIsFinalisedToTheOneShape(string $message, ?string $subject, string $expected): void
     {
-        self::assertSame($expected, DtoValidator::finalizeMessage($message, $subject));
+        self::assertSame($expected, DtoServiceSupport::finalizeMessage($message, $subject));
     }
     /**
      * @return array<string, array{0: string, 1: string|null, 2: string}>
@@ -54,8 +54,8 @@ final class ValidationMessageShapeTest extends TestCase
     public function testFinalisingTwiceChangesNothing(): void
     {
         foreach (self::messageProvider() as $case => [$message, $subject, $expected]) {
-            $once = DtoValidator::finalizeMessage($message, $subject);
-            self::assertSame($once, DtoValidator::finalizeMessage($once, $subject), $case);
+            $once = DtoServiceSupport::finalizeMessage($message, $subject);
+            self::assertSame($once, DtoServiceSupport::finalizeMessage($once, $subject), $case);
             self::assertSame($expected, $once, $case);
         }
     }
@@ -67,12 +67,12 @@ final class ValidationMessageShapeTest extends TestCase
     {
         self::assertSame(
             expected: 'children.leaves.title is required.',
-            actual: DtoValidator::finalizeMessage('children.leaves.title is required', 'children.leaves.title'),
+            actual: DtoServiceSupport::finalizeMessage('children.leaves.title is required', 'children.leaves.title'),
         );
         // And without the subject the helper cannot know, which is why every exit point passes it.
         self::assertSame(
             expected: 'Children.leaves.title is required.',
-            actual: DtoValidator::finalizeMessage('children.leaves.title is required'),
+            actual: DtoServiceSupport::finalizeMessage('children.leaves.title is required'),
         );
     }
 }

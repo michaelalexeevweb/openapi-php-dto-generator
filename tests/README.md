@@ -1,6 +1,11 @@
 # Tests
 
-This directory contains PHPUnit tests for the OpenAPI DTO Generator.
+This directory contains PHPUnit tests for the OpenAPI DTO Generator. One directory per area: `Runtime`,
+`Symfony`, `Laravel`, `LaravelData`, `Yii3` (one per generation mode), `Parity` (the same payloads through
+all five modes — the source of [the support matrix](../README.support-matrix.md)), `Golden` (the emitted
+corpus, snapshotted), `Target` (`--php` / `--mode=<mode>:<version>` profiles), `Cli`, `Schema` (the
+document normalization that runs before generation), `Docs` (the READMEs held to the code), `Recipe` (the
+README recipes, run), and `Fuzz`.
 
 ## Running Tests
 
@@ -9,9 +14,10 @@ This directory contains PHPUnit tests for the OpenAPI DTO Generator.
 php vendor/bin/phpunit
 ```
 
-### Docker
+### Make
 ```bash
-make test
+make test     # the suite
+make check    # the suite, PHPStan and the code style checks
 ```
 
 ### Run specific test
@@ -21,7 +27,8 @@ php vendor/bin/phpunit --filter testPathAndQueryParameters
 
 ## Test Coverage
 
-The test suite covers all major features:
+The generator's core features in runtime mode, `tests/Runtime/GenerateDtoCommandTest.php` (a small
+selection of the suite — every mode has its own directory beside it):
 
 ### ✅ Path and Query Parameters
 - **testPathAndQueryParameters** - Verifies path and query params DTO generation
@@ -69,11 +76,23 @@ The test suite covers all major features:
 
 ## Golden Corpus Snapshot
 
-`tests/Golden/GoldenCorpusTest.php` generates `OpenApiExamples/test.yaml` in **all three** modes and
-compares the whole output, byte for byte, against `tests/Golden/snapshots/<mode>.snapshot.txt`
-(one text file per mode: a header with the file count, the total line count and the file inventory,
-then every generated file). A second test parses every generated file with `php -l`, so a snapshot
-can never pin unparsable PHP.
+`tests/Golden/GoldenCorpusTest.php` generates three corpora in **every** mode and compares the whole
+output, byte for byte, against one text file per corpus and mode (a header with the file count, the total
+line count and the file inventory, then every generated file). Each is generated for the MINIMUM target
+(PHP 8.3, the oldest framework version):
+
+- `OpenApiExamples/example-3.0.yaml` → `tests/Golden/snapshots/<mode>.snapshot.txt`;
+- `OpenApiExamples/example-3.1.yaml`, the spellings only 3.1 writes → `<mode>.openapi31.snapshot.txt`;
+- `OpenApiExamples/example-multi-file/api.yaml`, a root document with a sibling file and a nested
+  directory, run through the console command as `--file` → `<mode>.multi-file.snapshot.txt`.
+
+The same corpora are generated for the MAXIMUM target too — every PHP and framework capability on
+(`--php=8.5`, `--mode=symfony:8.2`, …). Where that changes the output it has its own snapshot,
+`<mode>[.<corpus>].max.snapshot.txt`; where it does not, there is no `.max` file and the test asserts the
+output equals the minimum snapshot.
+
+Further tests parse every generated file of every corpus with `php -l` and check its imports, so a
+snapshot can never pin unparsable PHP.
 
 Every emitter change shows up here as a reviewable diff — including things a fragment assertion
 cannot see, such as a file or a constant that stopped being emitted.
@@ -87,22 +106,24 @@ git diff tests/Golden/snapshots
 
 ## Test Fixtures
 
-Test YAML files are located in `tests/fixtures/`:
+Test documents are located in `tests/fixtures/` — among them:
 
 - **test-all-features.yaml** - Comprehensive test covering all features
 - **path-query-required-coercion.yaml** - Edge cases for parameter requirements
+- **external-ref\*/** - multi-file documents for `$ref` placement
+- **json-schema-test-suite/** - cases from the JSON Schema Test Suite, with the expected verdicts
 
 ## Requirements
 
-- PHP 8.3+
+- PHP 8.3+ (the `.max` snapshots are linted only on PHP 8.5+; below that those tests skip)
 - PHPUnit 10.5+
-- Symfony Console 7.x
-- Symfony YAML 7.x
+- the dev dependencies in `composer.json`: Symfony 7.4 or 8.x, `illuminate/*` 11.1+, `spatie/laravel-data`
+  4.23+, the yiisoft packages; yii3 tests with temporal properties need `ext-intl`
 
 ## Notes
 
 - Path parameters are **always required** in generated DTOs, regardless of `required` flag in spec (OpenAPI standard)
 - Query parameters respect `required` flag and support tolerant parsing (`'true'`, `'1'`, `'yes'`, `'on'`)
-- Runtime-mode DTOs use `final readonly` classes for immutability; Symfony-mode DTOs keep `readonly` on required (constructor) properties and expose setters for optional ones
+- Runtime-mode DTOs are `final` classes whose properties are all `private readonly` constructor parameters; Symfony-mode DTOs keep `readonly` on required (constructor) properties and expose setters for optional ones
 - Parent classes in inheritance chains don't have `final` modifier
 

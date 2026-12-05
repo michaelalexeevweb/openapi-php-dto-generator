@@ -10,10 +10,12 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\TestCase;
 
 /**
- * An empty JSON array for a `type: object` whose fields are all optional is the empty object a PHP client
- * sends — `json_encode([])` is `[]` — on a property, one object further down and as the whole body. A
- * non-empty list stays refused: the raw body still says it is no object. Driven through `from($request)`
- * with the RAW JSON body, the path laravel-data validates, and through `validateAndCreate()`.
+ * An empty JSON array for a `type: object` whose fields are all optional is refused on a property, one
+ * object further down, as an object item and as the object member of a union — the raw body says it is a
+ * list, as runtime mode reads it — and taken for the empty object only as the whole body, what
+ * `postJson()` sends with no data. A non-empty list is refused everywhere. Driven through
+ * `from($request)` with the RAW JSON body, the path laravel-data validates, and through
+ * `validateAndCreate()`, which has no raw body and reads the decoded `[]` as `{}`.
  */
 final class EmptyJsonArrayForObjectTest extends TestCase
 {
@@ -34,13 +36,17 @@ final class EmptyJsonArrayForObjectTest extends TestCase
         $this->outputDirectory = '';
     }
 
-    public function testAnEmptyJsonArrayIsAcceptedAsTheEmptyObject(): void
+    public function testAnEmptyJsonArrayIsRefusedForAnObjectBelowTheRoot(): void
     {
         $fqcn = $this->generate() . '\WidgetsPostRequest';
 
-        foreach (['{"filters":[]}', '{"filters":{}}', '{"outer":{"inner":[]}}', '{"outer":[]}', '{"keyed":[]}', '{"either":[]}', '{"deep":[[]]}', '{"nested":[]}', '[]', '{"filters":{"colour":"red","size":2}}'] as $json) {
+        foreach (['{"filters":{}}', '{"outer":{"inner":{}}}', '{"deep":[{}]}', '{"nested":{}}', '[]', '{"filters":{"colour":"red","size":2}}'] as $json) {
             $this->assertNull($this->errorsFor($fqcn, $json), $json);
         }
+        foreach (['{"filters":[]}', '{"outer":{"inner":[]}}', '{"outer":[]}', '{"keyed":[]}', '{"either":[]}', '{"deep":[[]]}', '{"nested":[]}'] as $json) {
+            $this->assertNotNull($this->errorsFor($fqcn, $json), $json);
+        }
+        $this->assertSame(['filters' => ['filters expects object, got array.']], $this->errorsFor($fqcn, '{"filters":[]}'));
 
         $dto = $fqcn::validateAndCreate(['filters' => []]);
         $this->assertInstanceOf($fqcn, $dto);

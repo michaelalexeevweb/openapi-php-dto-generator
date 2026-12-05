@@ -70,7 +70,7 @@ final class ReadmeExampleTest extends TestCase
             'public function getEmail(): string',
             'public function getAge(): ?int',
             'public function getNickname(): ?string',
-            'public function isNicknameInRequest(): bool',
+            'public function isNicknameProvided(): bool',
         ] as $shown) {
             $this->assertStringContainsString($shown, $source, 'the README shows this line');
         }
@@ -84,7 +84,7 @@ final class ReadmeExampleTest extends TestCase
         $this->generateFromTheReadmeSpec();
 
         $cases = [
-            // json, getNickname(), isNicknameInRequest()
+            // json, getNickname(), isNicknameProvided()
             ['{"email":"a@b.test"}', null, false],
             ['{"email":"a@b.test","nickname":null}', null, true],
             ['{"email":"a@b.test","nickname":"neo"}', 'neo', true],
@@ -93,7 +93,7 @@ final class ReadmeExampleTest extends TestCase
         foreach ($cases as [$json, $expectedValue, $expectedPresence]) {
             $dto = $this->deserialize($json);
             $this->assertSame($expectedValue, $dto->getNickname(), $json);
-            $this->assertSame($expectedPresence, $dto->isNicknameInRequest(), $json);
+            $this->assertSame($expectedPresence, $dto->isNicknameProvided(), $json);
         }
     }
 

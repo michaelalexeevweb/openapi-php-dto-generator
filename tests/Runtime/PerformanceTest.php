@@ -282,7 +282,7 @@ final class PerformanceTest extends TestCase
             $perOpMs,
         ));
 
-        // isXxxRequired() file-reading path must be cached after 1st call → stays fast
+        // the normalization-map reading path must be cached after 1st call → stays fast
         $this->assertLessThan(2_000, $elapsedMs);
     }
 
@@ -522,18 +522,17 @@ final class PerformanceTest extends TestCase
 // ============================================================================
 
 /**
- * Mirrors the pattern used by auto-generated DTOs where every field has
- * isXxxRequired() / isXxxInPath() / isXxxInQuery() methods.
- * This stresses the resolveSchemaAllowsNull() path that reads PHP source files.
+ * Mirrors the pattern used by auto-generated DTOs: a presence flag per field and `required` in the
+ * normalization map. This stresses the resolveSchemaAllowsNull() path that reads the map.
  */
 final class PerfGeneratedStyleDto
 {
-    private bool $userIdInRequest = false;
-    private bool $usernameInRequest = false;
-    private bool $emailInRequest = false;
-    private bool $scoreInRequest = false;
-    private bool $activeInRequest = false;
-    private bool $roleInRequest = false;
+    private bool $userIdProvided = false;
+    private bool $usernameProvided = false;
+    private bool $emailProvided = false;
+    private bool $scoreProvided = false;
+    private bool $activeProvided = false;
+    private bool $roleProvided = false;
 
     public function __construct(
         private int $userId,
@@ -549,127 +548,60 @@ final class PerfGeneratedStyleDto
     {
         return $this->userId;
     }
-    public function isUserIdRequired(): bool
+
+    public function isUserIdProvided(): bool
     {
-        return true;
-    }
-    public function isUserIdInPath(): bool
-    {
-        return false;
-    }
-    public function isUserIdInQuery(): bool
-    {
-        return false;
-    }
-    public function isUserIdInRequest(): bool
-    {
-        return $this->userIdInRequest;
+        return $this->userIdProvided;
     }
 
     public function getUsername(): string
     {
         return $this->username;
     }
-    public function isUsernameRequired(): bool
+
+    public function isUsernameProvided(): bool
     {
-        return true;
-    }
-    public function isUsernameInPath(): bool
-    {
-        return false;
-    }
-    public function isUsernameInQuery(): bool
-    {
-        return false;
-    }
-    public function isUsernameInRequest(): bool
-    {
-        return $this->usernameInRequest;
+        return $this->usernameProvided;
     }
 
     public function getEmail(): string
     {
         return $this->email;
     }
-    public function isEmailRequired(): bool
+
+    public function isEmailProvided(): bool
     {
-        return true;
-    }
-    public function isEmailInPath(): bool
-    {
-        return false;
-    }
-    public function isEmailInQuery(): bool
-    {
-        return false;
-    }
-    public function isEmailInRequest(): bool
-    {
-        return $this->emailInRequest;
+        return $this->emailProvided;
     }
 
     public function getScore(): float
     {
         return $this->score;
     }
-    public function isScoreRequired(): bool
+
+    public function isScoreProvided(): bool
     {
-        return true;
-    }
-    public function isScoreInPath(): bool
-    {
-        return false;
-    }
-    public function isScoreInQuery(): bool
-    {
-        return false;
-    }
-    public function isScoreInRequest(): bool
-    {
-        return $this->scoreInRequest;
+        return $this->scoreProvided;
     }
 
     public function isActive(): bool
     {
         return $this->active;
     }
-    public function isActiveRequired(): bool
+
+    public function isActiveProvided(): bool
     {
-        return true;
-    }
-    public function isActiveInPath(): bool
-    {
-        return false;
-    }
-    public function isActiveInQuery(): bool
-    {
-        return false;
-    }
-    public function isActiveInRequest(): bool
-    {
-        return $this->activeInRequest;
+        return $this->activeProvided;
     }
 
     public function getRole(): ?string
     {
         return $this->role;
     }
-    /** nullable + required → schema has nullable:true */
-    public function isRoleRequired(): bool
+
+    public function isRoleProvided(): bool
     {
-        return true;
-    }
-    public function isRoleInPath(): bool
-    {
-        return false;
-    }
-    public function isRoleInQuery(): bool
-    {
-        return false;
-    }
-    public function isRoleInRequest(): bool
-    {
-        return $this->roleInRequest;
+        return $this->roleProvided;
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -685,6 +617,19 @@ final class PerfGeneratedStyleDto
     public static function getAliases(): array
     {
         return ['userId' => 'user-id', 'username' => 'user-name'];
+    }
+
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
+    {
+        return [
+            'userId' => ['metadata' => ['required' => true]],
+            'username' => ['metadata' => ['required' => true]],
+            'email' => ['metadata' => ['required' => true]],
+            'score' => ['metadata' => ['required' => true]],
+            'active' => ['metadata' => ['required' => true]],
+            'role' => ['metadata' => ['required' => true]],
+        ];
     }
 }
 
@@ -726,7 +671,7 @@ final class PerformanceTest_GeneratedStyleTest extends TestCase
             $perOpMs,
         ));
 
-        // isXxxRequired() path (file reading) should be cached → must stay fast
+        // the normalization-map reading path should be cached → must stay fast
         $this->assertLessThan(2_000, $elapsedMs);
     }
 }

@@ -328,7 +328,7 @@ final class JsonSchemaTestSuiteTest extends TestCase
                 'log_errors=0',
                 '-r',
                 $script,
-                dirname(__DIR__, 2) . '/vendor/autoload.php',
+                dirname(__DIR__) . '/bootstrap.php',
                 ...$directories,
             ];
             $command = implode(' ', array_map(escapeshellarg(...), $arguments));

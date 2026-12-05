@@ -7,7 +7,7 @@ vendor/bin/console openapi:generate-dto \
     --file=openapi.yaml \
     --directory=src/Input \
     --namespace='App\Input' \
-    --attributes=yii3
+    --mode=yii3
 ```
 
 One [`yiisoft/input-http`](https://github.com/yiisoft/input-http) class per schema, decorated with
@@ -27,8 +27,11 @@ public function store(UpdatePost $input): ResponseInterface
 ```
 
 ```bash
-composer require yiisoft/validator yiisoft/hydrator yiisoft/hydrator-validator yiisoft/input-http
+composer require yiisoft/validator:^2.6 yiisoft/hydrator:^1.6 yiisoft/hydrator-validator:^2.0 yiisoft/input-http:^1.0
 ```
+
+Those are the oldest versions supported — the floor CI installs and what `--mode=yii3` targets by
+default (see [Target versions](README.cli.md#target-versions)).
 
 **Yii3 applications are already supported without this mode.** [Runtime mode](README.runtime.md)
 covers any PSR-7 framework through `DtoDeserializerPsr7`, Yii3 included. What this mode buys is
@@ -163,12 +166,49 @@ therefore also carries hydrator-validator's `#[Validate]`, which checks the RAW 
 
 ```php
 #[Integer(skipOnEmpty: new WhenNull())]
-#[Validate(new Integer(skipOnEmpty: new WhenNull()))]
+#[Validate(new Integer(skipOnEmpty: new WhenNull()), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
 public readonly ?int $score;
 ```
 
-The raw rule is the same lenient one — a numeric string from a query, a form or a database row passes
-and the cast reads it right; what it refuses is a value the cast would corrupt.
+That is the raw rule of a class whose values arrive as TEXT — a query, path, header or cookie parameters
+class, a form or multipart body, and every class they reach: the same lenient rule as the property, so a
+numeric string passes and the cast reads it right; what it refuses is a value the cast would corrupt.
+`Integer` takes any run of digits, and `(int)` turns one past PHP's range into `PHP_INT_MAX`, so an
+integer also asks the class's `validateOpenApiIntegerRange()` whether the digits fit:
+`?perPage=99999999999999999999` is refused, not stored as 9223372036854775807.
+
+A class that arrives as JSON — a JSON request body and the classes it reaches — reads the JSON types
+(since 3.0). `"1"`, `1`, `"0"` and `0` are no boolean there, and `"5"` no number, though the lenient rules
+take them and the cast stores `true` and `5`. So its boolean gets `BooleanValue(trueValue: true,
+falseValue: false, strict: true)`, and an integer or a number first asks the class's
+`validateOpenApiJsonNumber()` whether it was sent as text — `{"size": "5"}` is refused as "Size must be a
+number, not a string.":
+
+```php
+#[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenNull()), new Integer(skipOnEmpty: new WhenNull(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
+public readonly int|float|null $size;
+```
+
+**A failed raw rule does not stop the cast.** The hydrator casts the value it read whatever `#[Validate]`
+said, and on PHP 8.5 `(int)1e20` warns "not representable as an int" — a 500 where warnings are errors,
+for a payload the raw rule had already refused. So a body property holding an `int` is declared with
+`float` beside it, which the cast leaves alone: `{"size": 1e20}` is held as the float and refused, and
+`getSize()` hands out the `int` (`{"size": 5.0}` is held as `5.0`, read as `5`). A parameter arrives as
+text, which casts without a warning, and keeps `int`.
+
+The same holds in a nested object, whose own `#[Validate]` sees its raw values, and for the numeric
+member of a scalar union. A list item needs none of it: the hydrator leaves a list of scalars uncast, and
+the interpreter reads its items as the JSON types they are.
+
+Which class is which is decided when the file is written, from the operations of the class's OWN
+document: a raw rule is handed the one value, never the request, so it cannot ask which wire brought it.
+A class of another document that `--ref` places is written by the run of its own document and by every run
+that references it; all of them read its document's operations, so they write the same file. The boundary
+that leaves (JSON class boundary): a class reads as its own document sends it. When the referring document
+reaches it through the other wire — a form body or a parameter for a class its own document sends only as
+JSON or not at all, a JSON body for one its own document sends as text — that document gets the class's
+own reading: its form field `"5"` is refused, or its JSON `"5"` is taken and cast. The Laravel modes have
+no such boundary: they read the JSON types from the raw request body, per request.
 
 ```php
 $validator = new Validator();
@@ -445,22 +485,23 @@ final class UpdatePost extends AbstractInput implements DataSetInterface, RulesP
     public function getSubtitle(): ?string { … }
     public function isSubtitleProvided(): bool { … }
 
-    // Building in code: required arguments first, an optional one left out is "not sent".
+    // Building in code: every argument optional and by name (the hydrator calls it with none), or
+    // create() with the required ones first. An optional one left out is "not sent".
+    public function __construct(string|stdClass $title = new stdClass(), string|stdClass $email = new stdClass(), array|stdClass $tags = new stdClass(), ?string $subtitle = null) { … }
     public static function create(string $title, string $email, array $tags, ?string $subtitle = null): self { … }
-    public function withProvided(string $property): self { … }
-    public function withoutProperty(string $property): self { … }
-
-    // The framework's own data-set contract: this is what makes presence idiomatic.
-    public function getRules(): iterable { return (new ObjectParser($this))->getRules(); }
-    public function hasProperty(string $property): bool { … }
-    public function getPropertyValue(string $property): mixed { … }
-    public function getData(): ?array { … }
-
-    // `json_encode()` writes what `getData()` returns: dates and enums in wire form, `{}` when empty —
-    // the object itself, and a map (`additionalProperties`) in it, a map's value or a list's item too.
-    public function jsonSerialize(): mixed { … }
 }
 ```
+
+The rest every input class has in common comes from two traits generated next to the classes, one copy
+per namespace (or one copy for all with `--traits-directory`, see [README.cli](README.cli.md)). `OpenApiYii3Validation` is the interpreter and its `validateOpenApiConstraints()` entry.
+`OpenApiYii3WireFormat` carries the framework's data-set contract — `getRules()`, `hasProperty()`,
+`getPropertyValue()`, `getData()`, which is what makes presence idiomatic — and `jsonSerialize()`, which
+writes what `getData()` returns: dates and enums in wire form, `{}` when empty (the object itself, a map
+in it, a map's value or a list's item too). The copies `withProvided()` / `withoutProperty()` and the raw
+input checks a property's `#[Callback]` names live there too, and so does the payload view the
+interpreter reads, `toOpenApiValidationPayload()`. The class keeps only the constants they read
+(`OPENAPI_PROPERTY_NAMES`, `OPENAPI_WRITE_ONLY`, `OPENAPI_TEMPORAL_FORMATS`, `OPENAPI_WIRE_SHAPES`,
+`OPENAPI_PAYLOAD_READS`).
 
 `skipOnEmpty: new WhenNull()` is on EVERY validator rule, required and nullable properties included. It
 is the framework's own condition, and `getPropertyValue()` answers null for a key the payload never
@@ -478,11 +519,12 @@ present", and the two disagree on every empty value — an explicit `null` and a
 rejected. Presence needs no rule here either: an absent required key leaves its property uninitialised,
 and the emitted interpreter reports that as `field "title" is required.` — once, and only for that key.
 
-**The class has no constructor, and that is the point.** With none, the hydrator fills PROPERTIES
-directly — so a key the payload did not carry leaves its property uninitialised, which is PHP's own
-record of what was absent. A property sent as `null` IS initialised. That single fact gives PATCH
-semantics with nothing invented. To build one in code, use the static `create()` — see
-[Building a response](#building-a-response).
+**The hydrator fills PROPERTIES directly**, so a key the payload did not carry leaves its property
+uninitialised, which is PHP's own record of what was absent. A property sent as `null` IS initialised.
+That single fact gives PATCH semantics with nothing invented. The class has a constructor (since 3.0),
+but every argument of it is optional and none is filled from the payload: the hydrator calls it with no
+argument and it sets nothing, so absence survives. To build one in code, use the constructor with named
+arguments or the static `create()` — see [Building a response](#building-a-response).
 
 `#[FromBody]` (or `#[FromQuery]`) appears only on classes that ARE a request payload. A nested schema
 carries no source attribute — with one, it would re-read the whole request body instead of the value
@@ -554,18 +596,18 @@ Natively expressed by `yiisoft/validator`:
 
 | OpenAPI | Rule |
 |---|---|
-| `type: string` / `integer` / `number` / `boolean` | `#[StringValue]`, `#[Integer]`, `#[Number]`, `#[BooleanValue]` — NOT redundant with the PHP type: the hydrator's `PhpNativeTypeCaster` coerces, so `{"f":5}` filled a `string $f` with `"5"` until these were emitted |
+| `type: string` / `integer` / `number` / `boolean` | `#[StringValue]`, `#[Integer]`, `#[Number]`, `#[BooleanValue]` — NOT redundant with the PHP type: the hydrator's `PhpNativeTypeCaster` coerces, so `{"f":5}` filled a `string $f` with `"5"` until these were emitted. The raw check of a JSON class is strict: a JSON boolean, a JSON number (see [the validating hydrator](#setup-you-must-not-skip-part-three-the-validating-hydrator)) |
 | `minLength` / `maxLength` | `#[Length(min:, max:)]` |
 | `minimum` / `maximum` | `#[GreaterThanOrEqual]` / `#[LessThanOrEqual]` with `type: original`, preserving integer and float comparisons |
 | `exclusiveMinimum` / `exclusiveMaximum` as a NUMBER | `#[GreaterThan]` / `#[LessThan]` |
-| `exclusiveMinimum: true` beside `minimum` (OpenAPI 3.0) | no rule — `#[GreaterThanOrEqual]` is the wrong comparison, so the whole bound goes to the interpreter |
+| `exclusiveMinimum: true` beside `minimum` (OpenAPI 3.0) | `#[GreaterThan]` / `#[LessThan]` since 3.0: the document is normalized first and reads `{minimum: 3, exclusiveMinimum: true}` as `{exclusiveMinimum: 3}`. Before 3.0 no rule was emitted and the whole bound went to the interpreter |
 | `pattern` | `#[Regex]` |
 | `minItems` / `maxItems` | `#[Count(min:, max:)]` |
 | `format: email` / `uuid` / `uri` / `ipv4` / `ipv6` | `#[Email]`, `#[Uuid]`, `#[Url]`, `#[Ip]` |
 | `format: date` / `date-time` | `#[Date]` / `#[DateTime]`, plus stacked `#[ToDateTime]` for hydration and a raw `#[Validate]` against the same formats (`Date` after its digits, or the RFC 3339 shape and then `AnyRule` of `DateTime`s — "must be a date", once: the parser carries `skipOnError` and runs only on what the shape took) |
 | nested object | `#[Nested]` — argument-free; it cascades into the nested class's own attributes |
 | list of nested objects | `#[Each(new Nested())]` plus `#[Collection(…)]` for hydration |
-| `enum` | backed enums become the property TYPE, with a raw `#[Validate(new In([...]))]` of the cases (strict in a body); inline enums use JSON equality in the interpreter |
+| `enum` | backed enums become the property TYPE, with a raw `#[Validate(new In([...]))]` of the cases (strict in a JSON body); inline enums use JSON equality in the interpreter |
 | raw value, before the hydrator's cast | `#[Validate(<type rule>)]` on a scalar, `#[Validate(new Each([]))]` on a list, map or object in a body — "must be an array" / "must be an object" |
 
 Everything else reaches the emitted interpreter through the class-level `#[Callback]`: `oneOf`, `not`,
@@ -589,9 +631,27 @@ the field from a request and then demanded the field be there.
 
 ## Building a response
 
-The class has no constructor — the hydrator fills its properties, and an uninitialised one is how
-"absent" is recorded. To build one in code there is `create()`, with an argument per property, so a
-typo or a wrong type is caught by the IDE and PHPStan:
+The hydrator fills the properties itself, and an uninitialised one is how "absent" is recorded. To
+build one in code there are two doors, both with an argument per property, so a typo or a wrong type is
+caught by the IDE and PHPStan:
+
+- the constructor (since 3.0), every argument by name and every one optional — a REQUIRED argument left
+  out leaves its property absent, and the validator reports it as it would for a payload without the
+  key: `new PersonView(name: $name, kind: PersonKind::Guest)`;
+- `create()`, the same with the required arguments demanded by PHP itself. It calls the constructor.
+
+```php
+$response = new PersonView(
+    name: $name,
+    photo: $photoOrNull,
+    kind: PersonKind::Guest,
+);
+```
+
+A required argument of the constructor defaults to a fresh `stdClass`, the same marker a nullable
+optional one uses (below). The hydrator's `ContainerObjectFactory` (opt-in; `new Hydrator()` and the
+yiisoft config use `ReflectionObjectFactory`) would let `yiisoft/injector` fill a class-typed argument
+from the container instead of its default — keep the reflection factory for these classes.
 
 ```php
 $response = PersonView::create(
@@ -616,11 +676,21 @@ class of this package; the docblock keeps the real type (`@param ?string $photo`
 copy: `withoutProperty('<openapi name>')` without a key, and `withProvided('<openapi name>')` with a key
 sent as `null` — for a property that is not nullable that is a payload meant to fail.
 
-Building from an array through the hydrator still works, keyed by the OpenAPI names (`first_name`, not
-`firstName`). Two things to know about that path:
+### A response that leaves a key out
 
-- a typo in an optional key is silent — the property stays absent — so validate responses in
-  development and tests (`$validator->validate($response)`);
+`create()` already writes only what it is passed. Where the response starts as an ARRAY, build it with
+the framework's own hydrator: an absent key is not written, a key set to `null` is written as `null`.
+
+```php
+$response = $hydrator->create(PersonView::class, ['name' => $name, 'photo' => null]);
+$response->getData();   // ['name' => …, 'photo' => null] — no other key
+```
+
+The keys are the OpenAPI names (`first_name`, not `firstName`). Two things to know about that path:
+
+- **the hydrator ignores a key the class does not declare**: a typo in an optional key is silent — the
+  property stays absent — so validate responses in development and tests
+  (`$validator->validate($response)`), or prefer `create()`, whose named arguments PHP checks;
 - a list of nested objects must be given as ARRAYS. yiisoft's `CollectionResolver` skips every item that
   is not an array or a `DataInterface`, so a list of instances built beforehand comes back empty. Pass
   arrays, use `create()`, or register a resolver of your own under `CollectionResolver::class` that
@@ -789,6 +859,17 @@ A list of integers, numbers or booleans in a parameter — `?ids[]=11&ids[]=22` 
 casts the items, so the property holds the strings and the getter hands out `[11, 22]`. The check reads
 the items the same way, and one that does not read as its type is refused under its index (`ids.1`).
 
+A query or path list in the form its `style` names arrives as ONE string — `?ids=3` is the default
+`form` style's `[3]`, `?ids=1,22` the `explode: false` one — and the hydrator cannot cast a string to
+`array`: it skipped the property, so the list read as "not sent" and `?ids=abc` passed. The property
+carries `#[ToArrayOfStrings]` after its source attribute, which wraps a lone value of an exploded list
+and splits a delimited one on the delimiter the `style` names (`,`, a space, `|`); PHP's own `ids[]=3`
+is kept as it came. An item past PHP's int range stays text and is refused, as one that is no number.
+An empty value of an exploded list, `?ids=`, is no item (`removeEmpty`), as the runtime reads it; a
+delimited list keeps it as one empty item, `['']` — the boundary the [support matrix](README.support-matrix.md)
+states. A `#[Validate]` of what the source read runs before the reader: an item that is a list itself,
+`?labels[0][]=x`, is refused under its index (`labels.0`) — `ToArrayOfStrings` would make it `''`.
+
 ## Divergences from the other modes
 
 - **no 422 for free** — the action reads `getValidationResult()`, as above;
@@ -800,14 +881,14 @@ the items the same way, and one that does not read as its type is refused under 
   skipped property is indistinguishable from one the payload never carried — for an OPTIONAL property
   the value was simply lost and the request answered as if it had no filter. Every enum property
   therefore carries `#[Validate(new In([...]))]`, a check of the RAW value before the cast: strict in a
-  body, which is JSON, lenient for a parameter, which arrives as text (`?level=1`). A date the
+  JSON body, lenient for a parameter or a form field, which arrives as text (`?level=1`). A date the
   hydrator cannot parse was lost the same way, and is checked the same way — against the formats
   `#[ToDateTime]` is given, with Yii's "must be a date" message. So is a list, a map or an object sent
   as a scalar in a BODY — `{"ids": "x"}` — with `#[Validate(new Each([]))]` and "must be an array" /
   "must be an object". An item of a list of objects that is none — `["x"]`, a `null` the items do not
   admit — is asked the same by a check that `Each` runs on every raw item: `#[Collection]` drops such an
   item before any rule sees the list. Not for a parameter: a query string writes a one-item list `?ids=1`, which
-  arrives as a string;
+  arrives as a string and is read as `[1]` (see [Boolean parameters](#boolean-parameters));
 - **what the hydrator decides before any check runs stays decided**: a JSON array for a `type: object`
   property, a key `additionalProperties: false` forbids, `null` for a `oneOf` / `anyOf` with a string
   member (cast to `""`) — see the [support matrix](README.support-matrix.md#divergences);
@@ -815,6 +896,15 @@ the items the same way, and one that does not read as its type is refused under 
   wires the recipe in [Raw checks in a nested object](#raw-checks-in-a-nested-object);
 - **a map of objects in a PAYLOAD is held as the decoded arrays** — `#[Collection]` would renumber
   the keys; see [A map of objects](#a-map-of-objects) for building them;
+- **an empty object inside a free-form value is written `[]`** — a property with no type (`{}` itself
+  included), anything below the members of a `type: object` that names none. The hydrator is handed
+  the body decoded to arrays, where `{}` and `[]` are the same value, and no schema says which it was.
+  Where the schema does say — a map, `anyOf: [{type: object}, {type: string}]`, a list of `anyOf:
+  [{type: object}, {type: integer}]` — the empty object is `{}`;
+- **`[]` for a `type: object` property is the empty object**, accepted and written `{}` — runtime and both
+  Laravel modes refuse it; and **a union of a list and an object held as one `array`** (`anyOf: [{type:
+  array}, {type: object}]`) writes `{}` back as `[]` and `{"0": 1}` as `[1]`. Both for the reason above:
+  the decoded body no longer says which was sent;
 - **a union in a PAYLOAD is held as the decoded array**, not built — a `oneOf`/`anyOf` and an `allOf`
   discriminated base alike. The hydrator casts to the DECLARED type, an interface it cannot instantiate,
   so the property is `Union|array` and the interpreter checks the array — see

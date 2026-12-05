@@ -148,6 +148,62 @@ final class DeclarationHonestyTest extends TestCase
         }
     }
 
+    /**
+     * A `const` with no `type` is typed by its value, as a typeless `enum` is: `{const: tint}` admits one
+     * string, so the property is a `string`. An integer alone is the exception: it admits `4.0` too. It was `mixed` in every mode (yii3: the union of every JSON
+     * scalar), a declaration that promised static analysis nothing about a value the schema pins.
+     */
+    #[DataProvider('everyMode')]
+    public function testATypelessConstIsTypedByItsValue(GenerationMode $mode): void
+    {
+        $namespace = 'DeclConst' . $mode->tag();
+        $target = $this->outputDirectory . '/' . $namespace;
+        (new GenerateDtoCommand())->generateFromArray(
+            openApi: [
+                'openapi' => '3.1.0',
+                'info' => ['title' => 'T', 'version' => '1.0.0'],
+                'paths' => [],
+                'components' => ['schemas' => [
+                    'Tile' => [
+                        'type' => 'object',
+                        'required' => ['kind', 'size', 'ratio', 'glazed', 'finish', 'shape'],
+                        'properties' => [
+                            'kind' => ['const' => 'tile'],
+                            'size' => ['const' => 4],
+                            'ratio' => ['const' => 1.5],
+                            'glazed' => ['const' => true],
+                            'finish' => ['enum' => [0.5, 1]],
+                            'shape' => ['const' => ['square']],
+                        ],
+                    ],
+                ]],
+            ],
+            outputDirectory: $target,
+            namespace: $namespace,
+            mode: $mode->value,
+        );
+        $source = (string)file_get_contents($target . '/Tile.php');
+
+        $declares = static fn(string $name, string $type): bool => preg_match(
+            pattern: sprintf('/readonly %s \$%s\b/', preg_quote($type, '/'), $name),
+            subject: $source,
+        ) === 1;
+        $this->assertTrue($declares('kind', 'string'), 'a string const is a string');
+        $this->assertFalse($declares('shape', 'string'), 'a list const names no scalar');
+        if ($mode === GenerationMode::Yii3) {
+            // The yii3 hydrator would cast `"4"` to an int property and pass `const: 4`; untyped, it
+            // holds the value as sent and the rule refuses it.
+            $this->assertFalse($declares('ratio', 'float'), 'yii3 leaves a non-string const untyped');
+
+            return;
+        }
+        // `const: 4` admits the JSON `4.0`, which Symfony's serializer refuses for an `int` property.
+        $this->assertFalse($declares('size', 'int'), 'an integer const stays untyped');
+        $this->assertTrue($declares('ratio', 'float'), 'a number const is a float');
+        $this->assertTrue($declares('glazed', 'bool'), 'a boolean const is a bool');
+        $this->assertTrue($declares('finish', 'float'), 'a typeless enum of numbers is a float');
+    }
+
     public static function everyMode(): iterable
     {
         foreach (GenerationMode::cases() as $mode) {

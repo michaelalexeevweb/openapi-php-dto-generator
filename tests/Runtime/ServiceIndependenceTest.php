@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * The three runtime services do not depend on one another. What they share lives in
  * `DtoServiceSupport`, and what the deserializer and the normalizer ask of a validator goes through
- * `Contract\JsonShapeAwareValidatorInterface`. The one name allowed across is the default validator a
+ * `Contract\DtoValidatorInterface`. The one name allowed across is the default validator a
  * constructor builds when none is given, `new DtoValidator()`, so `new DtoDeserializer()` keeps working.
  *
  * Read from the code tokens, so a comment that mentions a neighbour is not a dependency.

@@ -418,6 +418,55 @@ final class InterpreterMessageParityTest extends TestCase
     }
 
     /**
+     * A keyword a native constraint checks is not checked by the interpreter too. A property whose
+     * `format` only the interpreter can judge (`int64`, `uuid`) handed it every keyword it had in Symfony
+     * mode, the bound `Assert\Range` already enforces included: `{"mane": -1}` came back twice, once in
+     * Symfony's words and once in the interpreter's.
+     *
+     * @param array<string, mixed> $propertySchema
+     */
+    #[DataProvider('keywordBesideAnInterpreterFormatProvider')]
+    public function testAKeywordBesideAnInterpreterFormatIsReportedOnceInEveryMode(array $propertySchema, string $json): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => ['schemas' => ['Probe' => [
+                'type' => 'object',
+                'required' => ['mane'],
+                'properties' => ['mane' => $propertySchema],
+            ]]],
+        ];
+
+        foreach (GenerationMode::cases() as $mode) {
+            $messages = $this->messages($mode, $spec, 'beside a format ' . md5((string)json_encode($propertySchema)), $json);
+
+            $this->assertCount(
+                expectedCount: 1,
+                haystack: $messages,
+                message: sprintf("%s mode:\n %s", $mode->value, implode("\n ", $messages)),
+            );
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function keywordBesideAnInterpreterFormatProvider(): iterable
+    {
+        yield 'minimum beside int64' => [['type' => 'integer', 'format' => 'int64', 'minimum' => 0], '{"mane": -1}'];
+        yield 'maximum beside int64' => [['type' => 'integer', 'format' => 'int64', 'maximum' => 5], '{"mane": 6}'];
+        yield 'minLength beside uuid' => [
+            ['type' => 'string', 'format' => 'uuid', 'minLength' => 40],
+            '{"mane": "123e4567-e89b-12d3-a456-426614174000"}',
+        ];
+        yield 'pattern beside uuid' => [
+            ['type' => 'string', 'format' => 'uuid', 'pattern' => '^0'],
+            '{"mane": "123e4567-e89b-12d3-a456-426614174000"}',
+        ];
+    }
+
+    /**
      * A member's pattern mismatch is reported ONCE, in every mode, whichever path reaches the member.
      *
      * In the Laravel modes these patterns moved from the native `regex:` rule on the wildcard path to

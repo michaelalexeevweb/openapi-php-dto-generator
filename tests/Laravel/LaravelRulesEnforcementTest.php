@@ -428,8 +428,10 @@ final class LaravelRulesEnforcementTest extends TestCase
             actual: (new $fqcn(id: 1, rank: 1))->toArray(),
             message: 'an argument equal to its default is written: the value is known either way',
         );
-        // A request keeps its exact presence: the default was not sent.
-        $this->assertSame(['id' => 1, 'url' => null, 'note' => null], call_user_func([$fqcn, 'fromValidated'], ['id' => 1])->toArray());
+        // A request keeps its exact presence: the default was not sent, and neither were the nullables
+        // (before 3.0 they were written as null either way).
+        $this->assertSame(['id' => 1], call_user_func([$fqcn, 'fromValidated'], ['id' => 1])->toArray());
+        $this->assertSame(['id' => 1, 'note' => null], call_user_func([$fqcn, 'fromValidated'], ['id' => 1, 'note' => null])->toArray());
     }
 
     /**
@@ -600,7 +602,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         };
 
         $this->assertSame(['payload' => ['JSON body must be an object, got array.']], $errors('["a"]'));
-        // `[]` is the empty object, as it is nested: `json_encode([])` is how a PHP client sends one.
+        // At the ROOT `[]` is the empty object: `postJson()` with no data sends it. Nested it is refused.
         $this->assertSame([], $errors('[]'));
         $this->assertSame([], $errors(' [ ] '));
         $this->assertSame([], $errors('{}'));
@@ -1592,9 +1594,9 @@ final class LaravelRulesEnforcementTest extends TestCase
         $this->assertSame('server', $absent->getOrigin());
         $this->assertFalse($absent->isKindProvided());
         $this->assertSame(
-            expected: ['label' => 'none', 'origin' => 'server'],
+            expected: ['origin' => 'server'],
             actual: $absent->toArray(),
-            message: 'a default the client did not send is not echoed, unless the schema lets the property be null',
+            message: 'a default the client did not send is not echoed, a nullable one included',
         );
 
         $sent = $hydrate('{"kind":"some","limit":5,"label":null}');
@@ -1938,11 +1940,12 @@ final class LaravelRulesEnforcementTest extends TestCase
     }
 
     /**
-     * `create()` is the constructor for a response built in code: a nullable optional argument left
-     * null was not given and its key stays out. The constructor still writes every such key, an
-     * explicit null included.
+     * `create()` writes what it is passed, as in every mode: an explicit `null` is `"key": null`. Before
+     * 3.0 it read a null argument as "not given" and left the key out. A response that leaves a key out
+     * is built from an array by `fromValidated()`; a schema default is kept when the argument is left
+     * out.
      */
-    public function testCreateLeavesOutTheNullablesItWasNotGiven(): void
+    public function testCreateWritesWhatItIsPassed(): void
     {
         $fqcn = $this->generateProbeClass('LvRuleCreate', [
             'type' => 'object',
@@ -1950,14 +1953,15 @@ final class LaravelRulesEnforcementTest extends TestCase
             'properties' => [
                 'code' => ['type' => 'string'],
                 'hint' => ['type' => 'string', 'nullable' => true],
-                'tone' => ['type' => 'string', 'nullable' => true],
+                'tone' => ['type' => 'string', 'nullable' => true, 'default' => 'warm'],
             ],
         ]);
 
-        $this->assertSame(['code' => 'x', 'hint' => 'h'], call_user_func([$fqcn, 'create'], code: 'x', hint: 'h')->toArray());
-        $this->assertSame(['code' => 'x'], call_user_func([$fqcn, 'create'], code: 'x')->toArray());
-        $this->assertSame(['code' => 'x', 'tone' => null], call_user_func([$fqcn, 'create'], code: 'x')->withProvided('tone')->toArray());
-        $this->assertSame(['code' => 'x', 'hint' => null, 'tone' => null], (new $fqcn(code: 'x'))->toArray());
+        $this->assertSame(['code' => 'x', 'hint' => null, 'tone' => null], call_user_func([$fqcn, 'create'], code: 'x', hint: null, tone: null)->toArray());
+        $this->assertSame(['code' => 'x', 'hint' => 'h', 'tone' => 'warm'], call_user_func([$fqcn, 'create'], code: 'x', hint: 'h')->toArray());
+        $this->assertSame(['code' => 'x', 'hint' => null, 'tone' => null], (new $fqcn(code: 'x', tone: null))->toArray());
+        $this->assertSame(['code' => 'x'], call_user_func([$fqcn, 'fromValidated'], ['code' => 'x'])->toArray());
+        $this->assertSame(['code' => 'x', 'hint' => null], call_user_func([$fqcn, 'fromValidated'], ['code' => 'x', 'hint' => null])->toArray());
     }
 
     /**
@@ -2047,7 +2051,7 @@ final class LaravelRulesEnforcementTest extends TestCase
 
     /**
      * The values of a map whose value schema is a union — no class to type them with — were written by
-     * `toJsonObjects()`, which only walked arrays: a DTO value reached `json_encode()` as `{}`.
+     * `openApiJsonObjects()`, which only walked arrays: a DTO value reached `json_encode()` as `{}`.
      */
     public function testAMapOfUnionValuesWritesItsDtoValues(): void
     {

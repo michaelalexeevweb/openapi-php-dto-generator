@@ -6,14 +6,14 @@ namespace OpenapiPhpDtoGenerator\Service;
 
 use DateTimeImmutable;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
-use WeakMap;
+use ReflectionProperty;
 
 /**
  * What the validator, the deserializer and the normalizer share, so that none of the three depends on
  * another: the spelling of a message, the ECMA-262 to PCRE pattern translation, one question about a
- * schema's containers, and the note of a `{}` held as `[]`.
+ * schema's containers, and the notes a built DTO keeps of the body it was sent.
  *
- * Pure functions, apart from that one note (a WeakMap keyed by the DTO). Not instantiable.
+ * Pure functions; the notes live in the DTO itself. Not instantiable.
  *
  * @internal machinery shared by the runtime services and the DTOs generated for them, not an API
  */
@@ -100,30 +100,43 @@ final class DtoServiceSupport
     ];
 
     /**
-     * The fields of each built DTO that hold an empty JSON OBJECT as an empty PHP array, by DTO.
+     * The generated member that notes the fields of a built DTO holding a JSON OBJECT as a PHP list.
      *
      * A union with an `array` member and an object one (`anyOf: [{type: array}, {type: object}]`) is
-     * typed `array`, and `{}` and `[]` are the same empty PHP array once it holds them. The deserializer
-     * still sees the `stdClass` it decoded and notes the field here; the normalizer, re-validation and
-     * a generated `toArray()` write such a field back as `{}`. A WeakMap keyed by the DTO itself, so a
-     * note goes when its object goes, and a DTO built by hand is never in it.
-     *
-     * @var WeakMap<object, array<string, true>>|null
+     * typed `array`: once it holds them, `{}` is the empty PHP array `[]` is, and `{"0": 1}` the list
+     * `[1]` is. The deserializer still sees the `stdClass` it decoded and notes the field here; the
+     * normalizer, re-validation and a generated `toArray()` write such a field back as the object (`{}`,
+     * `{"0":1}`). A member of the DTO, so the note travels with every copy of the object, and a DTO built
+     * by hand has none. Named `receivedEmptyJsonObjects` before 3.0, when only `{}` was noted.
      */
-    private static ?WeakMap $emptyJsonObjects = null;
+    public const string RECEIVED_JSON_OBJECTS = 'receivedJsonObjects';
 
     /**
-     * The body keys each built DTO was sent but declares no property for, with the values sent, by DTO.
+     * The `in` values of a `getNormalizationMap()` row that bind a property to an OpenAPI parameter —
+     * request transport, never part of a payload. `body` and `querystring` are not among them.
      *
-     * A `required` name the class does not declare (`{properties: {tail}, required: [ear]}`) has no
-     * property to hold it, so the key is gone once the payload is built and a check of the built
+     * @var list<string>
+     */
+    public const array PARAMETER_LOCATIONS = ['path', 'query', 'header', 'cookie'];
+
+    /**
+     * The generated member that notes the body keys a built DTO was sent but declares no property
+     * for, with the values sent.
+     *
+     * A `required` name the use site lays on the class (`allOf: [$ref: Lid], required: [ear]`) has
+     * no property to hold it, so the key is gone once the payload is built and a check of the built
      * object can never find it. The deserializer notes the keys it saw here; the validator's
      * `required` asks them too, and a sibling union branch judging the built object sees their values.
-     * A WeakMap keyed by the DTO, as above.
-     *
-     * @var WeakMap<object, array<array-key, mixed>>|null
      */
-    private static ?WeakMap $undeclaredKeysSent = null;
+    public const string RECEIVED_UNDECLARED_KEYS = 'receivedUndeclaredKeys';
+
+    /**
+     * The note member of each class, by class and member name; null where the class declares none
+     * (a DTO generated before 3.0, or a class with no field that can hold `{}`).
+     *
+     * @var array<string, array<string, ReflectionProperty|null>>
+     */
+    private static array $noteProperties = [];
 
     private function __construct()
     {
@@ -428,8 +441,8 @@ final class DtoServiceSupport
      * both the deserializer (a typed `DateTimeImmutable` property) and the validator (a value held as
      * decoded data) use, so a value is never accepted in one place and refused in the other.
      *
-     * Lenient where clients already depend on it: a space separator and a missing offset are taken (a
-     * strict RFC 3339 reading is left for a major release). A lowercase `t` / `z` is taken (RFC 3339
+     * Lenient where clients already depend on it, on purpose: a space separator and a missing offset are
+     * taken, though RFC 3339 requires the offset. A lowercase `t` / `z` is taken (RFC 3339
      * §5.6). Refused: an offset out of range (`+25:00`, `+02:60` — PHP would read them as days), an
      * offset without its colon, a calendar overflow (Feb 30), and anything else PHP would merely parse.
      */
@@ -458,31 +471,26 @@ final class DtoServiceSupport
     }
 
     /**
-     * Notes the PHP names of the fields of `$dto` that hold `{}` as `[]`.
+     * Notes the PHP names of the fields of `$dto` that hold a JSON object as a PHP list (`{}` as `[]`).
      *
      * @param array<string, true> $propertyNames
      */
-    public static function rememberEmptyJsonObjects(object $dto, array $propertyNames): void
+    public static function rememberJsonObjects(object $dto, array $propertyNames): void
     {
-        if ($propertyNames === []) {
-            return;
+        if ($propertyNames !== []) {
+            self::noteProperty(dto: $dto, member: self::RECEIVED_JSON_OBJECTS)?->setValue($dto, $propertyNames);
         }
-        self::$emptyJsonObjects ??= new WeakMap();
-        self::$emptyJsonObjects[$dto] = $propertyNames;
     }
 
     /**
-     * The PHP names of the fields of `$dto` that hold `{}` as `[]`.
+     * The PHP names of the fields of `$dto` that hold a JSON object as a PHP list (`{}` as `[]`).
      *
      * @return array<string, true>
      */
-    public static function emptyJsonObjectsOf(object $dto): array
+    public static function jsonObjectsOf(object $dto): array
     {
-        if (self::$emptyJsonObjects === null || !self::$emptyJsonObjects->offsetExists($dto)) {
-            return [];
-        }
-
-        return self::$emptyJsonObjects[$dto];
+        /** @var array<string, true> */
+        return self::noteOf(dto: $dto, member: self::RECEIVED_JSON_OBJECTS);
     }
 
     /**
@@ -492,11 +500,9 @@ final class DtoServiceSupport
      */
     public static function rememberUndeclaredKeysSent(object $dto, array $keys): void
     {
-        if ($keys === []) {
-            return;
+        if ($keys !== []) {
+            self::noteProperty(dto: $dto, member: self::RECEIVED_UNDECLARED_KEYS)?->setValue($dto, $keys);
         }
-        self::$undeclaredKeysSent ??= new WeakMap();
-        self::$undeclaredKeysSent[$dto] = $keys;
     }
 
     /**
@@ -507,11 +513,29 @@ final class DtoServiceSupport
      */
     public static function undeclaredKeysSentTo(object $dto): array
     {
-        if (self::$undeclaredKeysSent === null || !self::$undeclaredKeysSent->offsetExists($dto)) {
-            return [];
+        return self::noteOf(dto: $dto, member: self::RECEIVED_UNDECLARED_KEYS);
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private static function noteOf(object $dto, string $member): array
+    {
+        $note = self::noteProperty(dto: $dto, member: $member)?->getValue($dto);
+
+        return is_array($note) ? $note : [];
+    }
+
+    private static function noteProperty(object $dto, string $member): ?ReflectionProperty
+    {
+        $class = $dto::class;
+        if (!array_key_exists($class, self::$noteProperties) || !array_key_exists($member, self::$noteProperties[$class])) {
+            self::$noteProperties[$class][$member] = $dto instanceof GeneratedDtoInterface && property_exists($dto, $member)
+                ? new ReflectionProperty($dto, $member)
+                : null;
         }
 
-        return self::$undeclaredKeysSent[$dto];
+        return self::$noteProperties[$class][$member];
     }
 
     /**

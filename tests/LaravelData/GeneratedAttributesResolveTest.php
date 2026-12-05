@@ -26,7 +26,7 @@ use Throwable;
  */
 final class GeneratedAttributesResolveTest extends TestCase
 {
-    private const string SPEC = __DIR__ . '/../../OpenApiExamples/test.yaml';
+    private const string SPEC = __DIR__ . '/../../OpenApiExamples/example-3.0.yaml';
     private const string NAMESPACE = 'LaravelDataAttributeCorpus';
 
     private string $outputDirectory = '';

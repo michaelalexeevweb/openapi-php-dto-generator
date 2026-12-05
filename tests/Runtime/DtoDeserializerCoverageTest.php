@@ -134,7 +134,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeRequiredNullableUnionMissingThrows(): void
     {
-        // Union type is PHP-nullable, but isValueRequired() = true → omitting the key
+        // Union type is PHP-nullable, but `required: true` in its map row → omitting the key
         // must throw; nullability only allows an explicit null value, not absence.
         $request = new Request([], [], [], [], [], [], '{}');
         $request->headers->set('Content-Type', 'application/json');
@@ -148,7 +148,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeNullableSingleTypeMissingReturnsNull(): void
     {
         // Single type, nullable, NOT required, no default → resolveRawRequestValue missing,
-        // isRequired forced true via isXRequired() returning the field's nullability path.
+        // `required: false` in its map row.
         $request = new Request([], [], [], [], [], [], '{}');
         $request->headers->set('Content-Type', 'application/json');
 
@@ -227,20 +227,6 @@ final class DtoDeserializerCoverageTest extends TestCase
 
         $this->assertCount(1, $dto->dates);
         $this->assertSame('2024-01-15T10:30:00+00:00', $dto->dates[0]->format('c'));
-    }
-
-    public function testRequiredMethodThrowingReflectionFallsBackToTypeInference(): void
-    {
-        // is...Required is non-static and the class has required constructor args, so
-        // newInstanceWithoutConstructor works; here the method is private → ReflectionException
-        // path is hit and we fall back to PHP type inference (non-null, no default → required).
-        $request = new Request([], [], [], [], [], [], '{}');
-        $request->headers->set('Content-Type', 'application/json');
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Required parameter "name" not found');
-
-        $this->deserializer->deserialize($request, CovPrivateRequiredMethodDto::class);
     }
 
     public function testDeserializeJsonNullForNonNullableThrows(): void
@@ -1250,9 +1236,12 @@ final class CovRequiredNullableUnionDto
     ) {
     }
 
-    public function isValueRequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return true;
+        return [
+            'value' => ['metadata' => ['required' => true]],
+        ];
     }
 }
 
@@ -1263,9 +1252,12 @@ final class CovNullableRequiredDto
     ) {
     }
 
-    public function isNameRequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return false;
+        return [
+            'name' => ['metadata' => ['required' => false]],
+        ];
     }
 }
 
@@ -1308,19 +1300,6 @@ final class CovUnknownTypeDto
     public function __construct(
         public CovNonExistentTarget $value,
     ) {
-    }
-}
-
-final class CovPrivateRequiredMethodDto
-{
-    public function __construct(
-        public string $name,
-    ) {
-    }
-
-    private function isNameRequired(): bool
-    {
-        return true;
     }
 }
 

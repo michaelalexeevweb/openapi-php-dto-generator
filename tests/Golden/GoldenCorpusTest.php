@@ -7,10 +7,13 @@ namespace OpenapiPhpDtoGenerator\Tests\Golden;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Rendering\GlobalFunctionImports;
 use OpenapiPhpDtoGenerator\Command\Rendering\QualifiedNameImports;
+use OpenapiPhpDtoGenerator\Command\Target\Target;
+use OpenapiPhpDtoGenerator\Command\Target\Version;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -22,7 +25,7 @@ use Symfony\Component\Yaml\Yaml;
  * that stopped being emitted, a `use` statement that went missing, a helper method that appeared in
  * 29 files instead of 10 — all three were caught by a human reading the output, not by a test.
  *
- * The snapshot fixes that. `OpenApiExamples/test.yaml` is generated in EVERY mode and compared
+ * The snapshot fixes that. `OpenApiExamples/example-3.0.yaml` is generated in EVERY mode and compared
  * against a committed text file per mode, so any change to the emitted code shows up as a reviewable
  * diff of the snapshot instead of as silence.
  *
@@ -38,7 +41,24 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class GoldenCorpusTest extends TestCase
 {
-    private const string SPEC = __DIR__ . '/../../OpenApiExamples/test.yaml';
+    private const string SPEC = __DIR__ . '/../../OpenApiExamples/example-3.0.yaml';
+
+    /** The OpenAPI 3.1 spellings the demo corpus (3.0) cannot write. */
+    private const string SPEC_31 = __DIR__ . '/../../OpenApiExamples/example-3.1.yaml';
+
+    /**
+     * A root document, a sibling file and a nested directory, generated through the console command
+     * with `--file` naming the root, as README.cli.md runs a split spec.
+     */
+    private const string SPEC_MULTI_FILE = __DIR__ . '/../../OpenApiExamples/example-multi-file/api.yaml';
+    private const string REPOSITORY_ROOT = __DIR__ . '/../../';
+
+    /** Every corpus, by the name a data set gives it. */
+    private const array CORPORA = [
+        '3.0' => self::SPEC,
+        '3.1' => self::SPEC_31,
+        'multi-file' => self::SPEC_MULTI_FILE,
+    ];
     private const string NAMESPACE = 'GoldenCorpus';
     private const string UPDATE_ENV = 'UPDATE_GOLDEN_CORPUS';
 
@@ -68,8 +88,10 @@ final class GoldenCorpusTest extends TestCase
      */
     public function testEveryExampleInTheCorpusValidatesAgainstItsOwnSchema(): void
     {
-        /** @var array<string, mixed> $spec */
-        $spec = Yaml::parseFile(self::SPEC);
+        $spec = [];
+        foreach (glob(dirname(self::SPEC) . '/{*,*/*,*/*/*}.yaml', GLOB_BRACE) ?: [] as $file) {
+            $spec[substr($file, strlen(dirname(self::SPEC)) + 1)] = Yaml::parseFile($file);
+        }
         $validator = new DtoValidator();
         $failures = [];
         $checked = 0;
@@ -114,9 +136,112 @@ final class GoldenCorpusTest extends TestCase
     #[DataProvider('modeProvider')]
     public function testCorpusMatchesItsSnapshot(string $mode): void
     {
-        $snapshot = $this->generateCorpusSnapshot($mode);
-        $snapshotFile = $this->snapshotFile($mode);
+        $this->assertSnapshot(snapshot: $this->generateCorpusSnapshot(mode: $mode, spec: self::SPEC), snapshotFile: $this->snapshotFile($mode), mode: $mode);
+    }
 
+    /**
+     * The 3.1 corner (`example-3.1.yaml`): the "X or null" union of a `$ref`, as a property, a list item
+     * and a map value — the same generated code as the 3.0 nullable reference.
+     */
+    #[DataProvider('modeProvider')]
+    public function testTheOpenApi31CorpusMatchesItsSnapshot(string $mode): void
+    {
+        $this->assertSnapshot(
+            snapshot: $this->generateCorpusSnapshot(mode: $mode, spec: self::SPEC_31),
+            snapshotFile: __DIR__ . '/snapshots/' . $mode . '.openapi31.snapshot.txt',
+            mode: $mode,
+        );
+    }
+
+    /**
+     * The multi-file corner (`example-multi-file/`): an object, a discriminated union, an enum and two
+     * aliases reached across files and into a nested directory, as a property and as a list item.
+     */
+    #[DataProvider('modeProvider')]
+    public function testTheMultiFileCorpusMatchesItsSnapshot(string $mode): void
+    {
+        $this->assertSnapshot(
+            snapshot: $this->generateCorpusSnapshot(mode: $mode, spec: self::SPEC_MULTI_FILE),
+            snapshotFile: __DIR__ . '/snapshots/' . $mode . '.multi-file.snapshot.txt',
+            mode: $mode,
+        );
+    }
+
+    /**
+     * One spelling before generation: the 3.1 corner generates exactly what the same document generates
+     * written in 3.0, every "X or null" as the idiom `{allOf: [{$ref: X}], nullable: true}`. laravel-data
+     * too: a nullable DTO list item is held for the interpreter in either version (null admitted) — a 3.1
+     * one stayed the `#[DataCollectionOf]` that has no null case.
+     */
+    #[DataProvider('modeProvider')]
+    public function testTheOpenApi31NullUnionOfAReferenceIsGeneratedAsThe30NullableReference(string $mode): void
+    {
+        /** @var array<string, mixed> $spec */
+        $spec = Yaml::parseFile(self::SPEC_31);
+        $spec30 = self::withNullUnionsAsTheNullableIdiom($spec);
+        $spec30['openapi'] = '3.0.3';
+
+        $generated = [];
+        foreach (['3.1' => $spec, '3.0' => $spec30] as $version => $document) {
+            $this->outputDirectory = __DIR__ . '/output-golden-' . $mode . '-' . $version;
+            $this->deleteRecursively($this->outputDirectory);
+            mkdir($this->outputDirectory, 0o755, true);
+            (new GenerateDtoCommand())->generateFromArray(openApi: $document, outputDirectory: $this->outputDirectory, namespace: self::NAMESPACE, mode: $mode);
+            $generated[$version] = array_map(static fn(string $path): string => (string)file_get_contents($path), $this->corpusFiles());
+            $this->deleteRecursively($this->outputDirectory);
+        }
+
+        self::assertNotSame([], $generated['3.1']);
+        self::assertSame($generated['3.0'], $generated['3.1']);
+    }
+
+    /**
+     * Every mode, from `GenerationMode` — so a mode added there gets its own snapshot column here
+     * without this suite naming it. The snapshot file is `snapshots/<mode value>.snapshot.txt`, so the
+     * enum value is also the file name.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function modeProvider(): array
+    {
+        $provided = [];
+        foreach (GenerationMode::cases() as $mode) {
+            $provided[$mode->value . ' mode'] = [$mode->value];
+        }
+
+        return $provided;
+    }
+
+    private static function withNullUnionsAsTheNullableIdiom(mixed $node): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+        foreach (['anyOf', 'oneOf'] as $keyword) {
+            $members = $node[$keyword] ?? null;
+            // 3.0 cannot name null: a member naming the corpus's null component is the null it names.
+            $members = is_array($members)
+                ? array_map(static fn(mixed $member): mixed => $member === ['$ref' => '#/components/schemas/Nothing'] ? ['type' => 'null'] : $member, $members)
+                : $members;
+            if (!is_array($members) || count($members) !== 2 || !in_array(['type' => 'null'], $members, true)) {
+                continue;
+            }
+            $rest = [];
+            foreach ($node as $key => $value) {
+                if ($key !== $keyword) {
+                    $rest[$key] = $value;
+                }
+            }
+            $reference = array_values(array_filter($members, static fn(mixed $member): bool => $member !== ['type' => 'null']));
+
+            return ['allOf' => $reference, 'nullable' => true] + $rest;
+        }
+
+        return array_map(self::withNullUnionsAsTheNullableIdiom(...), $node);
+    }
+
+    private function assertSnapshot(string $snapshot, string $snapshotFile, string $mode): void
+    {
         if (getenv(self::UPDATE_ENV) !== false) {
             file_put_contents($snapshotFile, $snapshot);
             self::markTestSkipped(sprintf('%s written from the current output (%s mode).', basename($snapshotFile), $mode));
@@ -143,10 +268,10 @@ final class GoldenCorpusTest extends TestCase
      * The corpus is also the widest lint surface in the repository: one spec exercising most of the
      * emitter. A snapshot compares text and would happily pin unparsable PHP, so parse it too.
      */
-    #[DataProvider('modeProvider')]
-    public function testEveryGeneratedCorpusFileParses(string $mode): void
+    #[DataProvider('corpusModeProvider')]
+    public function testEveryGeneratedCorpusFileParses(string $mode, string $spec): void
     {
-        $this->generateCorpus($mode);
+        $this->generateCorpus(mode: $mode, spec: $spec);
 
         $errors = [];
         foreach ($this->corpusFiles() as $relativePath => $absolutePath) {
@@ -181,8 +306,8 @@ final class GoldenCorpusTest extends TestCase
      * import of `OpenapiPhpDtoGenerator\Service\…` there would drag this package into a
      * runtime dependency it promises not to be.
      */
-    #[DataProvider('modeProvider')]
-    public function testAGeneratedClassNamesNoForeignFramework(string $mode): void
+    #[DataProvider('corpusModeProvider')]
+    public function testAGeneratedClassNamesNoForeignFramework(string $mode, string $spec): void
     {
         $foreignByMode = [
             'runtime' => ['Illuminate', 'Spatie', 'Yiisoft', 'Symfony\Component\Validator', 'Symfony\Component\Serializer'],
@@ -192,7 +317,7 @@ final class GoldenCorpusTest extends TestCase
             'yii3' => ['Illuminate', 'Spatie', 'Symfony\Component\Validator', 'Symfony\Component\Serializer'],
         ];
 
-        $this->generateCorpus($mode);
+        $this->generateCorpus(mode: $mode, spec: $spec);
 
         $problems = [];
         foreach ($this->corpusFiles() as $relativePath => $absolutePath) {
@@ -237,10 +362,10 @@ final class GoldenCorpusTest extends TestCase
      * disagree with the emitter about what counts as a call to a global function. What it adds is the
      * other direction — that the group in the file matches that answer exactly.
      */
-    #[DataProvider('modeProvider')]
-    public function testEveryGlobalFunctionCallIsImported(string $mode): void
+    #[DataProvider('corpusModeProvider')]
+    public function testEveryGlobalFunctionCallIsImported(string $mode, string $spec): void
     {
-        $this->generateCorpus($mode);
+        $this->generateCorpus(mode: $mode, spec: $spec);
 
         $problems = [];
         foreach ($this->corpusFiles() as $relativePath => $absolutePath) {
@@ -282,17 +407,20 @@ final class GoldenCorpusTest extends TestCase
      * {@see QualifiedNameImports} does on every render path. A file used to import
      * `Illuminate\Validation\Validator` and still write `\Illuminate\Validation\Validator` three times
      * below it. Strings and docblocks are not code and are not read.
+     *
+     * Both profiles, so that code only a capability writes is read too.
      */
-    #[DataProvider('modeProvider')]
-    public function testNoClassOrConstantIsWrittenFullyQualified(string $mode): void
+    #[DataProvider('corpusModeProvider')]
+    public function testNoClassOrConstantIsWrittenFullyQualified(string $mode, string $spec): void
     {
-        $this->generateCorpus($mode);
-
         $problems = [];
-        foreach ($this->corpusFiles() as $relativePath => $absolutePath) {
-            foreach (token_get_all((string)file_get_contents($absolutePath)) as $token) {
-                if (is_array($token) && $token[0] === T_NAME_FULLY_QUALIFIED) {
-                    $problems[] = sprintf('%s:%d writes %s; import it instead', $relativePath, $token[2], $token[1]);
+        foreach (['minimum' => null, 'maximum' => self::maximumTarget($mode)] as $profile => $target) {
+            $this->generateCorpus(mode: $mode, spec: $spec, target: $target);
+            foreach ($this->corpusFiles() as $relativePath => $absolutePath) {
+                foreach (token_get_all((string)file_get_contents($absolutePath)) as $token) {
+                    if (is_array($token) && $token[0] === T_NAME_FULLY_QUALIFIED) {
+                        $problems[] = sprintf('%s profile, %s:%d writes %s; import it instead', $profile, $relativePath, $token[2], $token[1]);
+                    }
                 }
             }
         }
@@ -301,20 +429,108 @@ final class GoldenCorpusTest extends TestCase
     }
 
     /**
-     * Every mode, from `GenerationMode` — so a mode added there gets its own snapshot column here
-     * without this suite naming it. The snapshot file is `snapshots/<mode value>.snapshot.txt`, so the
-     * enum value is also the file name.
-     *
-     * @return array<string, array{string}>
+     * The MAXIMUM profile — every PHP and framework capability on — per mode and corpus. A max snapshot
+     * (`<mode>[.<corpus>].max.snapshot.txt`) exists only where that profile changes the output; where it
+     * does not, the max output must equal the minimum snapshot, so a capability that starts touching a
+     * corpus shows up here as a failure instead of as a silently missing snapshot.
      */
-    public static function modeProvider(): array
+    #[DataProvider('corpusModeProvider')]
+    public function testTheMaximumProfileMatchesItsSnapshot(string $mode, string $spec): void
+    {
+        $suffix = match ($spec) {
+            self::SPEC_31 => '.openapi31',
+            self::SPEC_MULTI_FILE => '.multi-file',
+            default => '',
+        };
+        $minimumFile = __DIR__ . '/snapshots/' . $mode . $suffix . '.snapshot.txt';
+        $maximumFile = __DIR__ . '/snapshots/' . $mode . $suffix . '.max.snapshot.txt';
+        $snapshot = $this->generateCorpusSnapshot(mode: $mode, spec: $spec, target: self::maximumTarget($mode));
+        $minimum = (string)file_get_contents($minimumFile);
+
+        if (getenv(self::UPDATE_ENV) !== false) {
+            if ($snapshot === $minimum) {
+                if (is_file($maximumFile)) {
+                    unlink($maximumFile);
+                }
+                self::markTestSkipped(sprintf('%s mode: the maximum profile changes nothing here, no max snapshot.', $mode));
+            }
+            $this->assertSnapshot(snapshot: $snapshot, snapshotFile: $maximumFile, mode: $mode);
+        }
+
+        if (!is_file($maximumFile)) {
+            self::assertSame(
+                expected: $minimum,
+                actual: $snapshot,
+                message: sprintf(
+                    "The maximum profile changes %s-mode output, and %s does not exist.\nIf the change is intended: %s=1 vendor/bin/phpunit --filter GoldenCorpus",
+                    $mode,
+                    basename($maximumFile),
+                    self::UPDATE_ENV,
+                ),
+            );
+
+            return;
+        }
+
+        self::assertNotSame($minimum, $snapshot, sprintf('%s repeats the minimum snapshot: delete it.', basename($maximumFile)));
+        $this->assertSnapshot(snapshot: $snapshot, snapshotFile: $maximumFile, mode: $mode);
+    }
+
+    /**
+     * The maximum-profile output compiles on the PHP running the suite (`php -l`, which also refuses an
+     * attribute on a target it does not allow). Only where a max snapshot exists: elsewhere the output is
+     * the minimum one, linted above. The maximum profile's PHP is far above 8.5 and writes `clone($x, [...])`,
+     * so a suite below 8.5 skips.
+     */
+    #[DataProvider('corpusModeProvider')]
+    public function testEveryMaximumProfileCorpusFileCompiles(string $mode, string $spec): void
+    {
+        $maximumFiles = glob(__DIR__ . '/snapshots/' . $mode . '*.max.snapshot.txt') ?: [];
+        if ($maximumFiles === []) {
+            self::markTestSkipped(sprintf('%s mode: the maximum profile changes no corpus.', $mode));
+        }
+        if (PHP_VERSION_ID < 80500) {
+            self::markTestSkipped('The maximum profile writes PHP 8.5 syntax; this suite runs on ' . PHP_VERSION . '.');
+        }
+        $this->generateCorpus(mode: $mode, spec: $spec, target: self::maximumTarget($mode));
+
+        $errors = [];
+        foreach ($this->corpusFiles() as $relativePath => $absolutePath) {
+            $output = [];
+            $status = 0;
+            exec(sprintf('php -l %s 2>&1', escapeshellarg($absolutePath)), $output, $status);
+            if ($status !== 0) {
+                $errors[$relativePath] = implode("\n", $output);
+            }
+        }
+
+        self::assertSame([], $errors, sprintf('%s-mode maximum-profile corpus does not compile.', $mode));
+    }
+
+    /**
+     * Every mode over every corpus, for the checks that read the generated files rather than compare them.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function corpusModeProvider(): array
     {
         $provided = [];
-        foreach (GenerationMode::cases() as $mode) {
-            $provided[$mode->value . ' mode'] = [$mode->value];
+        foreach (self::CORPORA as $corpus => $spec) {
+            foreach (GenerationMode::cases() as $mode) {
+                $provided[sprintf('%s corpus, %s mode', $corpus, $mode->value)] = [$mode->value, $spec];
+            }
         }
 
         return $provided;
+    }
+
+    private static function maximumTarget(string $mode): Target
+    {
+        return new Target(
+            mode: $mode,
+            php: new Version(major: 99, minor: 0),
+            framework: $mode === GenerationMode::Runtime->value ? null : new Version(major: 99, minor: 0),
+        );
     }
 
     /**
@@ -364,9 +580,9 @@ final class GoldenCorpusTest extends TestCase
         );
     }
 
-    private function generateCorpusSnapshot(string $mode): string
+    private function generateCorpusSnapshot(string $mode, string $spec = self::SPEC, ?Target $target = null): string
     {
-        $this->generateCorpus($mode);
+        $this->generateCorpus(mode: $mode, spec: $spec, target: $target);
 
         $files = $this->corpusFiles();
         $inventory = array_keys($files);
@@ -379,10 +595,11 @@ final class GoldenCorpusTest extends TestCase
         // The header is the part a reviewer reads first: a file appearing, disappearing or growing
         // is visible in the diff without scrolling through the bodies.
         $snapshot = sprintf(
-            "# %s mode — %d files, %d lines\n# spec: OpenApiExamples/test.yaml, namespace: %s\n#\n",
+            "# %s mode — %d files, %d lines\n# spec: %s, namespace: %s\n#\n",
             $mode,
             count($files),
             $lines,
+            self::repositoryPath($spec),
             self::NAMESPACE,
         );
 
@@ -401,20 +618,42 @@ final class GoldenCorpusTest extends TestCase
         return $snapshot;
     }
 
-    private function generateCorpus(string $mode): void
+    private function generateCorpus(string $mode, string $spec = self::SPEC, ?Target $target = null): void
     {
         $this->outputDirectory = __DIR__ . '/output-golden-' . $mode;
         $this->deleteRecursively($this->outputDirectory);
         mkdir($this->outputDirectory, 0o755, true);
 
-        $specFile = realpath(self::SPEC);
-        self::assertIsString($specFile, 'Demo spec not found: ' . self::SPEC);
+        $specFile = realpath($spec);
+        self::assertIsString($specFile, 'Demo spec not found: ' . $spec);
+
+        if ($spec === self::SPEC_MULTI_FILE) {
+            $command = new CommandTester(new GenerateDtoCommand());
+            $versions = $target === null ? [] : [
+                '--php' => $target->php->toString(),
+                '--mode' => $target->framework === null ? $mode : $mode . ':' . $target->framework->toString(),
+            ];
+            $exitCode = $command->execute([
+                '--file' => $specFile,
+                '--directory' => $this->outputDirectory,
+                '--namespace' => self::NAMESPACE,
+                '--mode' => $mode,
+                ...$versions,
+            ]);
+            self::assertSame(0, $exitCode, $command->getDisplay());
+
+            return;
+        }
 
         /** @var array<string, mixed> $openApi */
         $openApi = Yaml::parseFile($specFile);
 
+        $generator = new GenerateDtoCommand();
+        if ($target !== null) {
+            $generator->useTarget($target);
+        }
         // The return value is the number of generated classes, not an exit code.
-        $generatedCount = (new GenerateDtoCommand())->generateFromArray(
+        $generatedCount = $generator->generateFromArray(
             openApi: $openApi,
             outputDirectory: $this->outputDirectory,
             namespace: self::NAMESPACE,
@@ -453,6 +692,17 @@ final class GoldenCorpusTest extends TestCase
         $walk($this->outputDirectory, '');
 
         return $files;
+    }
+
+    /** The spec as the header names it: its path from the repository root. */
+    private static function repositoryPath(string $spec): string
+    {
+        $root = realpath(self::REPOSITORY_ROOT);
+        $file = realpath($spec);
+        self::assertIsString($root);
+        self::assertIsString($file);
+
+        return substr($file, strlen($root) + 1);
     }
 
     private function snapshotFile(string $mode): string

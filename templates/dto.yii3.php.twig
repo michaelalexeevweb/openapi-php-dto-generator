@@ -22,6 +22,9 @@ use {{ import }};
  *
 {% if sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -94,6 +97,9 @@ use {{ import }};
  *
 {% if sourceEndpoint is not null %}
  * Route: {{ sourceEndpoint|php_doc }}
+{% if parameterSummary is defined and parameterSummary is not null %}
+ * {{ parameterSummary|php_doc }}
+{% endif %}
 {% endif %}
 {% if sourceRelated is not null %}
  * From: {{ sourceRelated|php_doc }}
@@ -108,6 +114,10 @@ use {{ import }};
 {% endfor %}
 final class {{ className }} extends {{ libAbstractInput }} implements {{ implements|join(', ') }}
 {
+{% if interpreterTraitUse|default('') is not empty %}
+{{ interpreterTraitUse }}
+
+{% endif %}
 {% if redeclaresUnionMemberList %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
@@ -121,30 +131,40 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
+{% if params|filter(param => param.writeOnly) is empty %}
+    private const array OPENAPI_WRITE_ONLY = [];
+{% else %}
     private const array OPENAPI_WRITE_ONLY = [
 {% for param in params|filter(param => param.writeOnly) %}
         '{{ param.openApiName|php_string }}',
 {% endfor %}
     ];
+{% endif %}
 
-{% if temporalParams is not empty %}
     /** OpenAPI name => the `format` its temporal value is written back as. */
+{% if temporalParams is empty %}
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+{% else %}
     private const array OPENAPI_TEMPORAL_FORMATS = [
 {% for param in temporalParams %}
         '{{ param.openApiName|php_string }}' => '{{ param.temporalFormat|php_string }}',
 {% endfor %}
     ];
-
 {% endif %}
-{% if shapedParams is not empty %}
-    /** OpenAPI name => where an empty array of its wire form is a JSON object (`openApiEmptyObjects()`). */
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+{% if shapedParams is empty %}
+    private const array OPENAPI_WIRE_SHAPES = [];
+{% else %}
     private const array OPENAPI_WIRE_SHAPES = [
 {% for param in shapedParams %}
         '{{ param.openApiName|php_string }}' => '{{ param.wireShape|php_string }}',
 {% endfor %}
     ];
-
 {% endif %}
+
+{{ payloadReadsBlock|raw }}
+
 {% if interpreterConstsBlock is not empty %}
 {{ interpreterConstsBlock|raw }}
 
@@ -176,7 +196,6 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
     }
 {% if param.tracksPresence %}
 
-    /** Whether the payload carried `{{ param.openApiName|php_doc }}` at all. */
     public function {{ param.providedGetter }}(): bool
     {
         return $this->hasProperty('{{ param.openApiName|php_string }}');
@@ -184,13 +203,41 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endif %}
 {% endfor %}
 {% if params is not empty %}
+{% set docParams = params|filter(param => param.createDocType is not null) %}
 
     /**
-     * The object built in code — a response, or a value to nest. The hydrator never calls this; it fills
-     * the properties itself. An optional argument left out is NOT SENT: its property stays absent, as when
-     * a payload lacks the key. Passing `null` writes `null` where the schema lets the property be null;
-     * anywhere else `null` means "not sent" too.
-{% set docParams = params|filter(param => param.createDocType is not null) %}
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
+{% if docParams is not empty %}
+     *
+{% for param in docParams %}
+     * @param {{ param.propertyType starts with '?' and not (param.createDocType starts with '?') ? '?' : '' }}{{ param.createDocType }} ${{ param.name }}
+{% endfor %}
+{% endif %}
+     */
+    public function __construct(
+{% for param in params %}
+{% if param.constructorMarkerType is not null %}
+        {{ param.constructorMarkerType }} ${{ param.name }} = new {{ libStdClass }}(),
+{% else %}
+        {{ param.createType }} ${{ param.name }} = null,
+{% endif %}
+{% endfor %}
+    ) {
+{% for param in params %}
+{% if param.constructorMarkerType is not null %}
+        if (!${{ param.name }} instanceof {{ libStdClass }}) {
+            $this->{{ param.name }} = {{ param.createValue|raw }};
+        }
+{% else %}
+        if (${{ param.name }} !== null) {
+            $this->{{ param.name }} = {{ param.createValue|raw }};
+        }
+{% endif %}
+{% endfor %}
+    }
+
+    /**
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
 {% if docParams is not empty %}
      *
 {% for param in docParams %}
@@ -210,212 +257,12 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endif %}
 {% endfor %}
     ): self {
-        ${{ createVariable }} = new self();
+        return new self(
 {% for param in params %}
-{% if param.createMarker %}
-        if (!${{ param.name }} instanceof {{ libStdClass }}) {
-            ${{ createVariable }}->{{ param.name }} = {{ param.createValue|raw }};
-        }
-{% elseif param.tracksPresence %}
-        if (${{ param.name }} !== null) {
-            ${{ createVariable }}->{{ param.name }} = {{ param.createValue|raw }};
-        }
-{% else %}
-        ${{ createVariable }}->{{ param.name }} = {{ param.createValue|raw }};
-{% endif %}
+            {{ param.name }}: ${{ param.name }},
 {% endfor %}
-
-        return ${{ createVariable }};
+        );
     }
-{% endif %}
-{% if params|filter(param => param.tracksPresence) is not empty %}
-
-    /**
-     * A copy with `$property` (its OpenAPI name) sent as an explicit null; a property already present is
-     * kept. `create()` already writes null for a property the schema lets be null — for any other, null
-     * is a value the schema refuses, so this is for a payload meant to fail.
-     */
-    public function withProvided(string $property): self
-    {
-        $copy = clone $this;
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
-            $copy->{$name} = null;
-        }
-
-        return $copy;
-    }
-
-    /**
-     * A copy without `$property` (its OpenAPI name), as if the payload had never carried it — for a
-     * property `create()` writes whatever it is given.
-     */
-    public function withoutProperty(string $property): self
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-        $copy = new self();
-        foreach (self::OPENAPI_PROPERTY_NAMES as $openApiName => $phpName) {
-            if ($phpName !== $name && $this->hasProperty($openApiName)) {
-                $copy->{$phpName} = $this->{$phpName};
-            }
-        }
-
-        return $copy;
-    }
-{% endif %}
-
-    /**
-     * Rules come from the attributes above; this only re-exposes them. A class that provides a
-     * data set has its own attribute parsing skipped by the validator, so without this method
-     * NOTHING would be validated — not even a missing required property.
-     */
-    public function getRules(): iterable
-    {
-        return (new {{ libObjectParser }}($this))->getRules();
-    }
-
-    /**
-     * Whether the payload carried this property at all.
-     *
-     * An unhydrated typed property is UNINITIALISED, which is the language's own record of
-     * what the payload did not contain. A property sent as null IS initialised, so the two
-     * are distinguishable without any sentinel value.
-     */
-    public function hasProperty(string $property): bool
-    {
-        $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
-
-        return property_exists($this, $name)
-            && (new {{ libReflectionProperty }}($this, $name))->isInitialized($this);
-    }
-
-    public function getPropertyValue(string $property): mixed
-    {
-        return $this->hasProperty($property)
-            ? $this->{self::OPENAPI_PROPERTY_NAMES[$property] ?? $property}
-            : null;
-    }
-
-    /**
-     * What the object holds, under the names the schema uses, in WIRE form.
-     *
-     * Yii3 ships no response normalizer, so this doubles as the array form: a backed enum
-     * becomes its value and a date its ISO-8601 string, which is what every other mode
-     * produces. The interpreter reads `toOpenApiValidationPayload()` instead and sees the
-     * values as held.
-     *
-     * @return array<string, mixed>
-     */
-    public function getData(): ?array
-    {
-        $payload = $this->toOpenApiValidationPayload();
-        foreach (self::OPENAPI_WRITE_ONLY as $writeOnly) {
-            unset($payload[$writeOnly]);
-        }
-
-{% if temporalParams is not empty or shapedParams is not empty %}
-        $wire = [];
-        foreach ($payload as $name => $value) {
-{% if temporalParams is not empty %}
-            $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
-{% else %}
-            $value = self::openApiWireValue($value);
-{% endif %}
-{% if shapedParams is not empty %}
-            $shape = self::OPENAPI_WIRE_SHAPES[$name] ?? null;
-            $wire[$name] = $shape === null ? $value : self::openApiEmptyObjects($value, $shape);
-{% else %}
-            $wire[$name] = $value;
-{% endif %}
-        }
-
-        return $wire;
-{% else %}
-        return array_map(self::openApiWireValue(...), $payload);
-{% endif %}
-    }
-{% if shapedParams is not empty %}
-
-    /**
-     * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
-     * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
-     */
-    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
-    {
-        if (!is_array($value)) {
-            return $value;
-        }
-        $opening = strpos($shape, '<');
-        if ($opening !== false) {
-            $itemShape = substr($shape, $opening + 1, -1);
-            $value = array_map(
-                static fn(mixed $item): mixed => self::openApiEmptyObjects($item, $itemShape),
-                $value,
-            );
-        }
-
-        return $value === [] && !str_starts_with($shape, 'list') ? new {{ libStdClass }}() : $value;
-    }
-{% endif %}
-
-    /**
-     * The same wire form, for `json_encode()` — `{}` for an object with nothing to write, not `[]`.
-     */
-    public function jsonSerialize(): mixed
-    {
-        $data = $this->getData();
-
-        return $data === [] ? new {{ libStdClass }}() : $data;
-    }
-
-    /**
-     * One value in wire form. Recurses, because a nested DTO and a list of them are values
-     * too — without it `getData()` handed back objects where every other mode gives arrays.
-     */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
-    {
-        if ($value instanceof {{ libBackedEnum }}) {
-            return $value->value;
-        }
-        if ($value instanceof {{ libDateTimeInterface }}) {
-            // The schema decides the shape: `format: date` is a DATE, and writing a whole
-            // timestamp for it diverged from every other mode. Sub-second precision is kept
-            // only when the value carries it, so a plain timestamp is not widened with a
-            // `.000000` the client never sent.
-            if ($temporalFormat === 'date') {
-                return $value->format('Y-m-d');
-            }
-            if ($temporalFormat === 'time') {
-                return $value->format('H:i:sP');
-            }
-
-            return $value->format('u') === '000000'
-                ? $value->format('c')
-                : $value->format('Y-m-d\TH:i:s.uP');
-        }
-        if (is_object($value) && method_exists($value, 'getData')) {
-            // A `type: object` with nothing to write is `{}`, and PHP spells that the same
-            // as an empty LIST — so the empty case is cast here, the one place that still
-            // knows the value came from an object schema.
-            $data = $value->getData();
-            return $data === [] ? (object)$data : $data;
-        }
-        if (is_array($value)) {
-            return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
-                $value,
-            );
-        }
-
-        return $value;
-    }
-{% if interpreterMethodsBlock is not empty %}
-
-{{ interpreterMethodsBlock|raw }}
-{% endif %}
-{% if standalonePayloadBlock is not empty %}
-
-{{ standalonePayloadBlock|raw }}
 {% endif %}
 {% if listShapeBlock|default('') is not empty %}
 

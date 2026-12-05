@@ -36,8 +36,8 @@ final class SentinelValueTrackingTest extends TestCase
 
         $this->assertSame('hello', $dto->getRequired());
         $this->assertNull($dto->getOptional());
-        $this->assertTrue($dto->isRequiredInRequest());
-        $this->assertFalse($dto->isOptionalInRequest());
+        $this->assertTrue($dto->isRequiredProvided());
+        $this->assertFalse($dto->isOptionalProvided());
     }
 
     public function testOptionalUnsetValueParamInRequestWhenExplicitlyProvided(): void
@@ -51,7 +51,7 @@ final class SentinelValueTrackingTest extends TestCase
         $dto = $this->deserializer->deserialize($request, SentinelDto::class);
 
         $this->assertSame('world', $dto->getOptional());
-        $this->assertTrue($dto->isOptionalInRequest());
+        $this->assertTrue($dto->isOptionalProvided());
     }
 
     public function testOptionalUnsetValueParamInRequestWhenProvidedAsNull(): void
@@ -66,7 +66,7 @@ final class SentinelValueTrackingTest extends TestCase
         $dto = $this->deserializer->deserialize($request, SentinelNullableDto::class);
 
         $this->assertNull($dto->getOptional());
-        $this->assertTrue($dto->isOptionalInRequest());
+        $this->assertTrue($dto->isOptionalProvided());
     }
 
     public function testMultipleOptionalParamsIndependentlyTracked(): void
@@ -77,16 +77,16 @@ final class SentinelValueTrackingTest extends TestCase
 
         $dto = $this->deserializer->deserialize($request, SentinelMultiDto::class);
 
-        $this->assertTrue($dto->isAInRequest());
-        $this->assertFalse($dto->isBInRequest());
+        $this->assertTrue($dto->isAProvided());
+        $this->assertFalse($dto->isBProvided());
     }
 }
 
 // DTO with one required and one optional (UnsetValue-defaulted) field
 final class SentinelDto
 {
-    private bool $requiredInRequest = false;
-    private bool $optionalInRequest = false;
+    private bool $requiredProvided = false;
+    private bool $optionalProvided = false;
     private ?string $optional;
 
     public function __construct(
@@ -106,32 +106,31 @@ final class SentinelDto
         return $this->optional;
     }
 
-    public function isRequiredInRequest(): bool
+    public function isRequiredProvided(): bool
     {
-        return $this->requiredInRequest;
+        return $this->requiredProvided;
     }
 
-    public function isOptionalInRequest(): bool
+    public function isOptionalProvided(): bool
     {
-        return $this->optionalInRequest;
+        return $this->optionalProvided;
     }
 
-    public function isRequiredRequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return true;
-    }
-
-    public function isOptionalRequired(): bool
-    {
-        return false;
+        return [
+            'required' => ['metadata' => ['required' => true]],
+            'optional' => ['metadata' => ['required' => false]],
+        ];
     }
 }
 
 // Variant where 'optional' is nullable with nullable: true in schema
 final class SentinelNullableDto
 {
-    private bool $requiredInRequest = false;
-    private bool $optionalInRequest = false;
+    private bool $requiredProvided = false;
+    private bool $optionalProvided = false;
     private ?string $optional;
 
     public function __construct(
@@ -151,24 +150,14 @@ final class SentinelNullableDto
         return $this->optional;
     }
 
-    public function isRequiredInRequest(): bool
+    public function isRequiredProvided(): bool
     {
-        return $this->requiredInRequest;
+        return $this->requiredProvided;
     }
 
-    public function isOptionalInRequest(): bool
+    public function isOptionalProvided(): bool
     {
-        return $this->optionalInRequest;
-    }
-
-    public function isRequiredRequired(): bool
-    {
-        return true;
-    }
-
-    public function isOptionalRequired(): bool
-    {
-        return true; // required=true + nullable PHP type → schema nullable:true → null is valid
+        return $this->optionalProvided;
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -178,12 +167,22 @@ final class SentinelNullableDto
             'optional' => ['nullable' => true],
         ];
     }
+
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
+    {
+        return [
+            'required' => ['metadata' => ['required' => true]],
+            // required + nullable PHP type → schema nullable:true → null is valid
+            'optional' => ['metadata' => ['required' => true]],
+        ];
+    }
 }
 
 final class SentinelMultiDto
 {
-    private bool $aInRequest = false;
-    private bool $bInRequest = false;
+    private bool $aProvided = false;
+    private bool $bProvided = false;
     private ?int $a;
     private ?int $b;
 
@@ -205,23 +204,22 @@ final class SentinelMultiDto
         return $this->b;
     }
 
-    public function isAInRequest(): bool
+    public function isAProvided(): bool
     {
-        return $this->aInRequest;
+        return $this->aProvided;
     }
 
-    public function isBInRequest(): bool
+    public function isBProvided(): bool
     {
-        return $this->bInRequest;
+        return $this->bProvided;
     }
 
-    public function isARequired(): bool
+    /** @return array<string, array{metadata: array<string, mixed>}> */
+    public static function getNormalizationMap(): array
     {
-        return false;
-    }
-
-    public function isBRequired(): bool
-    {
-        return false;
+        return [
+            'a' => ['metadata' => ['required' => false]],
+            'b' => ['metadata' => ['required' => false]],
+        ];
     }
 }

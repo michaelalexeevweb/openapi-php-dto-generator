@@ -460,7 +460,7 @@ final class RuntimeShapeFixesTest extends TestCase
 
     public function testPropertiesNamedLikeGeneratedMembersCompileInAnyOrder(): void
     {
-        foreach ([['this', 'this2'], ['this2', 'this'], ['alpha', 'alphaInPath'], ['this', 'this2InPath'], ['alpha', 'alphaInPath', 'alphaInPath2InPath']] as $names) {
+        foreach ([['this', 'this2'], ['this2', 'this'], ['alpha', 'alphaProvided'], ['this', 'this2Provided'], ['alpha', 'alphaProvided', 'alphaProvided2Provided']] as $names) {
             $class = $this->generate(properties: array_fill_keys($names, ['type' => 'string']));
             $this->assertGeneratedClassCompiles($class);
             $body = (string)json_encode(array_combine($names, array_slice(['a', 'b', 'c'], 0, count($names))));
@@ -629,8 +629,8 @@ final class RuntimeShapeFixesTest extends TestCase
             $this->assertSame($json, $normalizer->validateAndNormalizeToJson($dto), $label);
             $this->assertSame($json, $this->deserialize(class: $dto::class, body: $json)->toJson(), $label . ' read back');
         }
-        $this->assertFalse((new $child(extra: true))->isNameInRequest());
-        $this->assertTrue((new $child(name: 'x'))->isNameInRequest());
+        $this->assertFalse((new $child(extra: true))->isNameProvided());
+        $this->assertTrue((new $child(name: 'x'))->isNameProvided());
     }
 
     /**

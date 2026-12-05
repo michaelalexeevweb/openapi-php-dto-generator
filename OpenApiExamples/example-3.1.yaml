@@ -1,0 +1,361 @@
+# The OpenAPI 3.1 corner of the golden corpus: spellings only 3.1 writes, pinned byte for byte in every
+# mode as `snapshots/<mode>.openapi31.snapshot.txt`. "X or null" is `anyOf` / `oneOf` of a `$ref` and
+# `{type: null}`: one spelling with the 3.0 nullable reference before generation (UPGRADE-3.0.md).
+openapi: 3.1.0
+info:
+  title: Golden corpus, OpenAPI 3.1
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Swatch:
+      type: object
+      required: [hue]
+      properties:
+        hue:
+          type: string
+    Shade:
+      type: string
+      enum: [light, dark]
+    Palette:
+      type: object
+      required: [primary]
+      properties:
+        primary:
+          anyOf:
+            - $ref: '#/components/schemas/Swatch'
+            - type: 'null'
+        accent:
+          description: An accent, or none.
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Swatch'
+        shade:
+          anyOf:
+            - $ref: '#/components/schemas/Shade'
+            - type: 'null'
+        swatches:
+          type: array
+          items:
+            anyOf:
+              - $ref: '#/components/schemas/Swatch'
+              - type: 'null'
+        byName:
+          type: object
+          additionalProperties:
+            anyOf:
+              - $ref: '#/components/schemas/Swatch'
+              - type: 'null'
+    Easel:
+      description: A class whose undeclared keys are each a swatch or null.
+      type: object
+      properties:
+        label:
+          type: string
+      additionalProperties:
+        anyOf:
+          - $ref: '#/components/schemas/Swatch'
+          - type: 'null'
+    Rank:
+      type: [integer, 'null']
+      enum: [1, 2, null]
+    Podium:
+      description: A tuple whose first slot names a nullable enum, which admits null where it is inlined.
+      type: object
+      properties:
+        places:
+          type: array
+          prefixItems:
+            - $ref: '#/components/schemas/Rank'
+          items:
+            type: string
+    # The 3.1 spellings of a scalar: a type LIST for "string or null" (no `nullable`), `const` with no
+    # `type`, `examples` (a list, where 3.0 has one `example`), numeric `exclusiveMinimum` /
+    # `exclusiveMaximum` (3.0 has booleans beside `minimum` / `maximum`), and a `{type: 'null'}` member
+    # beside a SCALAR, where Palette pairs it with a `$ref`.
+    Tint:
+      type: object
+      required: [kind, label]
+      properties:
+        kind:
+          const: tint
+        label:
+          type: [string, 'null']
+          minLength: 2
+          examples: [crimson, null]
+        opacity:
+          type: number
+          exclusiveMinimum: 0
+          exclusiveMaximum: 1
+          examples: [0.5, 0.25]
+        layers:
+          type: [integer, 'null']
+          minimum: 1
+        finish:
+          description: A nullable enum written inline, the type list beside an enum that lists null.
+          type: [string, 'null']
+          enum: [matte, gloss, null]
+        depth:
+          oneOf:
+            - type: integer
+            - type: 'null'
+    # A `$ref` with siblings, which 3.0 ignores and 3.1 reads: the description belongs to the
+    # property, the `$ref` still names its class.
+    Gradient:
+      type: object
+      required: [start]
+      properties:
+        start:
+          $ref: '#/components/schemas/Swatch'
+          description: The first stop of the gradient.
+        shade:
+          $ref: '#/components/schemas/Shade'
+          description: How dark the gradient runs.
+          deprecated: true
+        # A description that STARTS with the word "Deprecated": docblock prose, which must not keep the
+        # `Deprecated` attribute from being imported.
+        tint:
+          type: string
+          description: Deprecated, use shade instead.
+          deprecated: true
+        # A CLOSED tuple in 3.1: `prefixItems` names a class and a nullable scalar, `items: false`
+        # says there is nothing after them.
+        stops:
+          type: array
+          prefixItems:
+            - $ref: '#/components/schemas/Swatch'
+            - type: [number, 'null']
+          items: false
+    # The object keywords 3.1 brings from 2020-12: a key that requires a sibling, a map of keys by
+    # pattern, and nothing outside what `properties` and `patternProperties` evaluated.
+    Brush:
+      type: object
+      properties:
+        width:
+          type: integer
+        unit:
+          type: string
+          enum: [mm, px]
+      dependentSchemas:
+        width:
+          required: [unit]
+    Mosaic:
+      type: object
+      properties:
+        title:
+          type: string
+      patternProperties:
+        '^tile[0-9]+$':
+          $ref: '#/components/schemas/Swatch'
+      unevaluatedProperties: false
+    # A component top that names another component with keywords beside it: a map bounded by key count is
+    # the map with the bound, an object class with more properties extends it.
+    Tally:
+      type: object
+      additionalProperties:
+        type: integer
+        minimum: 0
+    ShortTally:
+      $ref: '#/components/schemas/Tally'
+      maxProperties: 2
+    Plate:
+      type: object
+      required: [size]
+      properties:
+        size:
+          type: integer
+    Badge:
+      $ref: '#/components/schemas/Plate'
+      required: [label]
+      properties:
+        label:
+          type: string
+    # A null named by a component, and a discriminated union beside it or beside a class.
+    Nothing:
+      type: 'null'
+    Figure:
+      oneOf:
+        - $ref: '#/components/schemas/Disc'
+        - $ref: '#/components/schemas/Cube'
+      discriminator:
+        propertyName: kind
+    Disc:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [Disc]
+        radius:
+          type: integer
+    Cube:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [Cube]
+        edge:
+          type: integer
+    Frame:
+      type: object
+      properties:
+        tally:
+          $ref: '#/components/schemas/ShortTally'
+        badge:
+          anyOf:
+            - $ref: '#/components/schemas/Badge'
+            - type: boolean
+        figureOrNothing:
+          anyOf:
+            - $ref: '#/components/schemas/Figure'
+            - $ref: '#/components/schemas/Nothing'
+        figureOrPlate:
+          anyOf:
+            - $ref: '#/components/schemas/Figure'
+            - $ref: '#/components/schemas/Plate'
+    # A number beside a string in an `anyOf`, as a property and as a list item: a JSON number past the float
+    # range (`1e400`, INF) is refused by the number branch.
+    Gauge:
+      type: object
+      properties:
+        reading:
+          anyOf:
+            - type: number
+            - type: string
+        readings:
+          type: array
+          items:
+            anyOf:
+              - type: number
+              - type: string
+        # An inline `oneOf` of objects as one branch of an `anyOf`: an object both its members accept fails
+        # that branch (runtime lists them in `x-php-one-of-members`).
+        dial:
+          anyOf:
+            - oneOf:
+                - type: object
+                  properties:
+                    size:
+                      type: integer
+                - $ref: '#/components/schemas/Plate'
+            - type: 'null'
+            - type: boolean
+        # A union held as the decoded array (an object member beside a list): an enum named with keywords
+        # beside it, as a branch below the object member, is judged by its members.
+        vane:
+          oneOf:
+            - anyOf:
+                - type: object
+                  required: [lit, notch]
+                  additionalProperties: false
+                  properties:
+                    lit:
+                      type: boolean
+                    notch:
+                      anyOf:
+                        - $ref: '#/components/schemas/Tier'
+                          multipleOf: 2
+                        - type: string
+                - $ref: '#/components/schemas/Lantern'
+            - type: array
+              items:
+                type: boolean
+        beacon:
+          $ref: '#/components/schemas/Beacon'
+    Tier:
+      type: integer
+      enum: [-10, 4]
+    Lantern:
+      type: object
+      required: [lit]
+      additionalProperties: false
+      properties:
+        lit:
+          type: boolean
+    # A union member wrapping an annotated reference in `allOf`, the two descriptions apart: it is the
+    # reference.
+    Beacon:
+      anyOf:
+        - $ref: '#/components/schemas/Plate'
+        - allOf:
+            - $ref: '#/components/schemas/Lantern'
+              description: The inner word.
+          description: The outer word.
+    # "One of M, or null" for an inline union M: the null pair of the union, as a property, a list item and a
+    # map value. It is the union with an honoured `nullable` beside it, the output of the 3.0 idiom
+    # `{allOf: [{oneOf: M}], nullable: true}` (the twin in example-3.0.yaml).
+    Mount:
+      type: object
+      properties:
+        figure:
+          anyOf:
+            - oneOf:
+                - $ref: '#/components/schemas/Disc'
+                - $ref: '#/components/schemas/Cube'
+              discriminator:
+                propertyName: kind
+            - type: 'null'
+        pieces:
+          type: array
+          items:
+            oneOf:
+              - anyOf:
+                  - $ref: '#/components/schemas/Disc'
+                  - $ref: '#/components/schemas/Plate'
+              - type: 'null'
+        marks:
+          type: object
+          additionalProperties:
+            anyOf:
+              - type: 'null'
+              - oneOf:
+                  - type: object
+                    required: [width]
+                    properties:
+                      width:
+                        type: integer
+                  - type: object
+                    required: [depth]
+                    properties:
+                      depth:
+                        type: integer
+        # The union asserting beside its members: the keyword stays on the union and never reaches null.
+        tile:
+          anyOf:
+            - oneOf:
+                - type: object
+                  required: [width]
+                  properties:
+                    width:
+                      type: integer
+                - type: object
+                  required: [depth]
+                  properties:
+                    depth:
+                      type: integer
+              minProperties: 2
+            - type: 'null'
+        slabs:
+          type: array
+          items:
+            oneOf:
+              - type: 'null'
+              - anyOf:
+                  - $ref: '#/components/schemas/Disc'
+                  - $ref: '#/components/schemas/Plate'
+                maxProperties: 2
+    # A use site requiring of a referenced class a key the class does not declare: `fin` is taken when
+    # sent and missed when not. The class keeps the received key for the check (symfony: a setter).
+    Crate:
+      type: object
+      properties:
+        hood:
+          allOf:
+            - $ref: '#/components/schemas/Hood'
+          required: [fin, tail-tip]
+    Hood:
+      type: object
+      properties:
+        hue:
+          type: string

@@ -9,8 +9,8 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use JsonException;
 use LogicException;
+use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
-use OpenapiPhpDtoGenerator\Contract\JsonShapeAwareValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\UnsetValue;
 use ReflectionClass;
 use ReflectionNamedType;
@@ -21,7 +21,9 @@ use Symfony\Component\HttpFoundation\File\File;
 use TypeError;
 
 use function abs;
+use function array_diff_key;
 use function array_filter;
+use function array_flip;
 use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
@@ -86,7 +88,7 @@ use function substr;
 use function trim;
 use function var_export;
 
-final class DtoValidator implements JsonShapeAwareValidatorInterface
+final class DtoValidator implements DtoValidatorInterface
 {
     private const int MAX_VALIDATION_DEPTH = 256;
 
@@ -101,11 +103,6 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
 
     /** The `preg_last_error()` codes that mean "out of resources", not "bad pattern" or "bad input". */
     private const array PREG_RESOURCE_ERRORS = [PREG_BACKTRACK_LIMIT_ERROR, PREG_RECURSION_LIMIT_ERROR, PREG_JIT_STACKLIMIT_ERROR];
-
-    /**
-     * @see DtoServiceSupport::UNICODE_GENERAL_CATEGORIES — kept here for callers of 2.15.149 and earlier
-     */
-    public const array UNICODE_GENERAL_CATEGORIES = DtoServiceSupport::UNICODE_GENERAL_CATEGORIES;
 
     /**
      * Delimited schema patterns, by pattern. Only patterns the DOCUMENT wrote come through here —
@@ -173,40 +170,6 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
     }
 
     /**
-     * @see DtoServiceSupport::delimitPattern() — kept here for callers of 2.15.149 and earlier
-     */
-    public static function delimitPattern(string $pattern, bool $unicode = true): string
-    {
-        return DtoServiceSupport::delimitPattern($pattern, $unicode);
-    }
-
-    /**
-     * @see DtoServiceSupport::unicodePropertyName() — kept here for callers of 2.15.149 and earlier
-     */
-    public static function unicodePropertyName(string $name): string
-    {
-        return DtoServiceSupport::unicodePropertyName($name);
-    }
-
-    /**
-     * @param array<int, string> $messages
-     * @return array<int, string>
-     * @see DtoServiceSupport::finalizeMessages() — kept here for callers of 2.15.149 and earlier
-     */
-    public static function finalizeMessages(array $messages, ?string $subject = null): array
-    {
-        return DtoServiceSupport::finalizeMessages($messages, $subject);
-    }
-
-    /**
-     * @see DtoServiceSupport::finalizeMessage() — kept here for callers of 2.15.149 and earlier
-     */
-    public static function finalizeMessage(string $message, ?string $subject = null): string
-    {
-        return DtoServiceSupport::finalizeMessage($message, $subject);
-    }
-
-    /**
      * @param array<string, mixed> $constraints
      * @return array<string>
      */
@@ -253,6 +216,20 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
     {
         return self::$schemaRegexCache[$pattern] ??= DtoServiceSupport::delimitPattern($pattern);
     }
+
+    /**
+     * Keywords whose meaning depends on a neighbour in the same schema: one is never judged without
+     * the others (see `withoutRulesHeldBy()`).
+     */
+    private const array INTERDEPENDENT_KEYWORDS = [
+        ['items', 'prefixItems', 'additionalItems'],
+        ['contains', 'minContains', 'maxContains'],
+        ['if', 'then', 'else'],
+        ['properties', 'additionalProperties', 'patternProperties'],
+        ['minimum', 'exclusiveMinimum'],
+        ['maximum', 'exclusiveMaximum'],
+        ['contentEncoding', 'contentMediaType', 'contentSchema'],
+    ];
 
     /**
      * Keys whose value is a SUBSCHEMA, and may therefore be the boolean form of one — mapped to
@@ -336,15 +313,6 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
     }
 
     /**
-     * @param array<string, mixed> $constraints
-     * @see DtoServiceSupport::admitsObjectContainerOnly() — kept here for callers of 2.15.149 and earlier
-     */
-    public static function admitsObjectContainerOnly(array $constraints, int $depth = 0): bool
-    {
-        return DtoServiceSupport::admitsObjectContainerOnly($constraints, $depth);
-    }
-
-    /**
      * Whether a subschema asserts nothing but "is that class": `x-php-instanceof` branches, the
      * `oneOf` / `anyOf` / `allOf` the generator spells a union component with, and null branches
      * beside them. A null admitted by `nullable` skips such a subschema, which only judges objects.
@@ -373,7 +341,7 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
                     }
                     $judgesAClass = true;
                 }
-            } elseif (!in_array($keyword, ['nullable', 'x-php-union-members', 'required'], true)) {
+            } elseif (!in_array($keyword, ['nullable', 'x-php-union-members', 'x-php-one-of-members', 'required'], true)) {
                 return false;
             }
         }
@@ -1322,7 +1290,7 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
         foreach ($className::getNormalizationMap() as $propertyName => $entry) {
             $metadata = $entry['metadata'];
             $wireName = $metadata['openApiName'] ?? null;
-            if (!is_string($wireName) || ($metadata['isParameter'] ?? false) === true) {
+            if (!is_string($wireName) || in_array($metadata['in'] ?? null, DtoServiceSupport::PARAMETER_LOCATIONS, true)) {
                 continue;
             }
             $constraints = $metadata['constraints'] ?? [];
@@ -1586,10 +1554,14 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
             // JSON Schema 2020-12 §6.1.1: "integer" matches any NUMBER with a zero fractional part, so
             // `42.0` in a payload is an integer. PHP decodes it to a float, which is why the naive
             // `is_int()` rejected a value the spec calls valid.
+            // One past PHP's int range is a float as well, and no int holds it — the same reading the
+            // generated interpreter makes. `PHP_INT_MAX` compares as the float 2^63.
             'integer' => is_int($value)
-                || (is_float($value) && is_finite($value) && floor($value) === $value)
+                || (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) < PHP_INT_MAX)
                 || ($value instanceof BackedEnum && is_int($value->value)),
-            'number' => is_int($value) || is_float($value) || ($value instanceof BackedEnum && is_int($value->value)),
+            // A number past the float range decodes to INF, which no JSON encoder writes back: a
+            // property's own check refuses it (DtoDeserializer), a branch or item of a union reaches only here.
+            'number' => is_int($value) || (is_float($value) && is_finite($value)) || ($value instanceof BackedEnum && is_int($value->value)),
             'string' => is_string($value) || ($value instanceof BackedEnum && is_string($value->value)),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
@@ -2125,7 +2097,10 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
         bool $propertyRulesOwnedByDto = true,
     ): array {
         $errors = [];
-        $count = count($value);
+        // A DTO's undeclared keys were in the body as well: counted on what the object holds alone, a
+        // union member built from `{"other": 1}` had no key, and `minProperties: 1` beside the union
+        // refused the body that met it.
+        $count = count($value) + count(array_diff_key($undeclaredKeysSent, $value));
 
         if (($minProperties = $this->toIntOrNull($constraints['minProperties'] ?? null)) !== null && $count < $minProperties) {
             $errors[] = "{$subject} must have at least {$minProperties} " . ($minProperties === 1 ? 'property' : 'properties');
@@ -2139,7 +2114,9 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
         if (is_array($constraints['properties'] ?? null)) {
             $definedPropertyNames = [];
             foreach ($constraints['properties'] as $propName => $propSchema) {
-                if (!is_string($propName) || !is_array($propSchema)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $propName = (string)$propName;
+                if (!is_array($propSchema)) {
                     continue;
                 }
                 $definedPropertyNames[] = $propName;
@@ -2176,7 +2153,9 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
         $patternMatchedKeys = [];
         if (is_array($constraints['patternProperties'] ?? null)) {
             foreach ($constraints['patternProperties'] as $pattern => $schema) {
-                if (!is_string($pattern) || !is_array($schema)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $pattern = (string)$pattern;
+                if (!is_array($schema)) {
                     continue;
                 }
                 foreach ($value as $key => $itemValue) {
@@ -2263,7 +2242,9 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
 
         if (array_key_exists('dependentRequired', $constraints) && is_array($constraints['dependentRequired'])) {
             foreach ($constraints['dependentRequired'] as $ifProp => $deps) {
-                if (!is_string($ifProp) || !is_array($deps) || (!array_key_exists($ifProp, $value) && !array_key_exists($ifProp, $undeclaredKeysSent))) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $ifProp = (string)$ifProp;
+                if (!is_array($deps) || (!array_key_exists($ifProp, $value) && !array_key_exists($ifProp, $undeclaredKeysSent))) {
                     continue;
                 }
                 foreach ($deps as $dep) {
@@ -2276,7 +2257,9 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
 
         if (array_key_exists('dependentSchemas', $constraints) && is_array($constraints['dependentSchemas'])) {
             foreach ($constraints['dependentSchemas'] as $ifProp => $schema) {
-                if (!is_string($ifProp) || !is_array($schema) || !array_key_exists($ifProp, $value)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $ifProp = (string)$ifProp;
+                if (!is_array($schema) || !array_key_exists($ifProp, $value)) {
                     continue;
                 }
                 array_push($errors, ...$this->validateConstraints($subject, $value, $schema, $depth + 1, propertyRulesOwnedByDto: $propertyRulesOwnedByDto));
@@ -2632,7 +2615,9 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
 
         if (is_array($constraints['dependentSchemas'] ?? null)) {
             foreach ($constraints['dependentSchemas'] as $ifProp => $schema) {
-                if (is_string($ifProp) && array_key_exists($ifProp, $value) && is_array($schema)) {
+                // A name that reads as an integer (`7`) is an int key of the map.
+                $ifProp = (string)$ifProp;
+                if (array_key_exists($ifProp, $value) && is_array($schema)) {
                     $evaluated += $this->collectEvaluatedProperties($value, $schema, $depth + 1, asSubschema: true);
                 }
             }
@@ -3168,9 +3153,7 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
      */
     private function withoutKeyword(array $constraints, string $keyword): array
     {
-        unset($constraints[$keyword]);
-
-        return $constraints;
+        return array_diff_key($constraints, [$keyword => true]);
     }
 
     /**
@@ -3263,6 +3246,22 @@ final class DtoValidator implements JsonShapeAwareValidatorInterface
                 continue;
             }
             $kept[$keyword] = $value;
+        }
+
+        // A kept keyword whose meaning depends on a neighbour keeps the neighbour too, even one the
+        // class holds alike: `items` beside `prefixItems` judges only the positions past the tuple,
+        // so a use-site `items` kept alone was laid on EVERY element and the tuple's own leading
+        // string was refused as no number. The same for `then` without its `if`, a 3.0 boolean
+        // `exclusiveMinimum` without its `minimum`, `additionalProperties` without `properties`.
+        foreach (self::INTERDEPENDENT_KEYWORDS as $group) {
+            if (array_intersect_key($kept, array_flip($group)) === []) {
+                continue;
+            }
+            foreach ($group as $keyword) {
+                if (array_key_exists($keyword, $rules)) {
+                    $kept[$keyword] = $rules[$keyword];
+                }
+            }
         }
 
         return $kept;

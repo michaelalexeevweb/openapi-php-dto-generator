@@ -493,7 +493,7 @@ final class SymfonyDtoBehaviorTest extends TestCase
             '--file' => $specPath,
             '--directory' => $outDir,
             '--namespace' => 'CliNs',
-            '--attributes' => 'symfony',
+            '--mode' => 'symfony',
         ]);
 
         $this->assertSame(0, $exit);
@@ -992,7 +992,7 @@ final class SymfonyDtoBehaviorTest extends TestCase
         $exit = $tester->execute([
             '--file' => $specPath,
             '--directory' => $this->outputDirectory . '/out2',
-            '--attributes' => 'banana',
+            '--mode' => 'banana',
         ]);
 
         $this->assertNotSame(0, $exit);
@@ -1050,7 +1050,7 @@ final class SymfonyDtoBehaviorTest extends TestCase
 
         $dto = $serializer->denormalize(['id' => 1, 'nickname' => null], $fqcn);
 
-        // Both are null; only one of them was sent.
+        // Both getters answer null and neither throws; only one of them was sent.
         $this->assertNull($dto->getNickname());
         $this->assertNull($dto->getFirstName());
         $this->assertTrue($dto->isNicknameProvided());

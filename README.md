@@ -19,14 +19,16 @@ package, and no spec parsing at runtime.
 
 - **In:** an OpenAPI 3.0 / 3.1 document, YAML or JSON.
 - **Out:** one PHP class per schema — from `components.schemas` **and** from each operation's request
-  body, parameters (path, query, header, cookie) and inline response bodies.
+  body, parameters (path, query, header, cookie) and inline response bodies. An operation's parameters
+  go to ONE class, `<Operation>QueryParams`, whatever their location — the name is historical, and its
+  docblock lists the locations it holds (Symfony mode: the query alone).
 - **Use it for:** server-side request DTOs, PATCH-safe presence, response normalization.
 - **Not for:** generating an API client or SDK — see [what it does not do](#what-it-does-not-do).
 - **Start with:** `runtime` mode, the default. Reach for a framework mode only when you want that
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^2.15.169
+composer require michaelalexeevweb/openapi-php-dto-generator:^3.0.0
 ```
 
 ---
@@ -69,7 +71,7 @@ final class UserPostRequest implements GeneratedDtoInterface, Stringable
     public function getEmail(): string { /* … */ }
     public function getAge(): ?int { /* … */ }
     public function getNickname(): ?string { /* … */ }
-    public function isNicknameInRequest(): bool { /* … */ }   // was the key sent at all?
+    public function isNicknameProvided(): bool { /* … */ }   // was the key sent at all?
 }
 ```
 
@@ -84,7 +86,7 @@ $user->setEmail($input->getEmail());          // required by the document, so al
 
 // A PATCH must touch only what the client actually sent, and `null` IS something the client can
 // send — it clears the nickname. `!== null` cannot tell those two apart; the presence check can.
-if ($input->isNicknameInRequest()) {
+if ($input->isNicknameProvided()) {
     $user->setNickname($input->getNickname()); // may be null, and that is the point
 }
 
@@ -97,7 +99,7 @@ $responseBody = (new DtoNormalizer())->validateAndNormalizeToArray(
 
 And which answers like this — the messages below are the real output, not a paraphrase:
 
-| request body | `getNickname()` | `isNicknameInRequest()` |
+| request body | `getNickname()` | `isNicknameProvided()` |
 |---|---|---|
 | `{"email":"a@b.test"}` | `null` | **`false`** — the key never came |
 | `{"email":"a@b.test","nickname":null}` | `null` | **`true`** — the client sent `null` on purpose |
@@ -114,11 +116,10 @@ cannot express. And when the document is not satisfied:
 `format: email` and `minimum: 18` are enforced by code the generator wrote, and both problems are
 reported together rather than one at a time.
 
-<sub>The presence accessor is named for its mode: `isNicknameInRequest()` in runtime, `isNicknameProvided()`
-in symfony, laravel and yii3. laravel-data needs neither — there the property's own type is
-`string|null|Optional`.</sub>
+<sub>The presence accessor is `isNicknameProvided()` in runtime, symfony, laravel and yii3. laravel-data
+needs none — there the property's own type is `string|null|Optional`.</sub>
 
-Add `--attributes=symfony|laravel|laravel-data|yii3` to get the same enforcement in your framework's own
+Add `--mode=symfony|laravel|laravel-data|yii3` to get the same enforcement in your framework's own
 shape instead.
 
 A document that `$ref`s schemas in other files gets their classes too. To choose where those land,
@@ -199,20 +200,20 @@ malformed `uri-template` is refused here and accepted by both Jane and league; a
 
 ### Fast, because the checks are emitted code
 
-`bin/benchmark`, PHP 8.4, opcache off, 20 000 iterations, mean of two runs, same schema and payload in
-every mode (round trip = bind + validate + normalize):
+`bin/benchmark` with 3.0.0, PHP 8.4, opcache off, 20 000 iterations, median of six runs, same schema and
+payload in every mode (round trip = bind + validate + normalize):
 
 | | bind | validate | normalize | round trip |
 |---|---:|---:|---:|---:|
-| runtime | 0.1082 ms | 0.0966 ms | 0.0124 ms | **0.2172 ms** |
-| symfony | 0.2343 ms | **0.0815 ms** | 0.1119 ms | 0.4279 ms |
-| laravel (`FormRequest`) | **0.0033 ms** | 1.5528 ms | **0.0020 ms** | 1.5583 ms |
-| laravel-data | 0.0922 ms | 1.7787 ms | 0.0475 ms | 1.9185 ms |
-| yii3 | 0.1307 ms | 0.2085 ms | 0.0106 ms | 0.3498 ms |
+| runtime | 0.0605 ms | **0.0320 ms** | 0.0039 ms | **0.0964 ms** |
+| symfony | 0.1180 ms | 0.0328 ms | 0.0376 ms | 0.1884 ms |
+| laravel (`FormRequest`) | **0.0015 ms** | 0.6822 ms | **0.0010 ms** | 0.6847 ms |
+| laravel-data | 0.0436 ms | 0.8214 ms | 0.0181 ms | 0.8832 ms |
+| yii3 | 0.0661 ms | 0.0902 ms | 0.0050 ms | 0.1612 ms |
 
-The millisecond in both Laravel modes is `illuminate/validation` walking the rule array: the generated
-interpreter — the part this library actually writes — is **2.6%** of the Laravel validate step. Runtime,
-symfony and yii3 stay within ~2× of each other, and the same ordering holds on seven request bodies of a
+Most of the time in both Laravel modes is `illuminate/validation` walking the rule array: the generated
+interpreter — the part this library actually writes — is **4%** of the Laravel validate step. Runtime,
+symfony and yii3 stay within ~2× of each other, and the same ordering held on seven request bodies of a
 production application.
 [Full numbers, and the benchmark to re-run them →](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.performance.md)
 
@@ -279,6 +280,14 @@ PHP 8.3+ and the Symfony 7.4 or 8.x components `console`, `http-foundation`, `mi
 needs PHP 8.4.1+). Each mode's own
 dependencies are in its guide.
 
+## Long-running servers
+
+Safe under FrankenPHP worker mode, RoadRunner and Swoole coroutines: the only static state is metadata
+caches keyed by class or document pattern — bounded by your API, never by traffic, with no request data —
+and since 3.0 the per-request notes live in the DTO, not in a static map. A test guards every static
+against an allow-list, and another serves 1500 mixed requests in one process against fresh-process
+answers — [details](README.runtime.md#long-running-servers-frankenphp-worker-roadrunner-swoole).
+
 ## What it does not do
 
 It generates the **server** side: the classes an incoming request becomes, and the checks that request must
@@ -301,7 +310,12 @@ rename the property or use Laravel mode for that document. Other modes keep such
 `composer update`, then regenerate. Every release says what changed in the emitted code, what breaks and
 what to do about it: **[CHANGELOG.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/CHANGELOG.md)**.
 
-Changes that touch your own code:
+**From 2.x to 3.0:** regenerate every output directory, then follow
+**[UPGRADE-3.0.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/UPGRADE-3.0.md)** —
+per mode, before/after code and what to change in your own code.
+
+Coming from a 2.x release older than 2.15.169, these 2.x changes touched your own code too — each has its
+migration note in the CHANGELOG:
 
 - a class of **your own** implementing `DtoDeserializerInterface` — 2.12.0 added `deserializeValue()`,
   2.13.0 gave two methods optional parameters;
@@ -309,8 +323,6 @@ Changes that touch your own code:
   ones; use named arguments;
 - a reference to an alias class (`X: {$ref: Y}`) — 2.15.63 stopped generating it;
 - a property named in `required` beside an `allOf` — 2.15.115 made it required and non-nullable.
-
-Each entry has its migration note.
 
 ## License
 

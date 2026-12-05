@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Yii3;
 
+use ErrorException;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\TestCase;
 
@@ -297,6 +298,56 @@ final class GeneratedYii3InputTest extends TestCase
 
         $this->expectExceptionMessageMatches('/must not be accessed before initialization/');
         $bare->getStage();
+    }
+
+    /**
+     * A body integer is held as `int|float`, so `{"age": 1e20}` is kept as the float it came as and
+     * refused by validation. The getter is declared `int` / `?int` and must still answer without a
+     * TypeError (or a PHP 8.5 "not representable" warning) when code reads a refused object anyway.
+     */
+    public function testAnIntegerGetterNeverThrowsOnAFloatPastTheIntRange(): void
+    {
+        $namespace = $this->generate([
+            'Pet' => [
+                'type' => 'object',
+                'required' => ['count'],
+                'properties' => [
+                    'count' => ['type' => 'integer'],
+                    'age' => ['type' => 'integer'],
+                    'legs' => ['type' => 'integer', 'default' => 4],
+                ],
+            ],
+        ]);
+
+        $container = new Yii3Container();
+        $class = $namespace . '\Pet';
+
+        set_error_handler(static function (int $level, string $message): never {
+            throw new ErrorException($message, 0, $level);
+        });
+        try {
+            /** @var object $huge */
+            $huge = $container->hydrate($class, ['count' => -1e20, 'age' => 1e20, 'legs' => 1e20]);
+            $messages = $this->messages($container->validate($huge));
+            self::assertArrayHasKey('count', $messages, implode(' | ', $messages));
+            self::assertArrayHasKey('age', $messages, implode(' | ', $messages));
+            self::assertArrayHasKey('legs', $messages, implode(' | ', $messages));
+
+            // Nullable getter: no int holds it, so null. Non-nullable: saturates, keeping `int`.
+            self::assertNull($huge->getAge());
+            self::assertSame(PHP_INT_MIN, $huge->getCount());
+            // A default follows: the getter answers the default rather than an invented number.
+            self::assertSame(4, $huge->getLegs());
+
+            /** @var object $normal */
+            $normal = $container->hydrate($class, ['count' => 3, 'age' => 7.0, 'legs' => 2]);
+            self::assertTrue($container->validate($normal)->isValid());
+            self::assertSame(3, $normal->getCount());
+            self::assertSame(7, $normal->getAge());
+            self::assertSame(2, $normal->getLegs());
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**

@@ -22,6 +22,16 @@ use RuntimeException;
 trait RendersLaravelValidation
 {
     /**
+     * The helpers every Laravel-mode class may call whatever its schema says: the blank-string rule every
+     * rule list is wrapped in, the raw-body object restorer and empty-list check, the error key of an
+     * object-level message. Both modes write them into their wire-format trait (`trait.laravel.shared-helpers`),
+     * so a namespace whose classes need no interpreter does not compile one.
+     */
+    private const array LARAVEL_SHARED_TRAIT_HELPERS = [
+        'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
+    ];
+
+    /**
      * Schemas that refer to themselves, folded once and keyed by class name, filled while the constraint
      * map of the class being rendered is built.
      *
@@ -401,7 +411,7 @@ trait RendersLaravelValidation
         foreach ($this->getSchemaProperties($nestedClass) as $nestedProperty) {
             if (--$this->laravelNestedRuleBudget < 0) {
                 throw new RuntimeException(sprintf(
-                    'Laravel rules for property "%s" expand to more than %d nested paths: the nested DTOs reach one another along too many paths to inline. Use --attributes=runtime or symfony for this document, or flatten the schema chain.',
+                    'Laravel rules for property "%s" expand to more than %d nested paths: the nested DTOs reach one another along too many paths to inline. Use --mode=runtime or symfony for this document, or flatten the schema chain.',
                     $property['openApiName'],
                     self::LARAVEL_NESTED_RULE_LIMIT,
                 ));
@@ -450,7 +460,7 @@ trait RendersLaravelValidation
     {
         $rules = $this->laravelRulesForSchema($schema);
 
-        return $rules !== [] && $this->schemaAllowsNull($schema) ? ["'nullable'", ...$rules] : $rules;
+        return $rules !== [] && $this->schemaClassifier->declaresNull($schema) ? ["'nullable'", ...$rules] : $rules;
     }
 
     /**
@@ -499,6 +509,9 @@ trait RendersLaravelValidation
         $typeRule = match ($type) {
             'string' => $isObjectValued ? null : "'string'",
             'integer' => "'integer'",
+            // Lenient on every target, never Laravel 12.21's `:strict`: a form field sends `"1"` and `"5"`,
+            // and a class another document `--ref`s may arrive as JSON in one document and as a form in
+            // the other. `withValidator()` reads the JSON types from the raw body, per request.
             'number' => "'numeric'",
             'boolean' => "'boolean'",
             // `list` alone: it is `is_array() && array_is_list()`, so `array` beside it only doubled
@@ -642,7 +655,6 @@ trait RendersLaravelValidation
         }
 
         $itemClass = $this->laravelDtoItemClass($property);
-        $unique = ($property['constraints']['uniqueItems'] ?? null) === true;
 
         // A DTO-valued item is expanded by `laravelNestedRules()` into dotted paths instead. `distinct`
         // over object items is not expressible either — Laravel compares scalars — so it is reported.
@@ -698,7 +710,6 @@ trait RendersLaravelValidation
         // The cost is the native translatable string for the scalar case, and it is the right trade here:
         // a rule that is right about WHETHER and wrong about HOW MANY breaks the invariant every
         // `InterpreterMessageParityTest` case exists to protect.
-        unset($unique);
 
         $itemPath = $this->laravelPathSegment($property['openApiName']) . '.*';
         $paths = $rules === [] ? [] : [$itemPath => $rules];
@@ -785,7 +796,9 @@ trait RendersLaravelValidation
         $paths = [];
         $properties = $object['properties'] ?? null;
         foreach (is_array($properties) ? $properties : [] as $propertyName => $propertySchema) {
-            if (!is_string($propertyName) || !is_array($propertySchema)) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $propertyName = (string)$propertyName;
+            if (!is_array($propertySchema)) {
                 continue;
             }
 
@@ -924,7 +937,7 @@ trait RendersLaravelValidation
      */
     private function laravelRulesLiteral(array $rules): string
     {
-        return $rules === [] ? '[]' : 'self::withBlankStringValidation([' . implode(', ', $rules) . '])';
+        return $rules === [] ? '[]' : 'self::withOpenApiBlankStrings([' . implode(', ', $rules) . '])';
     }
 
     /**
@@ -1290,7 +1303,7 @@ trait RendersLaravelValidation
      * @param array{fields: array<string, mixed>, object: array<string, mixed>} $constraints
      * @param array<string, mixed> $recursiveSchemas self-referential schemas a marker re-enters
      * @param bool $readsRawBody whether `withValidator()` puts the JSON objects of the raw body back into
-     *                           the payload it hands the interpreter (`withRawJsonObjects()`)
+     *                           the payload it hands the interpreter (`withOpenApiRawJsonObjects()`)
      * @return array{consts: string, methods: string, readsRawJsonShapes: bool}
      */
     private function renderLaravelInterpreterBlock(array $constraints, array $recursiveSchemas = [], bool $readsRawBody = false): array
@@ -1317,27 +1330,52 @@ trait RendersLaravelValidation
             strict: true,
         );
 
-        // No enum/temporal normalization: the validator runs on the raw request payload, where those
-        // values are still the scalars the client sent.
-        $block = $this->renderInterpreterBlock(
-            constraints: $constraints,
-            phpToOpenApiNameMap: [],
-            providedFlags: [],
-            valueKinds: ['enum' => false, 'temporal' => false],
-            // No `#[Assert\Callback]`, and no object-payload view for it to feed: this mode enters
-            // through `withValidator()` with the raw payload the validator already holds.
-            payloadIsHydratedObject: false,
-            // Only this mode needs them: Symfony cascades into each nested DTO's own constraints, so a
-            // recursive schema never has to be written down in one piece there.
-            recursiveSchemas: $recursiveSchemas,
-            readsRawJsonShapes: $readsRawJsonShapes,
-        );
+        $consts = $this->renderInterpreterConstants(constraints: $constraints, recursiveSchemas: $recursiveSchemas);
+        if ($readsRawJsonShapes) {
+            // The DTO's own: the shared trait declares no static state, and reads this one only where a
+            // DTO declares it. Set by `withValidator()` on every run.
+            $consts .= <<<'PHP'
+
+
+    /**
+     * Whether the payload being judged holds every JSON object of the raw body as a `\stdClass`: a PHP
+     * array is then a JSON array, and no `type: object`. Set by `withValidator()` on every run.
+     */
+    private static bool $openApiJsonShapesKnown = false;
+PHP;
+        }
 
         return [
-            'consts' => $this->laravelStaticizeEmittedInterpreter($block['consts']),
-            'methods' => $this->laravelStaticizeEmittedInterpreter($block['methods']),
+            'consts' => $consts,
+            'methods' => '',
             'readsRawJsonShapes' => $readsRawJsonShapes,
         ];
+    }
+
+    /**
+     * The validation trait of the two Laravel modes: the interpreter in STATIC form, entered from
+     * `withValidator()` with the raw payload the validator already holds. No enum or temporal
+     * normalization — those values are still the scalars the client sent — and the one mode whose
+     * recursive schemas are re-entered from a stored copy.
+     */
+    private function renderLaravelValidationTrait(string $namespace): string
+    {
+        return $this->renderInterpreterTraitFile(
+            namespace: $namespace,
+            // Mode-neutral text: laravel and laravel-data share this file byte for byte.
+            purpose: ' * The OpenAPI schema interpreter of the laravel- and laravel-data-mode DTOs: it checks what Laravel\'s'
+                . "\n * rule vocabulary cannot express — composition, conditionals, `contains`, `unevaluated*`,"
+                . "\n * `content*`, `propertyNames`, `discriminator` — from the DTO's `withValidator()`.",
+            methods: $this->laravelStaticizeEmittedInterpreter($this->renderEveryInterpreterBranch(
+                valueKinds: ['enum' => false, 'temporal' => false],
+                // No `#[Assert\Callback]`, and no object-payload view for it to feed.
+                payloadIsHydratedObject: false,
+                resolvesRecursiveRefs: true,
+                judgesUnionsAroundNestedDtos: true,
+                readsDateTimeLeniently: false,
+                readsRawJsonShapes: true,
+            )),
+        );
     }
 
     /**
@@ -1484,10 +1522,20 @@ trait RendersLaravelValidation
             $objectLevel['required'] = $undeclaredRequired;
         }
 
+        // A reference for the keys the class does not declare is checked as what it names: the extraction
+        // leaves a reference to what hydrates it, so `{$ref: Lime}` judged nothing and `{$ref: Lime,
+        // nullable: true}` only the null.
+        $extraSchema = $schema['additionalProperties'] ?? null;
+        $extractedAdditional = is_array($extraSchema) && array_key_exists('$ref', $extraSchema)
+            ? $this->withConstraintSourceOf(
+                className: $className,
+                extraction: fn(): array => $this->extractValidationConstraints($this->inlineNestedContainerValidation(schema: $extraSchema, belowMaterialization: true)),
+            )
+            : $extracted['additionalProperties'] ?? null;
         $objectLevel = $this->laravelWithClosedObjectFlag(
             schema: $schema,
             objectLevel: $objectLevel,
-            extractedAdditional: $extracted['additionalProperties'] ?? null,
+            extractedAdditional: $extractedAdditional,
         );
 
         // Where an in-place applicator evaluates keys too, the interpreter decides `unevaluatedProperties`
@@ -3140,6 +3188,47 @@ trait RendersLaravelValidation
     }
 
     /**
+     * The paths of list-or-map values below a property (see `holdsJsonObjectAsList()`): the property
+     * itself, or one in a nested class or a list or map of them. Decoded, `{}` and `{"0": 1}` sent there
+     * are the PHP lists a JSON array is; `withValidator()` puts the object back from the raw body, and
+     * `fromValidated()` notes it for `toArray()`.
+     *
+     * @param SchemaProperty $property
+     * @param list<string> $visitedClasses guards a self-referential schema
+     * @return list<string>
+     */
+    private function laravelListOrMapPaths(array $property, string $prefix, array $visitedClasses, int $depth): array
+    {
+        $segment = $this->laravelPathSegment($property['openApiName']);
+        $path = $prefix === '' ? $segment : $prefix . '.' . $segment;
+        if ($this->holdsJsonObjectAsList($property)) {
+            return [$path];
+        }
+
+        $nestedClass = $this->laravelDtoClass($property);
+        $itemClass = $this->laravelDtoItemClass($property);
+        $recurseClass = $nestedClass ?? ($itemClass !== null && !$this->laravelIsEnumClass($itemClass) ? $itemClass : null);
+        if ($recurseClass === null || in_array($recurseClass, $visitedClasses, true) || $depth > self::LARAVEL_SHAPE_PATH_DEPTH) {
+            return [];
+        }
+
+        $paths = [];
+        foreach ($this->getSchemaProperties($recurseClass) as $childProperty) {
+            $childPaths = $this->laravelListOrMapPaths(
+                property: $childProperty,
+                prefix: $nestedClass !== null ? $path : $path . '.*',
+                visitedClasses: [...$visitedClasses, $recurseClass],
+                depth: $depth + 1,
+            );
+            foreach ($childPaths as $childPath) {
+                $paths[] = $childPath;
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
      * The paths of free-form values below a property: an untyped property, the members of a `type:
      * object` that names none (`{type: object}`, `additionalProperties: true`), the items of a `type:
      * array` that names none — in nested classes and further containers too. No rule reaches inside
@@ -3387,7 +3476,7 @@ trait RendersLaravelValidation
 
                     continue;
                 }
-                $types = $this->laravelAdmittedJsonTypes($member);
+                $types = $this->admittedJsonTypes($member);
                 if ($types === null || in_array('array', $types, true)) {
                     return false;
                 }
@@ -3433,7 +3522,7 @@ trait RendersLaravelValidation
 
                     continue;
                 }
-                $types = $this->laravelAdmittedJsonTypes($member);
+                $types = $this->admittedJsonTypes($member);
                 if ($types === null || in_array('object', $types, true)) {
                     $objectMembers++;
                 }
@@ -3552,8 +3641,8 @@ trait RendersLaravelValidation
      * would count them twice, so such a body takes the first match as `anyOf` does. Null for any other
      * class — not a request payload, discriminated, or with a member that names no class.
      *
-     * Both laravel modes give such a body its entry point from it: laravel a FormRequest, laravel-data
-     * a resolver class, since an interface has no `rules()` or `from()` to call.
+     * Laravel mode gives such a body its FormRequest from it, since an interface has no `rules()` or
+     * `fromValidated()` to call.
      *
      * @return array{members: list<string>, exactlyOne: bool}|null
      */
@@ -3654,7 +3743,7 @@ trait RendersLaravelValidation
                 continue;
             }
             // The 3.0 `{$ref: Olive, nullable: true}`, or `{$ref: Olive, title: …}`, is still the Olive
-            // member; its null reaches the property through `componentAdmitsNull()`.
+            // member; its null reaches the property through `SchemaClassifier::componentAdmitsNull()`.
             $ref = $this->isAnnotatedReference($branch) ? $branch['$ref'] : null;
             if (is_string($ref)) {
                 $member = $this->schemaRefToClassName($ref, $this->constraintSourceFile ?? $this->rootSpecFile);
@@ -3706,58 +3795,6 @@ trait RendersLaravelValidation
     private function laravelUnionMemberMatchCondition(string $className, string $valueAccess): string
     {
         return sprintf("self::validateOpenApiNode(%s, ['x-openapi-recurse' => %s], '', 0) === []", $valueAccess, $this->phpStringLiteral($className));
-    }
-
-    /**
-     * The JSON types a subschema admits, read through its nested `allOf` (every part must hold, so the
-     * types the typed parts share) and `anyOf` / `oneOf` (any member may, so all of them); `null` when
-     * that cannot be told — a member with no type, a `$ref`.
-     *
-     * @param array<array-key, mixed> $schema
-     * @return array<int, string>|null
-     */
-    private function laravelAdmittedJsonTypes(array $schema): ?array
-    {
-        $type = $schema['type'] ?? null;
-        if (is_string($type)) {
-            $types = [$type];
-        } elseif (is_array($type) && $type !== []) {
-            $types = array_values(array_filter(array: $type, callback: 'is_string'));
-        } else {
-            $types = null;
-        }
-        // `integer` is a `number`; the two only matter here as "not a container".
-        $types = $types !== null && in_array('number', $types, true) ? [...$types, 'integer'] : $types;
-
-        foreach (['anyOf', 'oneOf'] as $keyword) {
-            $members = $schema[$keyword] ?? null;
-            if (!is_array($members) || $members === []) {
-                continue;
-            }
-            $admitted = [];
-            foreach ($members as $member) {
-                $memberTypes = is_array($member) ? $this->laravelAdmittedJsonTypes($member) : null;
-                if ($memberTypes === null) {
-                    $admitted = null;
-
-                    break;
-                }
-                $admitted = [...$admitted, ...$memberTypes];
-            }
-            if ($admitted !== null) {
-                $types = $types === null ? $admitted : array_values(array_intersect($types, $admitted));
-            }
-        }
-
-        $parts = $schema['allOf'] ?? null;
-        foreach (is_array($parts) ? $parts : [] as $part) {
-            $partTypes = is_array($part) ? $this->laravelAdmittedJsonTypes($part) : null;
-            if ($partTypes !== null) {
-                $types = $types === null ? $partTypes : array_values(array_intersect($types, $partTypes));
-            }
-        }
-
-        return $types === null ? null : array_values(array_unique($types));
     }
 
     /**
@@ -4095,6 +4132,8 @@ trait RendersLaravelValidation
         }
 
         $paths = static fn(string $own, bool $hasOwn, bool $hasNested, string $kind): string => match (true) {
+            // A scalar path keys its type, and one that reads as an integer is an int key a spread renumbers.
+            $hasOwn && $hasNested && $kind === 'scalarPaths' => sprintf("array_replace(%s, self::openApiNestedParts()['%s'])", $own, $kind),
             $hasOwn && $hasNested => sprintf("[...%s, ...self::openApiNestedParts()['%s']]", $own, $kind),
             $hasNested => sprintf("self::openApiNestedParts()['%s']", $kind),
             default => $own,

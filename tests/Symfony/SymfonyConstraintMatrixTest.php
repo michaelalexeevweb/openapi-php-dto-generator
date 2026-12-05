@@ -180,7 +180,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
             'multipleOf' => [
                 'class' => 'Mult',
                 'schema' => ['type' => 'integer', 'multipleOf' => 5],
-                'attribute' => '#[Assert\DivisibleBy(5)]',
+                'attribute' => '#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(5)])]',
                 'valid' => 10,
                 'invalid' => 7,
             ],
@@ -208,28 +208,28 @@ final class SymfonyConstraintMatrixTest extends TestCase
             'uniqueItems' => [
                 'class' => 'Uniq',
                 'schema' => ['type' => 'array', 'items' => ['type' => 'string'], 'uniqueItems' => true],
-                'attribute' => '#[Assert\Callback]',
+                'attribute' => 'use OpenApiSymfonyValidation;',
                 'valid' => ['a', 'b'],
                 'invalid' => ['a', 'a'],
             ],
             'const' => [
                 'class' => 'ConstField',
                 'schema' => ['type' => 'string', 'const' => 'locked'],
-                'attribute' => '#[Assert\Callback]',
+                'attribute' => 'use OpenApiSymfonyValidation;',
                 'valid' => 'locked',
                 'invalid' => 'WRONG',
             ],
             'constInt' => [
                 'class' => 'ConstInt',
                 'schema' => ['type' => 'integer', 'const' => 5],
-                'attribute' => '#[Assert\Callback]',
+                'attribute' => 'use OpenApiSymfonyValidation;',
                 'valid' => 5,
                 'invalid' => 6,
             ],
             'constBool' => [
                 'class' => 'ConstBool',
                 'schema' => ['type' => 'boolean', 'const' => true],
-                'attribute' => '#[Assert\Callback]',
+                'attribute' => 'use OpenApiSymfonyValidation;',
                 'valid' => true,
                 'invalid' => false,
             ],
@@ -243,7 +243,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
             'multipleOfFloat' => [
                 'class' => 'MultF',
                 'schema' => ['type' => 'number', 'multipleOf' => 0.25],
-                'attribute' => '#[Assert\DivisibleBy(0.25)]',
+                'attribute' => '#[Assert\Sequentially([new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX), new Assert\DivisibleBy(0.25)])]',
                 'valid' => 0.5,
                 'invalid' => 0.3,
             ],
@@ -417,7 +417,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
         $path = $this->outputDirectory . '/Loose.php';
         $content = (string)file_get_contents($path);
 
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringContainsString('private const array OPENAPI_VALIDATION_CONSTRAINTS = [', $content);
         $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS = array (', $content);
         $this->assertStringNotContainsString('use OpenapiPhpDtoGenerator\Service\DtoValidator;', $content);
@@ -537,8 +537,9 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         [$content, $fqcn] = $this->generateSingleFieldDto($class, ['type' => 'string', 'format' => $format]);
 
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
-        $this->assertStringContainsString(sprintf("'%s' =>", $format), $content, 'format arm not emitted');
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
+        // The walker is the shared trait; the class hands it the format through its constant.
+        $this->assertStringContainsString(sprintf("'format' => '%s'", $format), $content, 'format not in the interpreter constant');
 
         $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
 
@@ -609,7 +610,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
             ],
         ]);
 
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
         $this->assertStringNotContainsString('#[Assert\AtLeastOneOf(', $content);
 
         $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
@@ -750,7 +751,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
         $path = $this->outputDirectory . '/LinkPayload.php';
         $content = (string)file_get_contents($path);
         $this->assertStringNotContainsString('#[Assert\Url]', $content);
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
 
         require_once $path;
         $fqcn = $namespace . '\LinkPayload';
@@ -1177,10 +1178,11 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsBoolOnly.php');
         $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsMixed.php');
-        $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsNullableText.php');
+        // A nullable enum is an enum class and null: the null member belongs to the nullability.
+        $this->assertFileExists($this->outputDirectory . '/FlagsNullableText.php');
         $this->assertStringContainsString('#[Assert\Choice(choices: [true, false])]', $content);
         $this->assertStringNotContainsString('#[Assert\Choice(choices: [1,', $content);
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
 
         require_once $path;
         $fqcn = $namespace . '\Flags';
@@ -1188,8 +1190,8 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         $this->assertCount(0, $validator->validate(new $fqcn(boolOnly: true, mixed: 'a', nullableText: null)));
 
-        $violations = $validator->validate(new $fqcn(boolOnly: false, mixed: 'zzz', nullableText: 'c'));
-        $this->assertCount(2, $violations);
+        $violations = $validator->validate(new $fqcn(boolOnly: false, mixed: 'zzz', nullableText: null));
+        $this->assertCount(1, $violations);
     }
 
     public function testFormatRegexIsValidatedInCallback(): void
@@ -1309,7 +1311,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         $this->assertStringNotContainsString('#[Assert\Length(min: 3)]', $content);
         $this->assertStringNotContainsString('#[Assert\Regex(', $content);
-        $this->assertStringContainsString('#[Assert\Callback]', $content);
+        $this->assertStringContainsString('use OpenApiSymfonyValidation;', $content);
     }
 
     public function testPatternPropertiesOnlyObjectIsGeneratedAsArrayMap(): void

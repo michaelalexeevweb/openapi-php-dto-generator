@@ -513,8 +513,8 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      *     Property name collision in P: "имя" and "名前" normalize to "$value".
      *
      * The presence flags were derived by a second copy of the same split, so even one such property
-     * emitted `$valueInRequest` — and two made the class impossible to load at all
-     * ("Cannot redeclare P::$valueInRequest"). Both places keep the bytes now.
+     * emitted `$valueProvided` — and two made the class impossible to load at all
+     * ("Cannot redeclare P::$valueProvided"). Both places keep the bytes now.
      *
      * The WIRE name never depended on any of this: `openApiName` carries it, so the payload and the
      * response are byte-identical either way. What changes is that the PHP property is now readable
@@ -930,7 +930,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
                 $dto = $deserializer->deserialize($request, $fqcn);
                 $presence = [];
                 foreach (['A', 'B', 'C', 'D', 'E'] as $name) {
-                    $method = 'is' . $name . 'InRequest';
+                    $method = 'is' . $name . 'Provided';
                     if (method_exists($dto, $method)) {
                         $presence[$name] = $dto->{$method}();
                     }
@@ -1406,11 +1406,31 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             {
                 return [];
             }
+
+            public function validateReportingEngine(string $subject, mixed $value, array $constraints): array
+            {
+                return ['errors' => $this->validate(subject: $subject, value: $value, constraints: $constraints), 'engineGaveUp' => false];
+            }
+
+            public function readingEmptyArraysAsJsonArrays(): DtoValidatorInterface
+            {
+                return $this;
+            }
         };
         $strict = new class implements DtoValidatorInterface {
             public function validate(string $subject, mixed $value, array $constraints): array
             {
                 return ['refused by the strict validator: ' . $subject];
+            }
+
+            public function validateReportingEngine(string $subject, mixed $value, array $constraints): array
+            {
+                return ['errors' => $this->validate(subject: $subject, value: $value, constraints: $constraints), 'engineGaveUp' => false];
+            }
+
+            public function readingEmptyArraysAsJsonArrays(): DtoValidatorInterface
+            {
+                return $this;
             }
         };
 
@@ -1431,11 +1451,71 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $this->assertTrue($refused, 'the second deserializer used the first one\'s validator');
     }
 
-    public function testTemporalFieldExposesObjectGetterAlongsideStringGetter(): void
+    public function testACustomValidatorIsAskedForTheJsonShapeReadingAndTheEngineVerdict(): void
     {
-        // A scalar temporal field keeps its string getter (formatted per the OpenAPI format) and
-        // gains a getXAsDateTime() that returns the underlying DateTimeImmutable. Covers a required
-        // (non-null) and a nullable field.
+        // 3.0: one validator interface. A custom validator used to be asked only `validate()` unless it
+        // also implemented the separate JSON-shape interface, so a body the deserializer decoded itself
+        // was judged with `{}` and `[]` folded together, and a regex give-up never stopped a list walk.
+        $openApi = [
+            'openapi' => '3.0.0',
+            'info' => ['title' => 'Validators', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Holder' => [
+                        'type' => 'object',
+                        'required' => ['name'],
+                        'properties' => [
+                            'name' => ['type' => 'string', 'minLength' => 1],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory, 'GenOneValidatorInterface');
+
+        foreach (glob($this->outputDirectory . '/*.php') ?: [] as $file) {
+            require $file;
+        }
+
+        $recording = new class implements DtoValidatorInterface {
+            /** @var list<string> */
+            public array $calls = [];
+
+            public function validate(string $subject, mixed $value, array $constraints): array
+            {
+                $this->calls[] = 'validate';
+
+                return [];
+            }
+
+            public function validateReportingEngine(string $subject, mixed $value, array $constraints): array
+            {
+                $this->calls[] = 'validateReportingEngine';
+
+                return ['errors' => [], 'engineGaveUp' => false];
+            }
+
+            public function readingEmptyArraysAsJsonArrays(): DtoValidatorInterface
+            {
+                $this->calls[] = 'readingEmptyArraysAsJsonArrays';
+
+                return $this;
+            }
+        };
+
+        /** @var class-string<GeneratedDtoInterface> $cls */
+        $cls = '\GenOneValidatorInterface\Holder';
+        (new DtoDeserializer($recording))->deserialize($this->jsonPostRequest('{"name":"a"}'), $cls);
+
+        $this->assertContains('readingEmptyArraysAsJsonArrays', $recording->calls);
+        $this->assertContains('validateReportingEngine', $recording->calls);
+    }
+
+    public function testTemporalFieldGetterReturnsTheObjectAndToArrayTheWireString(): void
+    {
+        // 3.0: a scalar temporal field's getter returns the DateTimeImmutable — the same type a
+        // wrapped spelling of that schema always had — and `toArray()` writes the string the
+        // OpenAPI format declares. Covers a required (non-null) and a nullable field.
         $openApi = [
             'openapi' => '3.0.0',
             'info' => ['title' => 'Temporal', 'version' => '1.0.0'],
@@ -1461,32 +1541,31 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         /** @var class-string<GeneratedDtoInterface> $cls */
         $cls = '\GenTemporal\Event';
 
-        /** @var object{getStartDate: callable, getStartDateAsDateTime: callable, getCreatedAt: callable, getCreatedAtAsDateTime: callable} $dto */
+        /** @var object{getStartDate: callable, getCreatedAt: callable, toArray: callable} $dto */
         $dto = (new DtoDeserializer())->deserialize(
             request: $this->jsonPostRequest('{"startDate":"2026-01-15","createdAt":"2026-02-20T08:30:00+00:00"}'),
             dtoClass: $cls,
         );
 
-        // String getter: formatted per the OpenAPI format.
-        $this->assertSame('2026-01-15', $dto->getStartDate());
-        // Object getter: the underlying DateTimeImmutable.
-        $startDateObject = $dto->getStartDateAsDateTime();
+        $startDateObject = $dto->getStartDate();
         $this->assertInstanceOf(DateTimeImmutable::class, $startDateObject);
         $this->assertSame('2026-01-15', $startDateObject->format('Y-m-d'));
+        $this->assertInstanceOf(DateTimeImmutable::class, $dto->getCreatedAt());
 
-        // Nullable field present → both getters return the value.
-        $this->assertSame('2026-02-20T08:30:00+00:00', $dto->getCreatedAt());
-        $this->assertInstanceOf(DateTimeImmutable::class, $dto->getCreatedAtAsDateTime());
+        // The wire form is formatted per the OpenAPI format.
+        $this->assertSame('2026-01-15', $dto->toArray()['startDate']);
+        $this->assertSame('2026-02-20T08:30:00+00:00', $dto->toArray()['createdAt']);
 
-        // Reflect the declared return types.
+        // Reflect the declared return types; the pre-3.0 `AsDateTime` twin is gone.
         $this->assertSame(
             expected: 'DateTimeImmutable',
-            actual: (string)(new ReflectionMethod($cls, 'getStartDateAsDateTime'))->getReturnType(),
+            actual: (string)(new ReflectionMethod($cls, 'getStartDate'))->getReturnType(),
         );
         $this->assertSame(
             expected: '?DateTimeImmutable',
-            actual: (string)(new ReflectionMethod($cls, 'getCreatedAtAsDateTime'))->getReturnType(),
+            actual: (string)(new ReflectionMethod($cls, 'getCreatedAt'))->getReturnType(),
         );
+        $this->assertFalse(method_exists($cls, 'getStartDateAsDateTime'));
     }
 
     public function testArrayOfDateTimeItemsAreParsedThroughGeneratedDto(): void
@@ -1501,15 +1580,15 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             dtoClass: $cls,
         );
 
-        $dates = $dto->getDatesAsDateTime();
+        $dates = $dto->getDates();
         $this->assertCount(2, $dates);
         $this->assertInstanceOf(DateTimeImmutable::class, $dates[0]);
         $this->assertSame('2026-01-15T12:00:00+00:00', $dates[0]->format('c'));
 
-        // The string getter formats every item per the ITEMS format, exactly like the scalar one.
+        // The wire form formats every item per the ITEMS format, exactly like the scalar one.
         $this->assertSame(
             expected: ['2026-01-15T12:00:00+00:00', '2026-02-20T08:30:00+00:00'],
-            actual: $dto->getDates(),
+            actual: $dto->toArray()['dates'],
         );
     }
 
@@ -1517,8 +1596,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      * `items: {format: date}` types the item as DateTimeImmutable, and for a long time that was the
      * end of it: the getter handed the objects back and the normalizer printed them RFC 3339, so a
      * schema that said `date` produced `2026-01-15T00:00:00+00:00`. The item now gets the same
-     * treatment the scalar has always had — the string getter formats, the `AsDateTime` twin keeps
-     * the objects.
+     * treatment the scalar has: the getter keeps the objects, `toArray()` formats.
      */
     public function testArrayAndMapOfDateItemsSerializeAsDateStrings(): void
     {
@@ -1551,15 +1629,12 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             dtoClass: $fqcn,
         );
 
-        $this->assertSame(['2026-01-15', '2026-02-20'], $dto->getDates());
-        $this->assertSame(['mon' => '2026-01-19'], $dto->getByDay());
-
-        // The objects stay reachable through the twin getter.
-        $objects = $dto->getDatesAsDateTime();
+        $objects = $dto->getDates();
         $this->assertInstanceOf(DateTimeImmutable::class, $objects[0]);
         $this->assertSame('2026-01-15', $objects[0]->format('Y-m-d'));
+        $this->assertSame('2026-01-19', $dto->getByDay()['mon']->format('Y-m-d'));
 
-        // Serialization goes through the string getter, so the wire matches the schema.
+        // Serialization formats the items, so the wire matches the schema.
         $this->assertSame(['2026-01-15', '2026-02-20'], $dto->toArray()['dates']);
         $normalized = (new DtoNormalizer())->toArray($dto);
         $this->assertSame(['2026-01-15', '2026-02-20'], $normalized['dates']);
@@ -1601,7 +1676,8 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             request: $this->jsonPostRequest('{"dates":["2026-01-15",null]}'),
             dtoClass: $fqcn,
         );
-        $this->assertSame(['2026-01-15', null], $withItems->getDates());
+        $this->assertSame('2026-01-15', $withItems->getDates()[0]->format('Y-m-d'));
+        $this->assertNull($withItems->getDates()[1]);
         $this->assertSame(['2026-01-15', null], $withItems->toArray()['dates']);
 
         // Field absent: the getter must not map over a null.
@@ -1611,7 +1687,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
     }
 
     /**
-     * `date-time` items keep the RFC 3339 spelling the scalar getter uses — including the
+     * `date-time` items keep the RFC 3339 spelling the scalar field is written with — including the
      * sub-second form when the value carries one.
      */
     public function testArrayOfDateTimeItemsSerializeAsRfc3339Strings(): void
@@ -1625,7 +1701,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
         $this->assertSame(
             expected: ['2026-01-15T12:00:00+00:00', '2026-02-20T08:30:00.123456+00:00'],
-            actual: $dto->getDates(),
+            actual: $dto->toArray()['dates'],
         );
         $this->assertSame(
             expected: ['2026-01-15T12:00:00+00:00', '2026-02-20T08:30:00.123456+00:00'],
@@ -1980,7 +2056,8 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory, 'GapEnumInline');
         $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsBoolOnly.php');
         $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsMixed.php');
-        $this->assertFileDoesNotExist($this->outputDirectory . '/FlagsNullableText.php');
+        // A nullable enum is an enum class and null: the null member belongs to the nullability.
+        $this->assertFileExists($this->outputDirectory . '/FlagsNullableText.php');
 
         $files = glob($this->outputDirectory . '/*.php');
         foreach ($files === false ? [] : $files as $file) {
@@ -1998,10 +2075,9 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $valid = new $cls(boolOnly: true, mixed: 'a', nullableText: null);
         $this->assertSame([], $normalizer->validate($valid));
 
-        $invalid = new $cls(boolOnly: false, mixed: 'zzz', nullableText: 'c');
+        $invalid = new $cls(boolOnly: false, mixed: 'zzz', nullableText: null);
         $errors = $normalizer->validate($invalid);
         $this->assertContains('field "mixed" must be one of: 1, "a", true.', $errors);
-        $this->assertContains('field "nullableText" must be one of: "a", "b", null.', $errors);
     }
 
     public function testAllNewlyAllowedConstraintKeysSurviveIntoGetConstraints(): void
@@ -2327,7 +2403,10 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         // The generator emitted the per-source binding map.
         $this->assertSame(
             expected: ['id' => 'path', 'page' => 'query', 'token' => 'header', 'sid' => 'cookie'],
-            actual: $cls::getParameterSources(),
+            actual: array_map(
+                callback: static fn(array $row): mixed => $row['metadata']['in'],
+                array: $cls::getNormalizationMap(),
+            ),
         );
 
         // Each value arrives only from its declared source.
@@ -2346,10 +2425,10 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $this->assertSame(5, $dto->getPage());
         $this->assertSame('tok-1', $dto->getToken());
         $this->assertSame('cookie-1', $dto->getSid());
-        $this->assertTrue($dto->isIdInPath());
-        $this->assertTrue($dto->isPageInQuery());
-        $this->assertTrue($dto->isTokenInHeader());
-        $this->assertTrue($dto->isSidInCookie());
+        $this->assertTrue($dto->isIdProvided());
+        $this->assertTrue($dto->isPageProvided());
+        $this->assertTrue($dto->isTokenProvided());
+        $this->assertTrue($dto->isSidProvided());
 
         // Parameter-bound fields are request transport, never serialized into the
         // payload — neither via the DTO's own toArray() nor through the normalizer.
@@ -2436,7 +2515,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      */
     public function testEveryParameterStyleInTheCorpusSurvivesARealRequest(): void
     {
-        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/test.yaml');
+        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/example-3.0.yaml');
         (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory, 'CorpusStyles');
 
         // An autoloader rather than a require loop: the corpus contains inheritance (`Cat extends
@@ -2493,7 +2572,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $filter = $dto->getFilter();
         $this->assertIsObject($filter, 'a content: application/json parameter becomes its own DTO');
         /** @var object{getSince: callable} $filter */
-        $this->assertSame('2026-03-10', $filter->getSince(), 'and its JSON was decoded before casting');
+        $this->assertSame('2026-03-10', $filter->getSince()?->format('Y-m-d'), 'and its JSON was decoded before casting');
     }
 
     /**
@@ -2714,11 +2793,11 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $fqcn = $this->generateReadOnlyFields('ReadOnlyDeserialize');
         $deserializer = new DtoDeserializer();
 
-        /** @var object{getServerId: callable, getTitle: callable, isServerIdRequired: callable, isServerIdInRequest: callable} $absent */
+        /** @var object{getServerId: callable, getTitle: callable, isServerIdProvided: callable} $absent */
         $absent = $deserializer->deserialize($this->jsonPostRequest('{"title":"T"}'), $fqcn);
         $this->assertSame('T', $absent->getTitle());
         $this->assertNull($absent->getServerId(), 'absent from the request, so absent from the DTO');
-        $this->assertFalse($absent->isServerIdInRequest());
+        $this->assertFalse($absent->isServerIdProvided());
 
         // A readOnly value the client sent is still ignored — that half was always right, and it is
         // the reason the field cannot simply be treated as an ordinary optional one.
@@ -2727,7 +2806,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $this->assertNull($sent->getServerId(), 'a readOnly value from the client is not accepted');
 
         // `required` did not become a lie: it still holds, and it still holds on the response.
-        $this->assertTrue($absent->isServerIdRequired());
+        $this->assertTrue($fqcn::getNormalizationMap()['serverId']['metadata']['required']);
     }
 
     /**
@@ -2966,7 +3045,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      */
     public function testMatrixAndLabelPathStylesAreDecodedFromTheirSegment(): void
     {
-        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/test.yaml');
+        $openApi = Yaml::parseFile(__DIR__ . '/../../OpenApiExamples/example-3.0.yaml');
         (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory, 'CorpusPathStyles');
 
         $directory = $this->outputDirectory;
@@ -3262,17 +3341,17 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $cls = '\GenDefaultParam\\' . basename((string)(($queryParamFiles ?: [])[0] ?? ''), '.php');
 
         // Direct construction without scope → flag false (it was never "in the query").
-        /** @var object{isScopeInQuery: callable} $direct */
+        /** @var object{isScopeProvided: callable} $direct */
         $direct = new $cls();
-        $this->assertFalse($direct->isScopeInQuery());
+        $this->assertFalse($direct->isScopeProvided());
 
         // Deserialize with scope actually present → flag flipped true via reflection.
-        /** @var object{isScopeInQuery: callable} $provided */
+        /** @var object{isScopeProvided: callable} $provided */
         $provided = (new DtoDeserializer())->deserialize(
             request: Request::create('/things?scope=active', 'GET'),
             dtoClass: $cls,
         );
-        $this->assertTrue($provided->isScopeInQuery());
+        $this->assertTrue($provided->isScopeProvided());
     }
 
     public function testOptionalBodyFieldWithDefaultCanBeOmittedViaUnsetSentinel(): void
@@ -3312,16 +3391,16 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $enum = '\GenBodyDefault\SampleEnumView';
 
         // Plain construction → declared default applies and is serialized (intent preserved).
-        /** @var object{toArray: callable, getStage: callable, isStageInRequest: callable} $withDefault */
+        /** @var object{toArray: callable, getStage: callable, isStageProvided: callable} $withDefault */
         $withDefault = new $cls([1, 2]);
-        $this->assertTrue($withDefault->isStageInRequest());
+        $this->assertTrue($withDefault->isStageProvided());
         $this->assertSame($enum::ALPHA, $withDefault->getStage());
         $this->assertArrayHasKey('stage', $withDefault->toArray());
 
         // Explicit UnsetValue::UNSET → omitted from the payload (new capability).
-        /** @var object{toArray: callable, getStage: callable, isStageInRequest: callable} $omitted */
+        /** @var object{toArray: callable, getStage: callable, isStageProvided: callable} $omitted */
         $omitted = new $cls([1, 2], \OpenapiPhpDtoGenerator\Contract\UnsetValue::UNSET);
-        $this->assertFalse($omitted->isStageInRequest());
+        $this->assertFalse($omitted->isStageProvided());
         // Left out, it still reads as the default: the schema admits no null (2.15.169).
         $this->assertSame($enum::ALPHA, $omitted->getStage());
         $this->assertArrayNotHasKey('stage', $omitted->toArray());
@@ -3340,7 +3419,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             dtoClass: $cls,
         );
         $this->assertSame($enum::ALPHA, $deserialized->getStage());
-        $this->assertFalse($deserialized->isStageInRequest());
+        $this->assertFalse($deserialized->isStageProvided());
 
         // Deserialization of a payload WITH the field → value taken from payload, presence true.
         $provided = (new DtoDeserializer())->deserialize(
@@ -3356,7 +3435,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             dtoClass: $cls,
         );
         $this->assertSame($enum::BETA, $provided->getStage());
-        $this->assertTrue($provided->isStageInRequest());
+        $this->assertTrue($provided->isStageProvided());
     }
 
     public function testDeserializeCollectionParsesTopLevelJsonArrayBody(): void
@@ -4349,20 +4428,20 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $cls = '\GenMoment\Moment';
 
         // Microseconds are preserved on output (not silently dropped by 'c').
-        /** @var object{getAt: callable} $withMicros */
+        /** @var object{toArray: callable} $withMicros */
         $withMicros = (new DtoDeserializer())->deserialize(
             request: $this->jsonPostRequest('{"at":"2026-01-01T12:00:00.123456+00:00"}'),
             dtoClass: $cls,
         );
-        $this->assertSame('2026-01-01T12:00:00.123456+00:00', $withMicros->getAt());
+        $this->assertSame('2026-01-01T12:00:00.123456+00:00', $withMicros->toArray()['at']);
 
         // Whole-second values keep the plain RFC 3339 ('c') form — no spurious fraction.
-        /** @var object{getAt: callable} $wholeSecond */
+        /** @var object{toArray: callable} $wholeSecond */
         $wholeSecond = (new DtoDeserializer())->deserialize(
             request: $this->jsonPostRequest('{"at":"2026-01-01T12:00:00+00:00"}'),
             dtoClass: $cls,
         );
-        $this->assertSame('2026-01-01T12:00:00+00:00', $wholeSecond->getAt());
+        $this->assertSame('2026-01-01T12:00:00+00:00', $wholeSecond->toArray()['at']);
     }
 
     public function testValidateAndNormalizeOmitsUnprovidedOptionalField(): void
@@ -5272,9 +5351,10 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      * Every `$ref` on a path that materializes nothing — A -> B -> C -> D through a union branch.
      *
      * A `$ref` chain normally needs no inlining past the first hop: B becomes a class and checks
-     * itself, so C is reached by the rule one level down. Under a `oneOf` below a container there is
-     * no class anywhere on the path — the property type collapses to `array` — and each level has to
-     * reach the emitted constraints on its own. A one-hop inline stopped at B and a two-hop one at C,
+     * itself, so C is reached by the rule one level down. Under a `oneOf` of the class and a scalar
+     * below a container there is no class anywhere on the path — the property type collapses to
+     * `array` — and each level has to reach the emitted constraints on its own. (A one-member
+     * `oneOf: [$ref Middle]` is `Middle` itself since 3.0, a class like the plain chain.) A one-hop inline stopped at B and a two-hop one at C,
      * each leaving a violation one level further down to pass in SILENCE while the same payload
      * through the plain chain was refused.
      *
@@ -5322,7 +5402,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
                     'properties' => [
                         'middles' => [
                             'type' => 'array',
-                            'items' => ['oneOf' => [['$ref' => '#/components/schemas/Middle']]],
+                            'items' => ['oneOf' => [['$ref' => '#/components/schemas/Middle'], ['type' => 'boolean']]],
                         ],
                     ],
                 ],
@@ -5476,6 +5556,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             if ($level < 7) {
                 $properties['next'] = ['type' => 'array', 'items' => ['oneOf' => [
                     ['$ref' => '#/components/schemas/L' . ($level + 1)],
+                    ['type' => 'boolean'],
                 ]]];
             }
             $schemas['L' . $level] = ['type' => 'object', 'required' => ['code'], 'properties' => $properties];
@@ -5486,15 +5567,15 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             'required' => ['code'],
             'properties' => [
                 'code' => ['type' => 'string', 'minLength' => 42],
-                'kids' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop']]]],
+                'kids' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop'], ['type' => 'boolean']]]],
             ],
         ];
         $schemas['Root'] = [
             'type' => 'object',
             'required' => ['chain', 'loops'],
             'properties' => [
-                'chain' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/L0']]]],
-                'loops' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop']]]],
+                'chain' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/L0'], ['type' => 'boolean']]]],
+                'loops' => ['type' => 'array', 'items' => ['oneOf' => [['$ref' => '#/components/schemas/Loop'], ['type' => 'boolean']]]],
             ],
         ];
         $spec = [
@@ -6157,8 +6238,8 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      * deserializer reads the item type of an array off the property's docblock, so on a child that
      * lookup came back empty and the elements were handed to the constructor as `json_decode()`
      * produced them: a string where the DTO declares an enum, a `stdClass` where it declares a DTO,
-     * a string where it declares a date. The tracking flags failed the same way — the `…InRequest`
-     * property was not found, never reset, and `isXInRequest()` answered true for a field the
+     * a string where it declares a date. The tracking flags failed the same way — the `…Provided`
+     * property was not found, never reset, and `isXProvided()` answered true for a field the
      * payload never carried, which is the more dangerous half: it makes an absent field look sent.
      *
      * An empty array hides all of it, which is why this went out on a stand with green tests.
@@ -6226,19 +6307,19 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             $this->assertContainsOnlyInstancesOf($tagFqcn, $dto->getTags(), $label . ': DTO items');
             $this->assertContainsOnlyInstancesOf(
                 className: DateTimeImmutable::class,
-                haystack: $dto->getStampsAsDateTime(),
+                haystack: $dto->getStamps(),
                 message: $label . ': date-time items',
             );
             $this->assertContainsOnlyInstancesOf($tagFqcn, $dto->getMatrix()[0], $label . ': nested DTO items');
 
             // Not sent, so the flag must say so — a false true here is an absent field reported as sent.
-            $this->assertFalse($dto->isOptionalFlagFieldInRequest(), $label . ': flag for an absent field');
+            $this->assertFalse($dto->isOptionalFlagFieldProvided(), $label . ': flag for an absent field');
 
             $sent = $deserializer->deserialize(
                 request: $this->jsonPostRequest((string)json_encode($payload + ['optionalFlagField' => 7])),
                 dtoClass: $fqcn,
             );
-            $this->assertTrue($sent->isOptionalFlagFieldInRequest(), $label . ': flag for a sent field');
+            $this->assertTrue($sent->isOptionalFlagFieldProvided(), $label . ': flag for a sent field');
             $this->assertSame(7, $sent->getOptionalFlagField(), $label . ': the sent value');
         }
     }

@@ -244,4 +244,97 @@ final class QualifiedNameImportsTest extends TestCase
             actual: QualifiedNameImports::apply(php: $source, reservedShortNames: ['Assert']),
         );
     }
+
+    /**
+     * Docblock PROSE names no class: a description that starts "Deprecated, use …" once kept
+     * `#[\Deprecated]` fully qualified in that one file while every other file imported it. Only a type
+     * position (`@param`, `@var`, `{@see}`, …) can mean a class, and only it blocks an import.
+     */
+    public function testACapitalizedWordInDocblockProseDoesNotBlockAnImport(): void
+    {
+        $source = <<<'PHP'
+            <?php
+
+            namespace App;
+
+            final class Probe
+            {
+                /**
+                 * Deprecated, use other. A Closure or a DateTimeImmutable is no class mention in prose.
+                 *
+                 * @deprecated
+                 */
+                #[\Deprecated]
+                public function getOld(\Closure $callback): \DateTimeImmutable
+                {
+                    return $callback();
+                }
+            }
+
+            PHP;
+
+        $result = QualifiedNameImports::apply($source);
+
+        $this->assertStringContainsString("use Closure;\nuse DateTimeImmutable;\nuse Deprecated;\n", $result);
+        $this->assertStringContainsString("    #[Deprecated]\n", $result);
+        $this->assertStringContainsString('public function getOld(Closure $callback): DateTimeImmutable', $result);
+        $this->assertSame($result, QualifiedNameImports::apply($result), 'a second pass changes nothing');
+    }
+
+    /**
+     * Every docblock TYPE position still claims its name, so the colliding library class is aliased.
+     */
+    public function testADocblockTypePositionStillBlocksAnImport(): void
+    {
+        $source = <<<'PHP'
+            <?php
+
+            namespace App;
+
+            /**
+             * @phpstan-type ProbePayload array{shade: Shade, 'Tone': string}
+             * @phpstan-import-type TintPayload from Tint
+             * @template TItem of Hue
+             * @extends Base<Gloss>
+             */
+            final class Probe
+            {
+                /**
+                 * Reads it as {@see Matte::read()} does, see also {@link Satin}.
+                 *
+                 * @param Foo|null $foo
+                 * @param array<string, list<Bar>> $bars
+                 * @param array{
+                 *     left: Left,
+                 *     right?: Right,
+                 * } $sides
+                 * @return Baz&Qux
+                 * @throws Oops when it fails
+                 * @var Corge
+                 * @property Grault $grault
+                 * @method Garply waldo(Fred $fred) Plugh in prose
+                 * @phpstan-return Xyzzy
+                 * @see Thud::run()
+                 */
+                public function check(
+                    \Vendor\Foo $a, \Vendor\Bar $b, \Vendor\Baz $c, \Vendor\Qux $d, \Vendor\Oops $e,
+                    \Vendor\Corge $f, \Vendor\Grault $g, \Vendor\Garply $h, \Vendor\Fred $i, \Vendor\Xyzzy $j,
+                    \Vendor\Thud $k, \Vendor\Left $l, \Vendor\Right $m, \Vendor\Shade $n, \Vendor\Tint $o,
+                    \Vendor\TintPayload $p, \Vendor\Hue $q, \Vendor\Gloss $r, \Vendor\Matte $s, \Vendor\Satin $t,
+                    \Vendor\TItem $u, \Vendor\ProbePayload $v, \Vendor\Plugh $w, \Vendor\Tone $x,
+                ): void {
+                }
+            }
+
+            PHP;
+
+        $result = QualifiedNameImports::apply($source);
+
+        foreach (['Foo', 'Bar', 'Baz', 'Qux', 'Oops', 'Corge', 'Grault', 'Garply', 'Fred', 'Xyzzy', 'Thud', 'Left', 'Right', 'Shade', 'Tint', 'TintPayload', 'Hue', 'Gloss', 'Matte', 'Satin', 'TItem', 'ProbePayload'] as $name) {
+            $this->assertStringContainsString(sprintf("use Vendor\\%s as Vendor%s;\n", $name, $name), $result, $name . ' sits in a type position');
+        }
+        // Prose after a signature and an array-shape key are no type positions.
+        $this->assertStringContainsString("use Vendor\\Plugh;\n", $result);
+        $this->assertStringContainsString("use Vendor\\Tone;\n", $result);
+    }
 }
