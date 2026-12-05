@@ -3209,6 +3209,13 @@ PHP;
      * (`symfonyReceivedUndeclaredSetters()`), which keeps the value for the payload view — the runtime
      * DTO keeps the same key among its received undeclared keys.
      *
+     * The use sites are read off the class's OWN document as written, every time, and those of this run
+     * are added only for a class no other run writes. A class of a `--ref`ed document lives in a place two
+     * runs write, and the referring run builds none of that document's classes but the ones it reaches:
+     * counted over the run, the two runs gave it different setters and the last one decided the file. The
+     * referring document's own use site of such a class is therefore not kept — the run warns, and
+     * README.cli (the `--ref` section) states it.
+     *
      * @return array<string, list<string>>
      */
     private function symfonyReceivedUndeclaredNames(): array
@@ -3217,6 +3224,12 @@ PHP;
             return $this->symfonyReceivedUndeclaredNames;
         }
         $names = [];
+        foreach (array_keys($this->dtoSchemas) as $className) {
+            $own = $this->symfonyUseSiteNamesInOwnDocument($className);
+            if ($own !== []) {
+                $names[$className] = $own;
+            }
+        }
         foreach (array_keys($this->dtoSchemas) as $className) {
             foreach ($this->getSchemaProperties($className) as $property) {
                 $heldType = ltrim($property['type'], '?');
@@ -3228,11 +3241,113 @@ PHP;
                     continue;
                 }
                 $heldClass = $this->shortClassName($heldType);
-                $names[$heldClass] = array_values(array_unique([...$names[$heldClass] ?? [], ...$required]));
+                if (!$this->isGeneratedIntoASharedPlace($heldClass)) {
+                    $names[$heldClass] = array_values(array_unique([...$names[$heldClass] ?? [], ...$required]));
+
+                    continue;
+                }
+                $dropped = array_values(array_diff($required, $names[$heldClass] ?? []));
+                if ($dropped !== []) {
+                    $this->warnSymfonyReceivedKeysOfSharedClass(
+                        className: $className,
+                        property: $property['openApiName'],
+                        heldClass: $heldClass,
+                        dropped: $dropped,
+                    );
+                }
             }
         }
 
         return $this->symfonyReceivedUndeclaredNames = $names;
+    }
+
+    /**
+     * The names `symfonyReceivedUndeclaredNames()` gives a class from its own document: every node of it
+     * that names the class (`$ref`, or an `allOf` member that is one) beside a `required` the class does
+     * not declare, wherever it sits — a property, an item, a request body. Each run reads the same text,
+     * so each writes the class the same way.
+     *
+     * @return list<string>
+     */
+    private function symfonyUseSiteNamesInOwnDocument(string $className): array
+    {
+        $document = $this->getSchemaSourceFile($className) ?? $this->rootSpecFile ?? '';
+        $openApi = $this->preparedDocuments[$document] ?? null;
+        if (!is_array($openApi)) {
+            return [];
+        }
+        $names = [];
+        $pending = [$openApi];
+        while ($pending !== []) {
+            $node = array_pop($pending);
+            if ($this->symfonyNodeNamesClass(node: $node, className: $className)) {
+                $names = [...$names, ...$this->undeclaredRequiredNamesOfHeldClass(heldType: $className, constraints: $node)];
+            }
+            // Reversed onto the stack, so the document is read in its own order.
+            foreach (array_reverse($node) as $child) {
+                if (is_array($child)) {
+                    $pending[] = $child;
+                }
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * @param array<array-key, mixed> $node
+     */
+    private function symfonyNodeNamesClass(array $node, string $className): bool
+    {
+        // A node declaring properties of its own beside the reference is a class of its own, which
+        // extends the referenced one and holds its keys itself.
+        if (!is_array($node['required'] ?? null) || array_key_exists('properties', $node)) {
+            return false;
+        }
+        $references = [$node['$ref'] ?? null];
+        foreach (is_array($node['allOf'] ?? null) ? $node['allOf'] : [] as $member) {
+            if (is_array($member) && array_key_exists('properties', $member)) {
+                return false;
+            }
+            $references[] = is_array($member) ? $member['$ref'] ?? null : null;
+        }
+        $prefix = '#/components/schemas/';
+        foreach ($references as $reference) {
+            if (
+                is_string($reference)
+                && str_starts_with($reference, $prefix)
+                && $this->schemaClassName(substr($reference, strlen($prefix))) === $className
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $dropped
+     */
+    private function warnSymfonyReceivedKeysOfSharedClass(string $className, string $property, string $heldClass, array $dropped): void
+    {
+        $warning = sprintf(
+            '%s.%s requires %s of %s, a class of %s that %s does not declare: the class is shared, and is '
+                . 'written as its own document reads it, so symfony mode does not keep %s and refuses a payload '
+                . 'that sends it. Declare %s on %s, or require it where %s uses the class.',
+            $className,
+            $property,
+            implode(', ', $dropped),
+            $heldClass,
+            basename((string)$this->getSchemaSourceFile($heldClass)),
+            $heldClass,
+            count($dropped) === 1 ? 'it' : 'them',
+            count($dropped) === 1 ? 'it' : 'them',
+            $heldClass,
+            basename((string)$this->getSchemaSourceFile($heldClass)),
+        );
+        if (!in_array($warning, $this->generationWarnings, true)) {
+            $this->generationWarnings[] = $warning;
+        }
     }
 
     /**

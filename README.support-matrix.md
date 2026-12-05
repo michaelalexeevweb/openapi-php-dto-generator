@@ -134,7 +134,10 @@ among the DTO's received undeclared keys, laravel, laravel-data and yii3 check i
 symfony gives `Shape` a setter for `paw` that the serializer calls (`#[SerializedName('paw')]`, never
 written out), so the enclosing class's check sees it — until 3.0 the serializer dropped the key and
 symfony refused the payload that sent it —
-`tests/Parity/UndeclaredRequiredBesideAllOfParityTest`.
+`tests/Parity/UndeclaredRequiredBesideAllOfParityTest`. In symfony a class of a `--ref`ed document takes
+only the names its own document requires of it: a referring document's `required` beside such a class is
+not kept, symfony refuses a payload that sends it, and the run warns (README.cli, `--ref`) —
+`tests/Parity/SharedRefReceivedKeysTest`.
 
 ## Divergences
 

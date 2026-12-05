@@ -328,7 +328,9 @@ Fixed in 3.0:
   (`hood: {allOf: [{$ref: Hood}], required: [fin]}`) refused the payload that sent `fin` as well — the
   serializer left the key behind before the enclosing class's check ran. `Hood` takes such a name through a
   setter of its own (`#[SerializedName('fin')]`, never written out) and shows it to that check, as the
-  runtime DTO keeps it among its received undeclared keys;
+  runtime DTO keeps it among its received undeclared keys. For a class of a `--ref`ed document only the use
+  sites in its own document count, so both runs write the same file; a referring document's use site of
+  such a class is warned about and stays refused (README.cli, the `--ref` section);
 
 ## 2.15.169 — 2026-11-28
 

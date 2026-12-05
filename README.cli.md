@@ -104,6 +104,13 @@ class uses it as that document declares it; when that document never receives th
 under the operation's media type, the run warns: declare the body in the class's own document too, or give
 the operation a schema of its own.
 
+The same holds for the setters symfony mode gives a class for a key a use site requires and the class does
+not declare (`hood: {allOf: [$ref Hood], required: [fin]}`): only the use sites in the class's own document
+count. A referring document that requires such a key of a shared class (`lid: {allOf: [{$ref:
+ext.yaml#/…/Hood}], required: [ear]}`) gets no setter for it, so the serializer drops `ear` and symfony
+refuses a payload that sends it; the run warns. Declare the key on the class, or require it in the class's
+own document.
+
 ### Masks
 
 A key with `*`, `?` or `[…]` in it is a mask. It is matched one path segment at a time — `*` never crosses a
