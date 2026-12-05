@@ -1829,25 +1829,11 @@ trait RendersYii3Dto
      */
     private function yii3UndeclaredRequiredNames(string $heldType, array $constraints): array
     {
-        $class = $this->shortClassName($heldType);
-        $definition = $this->dtoSchemas[$class] ?? null;
-        if (!is_array($definition) || $this->yii3IsUnionInterface($class) || ($definition['additionalProperties'] ?? null) === false) {
+        if ($this->yii3IsUnionInterface($this->shortClassName($heldType))) {
             return [];
         }
-        $required = [];
-        foreach ([$constraints, $definition] as $schema) {
-            $parts = [$schema, ...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [])];
-            foreach ($parts as $part) {
-                foreach (is_array($part) && is_array($part['required'] ?? null) ? $part['required'] : [] as $name) {
-                    if (is_string($name)) {
-                        $required[] = $name;
-                    }
-                }
-            }
-        }
-        $declared = array_column($this->getSchemaProperties($class), 'openApiName');
 
-        return array_values(array_unique(array_diff($required, $declared)));
+        return $this->undeclaredRequiredNamesOfHeldClass(heldType: $heldType, constraints: $constraints);
     }
 
     /**

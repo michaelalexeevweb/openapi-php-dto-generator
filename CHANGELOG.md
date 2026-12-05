@@ -324,6 +324,11 @@ Fixed in 3.0:
   `laravel-data:3`) was accepted with exit code 0, and the code written for the floor does not run there —
   PHP 8.2 cannot parse its typed class constants. It now fails with exit code 1 and names the floors: PHP
   8.3, symfony 7.4, laravel 11.1, laravel-data 4.23;
+- symfony: a use site requiring of a referenced class a key the class does not declare
+  (`hood: {allOf: [{$ref: Hood}], required: [fin]}`) refused the payload that sent `fin` as well — the
+  serializer left the key behind before the enclosing class's check ran. `Hood` takes such a name through a
+  setter of its own (`#[SerializedName('fin')]`, never written out) and shows it to that check, as the
+  runtime DTO keeps it among its received undeclared keys;
 
 ## 2.15.169 — 2026-11-28
 

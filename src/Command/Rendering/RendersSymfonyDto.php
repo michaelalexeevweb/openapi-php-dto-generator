@@ -43,6 +43,13 @@ trait RendersSymfonyDto
     private ?array $symfonyClassesUnderADateContext = null;
 
     /**
+     * Cache for `symfonyReceivedUndeclaredNames()`, computed once per run like the one above.
+     *
+     * @var array<string, list<string>>|null
+     */
+    private ?array $symfonyReceivedUndeclaredNames = null;
+
+    /**
      * `readOnly`/`writeOnly` can only be enforced in Symfony mode through serialization groups, and
      * groups are all-or-nothing per class: as soon as ANY attribute of a class carries a group, the
      * normalizer drops every attribute that carries none. So a document containing a single
@@ -1140,11 +1147,13 @@ trait RendersSymfonyDto
             $validationConstraints = [];
         }
 
+        $receivedUndeclared = $this->symfonyReceivedUndeclaredSetters(className: $className, params: $params);
         $validationParts = $this->renderInterpreterBlock(
             constraints: $validationConstraints,
             phpToOpenApiNameMap: $phpToOpenApiNameMap,
             providedGetters: $providedGetters,
             valueKinds: $this->interpreterValueKinds($className, $params),
+            receivedUndeclaredKeysProperty: $receivedUndeclared['property'] ?? null,
         );
 
         // A DTO without callback-validated keywords has no payload method of its own, yet an
@@ -1155,7 +1164,10 @@ trait RendersSymfonyDto
         // `--ref`ed component file), so whether some callback reads it is not knowable from one run,
         // and a file that depended on it changed with whichever run wrote it last.
         if ($validationParts['methods'] === '' && $params !== []) {
-            $validationParts['methods'] = $this->renderSymfonyStandalonePayloadMethod($params);
+            $validationParts['methods'] = $this->renderSymfonyStandalonePayloadMethod(
+                params: $params,
+                receivedUndeclaredKeysProperty: $receivedUndeclared['property'] ?? null,
+            );
         }
         $cascade = $this->renderSymfonyScalarUnionCascade($properties);
         // After the interpreter's methods, which end on their closing brace: a blank line between them.
@@ -1248,12 +1260,14 @@ trait RendersSymfonyDto
             'validationConstsBlock' => $validationParts['consts'],
             'validationMethodsBlock' => $validationParts['methods'],
             'serializationGroups' => $needsGroups,
+            'receivedUndeclared' => $receivedUndeclared,
         ]);
     }
 
     private function resetSymfonyReachabilityCache(): void
     {
         $this->symfonyClassesUnderADateContext = null;
+        $this->symfonyReceivedUndeclaredNames = null;
     }
 
     /**
@@ -2223,7 +2237,7 @@ trait RendersSymfonyDto
      *
      * @param array<int, array{name: string, required: bool, serializedName: ?string, providedGetter: string}> $params
      */
-    private function renderSymfonyStandalonePayloadMethod(array $params): string
+    private function renderSymfonyStandalonePayloadMethod(array $params, ?string $receivedUndeclaredKeysProperty): string
     {
         $lines = [];
         foreach ($params as $param) {
@@ -2239,6 +2253,9 @@ trait RendersSymfonyDto
         }
 
         $body = implode("\n", $lines);
+        if ($receivedUndeclaredKeysProperty !== null) {
+            $body .= "\n\n" . rtrim($this->receivedUndeclaredKeysIntoPayload($receivedUndeclaredKeysProperty));
+        }
 
         return <<<PHP
     /**
@@ -3180,6 +3197,90 @@ PHP;
         }
 
         return true;
+    }
+
+    /**
+     * Per class, the names a property elsewhere requires of the value it holds as that class and the
+     * class declares no property for: `hood: {allOf: [$ref Hood], required: [fin]}` gives Hood `fin`.
+     *
+     * The serializer hydrates declared attributes only and leaves any other key behind before a
+     * validator runs, so the enclosing class's callback read Hood's payload view, found no `fin` and
+     * refused the payload that sent it. Each such name gets a setter on Hood
+     * (`symfonyReceivedUndeclaredSetters()`), which keeps the value for the payload view — the runtime
+     * DTO keeps the same key among its received undeclared keys.
+     *
+     * @return array<string, list<string>>
+     */
+    private function symfonyReceivedUndeclaredNames(): array
+    {
+        if ($this->symfonyReceivedUndeclaredNames !== null) {
+            return $this->symfonyReceivedUndeclaredNames;
+        }
+        $names = [];
+        foreach (array_keys($this->dtoSchemas) as $className) {
+            foreach ($this->getSchemaProperties($className) as $property) {
+                $heldType = ltrim($property['type'], '?');
+                if (str_contains($heldType, '|')) {
+                    continue;
+                }
+                $required = $this->undeclaredRequiredNamesOfHeldClass(heldType: $heldType, constraints: $property['constraints'] ?? []);
+                if ($required === []) {
+                    continue;
+                }
+                $heldClass = $this->shortClassName($heldType);
+                $names[$heldClass] = array_values(array_unique([...$names[$heldClass] ?? [], ...$required]));
+            }
+        }
+
+        return $this->symfonyReceivedUndeclaredNames = $names;
+    }
+
+    /**
+     * The setters `symfonyReceivedUndeclaredNames()` asks of a class, wire name => method name, and the
+     * property they write. A setter is an attribute of the class to the serializer; its
+     * `#[SerializedName]` maps the wire name onto it, and having no getter it is never written out. Each
+     * name is picked clear of the class's own properties, their presence flags and of one another.
+     *
+     * @param array<int, array{name: string, providedFlag: string}> $params
+     * @return array{property: string, setters: array<string, string>, writeGroup: bool}|null
+     */
+    private function symfonyReceivedUndeclaredSetters(string $className, array $params): ?array
+    {
+        $names = $this->symfonyReceivedUndeclaredNames()[$className] ?? [];
+        if ($names === []) {
+            return null;
+        }
+        $taken = [];
+        foreach ($params as $param) {
+            $taken[strtolower($param['name'])] = true;
+            $taken[strtolower($param['providedFlag'])] = true;
+        }
+        $property = $this->symfonyFreeAttributeName(candidate: 'receivedUndeclaredKeys', taken: $taken);
+        $taken[strtolower($property)] = true;
+        $setters = [];
+        foreach ($names as $name) {
+            $attribute = $this->symfonyFreeAttributeName(candidate: 'received' . ucfirst($this->normalizePropertyName($name)), taken: $taken);
+            $taken[strtolower($attribute)] = true;
+            $setters[$name] = 'set' . ucfirst($attribute);
+        }
+
+        // Under serialization groups an attribute outside the `write` group is not denormalized at all.
+        return ['property' => $property, 'setters' => $setters, 'writeGroup' => $this->serializationGroupsRequired];
+    }
+
+    /**
+     * @param array<string, true> $taken lower-cased
+     */
+    private function symfonyFreeAttributeName(string $candidate, array $taken): string
+    {
+        $name = $candidate;
+        $suffix = 2;
+        while (array_key_exists(strtolower($name), $taken)) {
+            $name = $candidate . $suffix;
+            $suffix++;
+        }
+
+        return $name;
     }
 
     /**

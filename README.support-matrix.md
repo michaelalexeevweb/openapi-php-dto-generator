@@ -129,6 +129,12 @@ Not an error: a union member requiring what a sibling member or the class around
 `oneOf` arms / `if`/`then`/`else` / `dependentSchemas` naming declared keys, an object that declares no
 property at all (held whole, e.g. `{type: object, required: [kind]}`), and a use-site
 `{allOf: [$ref Shape], required: [paw]}` on a property — `tests/Runtime/UndeclaredRequiredNameTest`.
+The use-site form takes `paw` when sent and refuses its absence in every mode: runtime keeps the key
+among the DTO's received undeclared keys, laravel, laravel-data and yii3 check it on the raw input, and
+symfony gives `Shape` a setter for `paw` that the serializer calls (`#[SerializedName('paw')]`, never
+written out), so the enclosing class's check sees it — until 3.0 the serializer dropped the key and
+symfony refused the payload that sent it —
+`tests/Parity/UndeclaredRequiredBesideAllOfParityTest`.
 
 ## Divergences
 

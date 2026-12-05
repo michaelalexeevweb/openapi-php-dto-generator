@@ -1319,6 +1319,38 @@ trait RendersCommonDtoParts
     }
 
     /**
+     * The names a property's value is required to carry that its class declares no property for, read
+     * from the property's own `required` (and its `allOf` members') and from the class's:
+     * `hood: {allOf: [$ref Hood], required: [fin]}` with no `fin` among Hood's properties. Empty for a
+     * value that is no generated class, and for a closed one, which refuses such a key anyway.
+     *
+     * @param array<string, mixed> $constraints
+     * @return list<string>
+     */
+    private function undeclaredRequiredNamesOfHeldClass(string $heldType, array $constraints): array
+    {
+        $class = $this->shortClassName($heldType);
+        $definition = $this->dtoSchemas[$class] ?? null;
+        if (!is_array($definition) || ($definition['additionalProperties'] ?? null) === false) {
+            return [];
+        }
+        $required = [];
+        foreach ([$constraints, $definition] as $schema) {
+            $parts = [$schema, ...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [])];
+            foreach ($parts as $part) {
+                foreach (is_array($part) && is_array($part['required'] ?? null) ? $part['required'] : [] as $name) {
+                    if (is_string($name)) {
+                        $required[] = $name;
+                    }
+                }
+            }
+        }
+        $declared = array_column($this->getSchemaProperties($class), 'openApiName');
+
+        return array_values(array_unique(array_diff($required, $declared)));
+    }
+
+    /**
      * The names a class's `required` lists — its own, those of its inline `allOf` branches and those of
      * the components its `allOf` references — that none of those schemas declares in `properties`.
      * A union class judges itself branch by branch elsewhere and gets none here.

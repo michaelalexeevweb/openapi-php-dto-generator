@@ -345,3 +345,17 @@ components:
                   - $ref: '#/components/schemas/Disc'
                   - $ref: '#/components/schemas/Plate'
                 maxProperties: 2
+    # A use site requiring of a referenced class a key the class does not declare: `fin` is taken when
+    # sent and missed when not. The class keeps the received key for the check (symfony: a setter).
+    Crate:
+      type: object
+      properties:
+        hood:
+          allOf:
+            - $ref: '#/components/schemas/Hood'
+          required: [fin, tail-tip]
+    Hood:
+      type: object
+      properties:
+        hue:
+          type: string

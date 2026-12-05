@@ -136,6 +136,7 @@ Optional fields remain optional: they are populated through setters.
 | `anyOf` | `#[Assert\AtLeastOneOf([...])]` |
 | nested DTO / array of DTOs | `#[Assert\Valid]` (cascade) |
 | property name ≠ OpenAPI name | `#[SerializedName('…')]` |
+| a use site requires of the class a key it does not declare (`{allOf: [$ref Hood], required: [fin]}`) | a setter on `Hood` with `#[SerializedName('fin')]` keeps the received value for the enclosing class's check; it has no getter, so the key is never written out. Like every aliased name it needs the `MetadataAwareNameConverter`, and an `ObjectNormalizer` (a `PropertyNormalizer` calls no setter) |
 | `readOnly` / `writeOnly` | `#[Groups(['read'])]` / `#[Groups(['write'])]` (see [Serialization groups](#serialization-groups-readonly--writeonly)) |
 
 **Keywords without a Symfony attribute equivalent** are compiled into a self-contained

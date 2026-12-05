@@ -133,6 +133,18 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% endif %}
 
 {% endfor %}
+{% if receivedUndeclared|default(null) is not null %}
+    /**
+     * Keys a schema using this class requires that none of its properties declares, by wire name, as
+     * received: the serializer hands each to its setter below, and the payload view shows it to the
+     * enclosing class's check. Never written out.
+     *
+     * @var array<string, mixed>
+     */
+    #[\Symfony\Component\Serializer\Attribute\Ignore]
+    private array ${{ receivedUndeclared.property }} = [];
+
+{% endif %}
 {% set temporalDefaults = optionalParams|filter(param => param.temporalDefault is not null) %}
 {# An optional query list is a constructor parameter as well: the serializer reads a setter by the
    property's type, a list, and would refuse the `?ids=1,22` its style sends. #}
@@ -421,6 +433,23 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         return $value === [] && !str_starts_with($shape, 'list') ? new \ArrayObject() : $value;
     }
 {% endif %}
+{% for openApiName, setter in receivedUndeclared.setters|default([]) %}
+
+    /**
+     * `{{ openApiName|php_doc }}`, which a schema using this class requires and none of its properties
+     * declares. Called by the serializer — not part of this class's API.
+     *
+     * @internal
+     */
+{% if receivedUndeclared.writeGroup %}
+    #[\Symfony\Component\Serializer\Attribute\Groups(['write'])]
+{% endif %}
+    #[\Symfony\Component\Serializer\Attribute\SerializedName('{{ openApiName|php_string }}')]
+    public function {{ setter }}(mixed $value): void
+    {
+        $this->{{ receivedUndeclared.property }}['{{ openApiName|php_string }}'] = $value;
+    }
+{% endfor %}
 {% if validationMethodsBlock is not empty %}
 
 {{ validationMethodsBlock|raw }}

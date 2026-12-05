@@ -109,6 +109,23 @@ trait RendersSchemaInterpreter
     private const string AROUND_NESTED_DTO_MARKER = 'x-php-around-dto';
 
     /**
+     * The lines of a payload view that add the keys a hydrated DTO kept beside its properties — the
+     * names a schema using the class requires and the class does not declare
+     * (`hood: {allOf: [$ref Hood], required: [fin]}`). Without them the enclosing class's callback reads
+     * Hood's view, finds no `fin` and refuses the payload that sent it.
+     */
+    private function receivedUndeclaredKeysIntoPayload(string $property): string
+    {
+        return <<<PHP
+        // The keys a schema using this class requires and none of its properties declares, as received.
+        foreach (\$this->{$property} as \$openApiName => \$value) {
+            \$payload[\$openApiName] = \$value;
+        }
+
+PHP;
+    }
+
+    /**
      * @param array<string, mixed> $constraints
      * @param array<string, string> $phpToOpenApiNameMap PHP name -> OpenAPI name mapping
      * @param array<string, string> $providedGetters PHP name -> presence getter (`isXProvided`), optional properties only
@@ -138,6 +155,10 @@ trait RendersSchemaInterpreter
      *                                 body arrives: a PHP array is then the JSON array it was, and no
      *                                 `type: object`. The caller says per run, through
      *                                 `self::$openApiJsonShapesKnown`, whether it did.
+     * @param string|null $receivedUndeclaredKeysProperty the property of a Symfony DTO that holds, by wire
+     *                                                    name, the keys a schema using the class requires
+     *                                                    and no property declares; the payload view shows
+     *                                                    them after the declared ones
      * @return array{consts: string, methods: string}
      */
     private function renderInterpreterBlock(
@@ -150,6 +171,7 @@ trait RendersSchemaInterpreter
         bool $ownsPayloadView = false,
         bool $judgesUnionsAroundNestedDtos = true,
         bool $readsRawJsonShapes = false,
+        ?string $receivedUndeclaredKeysProperty = null,
     ): array {
         if ($constraints === []) {
             return ['consts' => '', 'methods' => ''];
@@ -183,6 +205,7 @@ trait RendersSchemaInterpreter
             // is judged as leniently as that parser judges the property next to it.
             readsDateTimeLeniently: $payloadIsHydratedObject && !$ownsPayloadView,
             readsRawJsonShapes: $readsRawJsonShapes,
+            receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty,
         );
 
         // The emitted helpers name every class they use in full — `\BackedEnum`, `\stdClass` — and the
@@ -232,6 +255,7 @@ PHP,
     /**
      * @param array<string, mixed> $constraints
      * @param array{enum: bool, temporal: bool} $valueKinds
+     * @param string|null $receivedUndeclaredKeysProperty see `renderInterpreterBlock()`
      */
     private function renderInterpreterMethods(
         array $constraints,
@@ -241,6 +265,7 @@ PHP,
         bool $judgesUnionsAroundNestedDtos = true,
         bool $readsDateTimeLeniently = false,
         bool $readsRawJsonShapes = false,
+        ?string $receivedUndeclaredKeysProperty = null,
     ): string {
         $hasConst = $this->schemaUsesKeyword($constraints, 'const');
         $hasType = $this->schemaUsesKeyword($constraints, 'type');
@@ -451,6 +476,13 @@ PHP,
     }
 
 PHP;
+            if ($receivedUndeclaredKeysProperty !== null) {
+                $sections[array_key_last($sections)] = str_replace(
+                    search: "\n        return \$payload;\n",
+                    replace: "\n" . $this->receivedUndeclaredKeysIntoPayload($receivedUndeclaredKeysProperty) . "\n        return \$payload;\n",
+                    subject: $sections[array_key_last($sections)],
+                );
+            }
         }
 
         // A self-referential schema is stored once and pointed at. Resolved here, at the single entry
