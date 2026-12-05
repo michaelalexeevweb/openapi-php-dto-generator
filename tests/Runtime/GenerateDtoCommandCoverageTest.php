@@ -185,8 +185,8 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $outDir,
             '--namespace' => 'Cli\Generated',
-            '--dto-generator-directory' => $generatorDir,
-            '--dto-generator-namespace' => 'Cli\Common',
+            '--runtime-services-directory' => $generatorDir,
+            '--runtime-services-namespace' => 'Cli\Common',
         ]);
 
         $this->assertSame(0, $exitCode);
@@ -234,8 +234,8 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $vendored,
             '--namespace' => 'Cli\Kennels',
-            '--dto-generator-directory' => $this->outputDirectory . '/cli-list-or-object-common',
-            '--dto-generator-namespace' => 'Cli\KennelCommon',
+            '--runtime-services-directory' => $this->outputDirectory . '/cli-list-or-object-common',
+            '--runtime-services-namespace' => 'Cli\KennelCommon',
         ]);
         $this->assertSame(0, $exitCode);
         $kennel = (string)file_get_contents($vendored . '/Kennel.php');
@@ -255,7 +255,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
     }
 
     /**
-     * A named `--dto-generator-directory` is shared with the consumer, so each service replaces only
+     * A named `--runtime-services-directory` is shared with the consumer, so each service replaces only
      * itself — but a service an earlier version copied and this one no longer does is removed, when the
      * file there is that copy: same namespace, the class its file is named after. Left behind, it named
      * classes that are gone. The consumer's own files, and a same-named file of another namespace, stay.
@@ -290,8 +290,8 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $this->outputDirectory . '/cli-retired',
             '--namespace' => 'Cli\Perches',
-            '--dto-generator-directory' => $common,
-            '--dto-generator-namespace' => 'Cli\PerchCommon',
+            '--runtime-services-directory' => $common,
+            '--runtime-services-namespace' => 'Cli\PerchCommon',
         ]);
         $this->assertSame(0, $exitCode);
 
@@ -310,8 +310,8 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             '--file' => $spec,
             '--directory' => $this->outputDirectory . '/cli-retired-two',
             '--namespace' => 'Cli\OtherPerches',
-            '--dto-generator-directory' => $foreign,
-            '--dto-generator-namespace' => 'Cli\OtherCommon',
+            '--runtime-services-directory' => $foreign,
+            '--runtime-services-namespace' => 'Cli\OtherCommon',
         ]);
         $this->assertSame(0, $exitCode);
         $this->assertFileExists($foreign . '/EmptyJsonObjectFields.php');
@@ -345,7 +345,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $exitCode = $tester->execute([
             '--file' => $spec,
             '--directory' => $outDir,
-            '--dto-generator-directory' => $generatorDir,
+            '--runtime-services-directory' => $generatorDir,
         ]);
 
         $this->assertSame(0, $exitCode);
@@ -1742,13 +1742,13 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
     public function testExecuteDtoGeneratorDirectoryDefaultsToCommon(): void
     {
-        // --dto-generator-directory present without a value → defaults to "Common" and copies
+        // --runtime-services-directory present without a value → defaults to "Common" and copies
         // the runtime services there.
         $tester = $this->buildTester();
         $exitCode = $tester->execute([
             '--file' => __DIR__ . '/../fixtures/additional-properties.yaml',
             '--directory' => $this->outputDirectory . '/cli-common',
-            '--dto-generator-directory' => null,
+            '--runtime-services-directory' => null,
         ]);
 
         $this->assertSame(0, $exitCode);
@@ -1761,7 +1761,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $exitCode = $tester->execute([
             '--file' => __DIR__ . '/../fixtures/additional-properties.yaml',
             '--directory' => $this->outputDirectory . '/cli-psr7',
-            '--dto-generator-directory' => null,
+            '--runtime-services-directory' => null,
             '--with-psr7' => true,
         ]);
 
@@ -1781,7 +1781,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
         $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
         $this->assertSame(0, $exitCode);
-        $this->assertStringContainsString('--with-psr7 is ignored without --dto-generator-directory', $display);
+        $this->assertStringContainsString('--with-psr7 is ignored without --runtime-services-directory', $display);
         $this->assertStringNotContainsString('PSR-7 deserializer copied', $display);
         $this->assertFileDoesNotExist($this->outputDirectory . '/cli-psr7-vendor/Common/DtoDeserializerPsr7.php');
     }
@@ -1810,7 +1810,11 @@ final class GenerateDtoCommandCoverageTest extends TestCase
     {
         yield 'symfony path params in runtime mode' => [['--symfony-path-params' => true], 'Option --symfony-path-params is ignored with --mode=runtime'];
         yield 'no form request in symfony mode' => [['--mode' => 'symfony', '--no-laravel-form-request' => true], 'Option --no-laravel-form-request is ignored with --mode=symfony'];
-        yield 'services directory in symfony mode' => [['--mode' => 'symfony', '--dto-generator-directory' => null], 'Option --dto-generator-directory is ignored with --mode=symfony'];
+        yield 'services directory in symfony mode' => [['--mode' => 'symfony', '--runtime-services-directory' => null], 'Options --runtime-services-directory and --runtime-services-namespace are ignored with --mode=symfony'];
+        yield 'services namespace in laravel mode' => [['--mode' => 'laravel', '--runtime-services-namespace' => 'Cli\Common'], 'Options --runtime-services-directory and --runtime-services-namespace are ignored with --mode=laravel'];
+        yield 'traits directory in runtime mode' => [['--traits-directory' => 'cli-ignored-traits'], 'Options --traits-directory and --traits-namespace are ignored with --mode=runtime'];
+        yield 'traits namespace in runtime mode' => [['--traits-namespace' => 'Cli\Traits'], 'Options --traits-directory and --traits-namespace are ignored with --mode=runtime'];
+        yield 'traits namespace without a directory' => [['--mode' => 'symfony', '--traits-namespace' => 'Cli\Traits'], 'Option --traits-namespace is ignored without --traits-directory'];
     }
 
     #[DataProvider('wrongKindNodeProvider')]

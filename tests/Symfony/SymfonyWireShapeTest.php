@@ -351,7 +351,7 @@ final class SymfonyWireShapeTest extends TestCase
         $this->assertFalse($defaulted->isColourProvided());
     }
 
-    public function testDtoGeneratorDirectoryIsIgnoredOutsideRuntimeMode(): void
+    public function testRuntimeServicesDirectoryIsIgnoredOutsideRuntimeMode(): void
     {
         $specFile = $this->outputDirectory . '/spec.json';
         file_put_contents($specFile, (string)json_encode(self::spec()));
@@ -363,11 +363,11 @@ final class SymfonyWireShapeTest extends TestCase
             '--directory' => $this->outputDirectory . '/Cli',
             '--namespace' => 'WireCli',
             '--mode' => 'symfony',
-            '--dto-generator-directory' => $commonDirectory,
+            '--runtime-services-directory' => $commonDirectory,
         ]);
 
         $this->assertSame(0, $exitCode);
-        $this->assertStringContainsString('--dto-generator-directory is ignored', $tester->getDisplay());
+        $this->assertStringContainsString('--runtime-services-directory and --runtime-services-namespace are ignored', (string)preg_replace('/\s+/', ' ', $tester->getDisplay()));
         $this->assertDirectoryDoesNotExist($commonDirectory);
     }
 

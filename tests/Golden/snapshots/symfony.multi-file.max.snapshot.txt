@@ -693,7 +693,7 @@ use function var_export;
  * `#[Assert\Callback]`.
  *
  * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
- * next to the DTOs that need it, the same bytes from every run.
+ * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
  */
 trait OpenApiSymfonyValidation
 {
@@ -2619,7 +2619,7 @@ use const FILTER_VALIDATE_INT;
  * `OPENAPI_WIRE_SHAPES` constant.
  *
  * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
- * next to the DTOs that need it, the same bytes from every run.
+ * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
  */
 trait OpenApiSymfonyWireFormat
 {
@@ -2938,7 +2938,7 @@ use function var_export;
  * `#[Assert\Callback]`.
  *
  * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
- * next to the DTOs that need it, the same bytes from every run.
+ * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
  */
 trait OpenApiSymfonyValidation
 {

@@ -5825,8 +5825,8 @@ final class GenerateDtoCommandTest extends TestCase
                 '--file' => $specFile,
                 '--directory' => $outputDir,
                 '--namespace' => 'TestNamespace',
-                '--dto-generator-directory' => $commonDir,
-                '--dto-generator-namespace' => 'MyApp\Shared\DtoTools',
+                '--runtime-services-directory' => $commonDir,
+                '--runtime-services-namespace' => 'MyApp\Shared\DtoTools',
             ]);
 
             $this->assertSame(0, $exitCode);

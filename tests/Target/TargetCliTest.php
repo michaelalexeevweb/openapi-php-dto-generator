@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Target;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Exception\InvalidOptionException;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -56,6 +57,34 @@ final class TargetCliTest extends TestCase
         $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
         $this->assertStringContainsString('--attributes was removed in 3.0: use --mode', $display);
         $this->assertStringContainsString('UPGRADE-3.0.md', $display);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('renamedOptions')]
+    public function testARenamedOptionFailsWithAPointerToItsNewName(array $options, string $message): void
+    {
+        $tester = $this->generate($options);
+
+        $this->assertSame(1, $tester->getStatusCode());
+        $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
+        $this->assertStringContainsString($message, $display);
+        $this->assertStringContainsString('UPGRADE-3.0.md', $display);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function renamedOptions(): iterable
+    {
+        $directory = 'Option --dto-generator-directory was renamed in 3.0: use --runtime-services-directory';
+        yield 'directory without a value' => [['--dto-generator-directory' => null], $directory];
+        yield 'directory with a value' => [['--dto-generator-directory' => 'Common'], $directory];
+        yield 'namespace' => [
+            ['--dto-generator-namespace' => 'Gadgets\Common'],
+            'Option --dto-generator-namespace was renamed in 3.0: use --runtime-services-namespace',
+        ];
     }
 
     public function testAnUnknownModeFails(): void

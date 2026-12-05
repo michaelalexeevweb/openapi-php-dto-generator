@@ -353,7 +353,7 @@ PSR-7 support requires the bridge in your project:
 composer require symfony/psr-http-message-bridge
 ```
 
-When vendoring the runtime into your project (`--dto-generator-directory`), pass `--with-psr7` to
+When vendoring the runtime into your project (`--runtime-services-directory`), pass `--with-psr7` to
 also copy `DtoDeserializerPsr7` alongside the other runtime services.
 
 ### Laravel
@@ -433,7 +433,7 @@ stay within 128 KB.
 ## Trade-offs
 
 - The DTOs depend on this package at runtime (or on a vendored copy of the services — see
-  `--dto-generator-directory`).
+  `--runtime-services-directory`).
 - Validation failures are one aggregated exception, not a `ConstraintViolationList`. A Symfony
   application that wants violations should use [Symfony mode](README.symfony.md).
 - A map normalizes to `stdClass` so it always encodes as a JSON object — an empty one as `{}`,

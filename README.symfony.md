@@ -600,7 +600,7 @@ own (with the route's `requirements` for its pattern), or through a DTO of its o
 public function show(int $widgetId, #[MapQueryString] ?WidgetsGetQueryParams $query = null): Response
 ```
 
-An operation with no query parameters gets no class at all. `--dto-generator-directory` is ignored
+An operation with no query parameters gets no class at all. `--runtime-services-directory` is ignored
 in this mode: it copies the runtime mode's services, which these DTOs never use.
 
 A list of numbers or booleans in the query (`?ids[]=1&ids[]=22`) arrives from Symfony as strings:

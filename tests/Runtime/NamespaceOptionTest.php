@@ -83,8 +83,8 @@ final class NamespaceOptionTest extends TestCase
         yield 'an empty segment' => [['--namespace' => 'Zoo\\\Gen'], '--namespace'];
         yield 'a segment starting with a digit' => [['--namespace' => 'Zoo\9Gen'], '--namespace'];
         yield 'the services namespace' => [
-            ['--namespace' => 'Zoo\Gen', '--dto-generator-directory' => 'gen/Common', '--dto-generator-namespace' => 'Svc;echo "x";//'],
-            '--dto-generator-namespace',
+            ['--namespace' => 'Zoo\Gen', '--runtime-services-directory' => 'gen/Common', '--runtime-services-namespace' => 'Svc;echo "x";//'],
+            '--runtime-services-namespace',
         ];
         yield 'a referenced document namespace' => [
             ['--namespace' => 'Zoo\Gen', '--ref' => ['shared=gen/Shared=Zoo\Shared;echo "x";//']],
@@ -131,7 +131,7 @@ final class NamespaceOptionTest extends TestCase
         yield 'underscore and digits' => [['--namespace' => '_Zoo\V2'], '_Zoo\V2'];
         yield 'derived from the directory' => [[], 'Gen'];
         yield 'with a services namespace' => [
-            ['--namespace' => 'Zoo\Gen', '--dto-generator-directory' => 'gen/Common', '--dto-generator-namespace' => 'Zoo\Gen\Common'],
+            ['--namespace' => 'Zoo\Gen', '--runtime-services-directory' => 'gen/Common', '--runtime-services-namespace' => 'Zoo\Gen\Common'],
             'Zoo\Gen',
         ];
         yield 'with a referenced document namespace' => [

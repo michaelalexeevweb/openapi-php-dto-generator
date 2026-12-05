@@ -188,11 +188,15 @@ PHP;
 
     /**
      * The `use` line of a generated trait, recorded for the class being rendered so its namespace gets a
-     * copy of the trait.
+     * copy of the trait. With `--traits-directory` the one shared copy is named fully qualified, and the
+     * file's imports turn it into a `use` at the top (aliased if a class of the namespace has the name).
      */
     private function generatedTraitUse(string $traitName): string
     {
         $this->renderedClassTraits[$traitName] = true;
+        if ($this->traitsPlacement !== null) {
+            return '    use \\' . $this->traitsPlacement['namespace'] . '\\' . $traitName . ';';
+        }
 
         return '    use ' . $traitName . ';';
     }
@@ -258,9 +262,17 @@ PHP;
             return $php;
         }
 
-        return $uses === []
-            ? (string)preg_replace('/^' . preg_quote(self::GENERATED_TRAIT_USES_PLACEHOLDER, '/') . '\n\n?/m', '', $php)
-            : str_replace(self::GENERATED_TRAIT_USES_PLACEHOLDER, implode("\n", $uses), $php);
+        if ($uses === []) {
+            return (string)preg_replace('/^' . preg_quote(self::GENERATED_TRAIT_USES_PLACEHOLDER, '/') . '\n\n?/m', '', $php);
+        }
+        $php = str_replace(self::GENERATED_TRAIT_USES_PLACEHOLDER, implode("\n", $uses), $php);
+        if ($this->traitsPlacement === null) {
+            return $php;
+        }
+        // The file's imports were written before the shared traits were named in it.
+        $namespace = preg_match('/^namespace ([\w\\\]+);$/m', $php, $declared) === 1 ? $declared[1] : '';
+
+        return QualifiedNameImports::apply(php: $php, reservedShortNames: $this->generatedClassNamesIn($namespace));
     }
 
     /**
@@ -363,7 +375,7 @@ declare(strict_types=1);
 {$purpose}
  *
  * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
- * next to the DTOs that need it, the same bytes from every run.
+ * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
  */
 trait {$traitName}
 {

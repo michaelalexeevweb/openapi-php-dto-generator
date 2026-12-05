@@ -14,7 +14,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 /**
  * A document and the files beside it may come from someone else; the directories a run reads from and
  * writes to are the user's. A `$ref` reads only below the root document's directory or from a directory
- * a `--ref` names, and every generated file lands in `--directory`, `--dto-generator-directory` or a
+ * a `--ref` names, and every generated file lands in `--directory`, `--runtime-services-directory` or a
  * `--ref` target — a document's file NAME once picked an ancestor of `--directory` to write into.
  */
 final class ReferenceConfinementTest extends TestCase
@@ -345,7 +345,7 @@ final class ReferenceConfinementTest extends TestCase
 
     /**
      * Where the rebased directory is inside a directory the user chose — here the runtime services'
-     * `--dto-generator-directory` — the convention still places the classes there.
+     * `--runtime-services-directory` — the convention still places the classes there.
      */
     public function testCommonConventionInsideAChosenDirectoryStillApplies(): void
     {
@@ -359,8 +359,8 @@ final class ReferenceConfinementTest extends TestCase
             '--file' => $this->root . '/spec/module.yaml',
             '--directory' => 'gen/Module/Schemas',
             '--namespace' => 'Shop\Gen\Module\Schemas',
-            '--dto-generator-directory' => 'gen/Common',
-            '--dto-generator-namespace' => 'Shop\Gen\Common',
+            '--runtime-services-directory' => 'gen/Common',
+            '--runtime-services-namespace' => 'Shop\Gen\Common',
         ]);
 
         $this->assertSame(0, $exitCode, $tester->getDisplay());

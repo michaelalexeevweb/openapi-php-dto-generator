@@ -27,6 +27,8 @@ This file starts at 2.9.0. Notes for every earlier tag are the
 - yii3: constructor with named arguments
 - yii3: 3.0 exclusive bound native
 - union enum-ref allOf branch kept
+- --dto-generator-* renamed --runtime-services-*
+- framework: --traits-directory shares traits
 - runtime: tuple tail past prefix
 - every nullable enum: enum class
 - runtime: other-file union component built
@@ -80,6 +82,12 @@ code and what to change in your own code, is in **[UPGRADE-3.0.md](UPGRADE-3.0.m
   Without a version the target is the minimum one (PHP 8.3, symfony 7.4, Laravel 11.1, laravel-data 4.23,
   yii3's oldest) — the same output as before. Nothing is read from composer.json: the same command writes
   the same code on any machine, and a newer feature is on only when its version is named;
+- CLI: `--dto-generator-directory` / `--dto-generator-namespace` are renamed `--runtime-services-directory` /
+  `--runtime-services-namespace` (the old names exit 1 with a pointer to the new ones). New for the framework
+  modes: `--traits-directory` / `--traits-namespace` write the shared `OpenApi<Mode>Validation` and
+  `OpenApi<Mode>WireFormat` traits once, imported by every DTO, instead of one identical copy per namespace
+  of DTOs. Without them the traits stay next to the DTOs. Each option is ignored with a warning in the
+  other kind of mode;
 - symfony, target symfony/serializer 8.2+: a list or map whose item is one discriminated union component
   beside `string` / `boolean` members is typed `array<Shape|string>` with `#[Assert\Valid]`; the serializer
   builds the members through the discriminator, where a bare `array` held decoded items. Verdicts unchanged;

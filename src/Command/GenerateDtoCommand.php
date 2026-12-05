@@ -468,7 +468,7 @@ final class GenerateDtoCommand extends Command
     private array $ownedOutputDirectories = [];
 
     /**
-     * Runtime services an earlier version vendored into `--dto-generator-directory` and this one no
+     * Runtime services an earlier version vendored into `--runtime-services-directory` and this one no
      * longer copies: removed from that directory, where they would otherwise stay behind and keep
      * referencing classes that are gone.
      *
@@ -485,12 +485,20 @@ final class GenerateDtoCommand extends Command
 
     /**
      * Directories the user chose for this run besides `--directory` and the `--ref` targets — the
-     * runtime services' `--dto-generator-directory`. The `common` convention may place classes inside
+     * runtime services' `--runtime-services-directory`. The `common` convention may place classes inside
      * them, see `assertCommonTargetChosen()`.
      *
      * @var list<string>
      */
     private array $extraOutputRoots = [];
+
+    /**
+     * `--traits-directory` and its namespace: where the framework modes' traits are written once, for
+     * every DTO to import. Null: one copy next to the DTOs of each namespace.
+     *
+     * @var array{directory: string, namespace: string}|null
+     */
+    private ?array $traitsPlacement = null;
 
     public ?Environment $twig = null;
 
@@ -790,6 +798,18 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
+     * Write the framework modes' traits once into `$directory` under `$namespace`, imported by every DTO,
+     * as `--traits-directory` / `--traits-namespace` do.
+     */
+    public function useSharedTraits(string $directory, string $namespace): void
+    {
+        $this->traitsPlacement = [
+            'directory' => rtrim($directory, '/'),
+            'namespace' => $this->assertNamespaceName(namespace: trim($namespace, '\\'), source: 'The traits namespace'),
+        ];
+    }
+
+    /**
      * Whether the PHP running the generator parses the syntax the target writes — false on 8.3 for an
      * `--php=8.4` target. The output is the same either way; only the publisher's parse check is skipped.
      */
@@ -818,15 +838,37 @@ final class GenerateDtoCommand extends Command
             description: 'Namespace for generated DTO classes (overrides directory-derived namespace)',
         );
         $this->addOption(
+            name: 'runtime-services-directory',
+            mode: InputOption::VALUE_OPTIONAL,
+            description: 'With --mode=runtime: copy the runtime services into this directory (absolute, or relative to the working directory; without a value, Common inside --directory) instead of using them from vendor/',
+            default: false,
+        );
+        $this->addOption(
+            name: 'runtime-services-namespace',
+            mode: InputOption::VALUE_REQUIRED,
+            description: 'Namespace for the copied runtime services (derived from --runtime-services-directory if omitted)',
+        );
+        $this->addOption(
+            name: 'traits-directory',
+            mode: InputOption::VALUE_REQUIRED,
+            description: 'With a framework mode: write the shared traits (OpenApi<Mode>Validation, OpenApi<Mode>WireFormat) once into this directory (absolute, or relative to the working directory) instead of one copy next to the DTOs of every namespace',
+        );
+        $this->addOption(
+            name: 'traits-namespace',
+            mode: InputOption::VALUE_REQUIRED,
+            description: 'Namespace for the shared traits of --traits-directory (derived from the directory if omitted)',
+        );
+        // Renamed in 3.0; registered only to answer with the new name.
+        $this->addOption(
             name: 'dto-generator-directory',
             mode: InputOption::VALUE_OPTIONAL,
-            description: 'Copy DTO generator services to specified subdirectory (can be absolute path)',
+            description: 'Removed in 3.0: use --runtime-services-directory (see UPGRADE-3.0.md)',
             default: false,
         );
         $this->addOption(
             name: 'dto-generator-namespace',
             mode: InputOption::VALUE_REQUIRED,
-            description: 'Custom namespace for DTO generator services',
+            description: 'Removed in 3.0: use --runtime-services-namespace (see UPGRADE-3.0.md)',
         );
         $this->addOption(
             name: 'mode',
@@ -896,6 +938,13 @@ final class GenerateDtoCommand extends Command
             $io->error('Option --attributes was removed in 3.0: use --mode=<mode>[:<version>] instead (--attributes=symfony is --mode=symfony). See UPGRADE-3.0.md.');
             return Command::FAILURE;
         }
+        foreach (['dto-generator-directory' => 'runtime-services-directory', 'dto-generator-namespace' => 'runtime-services-namespace'] as $removed => $renamed) {
+            if ($input->hasParameterOption('--' . $removed)) {
+                $io->error(sprintf('Option --%s was renamed in 3.0: use --%s instead. See UPGRADE-3.0.md.', $removed, $renamed));
+
+                return Command::FAILURE;
+            }
+        }
         $modeOption = $input->getOption('mode');
         $phpOption = $input->getOption('php');
         try {
@@ -932,7 +981,7 @@ final class GenerateDtoCommand extends Command
             return Command::FAILURE;
         }
 
-        $dtoGeneratorDirectoryOption = $input->getOption('dto-generator-directory');
+        $dtoGeneratorDirectoryOption = $input->getOption('runtime-services-directory');
         $dtoGeneratorDirectory = null;
         $dtoGeneratorNamespace = null;
 
@@ -940,13 +989,13 @@ final class GenerateDtoCommand extends Command
             $dtoGeneratorDirectory = is_string($dtoGeneratorDirectoryOption)
                 ? $dtoGeneratorDirectoryOption
                 : 'Common';
-            $dtoGeneratorNamespaceOption = $input->getOption('dto-generator-namespace');
+            $dtoGeneratorNamespaceOption = $input->getOption('runtime-services-namespace');
             $dtoGeneratorNamespace = is_string($dtoGeneratorNamespaceOption)
                 ? $dtoGeneratorNamespaceOption
                 : null;
             if ($dtoGeneratorNamespace !== null && trim($dtoGeneratorNamespace) !== '') {
                 try {
-                    $this->assertNamespaceName(namespace: trim($dtoGeneratorNamespace, '\\'), source: '--dto-generator-namespace');
+                    $this->assertNamespaceName(namespace: trim($dtoGeneratorNamespace, '\\'), source: '--runtime-services-namespace');
                 } catch (RuntimeException $exception) {
                     $io->error($exception->getMessage());
 
@@ -959,6 +1008,14 @@ final class GenerateDtoCommand extends Command
             if ($dtoGeneratorNamespace === null && $dtoGeneratorDirectory !== 'Common') {
                 $dtoGeneratorNamespace = $this->directoryToNamespace($dtoGeneratorDirectory);
             }
+        }
+
+        try {
+            $traitsPlacement = $this->traitsPlacementOption($input);
+        } catch (RuntimeException $exception) {
+            $io->error($exception->getMessage());
+
+            return Command::FAILURE;
         }
 
         $refPairs = $this->stringListOption($input, 'ref');
@@ -992,6 +1049,7 @@ final class GenerateDtoCommand extends Command
                         dtoGeneratorDirectory: $dtoGeneratorDirectory,
                         dtoGeneratorNamespace: $dtoGeneratorNamespace,
                         withPsr7: $withPsr7,
+                        traitsPlacement: $mode === self::ATTRIBUTE_MODE_RUNTIME ? null : $traitsPlacement,
                     );
                 } catch (RuntimeException $exception) {
                     if (!$this->isRefMask($file)) {
@@ -1004,7 +1062,7 @@ final class GenerateDtoCommand extends Command
                 }
 
                 // Two documents may emit the same file — a --ref'd document both of them use, the
-                // services of a shared --dto-generator-directory — and the same bytes twice are one
+                // services of a shared --runtime-services-directory — and the same bytes twice are one
                 // file. Different bytes at one path would leave whichever came last.
                 foreach ($generated['files'] as $path => $content) {
                     if (array_key_exists($path, $files) && $files[$path] !== $content) {
@@ -1041,11 +1099,16 @@ final class GenerateDtoCommand extends Command
                     $mode,
                 );
             }
-            if ($dtoGeneratorDirectory !== null && $mode !== self::ATTRIBUTE_MODE_RUNTIME) {
+            if (($dtoGeneratorDirectory !== null || $input->getOption('runtime-services-namespace') !== null) && $mode !== self::ATTRIBUTE_MODE_RUNTIME) {
                 $warnings[] = sprintf(
-                    'Option --dto-generator-directory is ignored with --mode=%s: those DTOs use no runtime services.',
+                    'Options --runtime-services-directory and --runtime-services-namespace are ignored with --mode=%s: those DTOs use no runtime services.',
                     $mode,
                 );
+            }
+            if (($traitsPlacement !== null || $input->getOption('traits-namespace') !== null) && $mode === self::ATTRIBUTE_MODE_RUNTIME) {
+                $warnings[] = 'Options --traits-directory and --traits-namespace are ignored with --mode=runtime: its DTOs use no generated traits.';
+            } elseif ($traitsPlacement === null && $input->getOption('traits-namespace') !== null) {
+                $warnings[] = 'Option --traits-namespace is ignored without --traits-directory: the traits are written next to the DTOs that use them.';
             }
             (new GeneratedFilePublisher())->publish(
                 files: $files,
@@ -1067,7 +1130,7 @@ final class GenerateDtoCommand extends Command
 
         if ($withPsr7 && $mode === self::ATTRIBUTE_MODE_RUNTIME && $dtoGeneratorDirectory === null) {
             // Nothing is copied without a directory to copy into; the note said "copied" all the same.
-            $io->warning('Option --with-psr7 is ignored without --dto-generator-directory: the runtime services are used from vendor/, where DtoDeserializerPsr7 already is.');
+            $io->warning('Option --with-psr7 is ignored without --runtime-services-directory: the runtime services are used from vendor/, where DtoDeserializerPsr7 already is.');
         } elseif ($withPsr7 && $mode === self::ATTRIBUTE_MODE_RUNTIME) {
             $io->note(
                 message: 'PSR-7 deserializer copied. Install the bridge in your project: '
@@ -1225,6 +1288,7 @@ final class GenerateDtoCommand extends Command
      * the next, so a mask run gives exactly what one run per document would.
      *
      * @param array{file: string, directory: string, namespace: string} $document
+     * @param array{directory: string, namespace: string}|null $traitsPlacement
      * @return array{files: array<string, string>, ownedDirectories: list<string>, staleFiles: list<string>, warnings: list<string>, count: int, readFiles: list<string>}
      */
     private function generateDocument(
@@ -1234,9 +1298,11 @@ final class GenerateDtoCommand extends Command
         ?string $dtoGeneratorDirectory,
         ?string $dtoGeneratorNamespace,
         bool $withPsr7,
+        ?array $traitsPlacement = null,
     ): array {
         $worker = clone $this;
         $worker->deferOutputPublication = true;
+        $worker->traitsPlacement = $traitsPlacement;
         $outputDirectory = $this->resolveOutputDirectory($document['directory']);
 
         $servicesNamespace = null;
@@ -1288,6 +1354,34 @@ final class GenerateDtoCommand extends Command
             // one holding the root document.
             'readFiles' => array_keys($worker->externalDocSchemas),
         ];
+    }
+
+    /**
+     * Where `--traits-directory` writes the framework modes' traits, once for every DTO: the directory
+     * (absolute, or from the working directory) and its namespace — `--traits-namespace`, else derived
+     * from the directory as the runtime services' namespace is. Null without the option: each namespace
+     * of DTOs then gets its own copy.
+     *
+     * @return array{directory: string, namespace: string}|null
+     */
+    private function traitsPlacementOption(InputInterface $input): ?array
+    {
+        $directoryOption = $input->getOption('traits-directory');
+        if (!is_string($directoryOption)) {
+            return null;
+        }
+        $directory = trim($directoryOption);
+        if ($directory === '') {
+            throw new RuntimeException('Option --traits-directory cannot be empty. Example: --traits-directory=src/Generated/Traits');
+        }
+        $namespaceOption = $input->getOption('traits-namespace');
+        $namespace = is_string($namespaceOption) ? trim(trim($namespaceOption), '\\') : '';
+        // The global namespace is no place for them: a DTO there could not import a trait of that name.
+        $namespace = $namespace !== ''
+            ? $this->assertNamespaceName(namespace: $namespace, source: '--traits-namespace')
+            : $this->directoryToNamespace($directory);
+
+        return ['directory' => $this->resolveOutputDirectory($directory), 'namespace' => $namespace];
     }
 
     /**
@@ -2749,7 +2843,7 @@ final class GenerateDtoCommand extends Command
         }
         // The default `<output>/Common` is the generator's own and is regenerated whole. A directory
         // the user names is shared, not owned: it may hold the consumer's own classes, or be the
-        // project itself (`--dto-generator-directory=.`), so each service file replaces only itself,
+        // project itself (`--runtime-services-directory=.`), so each service file replaces only itself,
         // and a service a later run no longer copies stays behind.
         $this->publishGeneratedFiles(
             files: $pendingFiles,
@@ -2809,7 +2903,7 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
-     * Where `--dto-generator-directory` puts the runtime services: an absolute path as is, the default
+     * Where `--runtime-services-directory` puts the runtime services: an absolute path as is, the default
      * `Common` inside the output directory, any other relative path from the working directory.
      */
     private function dtoGeneratorDirectoryPath(string $outputDirectory, string $dtoGeneratorDirectory): string
@@ -3923,7 +4017,13 @@ final class GenerateDtoCommand extends Command
         }
 
         // One copy of each of the mode's traits next to the DTOs that `use` it — a `--ref` placement gets
-        // its own. Queued after every class, so a schema class of the same name is already known.
+        // its own — or one in `--traits-directory` for all of them. Queued after every class, so a schema
+        // class of the same name is already known.
+        if ($this->traitsPlacement !== null) {
+            foreach ($traitPlacements as $traitName => $placements) {
+                $traitPlacements[$traitName] = [$this->traitsPlacement['namespace'] => $this->traitsPlacement['directory']];
+            }
+        }
         ksort($traitPlacements);
         foreach ($traitPlacements as $traitName => $placements) {
             foreach ($placements as $namespace => $outputDirectory) {
@@ -4762,7 +4862,7 @@ final class GenerateDtoCommand extends Command
      * document's file name — not the user — chose that segment: `api.yaml` against
      * `src/Api/Generated/Petstore` rebased `Api`, two levels above `--directory`, and replaced another
      * tree's generated class. So the rebased directory has to lie inside one the user chose:
-     * `--directory`, `--dto-generator-directory` or a `--ref` target. Otherwise the run stops before
+     * `--directory`, `--runtime-services-directory` or a `--ref` target. Otherwise the run stops before
      * anything is written, naming the `--ref` that places the classes exactly there.
      */
     private function assertCommonTargetChosen(string $sourceFile, string $target): void
@@ -14896,7 +14996,7 @@ final class GenerateDtoCommand extends Command
             // `UnsetValue` is the exception, and not because of the emitter: DtoDeserializer
             // recognises the sentinel by SHORT name (`str_ends_with($typeName, '\UnsetValue')`),
             // deliberately, so that a sentinel copied into the user's own namespace by
-            // `--dto-generator-namespace` is still recognised. A document schema of that name falls
+            // `--runtime-services-namespace` is still recognised. A document schema of that name falls
             // under the same test and is skipped instead of hydrated, whatever the emitted file says.
             self::ATTRIBUTE_MODE_RUNTIME => [
                 'UnsetValue' => 'the sentinel every optional property defaults to, which the '

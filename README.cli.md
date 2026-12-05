@@ -17,7 +17,7 @@ Back to the [README](README.md).
 ## Generate DTO classes from YAML OpenAPI spec
 
 **Default — use the runtime services straight from the installed package.** Omit the
-`--dto-generator-*` options: the generated DTOs reference the runtime classes from
+`--runtime-services-*` options: the generated DTOs reference the runtime classes from
 `vendor/` (`OpenapiPhpDtoGenerator\Contract\…`), so nothing is copied and updates come
 through `composer update`:
 
@@ -29,7 +29,7 @@ composer openapi:generate-dto -- \
 ```
 
 **Optional — vendor a private copy of the runtime services** into your project (e.g. to
-commit them or decouple from the package). Pass `--dto-generator-directory`; the generated
+commit them or decouple from the package). Pass `--runtime-services-directory`; the generated
 DTOs then reference that copied namespace instead of `vendor/`:
 
 ```bash
@@ -37,9 +37,40 @@ composer openapi:generate-dto -- \
   --file=OpenApiExamples/example-3.0.yaml \
   --directory=generated/test \
   --namespace=Generated\\Test \
-  --dto-generator-directory=Common \
-  --dto-generator-namespace=Generated\\Common
+  --runtime-services-directory=Common \
+  --runtime-services-namespace=Generated\\Common
 ```
+
+**Framework modes — one copy of the shared traits.** A symfony, laravel, laravel-data or yii3 DTO keeps
+its own schema in constants and `use`s the mode's traits (`OpenApi<Mode>Validation`,
+`OpenApi<Mode>WireFormat`) for the code every DTO shares. By default each namespace of DTOs gets its own
+copy next to them — with many documents or `--ref` targets that is one identical copy per namespace.
+`--traits-directory` writes them once instead, and every DTO imports them from there:
+
+```bash
+composer openapi:generate-dto -- \
+  --file=specs/orders/api.yml \
+  --directory=src/Generated/Orders \
+  --namespace=App\\Generated\\Orders \
+  --mode=symfony \
+  --traits-directory=src/Generated/Traits \
+  --traits-namespace=App\\Generated\\Traits
+```
+
+```php
+namespace App\Generated\Orders;
+
+use App\Generated\Traits\OpenApiSymfonyValidation;
+
+final class Order
+{
+    use OpenApiSymfonyValidation;
+```
+
+A trait's bytes depend only on the mode and the target versions, never on the document, so every run and
+every document that points at the same directory writes the same file. The directory is shared, not
+owned: only the trait files are written there, a file of that name that is not generated is refused, and
+a schema class of the same name in the traits namespace stops the run.
 
 Parameters:
 
@@ -48,12 +79,15 @@ Parameters:
 | `--file` | `-f` | ✅ | Path to OpenAPI spec file (YAML or JSON), or a mask (`specs/*/api.yml`) that generates every matching document in one run, with `{1}`, `{2}`… in `--directory` and `--namespace` — see [Many documents in one run](#many-documents-in-one-run). |
 | `--directory` | `-d` | ✅ | Output directory for generated DTOs. It is regenerated whole — what is not generated is deleted — so it must hold nothing else: the working directory or one above it, a project root (`.git`, `composer.json`) and a directory holding the document are refused. |
 | `--namespace` | | | Explicit DTO namespace (derived from `--directory` if omitted) |
-| `--dto-generator-directory` | | | **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. |
-| `--dto-generator-namespace` | | | Namespace for the copied runtime services. Only has effect together with `--dto-generator-directory`. |
+| `--runtime-services-directory` | | | Runtime mode. **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. Ignored with a warning in the framework modes. Was `--dto-generator-directory` in 2.x. |
+| `--runtime-services-namespace` | | | Namespace for the copied runtime services. Only has effect together with `--runtime-services-directory`; derived from the directory if omitted. Was `--dto-generator-namespace` in 2.x. |
+| `--traits-directory` | | | Framework modes. Write the mode's shared traits (`OpenApi<Mode>Validation`, `OpenApi<Mode>WireFormat`) once into this directory — relative to the current working directory, or absolute — and import them into every DTO, instead of one copy next to the DTOs of each namespace (the default). See [Framework modes — one copy of the shared traits](#generate-dto-classes-from-yaml-openapi-spec). Ignored with a warning in runtime mode. |
+| `--traits-namespace` | | | Namespace of `--traits-directory`; derived from the directory if omitted (`src/Generated/Traits` → `Src\Generated\Traits`). |
+| `--dto-generator-directory`, `--dto-generator-namespace` | | | **Renamed in 3.0** — fail with exit code 1. Use `--runtime-services-directory` / `--runtime-services-namespace`. |
 | `--mode` | | | Generation mode, optionally with the lowest version of its framework the code must run on: `<mode>[:<version>]`. Modes: `runtime` (default — DTOs use this library's runtime), `symfony` (DTOs decorated with Symfony Validator/Serializer attributes), `laravel` (a plain DTO plus a `FormRequest` with `rules()`), `laravel-data` (one `spatie/laravel-data` class per schema) or `yii3` (a `yiisoft/input-http` class per schema). See [Five modes](README.md#five-modes). The version is a major (`symfony:8` = 8.0) or major.minor (`symfony:8.2`); `runtime` takes none. Without one, the oldest supported version — see [Target versions](#target-versions). A version below that floor (symfony 7.4, laravel 11.1, laravel-data 4.23) is refused with exit code 1: `--mode=symfony:7.1`, `laravel:10`, `laravel-data:3`. yii3 names no single package version, so its version is not checked. |
 | `--php` | | | The lowest PHP version the generated code must run on (`8.4`, `8.5`). Default and floor 8.3 — the generated code uses typed class constants, so `--php=8.2` or lower is refused with exit code 1. See [Target versions](#target-versions). |
 | `--attributes` | | | **Removed in 3.0** — fails with exit code 1. Use `--mode` (`--attributes=symfony` is `--mode=symfony`); see [UPGRADE-3.0](UPGRADE-3.0.md). |
-| `--with-psr7` | | | Also copy the PSR-7 deserializer (`DtoDeserializerPsr7`) when vendoring the runtime via `--dto-generator-directory`. Requires `symfony/psr-http-message-bridge` in the consuming project. |
+| `--with-psr7` | | | Also copy the PSR-7 deserializer (`DtoDeserializerPsr7`) when vendoring the runtime via `--runtime-services-directory`. Requires `symfony/psr-http-message-bridge` in the consuming project. |
 | `--symfony-path-params` | | | With `--mode=symfony`: also generate `<Operation>PathParams`, a DTO of the operation's path parameters, for a value resolver of your own. See [Path parameters as a DTO](README.symfony.md#path-parameters-as-a-dto). Ignored with a warning in other modes. |
 | `--laravel-form-request` / `--no-laravel-form-request` | | | With `--mode=laravel`: on by default. `--no-laravel-form-request` writes the DTOs without their `<Dto>FormRequest`, for a project with `illuminate/validation` but no `laravel/framework`. See [Without `laravel/framework`](README.laravel.md#without-laravelframework). Ignored with a warning in other modes. |
 | `--ref` | | | Placement for an external `$ref` spec file, directory **or mask**: `<refFileOrDir>=<directory>=<namespace>`. A directory key maps every ref'd file inside it; a mask (`specs/*/common`) maps every directory it matches, with `{1}`, `{2}`… in the directory and namespace — see [Masks](#masks). Repeatable. The older two-part `<refFileOrDir>=<directory>` still works and takes its namespace from `--ref-namespace`. |
@@ -72,12 +106,12 @@ Without `--ref`, a class from another document goes under the output directory, 
 gives: the document's directory relative to the root one, each segment in class-name case —
 `models/money.yml` becomes `<namespace>\Models` in `<directory>/Models/`. A `common` directory follows the
 `Common` convention instead when the output path has a segment to rebase it on, as long as the place it
-rebases to is inside a directory you chose (`--directory`, `--dto-generator-directory`, a `--ref` target).
+rebases to is inside a directory you chose (`--directory`, `--runtime-services-directory`, a `--ref` target).
 
 **A document may only read what you let it read, and only write where you said.** A `$ref` is resolved
 inside the root document's directory and below it; one that leaves it (`../shared/money.yml`, an absolute
 path, a link pointing out) is refused until you map that directory with `--ref`. Nothing a run writes lands
-outside `--directory`, `--dto-generator-directory` and the `--ref` targets: when the `common` convention
+outside `--directory`, `--runtime-services-directory`, `--traits-directory` and the `--ref` targets: when the `common` convention
 would, the run stops before writing and prints the `--ref` that puts the classes in that same place. Both
 guard against a document you did not write. To put a document's classes anywhere else — one place shared
 by several root documents, say — map its directory with `--ref`:
@@ -203,8 +237,8 @@ The result is what one run per document would give — every document is generat
 same options — in one process, published together:
 
 - a document that fails stops the run before anything is written, and the error names the document;
-- two documents may emit the same file — a `--ref`'d document both use, a shared `--dto-generator-directory`
-  — as long as the bytes are the same; different contents at one path stop the run;
+- two documents may emit the same file — a `--ref`'d document both use, a shared `--runtime-services-directory`
+  or `--traits-directory` — as long as the bytes are the same; different contents at one path stop the run;
 - a mask that matches no file, or a `{n}` past the mask's last wildcard segment (or with a plain `--file`),
   is refused before anything is generated;
 - each document's `--directory` belongs to the run as described below; the directory of a document that
