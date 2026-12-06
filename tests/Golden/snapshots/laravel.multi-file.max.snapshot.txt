@@ -1,4 +1,4 @@
-# laravel mode — 15 files, 6769 lines
+# laravel mode — 16 files, 7066 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -10,6 +10,7 @@
 # Gallery.php
 # OpenApiLaravelValidation.php
 # OpenApiLaravelWireFormat.php
+# Pebble.php
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiLaravelValidation.php
@@ -1097,7 +1098,8 @@ use function substr;
  * @phpstan-import-type SquarePayload from \GoldenCorpus\Square
  * @phpstan-import-type FramePayload from \GoldenCorpus\Frame
  * @phpstan-import-type PalettePayload from \GoldenCorpus\Shared\Palette
- * @phpstan-type GalleryPayload array{title: string, featured: CirclePayload|SquarePayload, frame: FramePayload, exhibits?: list<CirclePayload>, colour?: string, hex?: string, size?: int, palette?: PalettePayload, shade?: string, frameSize?: int}
+ * @phpstan-import-type PebblePayload from \GoldenCorpus\Pebble
+ * @phpstan-type GalleryPayload array{title: string, featured: CirclePayload|SquarePayload, frame: FramePayload, exhibits?: list<CirclePayload>, colour?: string, hex?: string, size?: int, palette?: PalettePayload, shade?: string, frameSize?: int, pebbles?: list<PebblePayload|null>}
  */
 final class Gallery implements JsonSerializable
 {
@@ -1276,6 +1278,7 @@ final class Gallery implements JsonSerializable
     /**
      * @param ?array<Circle> $exhibits
      * @param ?string $hex Example: #a1b2c3
+     * @param ?array<?Pebble> $pebbles
      */
     public function __construct(
         private readonly string $title,
@@ -1288,6 +1291,7 @@ final class Gallery implements JsonSerializable
         private readonly ?Palette $palette = null,
         private readonly ?Colour $shade = null,
         private readonly ?int $frameSize = null,
+        private readonly ?array $pebbles = null,
     ) {
         if ($exhibits !== null) {
             $this->providedOpenApiKeys[] = 'exhibits';
@@ -1309,6 +1313,9 @@ final class Gallery implements JsonSerializable
         }
         if ($frameSize !== null) {
             $this->providedOpenApiKeys[] = 'frameSize';
+        }
+        if ($pebbles !== null) {
+            $this->providedOpenApiKeys[] = 'pebbles';
         }
     }
 
@@ -1335,6 +1342,8 @@ final class Gallery implements JsonSerializable
                 'palette' => self::withOpenApiBlankStrings(['sometimes', 'array']),
                 'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Colour::class)]),
                 'frameSize' => self::withOpenApiBlankStrings(['sometimes', 'integer', 'min:1', 'max:100']),
+                'pebbles' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'pebbles.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
             ],
             self::openApiNestedParts()['rules'],
         );
@@ -1352,6 +1361,7 @@ final class Gallery implements JsonSerializable
             Frame::openApiNestedValidation('frame', [self::class]),
             Circle::openApiNestedValidation('exhibits.*', [self::class]),
             Palette::openApiNestedValidation('palette', [self::class]),
+            Pebble::openApiNestedValidation('pebbles.*', [self::class]),
         ];
 
         return [
@@ -1391,12 +1401,15 @@ final class Gallery implements JsonSerializable
                     $prefix . '.palette' => self::withOpenApiBlankStrings(['array']),
                     $prefix . '.shade' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
                     $prefix . '.frameSize' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
+                    $prefix . '.pebbles' => self::withOpenApiBlankStrings(['list']),
+                    $prefix . '.pebbles.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
                 ],
                 'objectPaths' => [
                     $prefix . '.featured',
                     $prefix . '.frame',
                     $prefix . '.exhibits.*',
                     $prefix . '.palette',
+                    $prefix . '.pebbles.*',
                 ],
                 'scalarPaths' => [
                     $prefix . '.size' => 'integer',
@@ -1406,6 +1419,7 @@ final class Gallery implements JsonSerializable
             Frame::openApiNestedValidation($prefix . '.frame', $visited),
             Circle::openApiNestedValidation($prefix . '.exhibits.*', $visited),
             Palette::openApiNestedValidation($prefix . '.palette', $visited),
+            Pebble::openApiNestedValidation($prefix . '.pebbles.*', $visited),
         ];
 
         return [
@@ -1425,6 +1439,7 @@ final class Gallery implements JsonSerializable
         'frame',
         'exhibits.*',
         'palette',
+        'pebbles.*',
     ];
 
     /**
@@ -1607,6 +1622,7 @@ final class Gallery implements JsonSerializable
             palette: ($data['palette'] ?? null) === null ? null : Palette::fromValidated($data['palette']),
             shade: ($data['shade'] ?? null) === null ? null : Colour::from($data['shade']),
             frameSize: ($data['frameSize'] ?? null) === null ? null : self::openApiIntValue($data['frameSize']),
+            pebbles: ($data['pebbles'] ?? null) === null ? null : array_map(static fn(?array $item): ?Pebble => $item === null ? null : Pebble::fromValidated($item), $data['pebbles']),
         );
         $dto->providedOpenApiKeys = array_keys($data);
 
@@ -1699,6 +1715,19 @@ final class Gallery implements JsonSerializable
     public function isFrameSizeProvided(): bool
     {
         return in_array('frameSize', $this->providedOpenApiKeys, true);
+    }
+
+    /**
+     * @return ?array<?Pebble>
+     */
+    public function getPebbles(): ?array
+    {
+        return $this->pebbles;
+    }
+
+    public function isPebblesProvided(): bool
+    {
+        return in_array('pebbles', $this->providedOpenApiKeys, true);
     }
 
     /**
@@ -1823,6 +1852,10 @@ final class Gallery implements JsonSerializable
 
         if ($this->isFrameSizeProvided()) {
             $result['frameSize'] = $this->frameSize;
+        }
+
+        if ($this->isPebblesProvided()) {
+            $result['pebbles'] = $this->pebbles === null ? null : array_map(static fn(?JsonSerializable $item): mixed => $item?->jsonSerialize(), array_values($this->pebbles));
         }
 
         return $result;
@@ -3963,6 +3996,273 @@ trait OpenApiLaravelWireFormat
     public function jsonSerialize(): array|object
     {
         return $this->toArray() ?: (object)[];
+    }
+}
+
+===== Pebble.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Illuminate\Validation\Validator;
+use JsonSerializable;
+use NoDiscard;
+use stdClass;
+
+use function array_keys;
+use function array_shift;
+use function array_unique;
+use function array_values;
+use function explode;
+use function get_object_vars;
+use function in_array;
+use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function is_string;
+use function json_decode;
+use function property_exists;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ * @see ../../../OpenApiExamples/example-multi-file/api.yaml
+ *
+ * Laravel mode: the class needs nothing installed — `rules()` is fed to an `illuminate/validation`
+ * validator, and `fromValidated()` builds this object from what it validated:
+ *
+ *     $validator = $factory->make($data, Pebble::rules());
+ *     Pebble::withValidator($validator, $rawBody);
+ *     $dto = Pebble::fromValidated($validator->validate());
+ *
+ * `validated()` returns only the keys the payload carried, which is what `isXxxProvided()` reads —
+ * so an absent optional field and one sent as `null` stay distinguishable (PATCH semantics).
+ *
+ * `PebblePayload` is the payload in wire form, as `fromValidated()` takes it.
+ *
+ * @phpstan-type PebblePayload array{size?: int}
+ */
+final class Pebble implements JsonSerializable
+{
+    use OpenApiLaravelWireFormat;
+
+    /**
+     * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
+     * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
+     * output and a key sent as null is written as null. A hand-built instance gets every optional
+     * argument that differs from its default: a response built in code must not lose a field it was
+     * given; every one with a schema default — the value is known either way; and every one the schema
+     * lets be null — the constructor cannot tell a `null` passed from one left out, so it writes what
+     * it holds. `withProvided()` names any other key the output needs.
+     *
+     * @var array<int, string>
+     */
+    private array $providedOpenApiKeys = [];
+
+    public function __construct(
+        private readonly ?int $size = null,
+    ) {
+        if ($size !== null) {
+            $this->providedOpenApiKeys[] = 'size';
+        }
+    }
+
+    /**
+     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
+     * what the request payload carries, not the PHP property names.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function rules(): array
+    {
+        return [
+            'size' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
+        ];
+    }
+
+    /**
+     * What this class adds to the validation of a payload that holds it at `$prefix`: its dotted rules —
+     * presence left out, no rule can say "required only if the parent has a value" — and the paths whose
+     * wire shape is checked against the raw body. A parent asks for it instead of repeating it under
+     * every path that reaches this class.
+     *
+     * @internal called by the generated classes that hold this one
+     * @param array<int, string> $visited the classes above this one; one already among them adds nothing
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    public static function openApiNestedValidation(string $prefix, array $visited): array
+    {
+        // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
+        return [
+            'rules' => [
+                $prefix . '.size' => self::withOpenApiBlankStrings(['integer']),
+            ],
+            'objectPaths' => [
+            ],
+            'scalarPaths' => [
+                $prefix . '.size' => 'integer',
+            ],
+        ];
+    }
+
+    /**
+     * Paths whose schema is `integer`, `number` or `boolean`, with that type. Laravel's rules for them
+     * accept `"5"` and, for a boolean, `0`/`1`/`"0"`/`"1"`; the raw JSON body is checked to refuse those
+     * the way the schema does. A `*` segment matches every index of an array.
+     *
+     * @var array<string, string>
+     */
+    private const array OPENAPI_SCALAR_PATHS = [
+        'size' => 'integer',
+    ];
+
+    /**
+     * The one type Laravel's rules cannot check: a JSON string or 0/1 where the schema says integer,
+     * number or boolean.
+     *
+     * Call it on the validator before it runs:
+     *
+     *     Pebble::withValidator($validator, $rawBody);
+     *
+     * `$rawJson` is the UNDECODED body: Laravel's `integer` rule passes `"5"`, and only the wire still
+     * says it was a string. Omit the argument and that check is skipped; everything else still runs.
+     */
+    public static function withValidator(Validator $validator, ?string $rawJson = null): void
+    {
+        // `validated()` otherwise rebuilds every container that has rules below it out of the leaves
+        // those rules reach: a list came back reordered when an empty item sat between non-empty ones,
+        // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
+        // sent; `fromValidated()` reads only the properties it declares.
+        $validator->excludeUnvalidatedArrayKeys = false;
+
+        $validator->after(static function (Validator $validator) use ($rawJson): void {
+            if ($rawJson !== null && $rawJson !== '') {
+                self::assertRawJsonShapes($validator, $rawJson);
+            }
+        });
+    }
+
+    /**
+     * Adds an error for every integer, number or boolean path the raw body sent as a string, a boolean
+     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's rules let through.
+     * A path a rule already failed is left alone, so one mistake is reported once.
+     */
+    private static function assertRawJsonShapes(Validator $validator, string $rawJson): void
+    {
+        // Decoded WITHOUT the assoc flag on purpose: that is what keeps a JSON object apart from a
+        // JSON array. Laravel's own `$validator->getData()` cannot answer this question.
+        $decoded = json_decode($rawJson, false);
+        if (!$decoded instanceof stdClass) {
+            return;
+        }
+
+        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
+            $segments = explode('.', (string)$path);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                // A JSON `true` passes Laravel's `integer` and `numeric` too: `filter_var()` reads it as 1.
+                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
+                // JSON encoder can write back.
+                $lenient = is_string($node)
+                    || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node))
+                    || (is_float($node) && !is_finite($node));
+                if ($lenient && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
+                }
+            }
+        }
+    }
+
+    /**
+     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
+     *
+     * @param array<int, string> $segments
+     * @return array<string, mixed>
+     */
+    private static function rawNodesAt(mixed $node, array $segments, string $path): array
+    {
+        if ($segments === []) {
+            return [$path => $node];
+        }
+
+        $segment = array_shift($segments);
+        if ($segment === '*') {
+            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
+            if ($node instanceof stdClass) {
+                $node = get_object_vars($node);
+            }
+            if (!is_array($node)) {
+                return [];
+            }
+
+            $found = [];
+            foreach ($node as $index => $item) {
+                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
+                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
+                    $found[$deepPath] = $deepNode;
+                }
+            }
+
+            return $found;
+        }
+
+        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
+            return [];
+        }
+
+        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
+    }
+
+    /**
+     * The object from its payload — the output of `$request->validated()`, or an array built in code: a
+     * key the array carries is written by `toArray()`, `null` included, and a key it leaves out is not.
+     *
+     * @param PebblePayload $data
+     */
+    public static function fromValidated(array $data): self
+    {
+        $dto = new self(
+            size: ($data['size'] ?? null) === null ? null : self::openApiIntValue($data['size']),
+        );
+        $dto->providedOpenApiKeys = array_keys($data);
+
+        return $dto;
+    }
+
+    public function getSize(): ?int
+    {
+        return $this->size;
+    }
+
+    public function isSizeProvided(): bool
+    {
+        return in_array('size', $this->providedOpenApiKeys, true);
+    }
+
+    /**
+     * A copy that reports these OpenAPI keys as provided — for an optional argument the constructor
+     * could not tell from an omitted one, such as an explicit `null` where the default is `null`.
+     */
+    #[NoDiscard]
+    public function withProvided(string ...$openApiNames): static
+    {
+        return clone($this, ['providedOpenApiKeys' => array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]))]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        $result = [];
+
+        if ($this->isSizeProvided()) {
+            $result['size'] = $this->size;
+        }
+
+        return $result;
     }
 }
 

@@ -1,4 +1,4 @@
-# symfony mode — 38 files, 5168 lines
+# symfony mode — 38 files, 5165 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -1353,11 +1353,8 @@ final class Gradient
     #[Ignore]
     private bool $stopsProvided = false;
 
-    /**
-     * @param Swatch $start
-     */
     public function __construct(
-        $start,
+        Swatch $start,
     ) {
         $this->start = $start;
     }

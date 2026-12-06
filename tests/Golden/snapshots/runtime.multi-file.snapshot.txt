@@ -1,4 +1,4 @@
-# runtime mode — 9 files, 2032 lines
+# runtime mode — 10 files, 2278 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -6,6 +6,7 @@
 # Frame.php
 # FrameMaterial.php
 # Gallery.php
+# Pebble.php
 # Shape.php
 # Shared/Colour.php
 # Shared/Palette.php
@@ -835,6 +836,11 @@ final class Gallery implements GeneratedDtoInterface, Stringable
     private bool $paletteProvided = false;
     private bool $shadeProvided = false;
     private bool $frameSizeProvided = false;
+    /**
+     * @var ?array<?Pebble>
+     */
+    private ?array $pebbles;
+    private bool $pebblesProvided = false;
 
     /**
      * @param ?array<Circle> $exhibits
@@ -844,6 +850,7 @@ final class Gallery implements GeneratedDtoInterface, Stringable
      * Constraints: minimum=1, maximum=100
      * @param int|UnsetValue|null $frameSize
      * Constraints: minimum=1, maximum=100
+     * @param ?array<?Pebble> $pebbles
      */
     public function __construct(
         private readonly string $title,
@@ -856,6 +863,7 @@ final class Gallery implements GeneratedDtoInterface, Stringable
         private readonly Palette|UnsetValue|null $palette = UnsetValue::UNSET,
         private readonly Colour|UnsetValue|null $shade = UnsetValue::UNSET,
         private readonly int|UnsetValue|null $frameSize = UnsetValue::UNSET,
+        array|UnsetValue|null $pebbles = UnsetValue::UNSET,
     ) {
         $this->titleProvided = true;
         $this->featuredProvided = true;
@@ -874,7 +882,10 @@ final class Gallery implements GeneratedDtoInterface, Stringable
         $this->shadeProvided = $shade !== UnsetValue::UNSET;
         // Track if parameter was explicitly passed
         $this->frameSizeProvided = $frameSize !== UnsetValue::UNSET;
+        // Track if parameter was explicitly passed
+        $this->pebblesProvided = $pebbles !== UnsetValue::UNSET;
         $this->exhibits = $exhibits !== UnsetValue::UNSET ? $exhibits : null;
+        $this->pebbles = $pebbles !== UnsetValue::UNSET ? $pebbles : null;
     }
 
     public function getTitle(): string
@@ -996,6 +1007,34 @@ final class Gallery implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * @return ?array<?Pebble>
+     */
+    public function getPebbles(): ?array
+    {
+        return $this->pebbles;
+    }
+
+    public function isPebblesProvided(): bool
+    {
+        return $this->pebblesProvided;
+    }
+
+    public function addItemToPebbles(?Pebble $item): void
+    {
+        if ($item === null) {
+            return;
+        }
+        if ($this->pebbles === null) {
+            $this->pebbles = [];
+        }
+        $this->pebbles[] = $item;
+        // Mark as provided if it wasn't explicitly passed to constructor
+        if (!$this->pebblesProvided) {
+            $this->pebblesProvided = true;
+        }
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -1024,6 +1063,9 @@ final class Gallery implements GeneratedDtoInterface, Stringable
         }
         if ($this->frameSizeProvided) {
             $result['frameSize'] = $this->getFrameSize();
+        }
+        if ($this->pebblesProvided) {
+            $result['pebbles'] = $this->pebbles === null ? null : array_values($this->pebbles);
         }
 
         return $result;
@@ -1220,6 +1262,21 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'arrayItemType' => '',
             ],
         ];
+        $map['pebbles'] = [
+            'getter' => 'getPebbles',
+            'type' => 'array',
+            'nullable' => true,
+            'metadata' => [
+                'openApiName' => 'pebbles',
+                'required' => false,
+                'in' => 'body',
+                'providedGetter' => 'isPebblesProvided',
+                'constraints' => $constraints['pebbles'] ?? [],
+                'writeOnly' => false,
+                'readOnly' => false,
+                'arrayItemType' => '?array<?Pebble>',
+            ],
+        ];
 
         return $map;
     }
@@ -1243,6 +1300,7 @@ final class Gallery implements GeneratedDtoInterface, Stringable
         $constraints['hex'] = ['type' => 'string', 'pattern' => '^#[0-9a-f]{6}$'];
         $constraints['size'] = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
         $constraints['frameSize'] = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
+        $constraints['pebbles'] = ['type' => 'array', 'items' => ['nullable' => true]];
 
         return $constraints;
     }
@@ -1297,6 +1355,8 @@ final class Gallery implements GeneratedDtoInterface, Stringable
         $valueOfShade = $givenShade ? $cast('shade', $data['shade'], $errors) : null;
         $givenFrameSize = array_key_exists('frameSize', $data);
         $valueOfFrameSize = $givenFrameSize ? $cast('frameSize', $data['frameSize'], $errors) : null;
+        $givenPebbles = array_key_exists('pebbles', $data);
+        $valueOfPebbles = $givenPebbles ? $cast('pebbles', $data['pebbles'], $errors) : null;
 
         if ($errors !== []) {
             throw new RuntimeException(implode("\n", array_unique(array_filter($errors))));
@@ -1316,6 +1376,195 @@ final class Gallery implements GeneratedDtoInterface, Stringable
             palette: $givenPalette ? $valueOfPalette : UnsetValue::UNSET,
             shade: $givenShade ? $valueOfShade : UnsetValue::UNSET,
             frameSize: $givenFrameSize ? $valueOfFrameSize : UnsetValue::UNSET,
+            pebbles: $givenPebbles ? $valueOfPebbles : UnsetValue::UNSET,
+        );
+
+        // No presence flags to raise here: the constructor already derives each one from whether its
+        // argument is the sentinel, and for every property this method passes exactly what the
+        // caller sent. Assigning them again was dead code in every generated class.
+        return $dto;
+    }
+}
+
+===== Pebble.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Closure;
+use JsonException;
+use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Contract\UnsetValue;
+use RuntimeException;
+use Stringable;
+
+use function array_filter;
+use function array_is_list;
+use function array_key_exists;
+use function array_unique;
+use function implode;
+use function is_string;
+use function json_encode;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * Spec: @see ../../../OpenApiExamples/example-multi-file/api.yaml
+ */
+final class Pebble implements GeneratedDtoInterface, Stringable
+{
+    /**
+     * The body keys this object was sent but declares no field for, with the values sent. Written by
+     * the deserializer, read when the object is validated; empty for an object built by hand.
+     *
+     * @var array<array-key, mixed>
+     */
+    private array $receivedUndeclaredKeys = [];
+
+    private bool $sizeProvided = false;
+
+    public function __construct(
+        private readonly int|UnsetValue|null $size = UnsetValue::UNSET,
+    ) {
+        // Track if parameter was explicitly passed
+        $this->sizeProvided = $size !== UnsetValue::UNSET;
+    }
+
+    public function getSize(): ?int
+    {
+        return $this->size !== UnsetValue::UNSET ? $this->size : null;
+    }
+
+    public function isSizeProvided(): bool
+    {
+        return $this->sizeProvided;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        $result = [];
+        if ($this->sizeProvided) {
+            $result['size'] = $this->getSize();
+        }
+
+        return $result;
+    }
+
+    /**
+     * The WIRE form, and the one place that knows this DTO is a `type: object`: an object with no
+     * value to write is `{}`, never `[]`. PHP cannot tell those apart — both are the empty array —
+     * so the empty case is cast here, where the schema is still known. `toArray()` keeps the honest
+     * PHP view and stays an array.
+     *
+     * @return array<string, mixed>|object
+     */
+    public function jsonSerialize(): array|object
+    {
+        $result = $this->toArray();
+
+        return array_is_list($result) ? (object)$result : $result;
+    }
+
+    /**
+     * @throws JsonException
+     */
+    public function toJson(): string
+    {
+        return json_encode(
+            $this->jsonSerialize(),
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+        );
+    }
+
+    public function __toString(): string
+    {
+        $json = json_encode($this->jsonSerialize(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return is_string($json) ? $json : '{}';
+    }
+
+    /**
+     * @return array<string, array{getter: string, type: string, nullable: bool, metadata: array<string, mixed>}>
+     */
+    public static function getNormalizationMap(): array
+    {
+        $constraints = self::getConstraints();
+
+        $map = [];
+        $map['size'] = [
+            'getter' => 'getSize',
+            'type' => 'int',
+            'nullable' => true,
+            'metadata' => [
+                'openApiName' => 'size',
+                'required' => false,
+                'in' => 'body',
+                'providedGetter' => 'isSizeProvided',
+                'constraints' => $constraints['size'] ?? [],
+                'writeOnly' => false,
+                'readOnly' => false,
+                'arrayItemType' => '',
+            ],
+        ];
+
+        return $map;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function getAliases(): array
+    {
+        return [];
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function getConstraints(): array
+    {
+        $constraints = [];
+        $constraints['size'] = ['type' => 'integer'];
+
+        return $constraints;
+    }
+
+    /**
+     * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
+     * call yourself.
+     *
+     * This method holds STRUCTURE only: which keys to look for, which are required, what to pass
+     * the constructor, which presence flags to raise. Every decision ABOUT A VALUE — casting, the
+     * OpenAPI field constraints, the wording of an error — stays in the deserializer and arrives
+     * through `$cast`. That is deliberate: the general loop and this method cannot answer
+     * differently about a value, because only one of them has an opinion.
+     *
+     * Emitted only for a schema this shape covers: every property a plain body field, no parameter
+     * source, no default, no `readOnly`, no inheritance, no discriminator.
+     *
+     * @internal
+     *
+     * @param array<string, mixed> $data
+     * @param Closure(string, mixed, array<int, string>): mixed $cast casts, and appends any problem to $errors
+     * @param array<int, string> $errors
+     */
+    public static function hydrateFast(array $data, Closure $cast, array &$errors): self
+    {
+        $givenSize = array_key_exists('size', $data);
+        $valueOfSize = $givenSize ? $cast('size', $data['size'], $errors) : null;
+
+        if ($errors !== []) {
+            throw new RuntimeException(implode("\n", array_unique(array_filter($errors))));
+        }
+
+        $dto = new self(
+            size: $givenSize ? $valueOfSize : UnsetValue::UNSET,
         );
 
         // No presence flags to raise here: the constructor already derives each one from whether its

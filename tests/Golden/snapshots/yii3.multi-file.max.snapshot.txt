@@ -1,4 +1,4 @@
-# yii3 mode — 13 files, 5872 lines
+# yii3 mode — 14 files, 6003 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -8,6 +8,7 @@
 # Gallery.php
 # OpenApiYii3Validation.php
 # OpenApiYii3WireFormat.php
+# Pebble.php
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiYii3Validation.php
@@ -463,6 +464,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
         'palette' => 'palette',
         'shade' => 'shade',
         'frameSize' => 'frameSize',
+        'pebbles' => 'pebbles',
     ];
 
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
@@ -475,6 +477,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
     private const array OPENAPI_WIRE_SHAPES = [
         'featured' => 'object',
         'exhibits' => 'list<object>',
+        'pebbles' => 'list<object>',
     ];
 
     /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
@@ -598,6 +601,18 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
             'frameSize' => [
                 'type' => 'integer',
             ],
+            'pebbles' => [
+                'type' => 'array',
+                'items' => [
+                    'type' => 'object',
+                    'nullable' => true,
+                    'properties' => [
+                        'size' => [
+                            'type' => 'integer',
+                        ],
+                    ],
+                ],
+            ],
         ],
     ];
 
@@ -645,6 +660,10 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
     #[LessThanOrEqual(100, type: 'original', skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenNull()), new Integer(skipOnEmpty: new WhenNull(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
     public readonly int|float|null $frameSize;
+
+    /** @var ?array<?Pebble> */
+    #[Validate(new Each([new Callback(callback: [self::class, 'validateOpenApiObjectItem'], skipOnEmpty: new WhenNull())], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenNull()))]
+    public readonly ?array $pebbles;
 
     public function getTitle(): string
     {
@@ -733,11 +752,23 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
         return $this->hasProperty('frameSize');
     }
 
+    /** @return ?array<?Pebble> */
+    public function getPebbles(): ?array
+    {
+        return $this->hasProperty('pebbles') ? $this->pebbles : null;
+    }
+
+    public function isPebblesProvided(): bool
+    {
+        return $this->hasProperty('pebbles');
+    }
+
     /**
      * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
      *
      * @param Shape $featured
      * @param ?array<Circle> $exhibits
+     * @param ?array<?Pebble> $pebbles
      */
     public function __construct(
         string|stdClass $title = new stdClass(),
@@ -750,6 +781,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
         ?Palette $palette = null,
         Colour|null $shade = null,
         ?int $frameSize = null,
+        ?array $pebbles = null,
     ) {
         if (!$title instanceof stdClass) {
             $this->title = $title;
@@ -781,6 +813,9 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
         if ($frameSize !== null) {
             $this->frameSize = $frameSize;
         }
+        if ($pebbles !== null) {
+            $this->pebbles = $pebbles;
+        }
     }
 
     /**
@@ -788,6 +823,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
      *
      * @param Shape $featured
      * @param ?array<Circle> $exhibits
+     * @param ?array<?Pebble> $pebbles
      */
     public static function create(
         string $title,
@@ -800,6 +836,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
         ?Palette $palette = null,
         Colour|null $shade = null,
         ?int $frameSize = null,
+        ?array $pebbles = null,
     ): self {
         return new self(
             title: $title,
@@ -812,6 +849,7 @@ final class Gallery extends AbstractInput implements DataSetInterface, RulesProv
             palette: $palette,
             shade: $shade,
             frameSize: $frameSize,
+            pebbles: $pebbles,
         );
     }
 }
@@ -3198,6 +3236,102 @@ trait OpenApiYii3WireFormat
         }
 
         return $remainder === 0;
+    }
+}
+
+===== Pebble.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use JsonSerializable;
+use Yiisoft\Hydrator\Validator\Attribute\Validate;
+use Yiisoft\Input\Http\AbstractInput;
+use Yiisoft\Validator\DataSetInterface;
+use Yiisoft\Validator\EmptyCondition\WhenNull;
+use Yiisoft\Validator\Rule\Callback;
+use Yiisoft\Validator\Rule\Integer;
+use Yiisoft\Validator\RulesProviderInterface;
+
+use function is_float;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ *
+ * Spec: @see ../../../OpenApiExamples/example-multi-file/api.yaml
+ */
+#[Callback(method: 'validateOpenApiConstraints')]
+final class Pebble extends AbstractInput implements DataSetInterface, RulesProviderInterface, JsonSerializable
+{
+    use OpenApiYii3Validation;
+    use OpenApiYii3WireFormat;
+
+    /** OpenAPI name => PHP property name. */
+    private const array OPENAPI_PROPERTY_NAMES = [
+        'size' => 'size',
+    ];
+
+    /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
+    private const array OPENAPI_WRITE_ONLY = [];
+
+    /** OpenAPI name => the `format` its temporal value is written back as. */
+    private const array OPENAPI_TEMPORAL_FORMATS = [];
+
+    /** OpenAPI name => where an empty array of its wire form is a JSON object. */
+    private const array OPENAPI_WIRE_SHAPES = [];
+
+    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */
+    private const array OPENAPI_PAYLOAD_READS = [
+        'size' => 'int',
+    ];
+
+    private const array OPENAPI_VALIDATION_CONSTRAINTS = [
+        'type' => 'object',
+        'nullable' => true,
+        'properties' => [
+            'size' => [
+                'type' => 'integer',
+            ],
+        ],
+    ];
+
+    #[Integer(skipOnEmpty: new WhenNull())]
+    #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenNull()), new Integer(skipOnEmpty: new WhenNull(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
+    public readonly int|float|null $size;
+
+    public function getSize(): ?int
+    {
+        return $this->hasProperty('size') ? (is_float($this->size) ? ($this->size >= PHP_INT_MIN && $this->size < -(float)PHP_INT_MIN ? (int)$this->size : null) : $this->size) : null;
+    }
+
+    public function isSizeProvided(): bool
+    {
+        return $this->hasProperty('size');
+    }
+
+    /**
+     * The object built in code, every argument by name; what a left-out or `null` argument means: README.yii3, "Building a response".
+     */
+    public function __construct(
+        ?int $size = null,
+    ) {
+        if ($size !== null) {
+            $this->size = $size;
+        }
+    }
+
+    /**
+     * The constructor with every required argument demanded (README.yii3, "Building a response").
+     */
+    public static function create(
+        ?int $size = null,
+    ): self {
+        return new self(
+            size: $size,
+        );
     }
 }
 

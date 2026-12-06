@@ -3113,7 +3113,11 @@ PHP;
         }
         if (!$schemaNullable && $targetPinsObject) {
             if ($required) {
-                $untypedRequiredObject = true;
+                // A class whose constructor requires an argument cannot be built from that null —
+                // `(array) null` lacks the argument — so the serializer refuses it at the class's
+                // own field, and the parameter keeps its type: an absent key is then reported with
+                // the class's name, not `of type unknown`.
+                $untypedRequiredObject = !$this->symfonyClassConstructorRequiresAnArgument($property['type']);
             } elseif ($defaultLiteral === ' = null') {
                 $inputType = $this->composePhpTypeHint($phpType, true);
                 $nullRefusedByCallback = true;
@@ -3259,6 +3263,34 @@ PHP;
         preg_match_all('/[A-Za-z_\\\][A-Za-z0-9_\\\]*/', $type, $matches);
         foreach ($matches[0] as $name) {
             if (array_key_exists($this->shortClassName(ltrim($name, '\\')), $this->dtoSchemas)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the generated class a property holds takes at least one constructor argument without a
+     * default — a property required on input, nullable or not. `null` for such a class cannot become
+     * an empty object: the serializer misses the argument and reports it at the class's field. A union
+     * or a discriminated base is an interface here and answers no.
+     */
+    private function symfonyClassConstructorRequiresAnArgument(string $type): bool
+    {
+        $class = $this->shortClassName(ltrim($type, '?'));
+        $definition = $this->dtoSchemas[$class] ?? null;
+        if (
+            !is_array($definition)
+            || array_key_exists('oneOf', $definition)
+            || array_key_exists('anyOf', $definition)
+            || array_key_exists('discriminator', $definition)
+            || $this->isSymfonyAllOfDiscriminatorBase($class)
+        ) {
+            return false;
+        }
+        foreach ($this->flattenedProperties($class, []) as $property) {
+            if ($this->propertyIsRequiredOnInput($property)) {
                 return true;
             }
         }

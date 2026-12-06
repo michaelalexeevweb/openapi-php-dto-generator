@@ -1810,3 +1810,27 @@ components:
             - type: object
               additionalProperties:
                 type: integer
+    # Symfony: a required object is a typed constructor parameter when its class requires a property
+    # (`frame` — Swatch requires `color`), so a missing key is named by the class. `null` cannot become
+    # an empty object there. An all-optional class (`margin`) would be built from `null`, and a nullable
+    # one (`backdrop`) would turn a missing key into `null`: both keep the untyped parameter.
+    Easel:
+      type: object
+      required:
+        - frame
+        - margin
+        - backdrop
+      properties:
+        frame:
+          $ref: '#/components/schemas/Swatch'
+        margin:
+          $ref: '#/components/schemas/EaselMargin'
+        backdrop:
+          allOf:
+            - $ref: '#/components/schemas/Swatch'
+          nullable: true
+    EaselMargin:
+      type: object
+      properties:
+        width:
+          type: integer

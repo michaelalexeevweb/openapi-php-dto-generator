@@ -114,7 +114,10 @@ public function create(#[MapRequestPayload] User $user): Response { /* ... */ }
 
 A required nullable field (including `type: null`) is an untyped constructor argument, its type kept
 in the docblock. So an omitted key is refused — `MissingConstructorArgumentsException`, a 422 under
-`#[MapRequestPayload]` — and an explicit `null` is accepted, with no serializer context needed.
+`#[MapRequestPayload]` — and an explicit `null` is accepted, with no serializer context needed. A typed
+`?Widget` would not do: the serializer passes null for a missing key of a nullable parameter. A required
+object whose class has no required property of its own is untyped too — typed, `null` would be built
+into an empty object; one whose class requires a property keeps its type, since `null` cannot build it.
 Optional fields remain optional: they are populated through setters.
 
 ## OpenAPI → Symfony attribute mapping
@@ -262,9 +265,9 @@ Measured against `RequestPayloadValueResolver` with a validator attached:
 
 | Payload problem | Result |
 |---|---|
-| wrong scalar type, unknown enum member, missing required field | **422**, as a violation: `This value should be of type int.` — the generated constraints never run for that field. A missing field of an enum type is named by its class (`… of type App\Dto\WidgetKind.`); a missing required object, and a missing required nullable field, read `of type unknown` (their constructor parameter is untyped — see the `null` rows below) — the text is Symfony's; [rewrite it](#turning-the-serializers-refusals-into-your-own-response) if the class names matter |
+| wrong scalar type, unknown enum member, missing required field | **422**, as a violation: `This value should be of type int.` — the generated constraints never run for that field. A missing field of an enum type, or of an object type whose class requires a property, is named by its class (`… of type App\Dto\WidgetKind.`); a missing required nullable field, and a missing required object whose class has only optional properties, read `of type unknown` (their constructor parameter is untyped — see the `null` rows below) — the text is Symfony's; [rewrite it](#turning-the-serializers-refusals-into-your-own-response) if the class names matter |
 | `null` for an optional property the schema does not let be null, `?limit=` in the query | **422** / 404 at the field — the setter takes null only where the schema allows it. An object property is the exception: given null for an object, the serializer would build an empty one, so its setter takes the null and the validation callback refuses it at the field |
-| `null` for a required object the schema does not let be null | **422** — the constructor parameter is untyped so the null is not turned into an empty object; Symfony reports it as `of type unknown`, at the enclosing object rather than the field |
+| `null` for a required object the schema does not let be null | **422**. A class that requires a property cannot be built from the null: Symfony reports its first required property missing (`frame.width: This value should be of type int.`). A class with only optional properties would be built empty, so its constructor parameter is untyped and the null is refused when assigned: `of type unknown`, at the enclosing object rather than the field |
 | a discriminator value outside the mapping, or none at all, at the top of the body | **500** — `NotNormalizableValueException` is thrown while the serializer picks the class, before the resolver collects anything. [Map it yourself](#turning-the-serializers-refusals-into-your-own-response). The same value one level down (`{"payload": {"kind": "oval"}}`) is a 422 at `payload.kind` |
 | `format: date` in another spelling (`tomorrow`, `01/02/2025`, a full timestamp) | **accepted** — DateTimeNormalizer parses anything `DateTime` does. Pinning the format (`DateTimeNormalizer::FORMAT_KEY`) would refuse those but let an impossible date (`2025-13-45`) roll over into another one, which is worse; it is left to the default |
 | unparsable body | **400** `Request payload contains invalid "json" data.` |
@@ -286,6 +289,12 @@ serializer — so they belong in the application's exception handling. One `kern
 (or the equivalent branch in an existing error builder) covers both:
 
 ```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\EventListener;
+
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
@@ -319,9 +328,10 @@ final class PayloadErrorListener
         $errors = [];
         foreach ($failure->getViolations() as $violation) {
             $type = $violation->getParameters()['{{ type }}'] ?? null;
+            $hint = $violation->getParameters()['hint'] ?? '';
             $errors[$violation->getPropertyPath()] = match (true) {
-                $type === 'unknown' => 'This field is required.',          // a required nullable field left out
-                $type !== null && str_contains($type, '\\') => 'This value is not valid.', // an enum or object class
+                str_contains($hint, 'misses the') => 'This field is required.', // a required field left out
+                $type === 'unknown' || ($type !== null && str_contains($type, '\\')) => 'This value is not valid.', // a class
                 default => (string)$violation->getMessage(),
             };
         }
@@ -333,8 +343,9 @@ final class PayloadErrorListener
 `canUseMessageForUser()` is Symfony's own flag: it is true for an unknown discriminator value, whose
 message names only the value, and false for a missing one, whose message names the class. The
 violation's `hint` parameter carries the serializer's message where it is safe to show, e.g.
-`Failed to create object because the class misses the "score" property.` for a required nullable
-field. Use whatever status code and error shape the API documents; 422 is the resolver's default.
+`Failed to create object because the class misses the "score" property.` for any required field left
+out — the listener reads it to tell a missing field from a wrong one. Use whatever status code and
+error shape the API documents; 422 is the resolver's default.
 
 To apply the `write` group described above in a controller:
 

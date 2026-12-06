@@ -128,6 +128,19 @@ final class GenerateDtoCommand extends Command
     }
 
     /**
+     * A copy generates one document (`generateDocument()`), so whatever reads the command's state
+     * through a closure must read the COPY's. The classifier's resolver was bound to the original,
+     * whose registry is empty: on the CLI a `$ref` to a `type: [object, null]` component read as not
+     * nullable — `array<Crate>` where `generateFromFile()` wrote `array<?Crate>`. The Twig filters
+     * close over `$this` the same way, so the copy builds its own environment.
+     */
+    public function __clone()
+    {
+        $this->schemaClassifier = new SchemaClassifier(openApi30: true, resolver: $this->classifiedComponent(...));
+        $this->twig = null;
+    }
+
+    /**
      * The classifier's resolver: the component a local `$ref` names, as the generator registered it.
      *
      * @return array{0: array<array-key, mixed>, 1: null}|null

@@ -1,4 +1,4 @@
-# laravel-data mode — 13 files, 6569 lines
+# laravel-data mode — 14 files, 6802 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -8,6 +8,7 @@
 # Gallery.php
 # OpenApiLaravelDataWireFormat.php
 # OpenApiLaravelValidation.php
+# Pebble.php
 # Shape.php
 # Shared/Colour.php
 # Shared/OpenApiLaravelDataWireFormat.php
@@ -950,6 +951,7 @@ final class Gallery extends Data
     /**
      * @param array<Circle>|Optional $exhibits
      * @param string|Optional $hex Example: #a1b2c3
+     * @param array<?Pebble>|Optional $pebbles
      */
     public function __construct(
         public readonly string $title,
@@ -966,6 +968,9 @@ final class Gallery extends Data
         public readonly Palette|Optional $palette = new Optional(),
         public readonly Colour|Optional $shade = new Optional(),
         public readonly int|Optional $frameSize = new Optional(),
+        #[WithoutValidation]
+        #[DataCollectionOf(Pebble::class)]
+        public readonly array|Optional $pebbles = new Optional(),
     ) {
     }
 
@@ -993,6 +998,7 @@ final class Gallery extends Data
         }
         foreach ([
             'exhibits' => 'exhibits',
+            'pebbles' => 'pebbles',
         ] as $propertyName => $wireName) {
             $source = $this->{$propertyName};
             if (!is_array($restored[$wireName] ?? null) || !is_iterable($source)) {
@@ -1025,6 +1031,12 @@ final class Gallery extends Data
         $prefix = $path === '' ? '' : $path . '.';
         $errors = [];
         $errors += Shape::openApiMorphUnionErrors($node['featured'] ?? null, $prefix . 'featured', false);
+        foreach (is_array($node['pebbles'] ?? null) ? $node['pebbles'] : [] as $key => $item) {
+            // `#[DataCollectionOf]` builds the class out of every element and has no null case.
+            if ($item === null) {
+                $errors[$prefix . 'pebbles.' . $key] = sprintf('%s expects object, got null.', $prefix . 'pebbles.' . $key);
+            }
+        }
 
         return $errors;
     }
@@ -1073,6 +1085,8 @@ final class Gallery extends Data
                 'palette' => self::withOpenApiBlankStrings(['sometimes', 'array']),
                 'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Colour::class)]),
                 'frameSize' => self::withOpenApiBlankStrings(['sometimes', 'integer', 'min:1', 'max:100']),
+                'pebbles' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+                'pebbles.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
             ],
             self::openApiNestedParts()['rules'],
         );
@@ -1090,6 +1104,7 @@ final class Gallery extends Data
             Frame::openApiNestedValidation('frame', [self::class]),
             Circle::openApiNestedValidation('exhibits.*', [self::class]),
             Palette::openApiNestedValidation('palette', [self::class]),
+            Pebble::openApiNestedValidation('pebbles.*', [self::class]),
         ];
 
         return [
@@ -1129,12 +1144,15 @@ final class Gallery extends Data
                     $prefix . '.palette' => self::withOpenApiBlankStrings(['array']),
                     $prefix . '.shade' => self::withOpenApiBlankStrings([Rule::enum(Colour::class)]),
                     $prefix . '.frameSize' => self::withOpenApiBlankStrings(['integer', 'min:1', 'max:100']),
+                    $prefix . '.pebbles' => self::withOpenApiBlankStrings(['list']),
+                    $prefix . '.pebbles.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
                 ],
                 'objectPaths' => [
                     $prefix . '.featured',
                     $prefix . '.frame',
                     $prefix . '.exhibits.*',
                     $prefix . '.palette',
+                    $prefix . '.pebbles.*',
                 ],
                 'scalarPaths' => [
                     $prefix . '.size' => 'integer',
@@ -1144,6 +1162,7 @@ final class Gallery extends Data
             Frame::openApiNestedValidation($prefix . '.frame', $visited),
             Circle::openApiNestedValidation($prefix . '.exhibits.*', $visited),
             Palette::openApiNestedValidation($prefix . '.palette', $visited),
+            Pebble::openApiNestedValidation($prefix . '.pebbles.*', $visited),
         ];
 
         return [
@@ -1163,6 +1182,7 @@ final class Gallery extends Data
         'frame',
         'exhibits.*',
         'palette',
+        'pebbles.*',
     ];
 
     /**
@@ -3644,6 +3664,222 @@ trait OpenApiLaravelValidation
         $separator = strrpos(self::class, '\\');
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+}
+
+===== Pebble.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace GoldenCorpus;
+
+use Illuminate\Validation\Validator;
+use Spatie\LaravelData\Data;
+use Spatie\LaravelData\Optional;
+use stdClass;
+
+use function array_shift;
+use function get_object_vars;
+use function is_array;
+use function is_bool;
+use function is_finite;
+use function is_float;
+use function is_string;
+use function json_decode;
+use function preg_split;
+use function property_exists;
+use function str_replace;
+
+/**
+ * NOTE: This DTO is auto-generated from an OpenAPI schema.
+ * Do not edit this file manually.
+ * @see ../../../OpenApiExamples/example-multi-file/api.yaml
+ *
+ * laravel-data mode: one class, hydrated and validated by `spatie/laravel-data`.
+ *
+ *     $dto = Pebble::from($request);
+ *
+ * Validation runs on that call because `validation_strategy` defaults to `OnlyRequests`. Given a plain
+ * array instead, use `Pebble::validateAndCreate($payload)` — `from($array)` hydrates WITHOUT
+ * validating.
+ *
+ * An optional property is typed `…|Optional`, so an unprovided one IS a `Spatie\LaravelData\Optional`
+ * and is omitted from `toArray()`. That keeps "absent" and "sent as null" apart without any bookkeeping
+ * of ours — PATCH semantics as a language-level fact:
+ *
+ *     if (! $dto->size instanceof Optional) { … }
+ */
+final class Pebble extends Data
+{
+    use OpenApiLaravelDataWireFormat;
+
+    public function __construct(
+        public readonly int|Optional $size = new Optional(),
+    ) {
+    }
+
+    /**
+     * Validation rules for the framework's validator, keyed by the OpenAPI property names — which is
+     * what the request payload carries, not the PHP property names.
+     *
+     * Mentioning a property here takes it away from laravel-data's rule inferrers, which is the point:
+     * these rules are the schema, theirs are a guess from the PHP type.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    public static function rules(): array
+    {
+        return [
+            'size' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
+        ];
+    }
+
+    /**
+     * What this class adds to the validation of a payload that holds it at `$prefix`: its dotted rules —
+     * presence left out, no rule can say "required only if the parent has a value" — and the paths whose
+     * wire shape is checked against the raw body. A parent asks for it instead of repeating it under
+     * every path that reaches this class.
+     *
+     * @internal called by the generated classes that hold this one
+     * @param array<int, string> $visited the classes above this one; one already among them adds nothing
+     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
+     */
+    public static function openApiNestedValidation(string $prefix, array $visited): array
+    {
+        // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
+        return [
+            'rules' => [
+                $prefix . '.size' => self::withOpenApiBlankStrings(['integer']),
+            ],
+            'objectPaths' => [
+            ],
+            'scalarPaths' => [
+                $prefix . '.size' => 'integer',
+            ],
+        ];
+    }
+
+    /**
+     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
+     * index of an array and every key of a map.
+     *
+     * @var array<string, string>
+     */
+    private const array OPENAPI_SCALAR_PATHS = [
+        'size' => 'integer',
+    ];
+
+    /**
+     * The values Laravel's rules cannot refuse in a JSON body: a string or `0` / `1` where the schema asks
+     * for a boolean, a string or a boolean where it asks for a number.
+     *
+     * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
+     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
+     */
+    public static function withValidator(Validator $validator): void
+    {
+        $validator->after(static function (Validator $validator): void {
+            self::assertNoBooleanNumbers($validator);
+            $rawJson = self::openApiRawRequestBody($validator);
+            self::assertRawScalarTypes($validator, $rawJson);
+        });
+    }
+
+    /**
+     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
+     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
+     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
+     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
+     * failed is left alone, so one mistake is reported once.
+     */
+    private static function assertNoBooleanNumbers(Validator $validator): void
+    {
+        /** @var array<array-key, mixed> $data */
+        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+
+        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
+            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
+            if ($type === 'boolean') {
+                continue;
+            }
+
+            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
+            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
+                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
+                // JSON encoder can write back.
+                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
+                }
+            }
+        }
+    }
+
+    /**
+     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
+     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
+     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
+     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
+     * failed is left alone, so one mistake is reported once.
+     */
+    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
+    {
+        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+        if (!$decoded instanceof stdClass) {
+            return;
+        }
+
+        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
+            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
+            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
+            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
+                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
+                if ($lenient && !$validator->errors()->has($foundPath)) {
+                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
+                }
+            }
+        }
+    }
+
+    /**
+     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
+     *
+     * @param array<int, string> $segments
+     * @return array<string, mixed>
+     */
+    private static function rawNodesAt(mixed $node, array $segments, string $path): array
+    {
+        if ($segments === []) {
+            return [$path => $node];
+        }
+
+        $segment = array_shift($segments);
+        if ($segment === '*') {
+            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
+            if ($node instanceof stdClass) {
+                $node = get_object_vars($node);
+            }
+            if (!is_array($node)) {
+                return [];
+            }
+
+            $found = [];
+            foreach ($node as $index => $item) {
+                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
+                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
+                    $found[$deepPath] = $deepNode;
+                }
+            }
+
+            return $found;
+        }
+
+        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
+            return [];
+        }
+
+        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
     }
 }
 

@@ -72,3 +72,15 @@ components:
           $ref: './shared/colours.yaml#/components/schemas/Shade'
         frameSize:
           $ref: './shared/colours.yaml#/components/schemas/FrameSize'
+        # A list of a component that admits null holds nullable items — read so through the console
+        # command too, which generates on a copy of itself (until 3.0.1 every `$ref` read not nullable).
+        pebbles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Pebble'
+    Pebble:
+      type: object
+      nullable: true
+      properties:
+        size:
+          type: integer

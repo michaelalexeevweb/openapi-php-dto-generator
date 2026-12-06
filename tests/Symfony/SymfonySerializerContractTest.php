@@ -6,6 +6,7 @@ namespace OpenapiPhpDtoGenerator\Tests\Symfony;
 
 use DateTimeImmutable;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Tests\Recipe\ReadmeRecipe;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
@@ -14,6 +15,7 @@ use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\HttpKernel\Controller\ArgumentResolver\RequestPayloadValueResolver;
 use Symfony\Component\HttpKernel\ControllerMetadata\ArgumentMetadata;
 use Symfony\Component\HttpKernel\Event\ControllerArgumentsEvent;
+use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
@@ -31,7 +33,9 @@ use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
 use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
+use Symfony\Component\Validator\Exception\ValidationFailedException;
 use Symfony\Component\Validator\Validation;
+use Throwable;
 
 /**
  * What Symfony — not this generator — decides about a request payload.
@@ -219,6 +223,179 @@ final class SymfonySerializerContractTest extends TestCase
         $this->assertSame(422, $status('{"bill":{"city":"b"}}'));
     }
 
+    /**
+     * What the resolver reports for a required field absent, `null` and of the wrong type. A required
+     * object whose class requires a property is a TYPED constructor parameter, so its absence is named
+     * by the class (3.0.0 printed `of type unknown`) and `null` is still refused — the class cannot be
+     * built without its argument. An all-optional class and a nullable field keep the untyped
+     * parameter: typed, `null` would build an empty object, and a missing key would become `null`.
+     *
+     * @param list<string>|null $expected null: the argument resolved
+     */
+    #[DataProvider('requiredFieldProvider')]
+    public function testRequiredFieldRefusalsThroughTheResolver(string $field, mixed $value, ?array $expected): void
+    {
+        $violations = $this->resolverViolations(
+            namespace: 'ContractRequiredField',
+            json: self::easelPayload(field: $field, value: $value),
+            spec: self::easelSpec(),
+        );
+
+        // Symfony words an unknown enum member differently from release to release (`of type int|string`
+        // on 7.4, `was of an unexpected type` on 8.2): an expected `path: *` pins the path alone.
+        $compared = $violations;
+        foreach ($expected ?? [] as $index => $line) {
+            if (str_ends_with($line, ': *') && is_string($violations[$index] ?? null)) {
+                $compared[$index] = strstr($violations[$index], ': ', true) . ': *';
+            }
+        }
+
+        $this->assertSame($expected, $compared);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: mixed, 2: list<string>|null}>
+     */
+    public static function requiredFieldProvider(): array
+    {
+        $unknown = 'This value should be of type unknown.';
+        $int = 'This value should be of type int.';
+        $enum = 'This value should be of type int|string.';
+
+        return [
+            'valid' => ['', null, null],
+            // a class with a required property: typed
+            'object absent' => ['frame', self::ABSENT, ['frame: This value should be of type ContractRequiredField\Frame.']],
+            'object null' => ['frame', null, ['frame.width: ' . $int]],
+            'object string' => ['frame', 'zz', ['frame.width: ' . $int]],
+            'object list' => ['frame', [1, 2], ['frame.width: ' . $int]],
+            // required only through a nullable property: typed as well
+            'object with nullable required absent' => ['sketch', self::ABSENT, ['sketch: This value should be of type ContractRequiredField\Sketch.']],
+            'object with nullable required null' => ['sketch', null, ['sketch.note: ' . $unknown]],
+            // all-optional class: untyped, `null` refused at the enclosing object
+            'all-optional object absent' => ['margin', self::ABSENT, ['margin: ' . $unknown]],
+            'all-optional object null' => ['margin', null, [': ' . $unknown]],
+            // nullable required object: untyped, so absent is refused and null accepted
+            'nullable object absent' => ['backdrop', self::ABSENT, ['backdrop: ' . $unknown]],
+            'nullable object null' => ['backdrop', null, null],
+            'nullable object string' => ['backdrop', 'zz', ['backdrop: This value should be of type ContractRequiredField\Frame|null.']],
+            'enum absent' => ['tone', self::ABSENT, ['tone: This value should be of type ContractRequiredField\OrderTone.']],
+            'enum null' => ['tone', null, ['tone: ' . $enum]],
+            'enum unknown member' => ['tone', 'zz', ['tone: *']],
+            'nullable enum absent' => ['maybeTone', self::ABSENT, ['maybeTone: ' . $unknown]],
+            'nullable enum null' => ['maybeTone', null, null],
+            'nullable enum unknown member' => ['maybeTone', 'zz', ['maybeTone: *']],
+        ];
+    }
+
+    /**
+     * The `PayloadErrorListener` README.symfony shows tells a required field left out from one sent
+     * wrong — by the serializer's hint, so a missing object, now named by its class, still reads as
+     * required.
+     */
+    public function testTheReadmeListenerTellsAMissingFieldFromAWrongOne(): void
+    {
+        $listener = ReadmeRecipe::load(
+            readme: 'README.symfony.md',
+            heading: "### Turning the serializer's refusals into your own response",
+            className: 'PayloadErrorListener',
+        );
+        $errors = function (string $field, mixed $value) use ($listener): mixed {
+            $refusal = $this->resolverRefusal(
+                namespace: 'ContractListener',
+                json: self::easelPayload(field: $field, value: $value),
+                serializationContext: [],
+                spec: self::easelSpec(),
+            );
+            $this->assertInstanceOf(Throwable::class, $refusal);
+            $kernel = new class implements HttpKernelInterface {
+                public function handle(Request $request, int $type = self::MAIN_REQUEST, bool $catch = true): Response
+                {
+                    return new Response();
+                }
+            };
+            $event = new ExceptionEvent(
+                kernel: $kernel,
+                request: Request::create('/'),
+                requestType: HttpKernelInterface::MAIN_REQUEST,
+                e: $refusal,
+            );
+            (new $listener())($event);
+
+            return json_decode((string)$event->getResponse()?->getContent(), true);
+        };
+
+        $this->assertSame(['errors' => ['frame' => 'This field is required.']], $errors('frame', self::ABSENT));
+        $this->assertSame(['errors' => ['margin' => 'This field is required.']], $errors('margin', self::ABSENT));
+        $this->assertSame(['errors' => ['maybeTone' => 'This field is required.']], $errors('maybeTone', self::ABSENT));
+        $this->assertSame(['errors' => ['' => 'This value is not valid.']], $errors('margin', null));
+    }
+
+    private const string ABSENT = 'absent from the payload';
+
+    /**
+     * A valid `easelSpec()` body with one field replaced, or left out for `ABSENT`.
+     */
+    private static function easelPayload(string $field, mixed $value): string
+    {
+        $payload = [
+            'frame' => ['width' => 1],
+            'sketch' => ['note' => null],
+            'margin' => ['width' => 2],
+            'backdrop' => null,
+            'tone' => 'teal',
+            'maybeTone' => null,
+        ];
+        $sent = [];
+        foreach ($payload as $name => $default) {
+            if ($name !== $field) {
+                $sent[$name] = $default;
+            } elseif ($value !== self::ABSENT) {
+                $sent[$name] = $value;
+            }
+        }
+
+        return (string)json_encode($sent);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function easelSpec(): array
+    {
+        return [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Order' => [
+                        'type' => 'object',
+                        'required' => ['frame', 'sketch', 'margin', 'backdrop', 'tone', 'maybeTone'],
+                        'properties' => [
+                            'frame' => ['$ref' => '#/components/schemas/Frame'],
+                            'sketch' => ['$ref' => '#/components/schemas/Sketch'],
+                            'margin' => ['$ref' => '#/components/schemas/Margin'],
+                            'backdrop' => ['oneOf' => [['$ref' => '#/components/schemas/Frame'], ['type' => 'null']]],
+                            'tone' => ['type' => 'string', 'enum' => ['teal', 'plum']],
+                            'maybeTone' => ['type' => ['string', 'null'], 'enum' => ['teal', 'plum', null]],
+                        ],
+                    ],
+                    'Frame' => [
+                        'type' => 'object',
+                        'required' => ['width'],
+                        'properties' => ['width' => ['type' => 'integer']],
+                    ],
+                    'Sketch' => [
+                        'type' => 'object',
+                        'required' => ['note'],
+                        'properties' => ['note' => ['type' => ['string', 'null']]],
+                    ],
+                    'Margin' => ['type' => 'object', 'properties' => ['width' => ['type' => 'integer']]],
+                ],
+            ],
+        ];
+    }
+
     public function testStrictExtraAttributesEscapesAsAServerError(): void
     {
         // Documented sharp edge: ExtraAttributesException is neither PartialDenormalizationException
@@ -332,6 +509,48 @@ final class SymfonySerializerContractTest extends TestCase
      */
     private function resolvePayload(string $namespace, string $json, array $serializationContext, ?array $spec = null): ?int
     {
+        return $this->resolverRefusal(
+            namespace: $namespace,
+            json: $json,
+            serializationContext: $serializationContext,
+            spec: $spec,
+        )?->getStatusCode();
+    }
+
+    /**
+     * The violations the resolver reported, as `path: message`, or null when the argument resolved.
+     *
+     * @param array<string, mixed> $spec
+     * @return list<string>|null
+     */
+    private function resolverViolations(string $namespace, string $json, array $spec): ?array
+    {
+        $refusal = $this->resolverRefusal(
+            namespace: $namespace,
+            json: $json,
+            serializationContext: [],
+            spec: $spec,
+        );
+        if ($refusal === null) {
+            return null;
+        }
+        $this->assertSame(422, $refusal->getStatusCode());
+        $failure = $refusal instanceof Throwable ? $refusal->getPrevious() : null;
+        $this->assertInstanceOf(ValidationFailedException::class, $failure);
+        $violations = [];
+        foreach ($failure->getViolations() as $violation) {
+            $violations[] = $violation->getPropertyPath() . ': ' . $violation->getMessage();
+        }
+
+        return $violations;
+    }
+
+    /**
+     * @param array<string, mixed> $serializationContext
+     * @param array<string, mixed>|null $spec the document; null for `orderSpec()`
+     */
+    private function resolverRefusal(string $namespace, string $json, array $serializationContext, ?array $spec): ?HttpExceptionInterface
+    {
         $fqcn = $this->generate($spec ?? self::orderSpec(), $namespace);
         $resolver = new RequestPayloadValueResolver(
             serializer: $this->serializer(),
@@ -352,14 +571,19 @@ final class SymfonySerializerContractTest extends TestCase
             kernel: $kernel,
             controller: static fn(): null => null,
             arguments: [$attribute],
-            request: Request::create('/', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], $json),
+            request: Request::create(
+                uri: '/',
+                method: 'POST',
+                server: ['CONTENT_TYPE' => 'application/json'],
+                content: $json,
+            ),
             requestType: HttpKernelInterface::MAIN_REQUEST,
         );
 
         try {
             $resolver->onKernelControllerArguments($event);
         } catch (HttpExceptionInterface $e) {
-            return $e->getStatusCode();
+            return $e;
         }
 
         return null;

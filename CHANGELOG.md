@@ -3,6 +3,25 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.0.1 — 2026-12-06
+
+- symfony: missing object named again
+- CLI and API generate alike
+
+**Regenerate after upgrading** (symfony; every mode generated through the console command).
+
+- symfony: a required object whose class requires a property is a typed constructor parameter again, so
+  a body that leaves it out reads `This value should be of type App\Dto\Frame.` — 3.0.0 printed `of type
+  unknown`. `null` for it is still a 422: the class cannot be built without its argument, and the
+  violation sits at that argument (`frame.width`) instead of the enclosing object. A class with only
+  optional properties, and a required nullable field, keep the untyped parameter — typed, `null` would be
+  built into an empty object, or a missing key passed as `null`. The README's `PayloadErrorListener`
+  reads the serializer's hint to tell a missing field from a wrong one;
+- every mode: the console command read a `$ref` to a component that admits null (`type: [object, null]`,
+  `nullable: true`) as not nullable — `array<Crate>` where `generateFromFile()` / `generateFromArray()`
+  wrote `array<?Crate>`, with the matching rules and imports in yii3 and laravel-data. The command
+  generates each document on a copy of itself, and the schema classifier stayed bound to the original.
+
 ## 3.0.0 — 2026-12-05
 
 - schema normalized before generation
