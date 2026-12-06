@@ -3,6 +3,43 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.1.1 — 2026-12-06
+
+- interpreter differential oracle test
+- idn-hostname: no crash, no intl
+- base64 read alike
+- runtime: array keywords skip objects
+- laravel: raw-body shapes kept
+
+**Regenerate after upgrading** (symfony, laravel, laravel-data, yii3: the validation trait changed;
+runtime: replace the copied services).
+
+A new test, `InterpreterOracleTest`, feeds the same schema node and value to `DtoValidator` and to the
+validation trait each framework mode emits, and compares the verdict and the messages over ~22 000 cases
+(the JSON-Schema-Test-Suite groups, every keyword and format against boundary values, seeded nestings).
+What it found:
+
+- every framework mode: `format: idn-hostname` (and the domain of `idn-email`) threw a `ValueError` on an
+  empty string — a 500 instead of a refusal — and, where neither ext-intl nor
+  symfony/polyfill-intl-idn is installed, refused every value. It now reads such a host per label, as
+  runtime always did, and refuses one longer than 253 bytes;
+- every mode: `format: byte` and `contentEncoding: base64` take the same strings in runtime and in the
+  interpreter — padded to whole quanta, canonical, line breaks allowed. Runtime took `YQ` (no padding)
+  and the interpreter took a space or a tab inside the text;
+- runtime: `items`, `prefixItems`, `contains`, `minItems`, `maxItems`, `uniqueItems` and
+  `unevaluatedItems` judge a JSON array only. `DtoValidator::validate()` applied them to an object
+  (`{"a": "x"}` against `items: {type: integer}` was refused), and a non-empty list beside an `array`
+  union member no longer matches an object-only branch too (`oneOf: [{type: object}, {type: array}]`
+  refused `[1, 2]`);
+- laravel, laravel-data: with the raw body known, an object keyed `"0"`, `"1"` is an object to
+  `additionalProperties`, `propertyNames`, `properties` and the other object keywords (it was taken for
+  a list and left unchecked), and `[]` is the JSON array it was to `required` and `minProperties`;
+  `dependentSchemas` judges the value itself.
+
+Deliberate differences the test lists rather than fixes: a lowercase `t` in a `date-time` (see the
+support matrix), a PHP array whose JSON shape decoding lost (`[]` / a list under `type: object`), and a
+hydrated map under `type: object` against Laravel's raw body.
+
 ## 3.1.0 — 2026-12-06
 
 - generator split into services

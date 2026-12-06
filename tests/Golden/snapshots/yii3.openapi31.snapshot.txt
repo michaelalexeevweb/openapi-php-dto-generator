@@ -1,4 +1,4 @@
-# yii3 mode — 38 files, 6187 lines
+# yii3 mode — 38 files, 6204 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -3670,7 +3670,7 @@ trait OpenApiYii3Validation
                 if (!is_array($depSchema) || !array_key_exists($propertyName, $structuredValue)) {
                     continue;
                 }
-                $errors = [...$errors, ...$this->validateOpenApiNode($structuredValue, $depSchema, $path, $depth + 1)];
+                $errors = [...$errors, ...$this->validateOpenApiNode($value, $depSchema, $path, $depth + 1)];
             }
         }
 
@@ -4728,13 +4728,28 @@ trait OpenApiYii3Validation
 
     private function isValidOpenApiIdnHostname(string $value): bool
     {
+        // `idn_to_ascii('')` throws, and no hostname is longer than 253 bytes.
+        if ($value === '' || strlen($value) > 253) {
+            return false;
+        }
         // RFC 5891: a label must not begin with a combining mark — checked here, because an older
         // symfony/polyfill-intl-idn converts such a label without complaint.
         if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
             return false;
         }
-        $ascii = function_exists('idn_to_ascii') ? idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46) : false;
-        return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        if (function_exists('idn_to_ascii')) {
+            $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+            return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        }
+        // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
+        // at either end — the runtime validator's reading, rather than refusing every value.
+        foreach (explode('.', $value) as $label) {
+            if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function isValidOpenApiBase64(string $value): bool
@@ -4743,11 +4758,13 @@ trait OpenApiYii3Validation
             return true;
         }
 
-        $trimmed = preg_replace('/\s+/', '', $value);
-        if (!is_string($trimmed) || $trimmed === '' || strlen($trimmed) % 4 !== 0) {
+        // The alphabet, padding and MIME line breaks (RFC 2045), nothing else: a space or a tab is not
+        // base64, as the runtime validator answers.
+        if (preg_match('/[^A-Za-z0-9+\/=\r\n]/', $value) === 1) {
             return false;
         }
-        if (preg_match('/[^A-Za-z0-9+\/=]/', $trimmed) === 1) {
+        $trimmed = str_replace(["\r", "\n"], '', $value);
+        if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
             return false;
         }
         $decoded = base64_decode($trimmed, true);

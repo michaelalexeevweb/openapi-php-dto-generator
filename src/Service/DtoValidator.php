@@ -34,6 +34,7 @@ use function array_push;
 use function array_unique;
 use function array_values;
 use function base64_decode;
+use function base64_encode;
 use function bin2hex;
 use function class_exists;
 use function count;
@@ -669,8 +670,11 @@ final class DtoValidator implements DtoValidatorInterface
             $errors = [...$errors, ...$this->validateContent(subject: $subject, value: $scalar, constraints: $constraints, depth: $depth)];
         }
 
+        // A JSON ARRAY only: the array keywords say nothing about an object (JSON Schema 2020-12 §10.3.1),
+        // and a PHP array with keys other than 0..n-1 is one — `items` read `{"a": "x"}` as a list of one
+        // item and refused it, where the emitted interpreter (and the specification) accept it.
         if (
-            $isArray && (array_key_exists('minItems', $constraints)
+            $isArray && array_is_list($value) && (array_key_exists('minItems', $constraints)
                 || array_key_exists('maxItems', $constraints)
                 || array_key_exists('uniqueItems', $constraints)
                 || array_key_exists('items', $constraints)
@@ -814,7 +818,8 @@ final class DtoValidator implements DtoValidatorInterface
     private function validateUnionBranches(string $subject, mixed $value, array $branches, bool $isOneOf, int $depth): array
     {
         // A non-empty list beside an `array` member is that member's: no other branch reads it as an
-        // object keyed 0..n-1 (see validateConstraints()).
+        // object keyed 0..n-1 (see validateConstraints()) — not even an object-only one's type gate, which
+        // took `[1, 2]` for a map and made `oneOf: [{type: object}, {type: array}]` refuse it twice over.
         if (!$this->isNonEmptyList($value) || !$this->unionHasListMember($branches)) {
             return $this->validateUnionBranchesOf(subject: $subject, value: $value, branches: $branches, isOneOf: $isOneOf, depth: $depth);
         }
@@ -889,8 +894,12 @@ final class DtoValidator implements DtoValidatorInterface
             }
 
             // Type-gate: a branch whose declared type can't match the value would fail its
-            // own type check anyway, so skip it. Branches without a type are always evaluated.
-            if (!$this->matchesOpenApiType(value: $value, type: $branch['type'] ?? null)) {
+            // own type check anyway, so skip it. Branches without a type are always evaluated. The list
+            // of the union's `array` member is no object (see validateUnionBranches()).
+            if (
+                !$this->matchesOpenApiType(value: $value, type: $branch['type'] ?? null)
+                || ($this->listOfTheArrayMember === $value && $this->typePinsObject($branch['type'] ?? null))
+            ) {
                 continue;
             }
 
@@ -3033,8 +3042,15 @@ final class DtoValidator implements DtoValidatorInterface
             return false;
         }
 
-        $decoded = base64_decode($value, true);
-        return $decoded !== false;
+        // Padded to whole quanta, and canonical (RFC 4648 §3.2, §3.5): PHP's strict decoder also takes
+        // `YQ` without its `==` and `QR==` with stray bits, which the emitted interpreter refuses.
+        $trimmed = str_replace(["\r", "\n"], '', $value);
+        if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
+            return false;
+        }
+        $decoded = base64_decode($trimmed, true);
+
+        return $decoded !== false && rtrim(base64_encode($decoded), '=') === rtrim($trimmed, '=');
     }
 
     private function toFloatOrNull(mixed $value): ?float

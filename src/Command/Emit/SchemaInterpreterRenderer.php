@@ -675,8 +675,16 @@ PHP;
             // — decoded, `[]` and `{}` are one value, and `json_encode([])` is how a PHP client sends
             // the empty object. A list that survives is that object, so every key below is a NAME:
             // `{"0": 1, "1": 2}` skipped `additionalProperties` as list indexes and passed unchecked.
-            $prologue[] = <<<'PHP'
-        if (
+            // Over a raw body (`readsRawJsonShapes`) every JSON object is a `\stdClass`, so the shape is
+            // known rather than guessed: an array is the JSON array it was — `[]` too, which `required`
+            // and `minProperties` refused as an empty object — and an object keyed "0".."n-1" is still an
+            // object, whose names the list test took for indexes and left unchecked.
+            $prologue[] = ($readsRawJsonShapes ? <<<'PHP'
+        if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
+            $structuredValue = is_array($value) ? null : $structuredValue;
+        } elseif (
+
+PHP : "        if (\n") . <<<'PHP'
             is_array($structuredValue)
             && $structuredValue !== []
             && array_is_list($structuredValue)
@@ -1300,6 +1308,13 @@ PHP;
         }
 
         if ($needsCollectionCountValidation) {
+            // Over a raw body an array is a JSON array, `[]` included: no properties to count.
+            $rawShapeCount = $readsRawJsonShapes ? <<<'PHP'
+
+            if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
+                $countsProperties = !is_array($value);
+            }
+PHP : '';
             $sections[] = <<<'PHP'
         if (is_array($value) || is_object($value)) {
             $structural = is_array($value) ? $value : $this->normalizeOpenApiStructuralValue($value);
@@ -1324,7 +1339,7 @@ PHP;
             // `$structuredValue`.
             $countsProperties = !$isList
                 || $valueArray === []
-                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));RAW_SHAPE_COUNT
             $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
                 $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
@@ -1352,6 +1367,7 @@ PHP;
             }
         }
 PHP;
+            $sections[array_key_last($sections)] = str_replace('RAW_SHAPE_COUNT', $rawShapeCount, $sections[array_key_last($sections)]);
         }
 
         if ($hasRequired) {
@@ -1486,7 +1502,7 @@ PHP;
                 if (!is_array($depSchema) || !array_key_exists($propertyName, $structuredValue)) {
                     continue;
                 }
-                $errors = [...$errors, ...$this->validateOpenApiNode($structuredValue, $depSchema, $path, $depth + 1)];
+                $errors = [...$errors, ...$this->validateOpenApiNode($value, $depSchema, $path, $depth + 1)];
             }
         }
 PHP;
@@ -3272,13 +3288,28 @@ PHP,
 
     private function isValidOpenApiIdnHostname(string $value): bool
     {
+        // `idn_to_ascii('')` throws, and no hostname is longer than 253 bytes.
+        if ($value === '' || strlen($value) > 253) {
+            return false;
+        }
         // RFC 5891: a label must not begin with a combining mark — checked here, because an older
         // symfony/polyfill-intl-idn converts such a label without complaint.
         if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
             return false;
         }
-        $ascii = function_exists('idn_to_ascii') ? idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46) : false;
-        return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        if (function_exists('idn_to_ascii')) {
+            $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+            return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        }
+        // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
+        // at either end — the runtime validator's reading, rather than refusing every value.
+        foreach (explode('.', $value) as $label) {
+            if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 PHP,
             'base64' => <<<'PHP'
@@ -3289,11 +3320,13 @@ PHP,
             return true;
         }
 
-        $trimmed = preg_replace('/\s+/', '', $value);
-        if (!is_string($trimmed) || $trimmed === '' || strlen($trimmed) % 4 !== 0) {
+        // The alphabet, padding and MIME line breaks (RFC 2045), nothing else: a space or a tab is not
+        // base64, as the runtime validator answers.
+        if (preg_match('/[^A-Za-z0-9+\/=\r\n]/', $value) === 1) {
             return false;
         }
-        if (preg_match('/[^A-Za-z0-9+\/=]/', $trimmed) === 1) {
+        $trimmed = str_replace(["\r", "\n"], '', $value);
+        if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
             return false;
         }
         $decoded = base64_decode($trimmed, true);
