@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\DtoGenerator;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
+use OpenapiPhpDtoGenerator\Command\Generation\OperationSchemas;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
+use OpenapiPhpDtoGenerator\Command\Target\Capabilities;
+use OpenapiPhpDtoGenerator\Command\Target\Target;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use ReflectionObject;
+use ReflectionProperty;
 use RuntimeException;
 
 /**
@@ -25,15 +33,79 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
     private function call(string $method, mixed ...$args): mixed
     {
-        return (new ReflectionMethod($this->command, $method))->invoke($this->command, ...$args);
+        return $this->invokeArgs($method, $args);
+    }
+
+    /**
+     * @param array<int, mixed> $args by-reference elements stay references
+     */
+    private function invokeArgs(string $method, array $args): mixed
+    {
+        $owner = $this->ownerOf($method);
+        $reflection = new ReflectionMethod($owner, $method);
+
+        return $reflection->invokeArgs($reflection->isStatic() ? null : $owner, $args);
+    }
+
+    /**
+     * The command, its generator, or the service (or a helper of one) that holds the helper now: 3.1
+     * moves the pipeline into `DtoGenerator` and the schema model into per-run services, and these cases
+     * pin the helpers, not their home.
+     */
+    private function ownerOf(string $method): object
+    {
+        $pending = [$this->command, $this->generator()];
+        $seen = [];
+        while ($pending !== []) {
+            $candidate = array_shift($pending);
+            if (array_key_exists(spl_object_id($candidate), $seen)) {
+                continue;
+            }
+            $seen[spl_object_id($candidate)] = true;
+            if (method_exists($candidate, $method)) {
+                return $candidate;
+            }
+            foreach ((new ReflectionObject($candidate))->getProperties() as $property) {
+                if (!$property->isInitialized($candidate)) {
+                    continue;
+                }
+                $service = $property->getValue($candidate);
+                if (is_object($service) && str_starts_with($service::class, 'OpenapiPhpDtoGenerator\Command\\')) {
+                    $pending[] = $service;
+                }
+            }
+        }
+
+        throw new RuntimeException(sprintf('No owner of %s() found.', $method));
+    }
+
+    private function generator(): DtoGenerator
+    {
+        $generator = (new ReflectionProperty($this->command, 'generator'))->getValue($this->command);
+        self::assertInstanceOf(DtoGenerator::class, $generator);
+
+        return $generator;
+    }
+
+    /**
+     * A generator of `$mode` without a document: its config and services, so a helper of that mode's
+     * emitter has an owner.
+     */
+    private function useMode(string $mode): void
+    {
+        $this->command->attributeMode = $mode;
+        $config = (new ReflectionMethod($this->command, 'generationConfig'))->invoke($this->command);
+        self::assertInstanceOf(GenerationConfig::class, $config);
+        $generator = new DtoGenerator(config: $config, capabilities: Capabilities::of(Target::minimum($mode)));
+        (new ReflectionProperty($this->command, 'generator'))->setValue($this->command, $generator);
     }
 
     public function testNormalizeClassNameEdgeCases(): void
     {
         // No usable characters → the fallback name.
-        $this->assertSame('GeneratedDto', $this->call('normalizeClassName', '!!!'));
+        $this->assertSame('GeneratedDto', SchemaNames::normalizeClassName('!!!'));
         // A leading digit is prefixed so the result is a valid class name.
-        $this->assertSame('Value123Abc', $this->call('normalizeClassName', '123 abc'));
+        $this->assertSame('Value123Abc', SchemaNames::normalizeClassName('123 abc'));
     }
 
     public function testNormalizePropertyNameEdgeCases(): void
@@ -44,36 +116,34 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
     public function testToBooleanBranches(): void
     {
-        $this->assertTrue($this->call('toBoolean', 1));
-        $this->assertFalse($this->call('toBoolean', 0));
-        $this->assertTrue($this->call('toBoolean', 'yes'));
+        $this->assertTrue(OperationSchemas::toBoolean(1));
+        $this->assertFalse(OperationSchemas::toBoolean(0));
+        $this->assertTrue(OperationSchemas::toBoolean('yes'));
         // Neither bool/int/string → false.
-        $this->assertFalse($this->call('toBoolean', ['x']));
+        $this->assertFalse(OperationSchemas::toBoolean(['x']));
     }
 
     public function testSanitizeEnumCaseNameEdgeCases(): void
     {
-        $sanitize = new ReflectionMethod($this->command, 'sanitizeEnumCaseName');
         $used = [];
         $args = ['!!!', &$used];
-        $this->assertSame('VALUE', $sanitize->invokeArgs($this->command, $args));
+        $this->assertSame('VALUE', $this->invokeArgs('sanitizeEnumCaseName', $args));
         // Leading digit → prefixed.
         $args2 = ['9lives', &$used];
-        $this->assertSame('VALUE_9lives', $sanitize->invokeArgs($this->command, $args2));
+        $this->assertSame('VALUE_9lives', $this->invokeArgs('sanitizeEnumCaseName', $args2));
         // Collision → suffixed.
         $args3 = ['!!!', &$used];
-        $this->assertSame('VALUE_2', $sanitize->invokeArgs($this->command, $args3));
+        $this->assertSame('VALUE_2', $this->invokeArgs('sanitizeEnumCaseName', $args3));
     }
 
     public function testBuildEnumCaseNameEdgeCases(): void
     {
-        $build = new ReflectionMethod($this->command, 'buildEnumCaseName');
         $used = [];
         $args = ['!!!', &$used];
-        $this->assertSame('VALUE', $build->invokeArgs($this->command, $args));
+        $this->assertSame('VALUE', $this->invokeArgs('buildEnumCaseName', $args));
         $used2 = [];
         $args2 = [123, &$used2];
-        $this->assertSame('VALUE_123', $build->invokeArgs($this->command, $args2));
+        $this->assertSame('VALUE_123', $this->invokeArgs('buildEnumCaseName', $args2));
     }
 
     public function testNormalizeNamespaceSegmentEdgeCases(): void
@@ -110,6 +180,7 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
     public function testOpenApiTypeToSymfonyTypeBranches(): void
     {
+        $this->useMode('symfony');
         $this->assertNull($this->call('openApiTypeToSymfonyType', 123));
         $this->assertSame('string', $this->call('openApiTypeToSymfonyType', 'string'));
         $this->assertSame('array', $this->call('openApiTypeToSymfonyType', 'object'));
@@ -122,7 +193,9 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
         $this->assertNull($this->call('resolveEnumCaseNameForValue', 'NoSuchEnum', 'x'));
 
         // Known enum but value absent → null; present → the case name.
-        $this->command->enumSchemas['Color'] = [
+        // The registry lives on the generator's run; the public property is a copy made after a run.
+        $run = $this->generator()->run();
+        $run->enumSchemas['Color'] = [
             'type' => 'string',
             'values' => ['red', 'green'],
             'caseNames' => ['RED', 'GREEN'],
@@ -180,7 +253,7 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
     public function testNormalizePathForSchemaNameSkipsPlaceholders(): void
     {
         // Path params like {id} are dropped; segments are PascalCased and concatenated.
-        $this->assertSame('UsersPosts', $this->call('normalizePathForSchemaName', '/users/{id}/posts'));
+        $this->assertSame('UsersPosts', OperationSchemas::normalizePathForSchemaName('/users/{id}/posts'));
     }
 
     public function testDirectoryToNamespace(): void
@@ -198,11 +271,11 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
     public function testParseRefPairsRejectsMalformedInput(): void
     {
-        $parse = new ReflectionMethod($this->command, 'parseRefPairs');
+        $parse = new ReflectionMethod($this->generator(), 'parseRefPairs');
 
         // No '=' separator.
         try {
-            $parse->invoke($this->command, ['no-separator'], 'ref-namespace');
+            $parse->invoke($this->generator(), ['no-separator'], 'ref-namespace');
             $this->fail('expected exception for missing separator');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('Invalid ref-namespace', $e->getMessage());
@@ -210,7 +283,7 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
         // Separator at position 0 (empty file).
         try {
-            $parse->invoke($this->command, ['=value'], 'ref-namespace');
+            $parse->invoke($this->generator(), ['=value'], 'ref-namespace');
             $this->fail('expected exception for position-0 separator');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('Invalid ref-namespace', $e->getMessage());
@@ -218,7 +291,7 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
         // Empty value after '='.
         try {
-            $parse->invoke($this->command, ['file='], 'ref-namespace');
+            $parse->invoke($this->generator(), ['file='], 'ref-namespace');
             $this->fail('expected exception for empty value');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('empty file or value', $e->getMessage());
@@ -244,6 +317,7 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
 
     public function testScalarConstraintSpecsBuildsLengthAndRange(): void
     {
+        $this->useMode('symfony');
         $specs = $this->call('scalarConstraintSpecs', ['minLength' => 2, 'maxLength' => 5, 'exclusiveMinimum' => 1]);
         $names = array_column($specs, 'name');
         $this->assertContains('Length', $names);

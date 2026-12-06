@@ -1,0 +1,847 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenapiPhpDtoGenerator\Command\Schema;
+
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+
+/**
+ * The validation of a container below a property, inlined where no class is materialized to check it:
+ * a list item or map value that names a `$ref` gets the referenced schema (an object, a scalar alias,
+ * an array alias), a discriminated union a tag dispatch, within a budget that stops a recursive
+ * document. Symfony may ask for union components to be inlined too (`withUnionComponentsInlined()`).
+ *
+ * Made per run with the run's config, state and registry services (`DtoGenerator::beginRun()`).
+ *
+ * @internal
+ */
+final class NestedContainerValidation
+{
+    /**
+     * The hop ceiling for `$ref` inlining below materialization — the BLOWUP guard, not the cycle one.
+     *
+     * A cycle is stopped by `REF_REPEAT_LIMIT`; this is what stops the other shape, an ACYCLIC schema
+     * that branches, where nothing ever repeats and there is no cycle to catch.
+     * Measured on a DAG of three distinct components per level, each referring to all three of the
+     * next: the emitted constraints grow about 2.9x PER LEVEL — 70 KB at depth five, 194 KB at six,
+     * 568 KB and 68 MB at seven. Five hops is where that curve is still cheap (36 KB for the same
+     * depth-seven document) and deeper than any chain measured in a real one.
+     *
+     * On a linear chain the cost is linear instead — the whole demo corpus moves by a few hundred
+     * bytes across every value from two to twenty — so this ceiling is about the branching case only.
+     */
+    private const int REF_INLINE_BUDGET = 5;
+
+    /**
+     * How often ONE `$ref` may repeat on a single path — the CYCLE guard.
+     *
+     * Two, so a self-referential component is unrolled to the same depth the hop budget of 2.15.6-8
+     * gave it: the block-wise diff of the golden corpus shows `TreeNode` byte-identical in four modes
+     * and GAINING a level in the fifth. One would have cost the recursive forms a level of checking,
+     * which is a regression paid for nothing — the chain case this release fixes is about refs that
+     * DON'T repeat.
+     */
+    private const int REF_REPEAT_LIMIT = 2;
+
+    /**
+     * Applicators holding ONE subschema, walked so a `$ref` inside them is inlined.
+     *
+     * Each of these describes a value nothing materializes for — no property to type, no class to
+     * write — so a reference under them was left for the scrubber, and dropping it dropped the whole
+     * keyword: a subschema that extracts to `[]` matches everything. `contains`, `unevaluatedItems`
+     * and `prefixItems` were added in 2.15.14, `not` in 2.15.16 once it was measured that inlining a
+     * RESOLVED reference cannot turn into a false rejection, and the conditional trio plus
+     * `propertyNames` in the same release after the sweep found them losing references too.
+     */
+    private const array SINGLE_SUBSCHEMA_APPLICATORS = [
+        'contains',
+        'unevaluatedItems',
+        'not',
+        'if',
+        'then',
+        'else',
+        'propertyNames',
+    ];
+
+    /**
+     * Whether a union component below the materialization boundary is inlined in Symfony mode too.
+     * That serializer builds the variant objects of a typed container through the discriminator map,
+     * so by default the reference is left for the class; a container a property holds as the decoded
+     * `array` gets no variant built, and only its schema can judge it.
+     */
+    private bool $constraintInlinesUnionComponents = false;
+
+    public function __construct(
+        private readonly GenerationConfig $config,
+        private readonly GenerationRun $run,
+        private readonly DocumentLoader $documents,
+        private readonly EnumRegistry $enums,
+        private readonly SchemaShapes $shapes,
+        private readonly SchemaRegistry $registry,
+        private readonly InheritanceModel $inheritance,
+        private readonly UnionModel $unions,
+        private readonly SchemaClassifier $schemaClassifier,
+    ) {
+    }
+
+    /**
+     * Runs `$extraction` with the union components below the materialization boundary inlined in Symfony
+     * mode too (`constraintInlinesUnionComponents`), for a container a property holds as the decoded
+     * `array`, which no variant is built from.
+     *
+     * @template T
+     * @param callable(): T $extraction
+     * @return T
+     */
+    public function withUnionComponentsInlined(callable $extraction): mixed
+    {
+        $inlinesBefore = $this->constraintInlinesUnionComponents;
+        $this->constraintInlinesUnionComponents = true;
+        try {
+            return $extraction();
+        } finally {
+            $this->constraintInlinesUnionComponents = $inlinesBefore;
+        }
+    }
+
+    /**
+     * Everything at depth two or deeper inside a container, made validatable.
+     *
+     * At depth ONE the generator materializes: `items: {$ref: StrEnum}` becomes a PHP enum and
+     * `items: {enum: [...]}` becomes a synthesized one, so the value's own type is the check and the
+     * constraints deliberately carry no `enum` (see `extractValidationConstraints()`).
+     *
+     * Below that it materializes nothing — `resolveNestedContainerDocType()` declares `mixed` for
+     * exactly that reason — and the same two spellings were then checked by NOTHING: a `$ref` is not
+     * a constraint keyword, so `scrubUnvalidatableSubschemas()` dropped the whole subschema, and an
+     * unmarked `enum` was filtered out of it. `array<array<StrEnum>>` holding the string `"zzz"`, or
+     * an integer, came back from `validate()` with no problems at all.
+     *
+     * So at depth two and below: a `$ref` is inlined even when it names a backed-enum schema (there is
+     * no class here to carry the check), and every `enum` is marked for inline validation.
+     *
+     * @param array<string, mixed> $schema
+     * @param int $depth how many containers were entered to reach this schema
+     * @param bool $belowMaterialization whether no class is generated for anything from here down
+     * @param int $refInlineBudget how many more `$ref`s may be inlined on this path — see below
+     * @param array<string, int> $seenRefs how often each `$ref` is already inlined on THIS path
+     * @return array<string, mixed>
+     */
+    public function inlineNestedContainerValidation(
+        array $schema,
+        int $depth = 0,
+        bool $belowMaterialization = false,
+        int $refInlineBudget = self::REF_INLINE_BUDGET,
+        array $seenRefs = [],
+    ): array {
+        // Two containers down, nothing is materialized any more — and that stays true for everything
+        // INSIDE what gets inlined here, however many `properties` hops away it is. A depth counter
+        // alone said otherwise: a property of an inlined object read as depth 0, so its own `$ref`
+        // was left for the scrubber to drop and the values under it went unchecked again.
+        $belowMaterialization = $belowMaterialization || $depth >= 2;
+
+        // A nullable reference spelled as the wrapper — `{allOf: [{$ref: X}], nullable: true, A}`, how
+        // laravel-data holds a nullable reference item (`laravelDataHeldNullableReferenceItem()`) — is
+        // inlined as the bare reference it is wherever its member would be: the target's keywords beside
+        // the `nullable`, which relaxes them. Inlined inside the wrapper, the `nullable` stood one level
+        // above the `type: object` it relaxes, and the member refused the null.
+        $bared = $belowMaterialization || $depth >= 1 ? $this->nullableWrappedReferenceBared($schema) : null;
+        if ($bared !== null) {
+            $schema = $bared;
+            $belowMaterialization = true;
+        }
+
+        // A `$ref` is an in-place applicator like an `allOf` branch: what its target evaluates counts for
+        // an `unevaluated*` written beside it. The reference itself is the PHP type — a class or a list
+        // — and no constraint, so the extraction dropped it and the keyword beside it saw none of the
+        // target's keys: `{$ref: Pair, prefixItems: [{…}], unevaluatedItems: false}` refused the second
+        // item Pair evaluates. Beside such a keyword the target is carried as one more `allOf` branch,
+        // inlined as a schema nothing materializes, on this path's budget and cycle count.
+        $ref = $schema['$ref'] ?? null;
+        if (
+            is_string($ref)
+            && (array_key_exists('unevaluatedProperties', $schema) || array_key_exists('unevaluatedItems', $schema))
+            && $refInlineBudget > 0
+            && ($seenRefs[$ref] ?? 0) < self::REF_REPEAT_LIMIT
+        ) {
+            $target = $this->inlineNestedContainerValidation(
+                schema: ['$ref' => $ref],
+                depth: $depth,
+                belowMaterialization: true,
+                refInlineBudget: $refInlineBudget,
+                seenRefs: $seenRefs,
+            );
+            if (!array_key_exists('$ref', $target)) {
+                $schema['allOf'] = [...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []), $target];
+            }
+        }
+
+        // A `$ref` to a `type: array` component is inlined at EVERY level, materialized or not: such a
+        // reference is typed as the aliased list and never becomes a class, so no class validates it
+        // either. Left as a bare `$ref` it was scrubbed, and the property, list item or map value lost
+        // its `type`, `items` and bounds in every mode — Laravel emitted no `array`/`list` rule at all.
+        // Counted in `$seenRefs`, so an alias whose items lead back to it stops at `REF_REPEAT_LIMIT`.
+        $ref = $this->shapes->referenceOrSingleRefAllOf($schema);
+        if ($ref !== null && ($seenRefs[$ref] ?? 0) < self::REF_REPEAT_LIMIT) {
+            $inlined = $this->inlineArrayAliasForConstraints($schema);
+            if ($inlined !== $schema) {
+                $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
+                $schema = $inlined;
+            }
+        }
+
+        if ($belowMaterialization) {
+            $ref = $schema['$ref'] ?? null;
+            if (is_string($ref) && $refInlineBudget <= 0) {
+                $this->reportInlineCeilingReached($ref);
+            }
+
+            if (is_string($ref) && $refInlineBudget > 0 && ($seenRefs[$ref] ?? 0) < self::REF_REPEAT_LIMIT) {
+                $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
+                    ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
+                if ($definition !== null) {
+                    // TWO guards, because there are two ways this runs away, and neither one catches
+                    // the other's shape.
+                    //
+                    // `$seenRefs` stops a CYCLE: a component that refers to itself, however many hops
+                    // around, is unrolled `REF_REPEAT_LIMIT` times and no more. It counts per PATH —
+                    // the array is copied into every branch below, so two siblings never see each
+                    // other's marks — and it is what lets a plain chain be inlined for as long as it
+                    // keeps naming something NEW.
+                    //
+                    // A per-path set was tried in 2.15.5 and exhausted memory, which is why 2.15.6
+                    // fell back to inlining a single level. The reason it failed then is gone now:
+                    // `extractValidationConstraints()` re-enters itself for every `oneOf` branch, for
+                    // `not`, and once more from the scrubber, and back then the inlining ran on every
+                    // entry with a FRESH set, so a self-referential component peeled off one more
+                    // level per pass. Since 2.15.6 it runs once, in the outermost extraction, and
+                    // walks the whole tree itself, so the set is no longer refilled behind its own
+                    // back. Measured on the recursive corpus forms: 12 MB and 0.04s, the same numbers
+                    // a plain hop budget gave.
+                    //
+                    // `$refInlineBudget` stops the other shape — see `REF_INLINE_BUDGET`. Nothing
+                    // repeats on an acyclic branching path, so the set never fires there, and the
+                    // constraints grow exponentially with depth if nothing else says stop.
+                    //
+                    // What this replaced: one hop and no more, which was enough wherever the chain
+                    // MATERIALIZES (`items: {$ref: B}` becomes a DTO and that DTO applies the same
+                    // rule to C) and one hop short wherever it does not. Under a union branch below a
+                    // container nothing materializes, so A -> B -> C -> D was checked at B, at C from
+                    // 2.15.8, and never at D. Now it is checked as deep as the document is named.
+                    $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
+                    $refInlineBudget--;
+                    $schema = array_diff_key($schema, ['$ref' => true]);
+                    $schema += $definition;
+                    // Symfony checks an inlined member of a discriminated union by the tag, which names
+                    // the member by its class: the branch keeps that name, as the extraction reads it.
+                    if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
+                        $schema['x-php-inlined-member'] = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+                    }
+
+                    // What was just inlined is written in ITS document: a relative `$ref` inside
+                    // `rows.yml#/…/Cell` is relative to `rows.yml`, not to the file that referred to
+                    // it. Walked in the referrer's context, `enums.yml` next to `rows.yml` was looked
+                    // up next to the referrer instead — "Referenced OpenAPI file not found".
+                    $className = $this->nestedRefClassName($ref, $this->run->constraintSourceFile);
+                    $definitionSource = $className === null ? null : $this->shapes->getSchemaSourceFile($className);
+                    if ($definitionSource !== null && $definitionSource !== $this->run->constraintSourceFile) {
+                        $sourceFileBefore = $this->run->constraintSourceFile;
+                        $this->run->constraintSourceFile = $definitionSource;
+                        try {
+                            return $this->inlineNestedContainerValidation(
+                                schema: $schema,
+                                depth: $depth,
+                                belowMaterialization: $belowMaterialization,
+                                refInlineBudget: $refInlineBudget,
+                                seenRefs: $seenRefs,
+                            );
+                        } finally {
+                            $this->run->constraintSourceFile = $sourceFileBefore;
+                        }
+                    }
+                    // A component that is itself the nullable wrapper (`Teala: {allOf: [{$ref: X}], nullable:
+                    // true}`) is inlined as the bare reference it is, as above. (Written in another document,
+                    // the call above read it so already.)
+                    $bared = $this->nullableWrappedReferenceBared($schema);
+                    if ($bared !== null) {
+                        return $this->inlineNestedContainerValidation(
+                            schema: $bared,
+                            depth: $depth,
+                            belowMaterialization: true,
+                            refInlineBudget: $refInlineBudget,
+                            seenRefs: $seenRefs,
+                        );
+                    }
+                }
+            }
+
+            if (is_array($schema['enum'] ?? null) && $schema['enum'] !== []) {
+                $schema['x-php-inline-enum'] = true;
+            }
+        }
+
+        foreach (['items', 'additionalProperties'] as $containerKey) {
+            if (is_array($schema[$containerKey] ?? null)) {
+                $schema[$containerKey] = $this->inlineNestedContainerValidation(
+                    schema: $schema[$containerKey],
+                    depth: $depth + 1,
+                    // A tuple is typed a bare list: `items` beside `prefixItems` is the tail, and no
+                    // item class is written for it — the `$ref` there named a class nothing hydrates.
+                    belowMaterialization: $belowMaterialization || ($containerKey === 'items' && array_key_exists('prefixItems', $schema)),
+                    refInlineBudget: $refInlineBudget,
+                    seenRefs: $seenRefs,
+                );
+            }
+        }
+
+        // A BRANCH of an inline `oneOf`/`anyOf`, once there is a container above it.
+        //
+        // On a PROPERTY such a union becomes a PHP union type — `Circle|Square` — so the value is a
+        // generated DTO and validates itself; nothing to do. Under a container the property type
+        // collapses to `array` and the branch type is gone with it, so a `$ref` there materializes
+        // NOTHING. It also never reached the inlining above, which only walks containers and
+        // properties, so the branch stayed a bare `$ref`, `extractValidationConstraints()` returned
+        // `[]` for it, and — because one empty branch makes a union unenforceable — the WHOLE
+        // subschema was dropped. Measured: a map of `oneOf[$ref Leaf | map of $ref Leaf]` emitted
+        // `['type' => 'object']` and nothing below it was checked by anything.
+        //
+        // `allOf` is walked too, and only for the same reason. Until 2.15.11 it was skipped outright,
+        // on the rule that a single-`$ref` `allOf` is how this generator spells inheritance and that
+        // ref DOES get a class. Measured, that rule holds on a PROPERTY (`f: {allOf: [$ref M]}` is
+        // hydrated as `M` and `M` checks itself) and inside a MAP, and fails under `items`: there the
+        // property collapses to a bare `array`, no class is written for the item, and the emitted
+        // constraints were `['type' => 'array']` and nothing else — `required`, bounds and every level
+        // below them silently gone. The guard is `$belowMaterialization`, which is false on a property,
+        // so inheritance is untouched; a branch is walked only where nothing materializes to carry it.
+        //
+        // An `unevaluated*` in the tree is the other reason: it reads what every branch EVALUATED, and
+        // a `$ref` branch left for the class it names is a branch it cannot read — `allOf: [{$ref: A}],
+        // unevaluatedProperties: false` refused the keys A declares.
+        if ($depth >= 1 || $belowMaterialization) {
+            $schema = $this->discriminatedUnionAsTagDispatch($schema);
+        }
+        $evaluatesInPlace = $this->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
+            || $this->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems');
+        foreach (['oneOf', 'anyOf', 'allOf'] as $unionKey) {
+            if (!is_array($schema[$unionKey] ?? null)) {
+                continue;
+            }
+
+            foreach ($schema[$unionKey] as $index => $branch) {
+                if (is_array($branch)) {
+                    $schema[$unionKey][$index] = $this->inlineNestedContainerValidation(
+                        schema: $branch,
+                        depth: $depth,
+                        belowMaterialization: $belowMaterialization
+                            || $depth >= 1
+                            || $evaluatesInPlace
+                            || ($unionKey !== 'allOf' && $this->isContainerBranch($branch))
+                            || ($unionKey !== 'allOf' && $this->laravelValidatesInlineBranch($branch)),
+                        refInlineBudget: $refInlineBudget,
+                        seenRefs: $seenRefs,
+                    );
+                }
+            }
+        }
+
+        // An APPLICATOR whose subschema is a `$ref`, at ANY level.
+        //
+        // `contains`, `prefixItems` and `unevaluatedItems` each describe a value nothing materializes
+        // for: there is no property to type and no class to write, so a `$ref` under them is left for
+        // `scrubUnvalidatableSubschemas()` to drop — and dropping it drops the whole keyword, because a
+        // subschema that extracts to `[]` is a subschema that matches everything. Measured on one
+        // component and one payload: with the schema written INLINE the violating payload is refused,
+        // written as a `$ref` it is accepted, in silence. That is the 2.15.6 union-branch bug and the
+        // 2.15.11 `allOf` bug in a third spelling.
+        //
+        // `belowMaterialization: true` unconditionally, and that is the whole point: unlike `allOf`,
+        // these keywords never materialize anything, not even on a property, so there is no level at
+        // which the inlining would be redundant.
+        //
+        // `not` was held back until 2.15.16 for a reason worth keeping: an empty subschema matches
+        // EVERYTHING, so a dropped `not` accepts what it should reject, while a WRONGLY inlined one
+        // would reject what it should accept — and that costs valid requests rather than silent passes.
+        // Measured before it was added: `not: {$ref Forbidden}` accepted the very payload the reference
+        // forbids, on a property and under a container alike, while the same subschema written inline
+        // refused it — and the VALID payload was accepted in all four, which is what says inlining the
+        // reference cannot turn into a false rejection here. The empty-subschema danger is unchanged:
+        // an unresolvable `$ref` is left alone and dropped exactly as before, because the inlining only
+        // ever replaces a reference it could resolve.
+        foreach (self::SINGLE_SUBSCHEMA_APPLICATORS as $applicatorKey) {
+            if (is_array($schema[$applicatorKey] ?? null)) {
+                $schema[$applicatorKey] = $this->inlineNestedContainerValidation(
+                    schema: $schema[$applicatorKey],
+                    depth: $depth,
+                    belowMaterialization: true,
+                    refInlineBudget: $refInlineBudget,
+                    seenRefs: $seenRefs,
+                );
+            }
+        }
+
+        // The applicators that hold a MAP of subschemas rather than one. Same loss, same fix: a `$ref`
+        // under `dependentSchemas` or `patternProperties` extracted to `[]` and took its entry with it.
+        foreach (['dependentSchemas', 'patternProperties'] as $mapApplicatorKey) {
+            if (!is_array($schema[$mapApplicatorKey] ?? null)) {
+                continue;
+            }
+
+            foreach ($schema[$mapApplicatorKey] as $entryKey => $entrySchema) {
+                if (is_array($entrySchema)) {
+                    $schema[$mapApplicatorKey][$entryKey] = $this->inlineNestedContainerValidation(
+                        schema: $entrySchema,
+                        depth: $depth,
+                        belowMaterialization: true,
+                        refInlineBudget: $refInlineBudget,
+                        seenRefs: $seenRefs,
+                    );
+                }
+            }
+        }
+
+        if (is_array($schema['prefixItems'] ?? null)) {
+            foreach ($schema['prefixItems'] as $index => $positionSchema) {
+                if (is_array($positionSchema)) {
+                    $schema['prefixItems'][$index] = $this->inlineNestedContainerValidation(
+                        schema: $positionSchema,
+                        depth: $depth,
+                        belowMaterialization: true,
+                        refInlineBudget: $refInlineBudget,
+                        seenRefs: $seenRefs,
+                    );
+                }
+            }
+        }
+
+        // A PROPERTY restarts the container count — it is a value of its own, and where an item DID
+        // become a DTO that class runs this for itself. What it does not restart is
+        // `$belowMaterialization`: below the first level of items there is no class to run it. Nor
+        // below a property typed `mixed`: a `$ref` under an untyped schema names a class nothing
+        // hydrates, and left for the scrubber it took its subschema with it.
+        if (is_array($schema['properties'] ?? null)) {
+            foreach ($schema['properties'] as $name => $propertySchema) {
+                if (is_array($propertySchema)) {
+                    $schema['properties'][$name] = $this->inlineNestedContainerValidation(
+                        schema: $propertySchema,
+                        depth: 0,
+                        belowMaterialization: $belowMaterialization || $this->unions->staysUnmaterialized($propertySchema),
+                        refInlineBudget: $refInlineBudget,
+                        seenRefs: $seenRefs,
+                    );
+                }
+            }
+        }
+
+        return $this->inheritance->scalarAllOfFlattened($schema);
+    }
+
+    /**
+     * Whether an INLINE `oneOf`/`anyOf` branch is checked from its spelled-out schema rather than by the
+     * class it becomes. Laravel validates the raw payload before anything is hydrated, and it never runs
+     * a union member's own rules, so the branch class checks nothing: an inline `{type: object,
+     * properties: {hue: {enum: [amber]}}}` moved its enum into the PHP enum type, the map kept `type:
+     * string`, and `{"hue": "teal"}` reached the enum cast — a 500. A `$ref` branch is spelled out by
+     * `unionRefTarget()` already.
+     *
+     * @param array<string, mixed> $branch
+     */
+    private function laravelValidatesInlineBranch(array $branch): bool
+    {
+        return in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)
+            && $this->shapes->referenceOrSingleRefAllOf($branch) === null;
+    }
+
+    /**
+     * Whether a `oneOf`/`anyOf` branch is a LIST or a MAP — inline or behind a `$ref` to an array alias
+     * or a map component. A union holding one is typed a bare `array` (`?array` beside a null branch)
+     * in every mode, so nothing hydrates its items or values: `oneOf: [{type: array, items: {$ref:
+     * Cell}}, {type: null}]` left `items` for the class that is never built, and `[{}]` passed where
+     * the same list without the null branch was refused.
+     *
+     * @param array<string, mixed> $branch
+     */
+    public function isContainerBranch(array $branch): bool
+    {
+        $ref = $this->shapes->referenceOrSingleRefAllOf($branch);
+        if ($ref !== null) {
+            return $this->registry->arrayAliasDefinition($ref) !== null || $this->shapes->mapComponentDefinition($ref) !== null;
+        }
+        $type = $branch['type'] ?? null;
+        if ($type === 'array' || $type === ['array'] || array_key_exists('items', $branch)) {
+            return true;
+        }
+
+        return !array_key_exists('properties', $branch)
+            && (is_array($branch['additionalProperties'] ?? null) || is_array($branch['patternProperties'] ?? null));
+    }
+
+    /**
+     * Whether `$keyword` appears in the schema or in any subschema that applies to the SAME value — the
+     * in-place applicators — rather than to one of its members.
+     */
+    public function inPlaceTreeUses(mixed $schema, string $keyword, int $depth = 0): bool
+    {
+        if (!is_array($schema) || $depth > 32) {
+            return false;
+        }
+        if (array_key_exists($keyword, $schema)) {
+            return true;
+        }
+        $subschemas = [];
+        foreach (['allOf', 'anyOf', 'oneOf', 'dependentSchemas'] as $listKeyword) {
+            foreach (is_array($schema[$listKeyword] ?? null) ? $schema[$listKeyword] : [] as $branch) {
+                $subschemas[] = $branch;
+            }
+        }
+        foreach (['if', 'then', 'else'] as $conditionalKeyword) {
+            $subschemas[] = $schema[$conditionalKeyword] ?? null;
+        }
+        foreach ($subschemas as $subschema) {
+            if ($this->inPlaceTreeUses(schema: $subschema, keyword: $keyword, depth: $depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A discriminated `oneOf` / `anyOf` of `$ref`s held as the decoded value — a list item, a map
+     * value, anything below where a class is built — as the dispatch its tag makes: the tag one of
+     * the mapped values, and the member it names checked by an `if` / `then` on it.
+     *
+     * Left a `oneOf` of the members' schemas, a value both members accept apart from the tag
+     * (`{"kind": "mail", "stamp": "s"}` beside a `Crate` that requires only `kind`) matched twice and
+     * was refused in every mode, and one of the other member (`{"kind": "crate", "slats": "x"}`)
+     * passed as a `Mail`: the tag was read only once exactly one branch had matched. A value without
+     * the tag is refused at the tag, as the runtime and a root laravel-data union refuse it: until
+     * 2.15.164 it was judged by the union as written, passed when one member took it, and the
+     * hydration — which dispatches by the tag alone — then had no class to build. Anything else —
+     * a member written inline, a mapping naming a schema the union does not list — comes back as it
+     * was.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function discriminatedUnionAsTagDispatch(array $schema): array
+    {
+        $tag = $schema['discriminator']['propertyName'] ?? null;
+        $keywords = array_values(array_intersect(['oneOf', 'anyOf'], array_keys($schema)));
+        if (!is_string($tag) || count($keywords) !== 1 || !is_array($schema[$keywords[0]]) || array_key_exists('$ref', $schema)) {
+            return $schema;
+        }
+        $refs = [];
+        $nullable = $this->schemaClassifier->honoursNullable($schema);
+        foreach ($schema[$keywords[0]] as $member) {
+            if (is_array($member) && array_keys($member) === ['type'] && $member['type'] === 'null') {
+                $nullable = true;
+
+                continue;
+            }
+            if (!SchemaBranches::isAnnotatedReference($this->schemaClassifier, $member)) {
+                return $schema;
+            }
+            $refs[] = $member['$ref'];
+        }
+        $mapping = $schema['discriminator']['mapping'] ?? null;
+        $mapping = is_array($mapping) && $mapping !== [] ? $mapping : $this->shapes->implicitDiscriminatorMapping(['oneOf' => array_map(static fn(string $ref): array => ['$ref' => $ref], $refs)]);
+        if ($mapping === []) {
+            return $schema;
+        }
+        // An object must carry the tag, one of the mapped values — the discriminator is what picks the
+        // class that gets built, so a value without it is refused at the tag even where a member does
+        // not require it: the hydration has nothing to dispatch on. Asked of an object only: what else
+        // the value may be is the `type` below — a `nullable` written beside the whole (a container's
+        // null item) must not meet the tag. The `then` names `object` again: where a decoded list cannot be
+        // told from a map keyed 0, 1, … (yii3, symfony) the `if` takes a list for an object, and a `required`
+        // with no `type: object` beside it lets a list through — `anyOf: [$ref Shape, $ref Plain]` took `[1, 2]`.
+        $allOf = [
+            ...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []),
+            [
+                'if' => ['type' => 'object'],
+                'then' => [
+                    'type' => 'object',
+                    'required' => [$tag],
+                    'properties' => [$tag => ['enum' => array_map('strval', array_keys($mapping)), 'x-php-inline-enum' => true]],
+                ],
+            ],
+        ];
+        foreach ($mapping as $value => $ref) {
+            if (!is_string($ref) || !in_array($ref, $refs, true)) {
+                return $schema;
+            }
+            $allOf[] = [
+                'if' => ['type' => 'object', 'required' => [$tag], 'properties' => [$tag => ['const' => (string)$value]]],
+                'then' => ['$ref' => $ref],
+            ];
+        }
+        $dispatched = [];
+        foreach ($schema as $keyword => $value) {
+            if (!in_array($keyword, [$keywords[0], 'discriminator', 'nullable', 'allOf'], true)) {
+                $dispatched[$keyword] = $value;
+            }
+        }
+        if (!array_key_exists('type', $dispatched)) {
+            $dispatched['type'] = $nullable ? ['object', 'null'] : 'object';
+        }
+
+        return [...$dispatched, 'allOf' => $allOf];
+    }
+
+    /**
+     * The class a nested `$ref` names, without registering anything: a local pointer by its schema
+     * name, a pointer into another document resolved against `$currentSourceFile`. Null for anything
+     * that does not name a component schema.
+     *
+     * Only local pointers were understood here, so a `$ref: 'rows.yml#/components/schemas/Cell'` below
+     * a map of maps typed its values `mixed` and checked nothing in them, where the same component
+     * declared locally gave `array<string, array<string, Cell>>` and validated every cell.
+     */
+    public function nestedRefClassName(string $ref, ?string $currentSourceFile): ?string
+    {
+        $prefix = '#/components/schemas/';
+        if (str_starts_with($ref, $prefix)) {
+            return SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref));
+        }
+
+        $resolved = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile);
+        $schemaName = $resolved === null ? null : SchemaNames::externalPointerSchemaName($resolved[1]);
+
+        return $schemaName === null ? null : SchemaNames::schemaClassName($schemaName);
+    }
+
+    /**
+     * The definition behind a `$ref` to an OBJECT-shaped component, for a position where no class is
+     * generated for it.
+     *
+     * At the first level of items that ref becomes a DTO and the DTO checks itself. Below it nothing
+     * does: `array<array<Tag>>` accepted an item with `id` missing, with `id` below its `minimum`, and
+     * even a bare string where the object belonged — every one of them silently, because `$ref` is not
+     * a constraint keyword and `scrubUnvalidatableSubschemas()` dropped the whole subschema.
+     *
+     * Inlining the component's own `properties`/`required` — or the `allOf`/`oneOf`/`anyOf` that carry
+     * them — puts those checks back. The VALUE is still
+     * not hydrated — it stays the `stdClass` `json_decode()` produced, which is why the declared type
+     * remains `array<array<mixed>>`.
+     *
+     * A free-form object is skipped: it declares nothing to check, and inlining `{type: object}` would
+     * only add a type assertion the container already makes.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function nestedObjectRefDefinition(string $ref, ?string $currentSourceFile = null): ?array
+    {
+        $className = $this->nestedRefClassName($ref, $currentSourceFile);
+        if ($className === null) {
+            return null;
+        }
+
+        $definition = $this->run->dtoSchemas[$className] ?? null;
+        if (!is_array($definition) || $this->enums->isEnumSchema($definition)) {
+            return null;
+        }
+
+        $hasProperties = is_array($definition['properties'] ?? null) && $definition['properties'] !== [];
+        $hasRequired = is_array($definition['required'] ?? null) && $definition['required'] !== [];
+        // A composed component declares its fields in its branches: an `allOf` child, a `oneOf` of
+        // variants. It has neither keyword at the top, so it was skipped as free-form and a list of lists
+        // of them checked nothing below the inner list. Its branches are walked once it is inlined.
+        //
+        // Not a union in Symfony mode by default: where its serializer builds the variant objects —
+        // through the discriminator map — an inlined branch matched against such an object reads its
+        // private state as missing, so a valid payload was refused. Below a container held as the
+        // decoded array nothing is built, and there the Symfony emitter asks for the union written
+        // out (`constraintInlinesUnionComponents`, see `symfonyContainerHoldsUndiscriminatedUnion()`).
+        $compositionKeys = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY && !$this->constraintInlinesUnionComponents
+            ? ['allOf']
+            : ['allOf', 'oneOf', 'anyOf'];
+        $isComposed = false;
+        foreach ($compositionKeys as $compositionKey) {
+            $isComposed = $isComposed || (is_array($definition[$compositionKey] ?? null) && $definition[$compositionKey] !== []);
+        }
+
+        return $hasProperties || $hasRequired || $isComposed ? $definition : null;
+    }
+
+    /**
+     * The definition behind a `$ref` used at depth two or deeper: any scalar-typed schema, an enum
+     * included.
+     *
+     * `scalarAliasDefinition()` refuses a backed-enum schema because at depth one that ref DOES get a
+     * class. Here it does not, so refusing would leave the values unchecked.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function nestedScalarRefDefinition(string $ref, ?string $currentSourceFile): ?array
+    {
+        $alias = $this->registry->scalarAliasDefinition($ref, $currentSourceFile);
+        if ($alias !== null) {
+            return $alias;
+        }
+
+        $pointed = $this->unions->schemaInsideComponent($ref);
+        if ($pointed !== null) {
+            return $pointed;
+        }
+
+        // An enum component in ANOTHER document counts too: only local pointers were looked up here, so
+        // `unit: {$ref: '../d/units.yml#/components/schemas/Unit'}` inside a value two maps down was
+        // dropped from the inlined constraints and a unit outside the enum was accepted.
+        $className = $this->nestedRefClassName($ref, $currentSourceFile);
+        if ($className === null) {
+            return null;
+        }
+
+        $definition = $this->run->dtoSchemas[$className] ?? null;
+        if (
+            is_array($definition)
+            && $this->enums->isEnumSchema($definition)
+            && in_array($definition['type'] ?? null, ['string', 'integer', 'number', 'boolean'], true)
+        ) {
+            return $definition;
+        }
+
+        // A named enum COMPONENT is registered as an enum rather than a schema, and its members live
+        // under `values`. Spelled back into `enum` here, which is the keyword a constraint carries.
+        $enum = $this->run->enumSchemas[$className] ?? null;
+        if (
+            $enum !== null
+            && $enum['values'] !== []
+            && in_array($enum['type'], ['string', 'int', 'integer', 'number', 'boolean'], true)
+        ) {
+            // A registered enum carries its PHP backing type: `int`, not the schema's `integer`. Only
+            // `string` was recognised, so an integer enum two containers down was validated by nothing.
+            $inlined = ['type' => $enum['type'] === 'int' ? 'integer' : $enum['type'], 'enum' => $enum['values']];
+            // The registered enum keeps its members, not its null: a nullable enum named where nothing
+            // materializes (a `prefixItems` slot) refused the `null` it admits, in every mode.
+            $raw = $this->run->rawSchemasByClass[$className] ?? null;
+            if (is_array($raw) && $this->schemaClassifier->declaresNull($raw)) {
+                $inlined['nullable'] = true;
+                $inlined['enum'][] = null;
+            }
+
+            return $inlined;
+        }
+
+        return null;
+    }
+
+    /**
+     * Reports a `$ref` chain cut off by `REF_INLINE_BUDGET`, so the silence has a voice.
+     *
+     * Everything below the ceiling is accepted unchecked. That is a deliberate trade — the alternative
+     * is an emitted file that grows ~2.9x per level on a branching document — but a consumer whose
+     * document is that deep has no way to notice: the generated code simply does not mention those
+     * levels, and a payload violating them passes.
+     *
+     * Only the CEILING is reported. The other stop, `REF_REPEAT_LIMIT` on a self-referential component,
+     * is not a truncation a consumer can act on — a recursive schema has no finite inline form, and
+     * warning about it would fire on every recursive document. Measured before this was written: across
+     * the whole corpus and test suite the ceiling is reached ZERO times and the cycle guard 107, which
+     * is the difference between a warning that means something and noise.
+     */
+    private function reportInlineCeilingReached(string $ref): void
+    {
+        $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
+            ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
+        if ($definition === null) {
+            return;
+        }
+
+        $warning = sprintf(
+            'A `$ref` chain reached the %d-hop inline limit at "%s". Nothing materializes into a class '
+            . 'on this path — it runs under a union branch or below the second container — so the rules '
+            . 'of that component and of everything under it are NOT in the generated checks, and a '
+            . 'payload violating them is accepted. Shorten the chain, or lift the deep part to a '
+            . 'property of its own, where a class is generated and checks itself.',
+            self::REF_INLINE_BUDGET,
+            $ref,
+        );
+
+        $this->run->warnOnce($warning);
+    }
+
+    /**
+     * A `$ref` to a `type: array` component, replaced by that component — for the CONSTRAINTS only.
+     *
+     * `resolveArrayAliasRefType()` types such a reference as the aliased list, but the constraints were
+     * still read from the bare `$ref`, which carries none. Laravel and laravel-data then emitted no
+     * `array`/`list` rule and no item rules: `{"f": "x"}` passed validation and hydration died on
+     * `array_map()`, and Symfony mode accepted a list of the wrong scalars.
+     *
+     * The type and the item class names keep coming from the alias itself, so a document that relied
+     * on them generates the same classes as before. Sibling keywords win over the referenced schema,
+     * as in `inlineFreeFormObjectRef()`. `allOf: [{$ref: Alias}]` is the same reference, spelled longer.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    public function inlineArrayAliasForConstraints(array $schema): array
+    {
+        $ref = $this->shapes->referenceOrSingleRefAllOf($schema);
+        $definition = $ref === null ? null : ($this->registry->arrayAliasDefinition($ref) ?? $this->shapes->mapComponentDefinition($ref));
+        if ($definition === null && $ref !== null) {
+            // An alias of a value — `{type: integer}`, `{prefixItems: […]}`, `{$ref: Pair, maxItems: 2}` —
+            // is no class, so no class checks it: its keywords are carried here, the whole alias chain
+            // with them. One level was, and the bound kept while the tuple behind it was dropped; and as
+            // a list's `items`, an `int` alias left the item type to the serializer, which Symfony 7
+            // does not check inside a collection: `["a"]` passed for a list of `$ref: Num`. A keyword the
+            // PHP type already enforces is pruned later, as for any inline schema.
+            $sourceFile = $this->run->constraintSourceFile ?? $this->run->rootSpecFile;
+            $alias = $this->registry->scalarAliasDefinition($ref, $sourceFile);
+            if ($alias !== null) {
+                if (array_key_exists('$ref', $schema)) {
+                    $schema = array_diff_key($schema, ['$ref' => true]);
+                } else {
+                    $schema = array_diff_key($schema, ['allOf' => true]);
+                }
+
+                return $this->unions->besideReferencedSchema(
+                    own: $schema,
+                    target: $this->unions->aliasChainInlined(definition: $alias, sourceFile: $sourceFile, depth: 0),
+                );
+            }
+        }
+        if ($definition === null) {
+            return $schema;
+        }
+
+        if (array_key_exists('$ref', $schema)) {
+            $schema = array_diff_key($schema, ['$ref' => true]);
+        } else {
+            $schema = array_diff_key($schema, ['allOf' => true]);
+        }
+
+        // Its items read as the type reads them: `anyOf: [{$ref: Shape}, {type: null}]` is the nullable
+        // reference — see `resolveArrayAliasRefType()`.
+        return $schema + $this->shapes->canonicalNullableRefContainers($definition);
+    }
+
+    /**
+     * `{allOf: [{$ref: X}], nullable: true, A}` — the wrapper of a bare reference with a `nullable` the
+     * classifier honours beside it — as `{$ref: X, nullable: true, A}`; null for anything else.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>|null
+     */
+    private function nullableWrappedReferenceBared(array $schema): ?array
+    {
+        $ref = $this->schemaClassifier->wrappedReference($schema);
+        if ($ref === null || $schema['allOf'] !== [['$ref' => $ref]] || !$this->schemaClassifier->honoursNullable($schema)) {
+            return null;
+        }
+        $bare = ['$ref' => $ref];
+        foreach ($schema as $keyword => $value) {
+            if ($keyword !== 'allOf') {
+                $bare[$keyword] = $value;
+            }
+        }
+
+        return $bare;
+    }
+}

@@ -80,7 +80,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
      * Driven end to end rather than asserted on the source, because both failures are invisible to a
      * source assertion: the first is a parse error, the second a type that reads perfectly fine.
      *
-     * {@see \OpenapiPhpDtoGenerator\Command\Rendering\NamesLibraryClasses} — the same bargain
+     * {@see \OpenapiPhpDtoGenerator\Command\Emit\PhpEmission} — the same bargain
      * laravel-data has always had, which runtime joined.
      */
     #[DataProvider('runtimeCollidingSchemaNameProvider')]

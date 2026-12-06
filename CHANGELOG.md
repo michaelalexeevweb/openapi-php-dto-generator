@@ -3,6 +3,25 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.1.0 — 2026-12-06
+
+- generator split into services
+- one emitter class per mode
+- registry complete before rendering
+- fresh generator per document
+- render-order test
+
+Internal only: the output is byte for byte that of 3.0.1 in every mode, and the CLI options, the
+`GenerateDtoCommand` constructor, its public methods and properties are unchanged. Nothing to
+regenerate. Generation time and the generated DTOs' runtime measure the same as 3.0.1.
+
+- the command reads options and settings; a `DtoGenerator` runs the generation, a new one per
+  `generateFrom*()` call and per document of a CLI run (no more copies of the command);
+- the schema model, the PHP writing and the five modes are per-run services (`Command\Schema`,
+  `Command\Emit`, `Command\Mode`) instead of traits of the command; a mode never calls another;
+- every class is analysed before the first is rendered, so no class's output depends on the order of
+  rendering — pinned by a test that renders last to first.
+
 ## 3.0.1 — 2026-12-06
 
 - symfony: missing object named again

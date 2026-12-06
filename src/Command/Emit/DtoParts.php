@@ -2,8 +2,21 @@
 
 declare(strict_types=1);
 
-namespace OpenapiPhpDtoGenerator\Command\Rendering;
+namespace OpenapiPhpDtoGenerator\Command\Emit;
 
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\OperationSchemas;
+use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
+use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
+use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
+use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
+use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 
 /**
@@ -11,21 +24,31 @@ use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
  * interfaces a class implements, a property's doc description, how a temporal value is read back.
  *
  * They lived in whichever mode needed them first and carried its name, so yii3 called a `laravel*`
- * method and Laravel a `symfony*` one. A mode trait calls this trait, the interpreter trait and the
- * generator — never another mode's trait.
+ * method and Laravel a `symfony*` one. A mode calls this class, the interpreter and the schema
+ * services — never another mode.
  *
- * @phpstan-import-type SchemaProperty from \OpenapiPhpDtoGenerator\Command\GenerateDtoCommand
+ * Made per run with the run's config, state and services (`DtoGenerator::beginRun()`).
  *
- * @phpstan-ignore trait.unused
+ * @phpstan-import-type SchemaProperty from GenerateDtoCommand
+ *
+ * @internal
  */
-trait RendersCommonDtoParts
+final class DtoParts
 {
-    /**
-     * What `textWireComponentClasses()` answered per document, reset with every generation.
-     *
-     * @var array<string, array<string, true>>
-     */
-    private array $textWireComponentCache = [];
+    public function __construct(
+        private readonly GenerationConfig $config,
+        private readonly GenerationRun $run,
+        private readonly PhpEmission $emission,
+        private readonly SchemaShapes $shapes,
+        private readonly SchemaRegistry $registry,
+        private readonly InheritanceModel $inheritance,
+        private readonly UnionModel $unions,
+        private readonly NestedContainerValidation $nested,
+        private readonly ConstraintExtractor $constraints,
+        private readonly PropertyDetails $details,
+        private readonly TypeResolver $types,
+    ) {
+    }
 
     /**
      * Whether a property is a union of a list and an object its PHP type holds as one `array`
@@ -35,7 +58,7 @@ trait RendersCommonDtoParts
      *
      * @param SchemaProperty $property
      */
-    private function holdsJsonObjectAsList(array $property): bool
+    public function holdsJsonObjectAsList(array $property): bool
     {
         return ($property['isShapeUnion'] ?? false) === true
             && !(is_array($property['constraints'] ?? null) && DtoServiceSupport::admitsObjectContainerOnly($property['constraints']))
@@ -52,14 +75,14 @@ trait RendersCommonDtoParts
      * @param array<int, TParam> $params
      * @return array<int, TParam>
      */
-    private function inSchemaOrder(string $className, array $params): array
+    public function inSchemaOrder(string $className, array $params): array
     {
-        if (!array_key_exists($className, $this->dtoSchemas)) {
+        if (!array_key_exists($className, $this->run->dtoSchemas)) {
             return $params;
         }
 
         $position = [];
-        foreach ($this->getSchemaProperties($className) as $index => $property) {
+        foreach ($this->types->getSchemaProperties($className) as $index => $property) {
             $position[$property['name']] ??= $index;
         }
         usort(
@@ -82,21 +105,21 @@ trait RendersCommonDtoParts
      * @param array<string> $unionTypes
      * @return array{keyword: string, members: list<string>}|null
      */
-    private function undiscriminatedUnionMemberList(string $className, array $unionTypes): ?array
+    public function undiscriminatedUnionMemberList(string $className, array $unionTypes): ?array
     {
-        $schema = $this->dtoSchemas[$className] ?? [];
+        $schema = $this->run->dtoSchemas[$className] ?? [];
         $keyword = is_array($schema['oneOf'] ?? null) ? 'oneOf' : (is_array($schema['anyOf'] ?? null) ? 'anyOf' : null);
         if (
             $keyword === null
             || $unionTypes === []
             || count($schema[$keyword]) !== count($unionTypes)
-            || array_key_exists($className, $this->discriminatorSchemas)
-            || ($this->unionInterfacesByClass[$className] ?? []) !== []
+            || array_key_exists($className, $this->run->discriminatorSchemas)
+            || ($this->run->unionInterfacesByClass[$className] ?? []) !== []
         ) {
             return null;
         }
         foreach ($unionTypes as $member) {
-            $memberSchema = $this->dtoSchemas[$this->shortClassName($member)] ?? null;
+            $memberSchema = $this->run->dtoSchemas[PhpEmission::shortClassName($member)] ?? null;
             if (
                 !is_array($memberSchema)
                 || array_key_exists('oneOf', $memberSchema)
@@ -117,14 +140,14 @@ trait RendersCommonDtoParts
      * @param array<string, mixed>|null $discriminator
      * @return array{keyword: string, members: list<string>}|null
      */
-    private function unionMemberListFor(string $className, array $unionTypes, ?array $discriminator, string $namespace): ?array
+    public function unionMemberListFor(string $className, array $unionTypes, ?array $discriminator, string $namespace): ?array
     {
         $memberList = $discriminator === null ? $this->undiscriminatedUnionMemberList($className, $unionTypes) : null;
 
         return $memberList === null ? null : [
             'keyword' => $memberList['keyword'],
             'members' => array_map(
-                callback: fn(string $member): string => $this->formatClassNameForNamespace($member, $namespace),
+                callback: fn(string $member): string => $this->emission->formatClassNameForNamespace($member, $namespace),
                 array: $memberList['members'],
             ),
         ];
@@ -135,10 +158,10 @@ trait RendersCommonDtoParts
      * same constant from two interfaces is a fatal error at load, so the class declares its own, which
      * overrides both while each interface keeps its value — as runtime does for `OPENAPI_UNION_CONSTRAINTS`.
      */
-    private function redeclaresUnionMemberList(string $className): bool
+    public function redeclaresUnionMemberList(string $className): bool
     {
         $listing = 0;
-        foreach ($this->unionInterfacesByClass[$className] ?? [] as $interface) {
+        foreach ($this->run->unionInterfacesByClass[$className] ?? [] as $interface) {
             if ($this->undiscriminatedUnionMemberList($interface, $this->unionInterfaceMembers($interface)) !== null) {
                 $listing++;
             }
@@ -152,10 +175,10 @@ trait RendersCommonDtoParts
      *
      * @return list<string>
      */
-    private function unionInterfaceMembers(string $interface): array
+    public function unionInterfaceMembers(string $interface): array
     {
         $members = [];
-        foreach ($this->unionInterfacesByClass as $member => $interfaces) {
+        foreach ($this->run->unionInterfacesByClass as $member => $interfaces) {
             if (in_array($interface, $interfaces, true)) {
                 $members[] = $member;
             }
@@ -171,21 +194,21 @@ trait RendersCommonDtoParts
      *
      * @return array<int, string>
      */
-    private function implementedUnionInterfaces(string $className, ?string $extends): array
+    public function implementedUnionInterfaces(string $className, ?string $extends): array
     {
-        $interfaces = $this->unionInterfacesByClass[$className] ?? [];
+        $interfaces = $this->run->unionInterfacesByClass[$className] ?? [];
 
         $base = $extends;
         $guard = 0;
         while ($base !== null && $guard++ < 10) {
             // An allOf discriminator base is an interface in the FLATTENED modes, where a variant cannot
             // extend it; the others keep it a parent class.
-            $allOfBaseIsInterface = in_array($this->attributeMode, [self::ATTRIBUTE_MODE_SYMFONY, self::ATTRIBUTE_MODE_YII3], true)
+            $allOfBaseIsInterface = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
                 && $this->isAllOfDiscriminatorBase($base);
-            if ($this->isOneOfDiscriminatorBase($base) || $allOfBaseIsInterface) {
+            if ($this->inheritance->isOneOfDiscriminatorBase($base) || $allOfBaseIsInterface) {
                 $interfaces[] = $base;
             }
-            $base = $this->discriminatorBaseForMember($base);
+            $base = $this->inheritance->discriminatorBaseForMember($base);
         }
 
         return array_values(array_unique(array_filter(
@@ -202,7 +225,7 @@ trait RendersCommonDtoParts
      *
      * @param SchemaProperty $property
      */
-    private function resolveDocDescription(array $property): ?string
+    public function resolveDocDescription(array $property): ?string
     {
         $parts = [];
 
@@ -234,7 +257,7 @@ trait RendersCommonDtoParts
      *
      * @param SchemaProperty $property
      */
-    private function propertyHasTemporalItems(array $property): bool
+    public function propertyHasTemporalItems(array $property): bool
     {
         if (!is_string($property['itemsTemporalFormat'] ?? null) || !str_contains($property['type'], '<')) {
             return false;
@@ -242,28 +265,10 @@ trait RendersCommonDtoParts
 
         $itemType = $this->resolveArrayItemPhpType(ltrim($property['type'], '?'));
 
-        return $this->shortClassName(ltrim($itemType, '?')) === 'DateTimeImmutable';
+        return PhpEmission::shortClassName(ltrim($itemType, '?')) === 'DateTimeImmutable';
     }
 
-    private function numericLiteral(int|float $value): string
-    {
-        // The smallest integer has no literal: `-9223372036854775808` is unary minus on a number one
-        // past PHP_INT_MAX, which PHP has already read as a float. Emitted bare, it was a float default
-        // on an `int` parameter — a fatal on load — and an int-backed enum case that never resolved.
-        if ($value === PHP_INT_MIN) {
-            return '(-' . PHP_INT_MAX . ' - 1)';
-        }
-
-        if (is_int($value)) {
-            return (string)$value;
-        }
-
-        $rendered = json_encode($value);
-
-        return is_string($rendered) ? $rendered : (string)$value;
-    }
-
-    private function resolveArrayItemPhpType(string $fullType): string
+    public function resolveArrayItemPhpType(string $fullType): string
     {
         if (!str_starts_with($fullType, 'array<')) {
             return 'mixed';
@@ -301,7 +306,7 @@ trait RendersCommonDtoParts
      * phpdoc_annotation_without_dot rule (which strips that dot otherwise). Multi-sentence
      * text (any internal period) is left untouched — the rule does not act on it either.
      */
-    private function stripDocAnnotationSentenceDot(string $text): string
+    public function stripDocAnnotationSentenceDot(string $text): string
     {
         if (substr_count($text, '.') === 1 && str_ends_with($text, '.')) {
             return substr($text, 0, -1);
@@ -316,11 +321,11 @@ trait RendersCommonDtoParts
      * non-string enum beside the date. A string the validator let through can then only be the date,
      * and any other value is one of the others, never something to parse.
      */
-    private function isTemporalScalarUnion(string $type): bool
+    public function isTemporalScalarUnion(string $type): bool
     {
         $members = array_map(
-            fn(string $member): string => $this->shortClassName($member),
-            $this->unionMembersBesideNull($type),
+            fn(string $member): string => PhpEmission::shortClassName($member),
+            $this->unions->unionMembersBesideNull($type),
         );
         if (count($members) < 2 || !in_array('DateTimeImmutable', $members, true)) {
             return false;
@@ -329,8 +334,8 @@ trait RendersCommonDtoParts
             $isScalarOrDate = in_array($member, ['DateTimeImmutable', 'int', 'float', 'bool', 'array'], true);
             // An enum or a generated class beside the date arrives as an int or an array — never as
             // a string, so the string is still the date.
-            $isClass = ($this->enumSchemas[$member]['type'] ?? 'string') !== 'string'
-                || array_key_exists($member, $this->dtoSchemas);
+            $isClass = ($this->run->enumSchemas[$member]['type'] ?? 'string') !== 'string'
+                || array_key_exists($member, $this->run->dtoSchemas);
             if (!$isScalarOrDate && !$isClass) {
                 return false;
             }
@@ -346,7 +351,7 @@ trait RendersCommonDtoParts
      *
      * @param array<string, mixed> $constraints
      */
-    private function isDateOrDateTimeUnion(array $constraints): bool
+    public function isDateOrDateTimeUnion(array $constraints): bool
     {
         $branches = $constraints['oneOf'] ?? $constraints['anyOf'] ?? null;
         if (!is_array($branches)) {
@@ -376,7 +381,7 @@ trait RendersCommonDtoParts
      *
      * @param SchemaProperty $property
      */
-    private function temporalGetterBody(array $property): ?string
+    public function temporalGetterBody(array $property): ?string
     {
         $temporalFormat = $property['temporalFormat'] ?? null;
         if (!is_string($temporalFormat)) {
@@ -384,11 +389,11 @@ trait RendersCommonDtoParts
         }
 
         $baseType = ltrim($property['type'], '?');
-        if ($this->shortClassName($baseType) !== 'DateTimeImmutable') {
+        if (PhpEmission::shortClassName($baseType) !== 'DateTimeImmutable') {
             return null;
         }
 
-        $nullable = $property['nullable'] || !$this->propertyIsRequiredOnInput($property);
+        $nullable = $property['nullable'] || !$this->unions->propertyIsRequiredOnInput($property);
         $name = $property['name'];
         $guard = $nullable ? sprintf('$this->%s === null ? null : ', $name) : '';
 
@@ -415,7 +420,7 @@ trait RendersCommonDtoParts
      *
      * @param SchemaProperty $property
      */
-    private function temporalArrayGetterBody(array $property): ?string
+    public function temporalArrayGetterBody(array $property): ?string
     {
         if (!$this->propertyHasTemporalItems($property)) {
             return null;
@@ -425,7 +430,7 @@ trait RendersCommonDtoParts
         // because the key is optional in the shape.
         $itemsTemporalFormat = $property['itemsTemporalFormat'] ?? null;
         $name = $property['name'];
-        $nullable = $property['nullable'] || !$this->propertyIsRequiredOnInput($property);
+        $nullable = $property['nullable'] || !$this->unions->propertyIsRequiredOnInput($property);
         $guard = $nullable ? sprintf('$this->%s === null ? null : ', $name) : '';
 
         // `mixed`, and an `instanceof` test rather than a parameter type — the same rule runtime
@@ -459,10 +464,10 @@ trait RendersCommonDtoParts
      * The allOf pattern itself, whatever the mode: an object base with a discriminator whose mapping
      * names only OTHER schemas, each of which `allOf`s it.
      */
-    private function isAllOfDiscriminatorBase(string $className): bool
+    public function isAllOfDiscriminatorBase(string $className): bool
     {
-        $discriminator = $this->discriminatorSchemas[$className] ?? null;
-        if ($discriminator === null || $discriminator['mapping'] === [] || $this->isOneOfDiscriminatorBase($className)) {
+        $discriminator = $this->run->discriminatorSchemas[$className] ?? null;
+        if ($discriminator === null || $discriminator['mapping'] === [] || $this->inheritance->isOneOfDiscriminatorBase($className)) {
             return false;
         }
 
@@ -476,11 +481,11 @@ trait RendersCommonDtoParts
      *
      * @return array<int, string>
      */
-    private function discriminatorMembers(string $className): array
+    public function discriminatorMembers(string $className): array
     {
         $members = [];
-        foreach ($this->dtoSchemas as $candidate => $_definition) {
-            if ($this->discriminatorBaseForMember($candidate) === $className) {
+        foreach ($this->run->dtoSchemas as $candidate => $_definition) {
+            if ($this->inheritance->discriminatorBaseForMember($candidate) === $className) {
                 $members[] = $candidate;
             }
         }
@@ -492,20 +497,20 @@ trait RendersCommonDtoParts
      * The class a schema's `allOf` makes its parent — the rule `analyzeSchema()` applies: the
      * discriminator base among the refs, else the single ref; null when the refs are merged.
      */
-    private function allOfParentOf(string $className): ?string
+    public function allOfParentOf(string $className): ?string
     {
-        $schema = $this->dtoSchemas[$className] ?? [];
+        $schema = $this->run->dtoSchemas[$className] ?? [];
         $refClassNames = [];
         foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $allOfItem) {
             if (is_array($allOfItem) && is_string($allOfItem['$ref'] ?? null)) {
-                $refClassNames[] = $this->schemaRefToClassName(
+                $refClassNames[] = $this->registry->schemaRefToClassName(
                     ref: $allOfItem['$ref'],
-                    currentSourceFile: $this->getSchemaSourceFile($className),
+                    currentSourceFile: $this->shapes->getSchemaSourceFile($className),
                 );
             }
         }
 
-        return $this->findDiscriminatorBaseAmongRefs($className, $refClassNames)
+        return $this->inheritance->findDiscriminatorBaseAmongRefs($className, $refClassNames)
             ?? (count($refClassNames) === 1 ? $refClassNames[0] : null);
     }
 
@@ -518,10 +523,10 @@ trait RendersCommonDtoParts
      * @param array<int, SchemaProperty> $ownProperties
      * @return array<int, SchemaProperty>
      */
-    private function flattenedProperties(string $className, array $ownProperties): array
+    public function flattenedProperties(string $className, array $ownProperties): array
     {
-        $all = array_key_exists($className, $this->dtoSchemas)
-            ? $this->getSchemaProperties($className)
+        $all = array_key_exists($className, $this->run->dtoSchemas)
+            ? $this->types->getSchemaProperties($className)
             : $ownProperties;
 
         $byName = [];
@@ -534,7 +539,7 @@ trait RendersCommonDtoParts
         // Symfony mode keeps schema order: it is the order the properties are declared in, and so
         // the order the serializer writes the keys in. Only required properties are constructor
         // parameters there, so no optional one can precede them.
-        if ($this->attributeMode === self::ATTRIBUTE_MODE_SYMFONY) {
+        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
             return $values;
         }
 
@@ -565,7 +570,7 @@ trait RendersCommonDtoParts
      * @param array<string, true> $visiting
      * @return array<mixed>
      */
-    private function classSchemaWithInlineAllOfMerged(array $schemaDefinition, string $className, array $visiting = []): array
+    public function classSchemaWithInlineAllOfMerged(array $schemaDefinition, string $className, array $visiting = []): array
     {
         $allOf = $schemaDefinition['allOf'] ?? null;
         if (!is_array($allOf) || $allOf === []) {
@@ -585,11 +590,11 @@ trait RendersCommonDtoParts
                 continue;
             }
             if (is_string($branch['$ref'] ?? null)) {
-                $parentClass = $this->schemaRefToClassName(
+                $parentClass = $this->registry->schemaRefToClassName(
                     ref: $branch['$ref'],
-                    currentSourceFile: $this->getSchemaSourceFile($className),
+                    currentSourceFile: $this->shapes->getSchemaSourceFile($className),
                 );
-                $parentSchema = $this->dtoSchemas[$parentClass] ?? null;
+                $parentSchema = $this->run->dtoSchemas[$parentClass] ?? null;
                 if (is_array($parentSchema) && !array_key_exists($parentClass, $visiting)) {
                     $parentMerged = $this->classSchemaWithInlineAllOfMerged(
                         schemaDefinition: $parentSchema,
@@ -642,7 +647,7 @@ trait RendersCommonDtoParts
      * @param array<mixed> $restated
      * @return array<mixed>
      */
-    private function withRestatedPropertySchemas(array $properties, array $restated): array
+    public function withRestatedPropertySchemas(array $properties, array $restated): array
     {
         foreach ($restated as $name => $schema) {
             $earlier = $properties[$name] ?? null;
@@ -670,7 +675,7 @@ trait RendersCommonDtoParts
      * @param array<string, mixed> $schema
      * @return array<string, mixed>
      */
-    private function withoutKeywordsTheTypeDoesNotPin(array $schema, string $phpType): array
+    public function withoutKeywordsTheTypeDoesNotPin(array $schema, string $phpType): array
     {
         $phpMembers = array_values(array_diff(explode('|', ltrim($phpType, '?')), ['null']));
         if (count($phpMembers) === 1 && !in_array($phpMembers[0], ['', 'mixed'], true)) {
@@ -711,7 +716,7 @@ trait RendersCommonDtoParts
             'minProperties', 'maxProperties', 'required', 'dependentRequired' => ['object'],
             'format' => match (true) {
                 !is_string($value) => [],
-                in_array($value, self::OPENAPI_NUMERIC_FORMATS, true) => ['integer', 'number'],
+                in_array($value, SchemaInterpreterRenderer::OPENAPI_NUMERIC_FORMATS, true) => ['integer', 'number'],
                 default => ['string'],
             },
             default => [],
@@ -724,7 +729,7 @@ trait RendersCommonDtoParts
      * @param array<int, SchemaProperty> $properties
      * @return array<string, true>
      */
-    private function mixedPropertyNames(array $properties): array
+    public function mixedPropertyNames(array $properties): array
     {
         $mixed = [];
         foreach ($properties as $property) {
@@ -744,7 +749,7 @@ trait RendersCommonDtoParts
      *
      * @param array<string, mixed> $constraints
      */
-    private function schemaDescribesUnmaterializedKeys(array $constraints): bool
+    public function schemaDescribesUnmaterializedKeys(array $constraints): bool
     {
         foreach (['properties', 'patternProperties', 'dependentSchemas'] as $mapKeyword) {
             if (is_array($constraints[$mapKeyword] ?? null) && $constraints[$mapKeyword] !== []) {
@@ -779,13 +784,13 @@ trait RendersCommonDtoParts
      * @param array<string, mixed> $extracted the class schema's validation constraints
      * @return array<string, mixed>
      */
-    private function unevaluatedPropertiesEvaluation(array $schema, array $extracted): array
+    public function unevaluatedPropertiesEvaluation(array $schema, array $extracted): array
     {
         $hasApplicator = false;
         foreach (['allOf', 'anyOf', 'oneOf', 'if', 'dependentSchemas'] as $applicator) {
             $hasApplicator = $hasApplicator || is_array($schema[$applicator] ?? null);
         }
-        if (!$hasApplicator || !$this->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')) {
+        if (!$hasApplicator || !$this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')) {
             return [];
         }
 
@@ -845,7 +850,7 @@ trait RendersCommonDtoParts
      * @param string|null $inheritedParent the parent the class extends, whose own method carries its branch
      * @return list<array<string, mixed>>
      */
-    private function allOfBranchKeyConstraints(
+    public function allOfBranchKeyConstraints(
         array $schema,
         string $className,
         array $objectKeywords,
@@ -949,8 +954,8 @@ trait RendersCommonDtoParts
             return ['schema' => $inline, 'sourceClass' => $sourceClass, 'visitedClasses' => $visitedClasses];
         }
 
-        $parentClass = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->getSchemaSourceFile($sourceClass));
-        $parentSchema = $this->dtoSchemas[$parentClass] ?? null;
+        $parentClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($sourceClass));
+        $parentSchema = $this->run->dtoSchemas[$parentClass] ?? null;
         if (!is_array($parentSchema) || in_array($parentClass, $visitedClasses, true)) {
             return null;
         }
@@ -1015,10 +1020,10 @@ trait RendersCommonDtoParts
             $objectWide['additionalProperties'] = $branch['additionalProperties'];
         }
 
-        $extracted = $objectWide === [] ? [] : $this->withConstraintSourceOf(
+        $extracted = $objectWide === [] ? [] : $this->shapes->withConstraintSourceOf(
             className: $sourceClass,
-            extraction: fn(): array => $this->extractValidationConstraints(
-                $this->inlineNestedContainerValidation(schema: $objectWide, belowMaterialization: true),
+            extraction: fn(): array => $this->constraints->extractValidationConstraints(
+                $this->nested->inlineNestedContainerValidation(schema: $objectWide, belowMaterialization: true),
             ),
         );
         $part = [];
@@ -1060,12 +1065,12 @@ trait RendersCommonDtoParts
      * @param array<string, mixed> $constraints the interpreter constraints built from the merged schema
      * @return array<string, mixed>
      */
-    private function withUnevaluatedPropertiesEvaluated(array $constraints, string $className): array
+    public function withUnevaluatedPropertiesEvaluated(array $constraints, string $className): array
     {
-        $schema = $this->dtoSchemas[$className] ?? [];
-        $extracted = $this->withConstraintSourceOf(
+        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $extracted = $this->shapes->withConstraintSourceOf(
             className: $className,
-            extraction: fn(): array => $this->extractValidationConstraints($schema),
+            extraction: fn(): array => $this->constraints->extractValidationConstraints($schema),
         );
         $evaluation = $this->unevaluatedPropertiesEvaluation(schema: $schema, extracted: $extracted);
         if ($evaluation === []) {
@@ -1074,7 +1079,7 @@ trait RendersCommonDtoParts
             // name, and the class refused its own `x` as unevaluated.
             if (array_key_exists('unevaluatedProperties', $constraints)) {
                 $names = [];
-                foreach ($this->getSchemaProperties($className) as $property) {
+                foreach ($this->types->getSchemaProperties($className) as $property) {
                     $names[$property['openApiName']] = [];
                 }
                 $constraints['properties'] = (is_array($constraints['properties'] ?? null) ? $constraints['properties'] : []) + $names;
@@ -1089,7 +1094,7 @@ trait RendersCommonDtoParts
         // closed-object limitation covers what it could have caught (README.support-matrix). The `$ref`
         // in such a branch used to stay unresolved and drop the applicator by accident.
         $declared = [];
-        foreach ($this->getSchemaProperties($className) as $property) {
+        foreach ($this->types->getSchemaProperties($className) as $property) {
             $declared[$property['openApiName']] = true;
         }
         $judgeable = static function (mixed $subschema) use ($declared): bool {
@@ -1136,36 +1141,6 @@ trait RendersCommonDtoParts
         }
 
         return $result;
-    }
-
-    /**
-     * Whether `$keyword` appears in the schema or in any subschema that applies to the SAME value — the
-     * in-place applicators — rather than to one of its members.
-     */
-    private function inPlaceTreeUses(mixed $schema, string $keyword, int $depth = 0): bool
-    {
-        if (!is_array($schema) || $depth > 32) {
-            return false;
-        }
-        if (array_key_exists($keyword, $schema)) {
-            return true;
-        }
-        $subschemas = [];
-        foreach (['allOf', 'anyOf', 'oneOf', 'dependentSchemas'] as $listKeyword) {
-            foreach (is_array($schema[$listKeyword] ?? null) ? $schema[$listKeyword] : [] as $branch) {
-                $subschemas[] = $branch;
-            }
-        }
-        foreach (['if', 'then', 'else'] as $conditionalKeyword) {
-            $subschemas[] = $schema[$conditionalKeyword] ?? null;
-        }
-        foreach ($subschemas as $subschema) {
-            if ($this->inPlaceTreeUses(schema: $subschema, keyword: $keyword, depth: $depth + 1)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -1221,9 +1196,9 @@ trait RendersCommonDtoParts
      * decides which member it is. A second class makes the question ambiguous and is left alone, and so
      * is a type that is the class alone — that is a plain nested DTO, not a union.
      */
-    private function unionClassBesideScalars(string $phpType): ?string
+    public function unionClassBesideScalars(string $phpType): ?string
     {
-        $members = $this->unionMembersBesideNull($phpType);
+        $members = $this->unions->unionMembersBesideNull($phpType);
         if (count($members) < 2) {
             return null;
         }
@@ -1233,11 +1208,11 @@ trait RendersCommonDtoParts
             if (in_array($member, ['string', 'int', 'float', 'bool', 'array', 'DateTimeImmutable'], true)) {
                 continue;
             }
-            $short = $this->shortClassName($member);
-            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->enumSchemas)) {
+            $short = PhpEmission::shortClassName($member);
+            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->run->enumSchemas)) {
                 continue;
             }
-            if (!array_key_exists($short, $this->dtoSchemas)) {
+            if (!array_key_exists($short, $this->run->dtoSchemas)) {
                 return null;
             }
             $classes[] = $short;
@@ -1251,11 +1226,11 @@ trait RendersCommonDtoParts
      * `DateTimeImmutable|Olive|Teal`. Unlike `unionClassBesideScalars()` it does not ask which one: such
      * a value arrives as a JSON object whatever class it becomes.
      */
-    private function unionHasGeneratedClassMember(string $phpType): bool
+    public function unionHasGeneratedClassMember(string $phpType): bool
     {
-        foreach ($this->unionMembersBesideNull($phpType) as $member) {
-            $short = $this->shortClassName($member);
-            if (array_key_exists($short, $this->dtoSchemas) && !array_key_exists($short, $this->enumSchemas)) {
+        foreach ($this->unions->unionMembersBesideNull($phpType) as $member) {
+            $short = PhpEmission::shortClassName($member);
+            if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas)) {
                 return true;
             }
         }
@@ -1264,75 +1239,12 @@ trait RendersCommonDtoParts
     }
 
     /**
-     * The generated classes of a union holding TWO or more of them — `Olive|Teal`, `Olive|Teal|null`,
-     * `Olive|Teal|string` — in declaration order, or `[]` for any other type. Beside them only scalars,
-     * enums and `DateTimeImmutable` may stand: a plain `array` member makes a JSON object ambiguous
-     * between a class and the free-form value, and that is left alone.
-     *
-     * The wire value alone does not say which class it is, so a mode building one has to ask each
-     * member's own schema — the validator has already decided that one of them matches.
-     *
-     * @return list<string>
-     */
-    private function unionClassMembers(string $phpType): array
-    {
-        $classes = [];
-        foreach ($this->unionMembersBesideNull($phpType) as $member) {
-            if (in_array($member, ['string', 'int', 'float', 'bool', 'DateTimeImmutable'], true)) {
-                continue;
-            }
-            $short = $this->shortClassName($member);
-            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->enumSchemas)) {
-                continue;
-            }
-            if (!array_key_exists($short, $this->dtoSchemas)) {
-                return [];
-            }
-            $classes[] = $short;
-        }
-
-        return count($classes) >= 2 ? $classes : [];
-    }
-
-    /**
      * Whether a union also holds a plain `array` beside its members — the list a JSON array arrives as,
      * which a class member must then tell apart from a JSON object by its keys.
      */
-    private function unionHasArrayMember(string $phpType): bool
+    public function unionHasArrayMember(string $phpType): bool
     {
-        return in_array('array', $this->unionMembersBesideNull($phpType), true);
-    }
-
-    /**
-     * The top-level members of a PHP type, without `null` — generics (`array<int, X|Y>`) stay whole.
-     *
-     * @return list<string>
-     */
-    private function unionMembersBesideNull(string $phpType): array
-    {
-        $members = [];
-        $depth = 0;
-        $current = '';
-        foreach (str_split(ltrim(trim($phpType), '?')) as $character) {
-            $depth += match ($character) {
-                '<' => 1,
-                '>' => -1,
-                default => 0,
-            };
-            if ($character === '|' && $depth === 0) {
-                $members[] = trim($current);
-                $current = '';
-
-                continue;
-            }
-            $current .= $character;
-        }
-        $members[] = trim($current);
-
-        return array_values(array_filter(
-            $members,
-            static fn(string $member): bool => $member !== '' && $member !== 'null',
-        ));
+        return in_array('array', $this->unions->unionMembersBesideNull($phpType), true);
     }
 
     /**
@@ -1344,10 +1256,10 @@ trait RendersCommonDtoParts
      * @param array<string, mixed> $constraints
      * @return list<string>
      */
-    private function undeclaredRequiredNamesOfHeldClass(string $heldType, array $constraints): array
+    public function undeclaredRequiredNamesOfHeldClass(string $heldType, array $constraints): array
     {
-        $class = $this->shortClassName($heldType);
-        $definition = $this->dtoSchemas[$class] ?? null;
+        $class = PhpEmission::shortClassName($heldType);
+        $definition = $this->run->dtoSchemas[$class] ?? null;
         if (!is_array($definition) || ($definition['additionalProperties'] ?? null) === false) {
             return [];
         }
@@ -1362,7 +1274,7 @@ trait RendersCommonDtoParts
                 }
             }
         }
-        $declared = array_column($this->getSchemaProperties($class), 'openApiName');
+        $declared = array_column($this->types->getSchemaProperties($class), 'openApiName');
 
         return array_values(array_unique(array_diff($required, $declared)));
     }
@@ -1375,7 +1287,7 @@ trait RendersCommonDtoParts
      * @param array<array-key, mixed> $schema
      * @return list<string>
      */
-    private function undeclaredRequiredNamesOfClass(array $schema, string $sourceClass): array
+    public function undeclaredRequiredNamesOfClass(array $schema, string $sourceClass): array
     {
         if (array_key_exists('oneOf', $schema) || array_key_exists('anyOf', $schema)) {
             return [];
@@ -1389,7 +1301,7 @@ trait RendersCommonDtoParts
      * @param array<array-key, mixed> $schema
      * @return array{required: list<string>, declared: list<string>}
      */
-    private function requiredAndDeclaredNamesOfClass(array $schema, string $sourceClass, int $depth): array
+    public function requiredAndDeclaredNamesOfClass(array $schema, string $sourceClass, int $depth): array
     {
         $required = [];
         foreach (is_array($schema['required'] ?? null) ? $schema['required'] : [] as $name) {
@@ -1417,7 +1329,7 @@ trait RendersCommonDtoParts
             }
             $branchRef = $branch['$ref'] ?? null;
             if (is_string($branchRef)) {
-                $resolved = $this->resolveSchemaNodeByRef($branchRef, $this->getSchemaSourceFile($sourceClass));
+                $resolved = $this->details->resolveSchemaNodeByRef($branchRef, $this->shapes->getSchemaSourceFile($sourceClass));
                 $branch = $resolved === null ? [] : $resolved[0];
             }
             // A union branch is satisfied by one of its members, which says nothing about all of them.
@@ -1445,7 +1357,7 @@ trait RendersCommonDtoParts
      * @param array<string, mixed> $constraints the property's schema, for a free-form `type: object`,
      *                                          which is a bare `array` here
      */
-    private function emptyObjectWireShape(string $type, array $constraints = []): ?string
+    public function emptyObjectWireShape(string $type, array $constraints = []): ?string
     {
         $type = ltrim($type, '?\\');
         if ($type === 'array') {
@@ -1500,7 +1412,7 @@ trait RendersCommonDtoParts
 
         // A generated class — an object on the wire, held as itself or as the decoded array inside a
         // container of them.
-        return !str_contains($type, '|') && array_key_exists($this->shortClassName($type), $this->dtoSchemas)
+        return !str_contains($type, '|') && array_key_exists(PhpEmission::shortClassName($type), $this->run->dtoSchemas)
             ? 'object'
             : null;
     }
@@ -1513,7 +1425,7 @@ trait RendersCommonDtoParts
      * @param array<array-key, mixed> $schema
      * @return array<int, string>|null
      */
-    private function admittedJsonTypes(array $schema): ?array
+    public function admittedJsonTypes(array $schema): ?array
     {
         $type = $schema['type'] ?? null;
         if (is_string($type)) {
@@ -1571,13 +1483,13 @@ trait RendersCommonDtoParts
      *
      * @return array<string, true> class names
      */
-    private function textWireComponentClasses(string $document): array
+    public function textWireComponentClasses(string $document): array
     {
-        if (array_key_exists($document, $this->textWireComponentCache)) {
-            return $this->textWireComponentCache[$document];
+        if (array_key_exists($document, $this->run->textWireComponentCache)) {
+            return $this->run->textWireComponentCache[$document];
         }
 
-        $openApi = $this->preparedDocuments[$document] ?? [];
+        $openApi = $this->run->preparedDocuments[$document] ?? [];
         $schemas = [];
         foreach (['paths', 'webhooks'] as $section) {
             $pathItems = is_array($openApi[$section] ?? null) ? $openApi[$section] : [];
@@ -1611,8 +1523,8 @@ trait RendersCommonDtoParts
                     continue;
                 }
                 $visited[$ref] = true;
-                if (str_starts_with($ref, '#/components/schemas/') && !str_contains($this->componentNameInPointer($ref), '/')) {
-                    $reached[$this->schemaClassName($this->componentNameInPointer($ref))] = true;
+                if (str_starts_with($ref, '#/components/schemas/') && !str_contains(SchemaNames::componentNameInPointer($ref), '/')) {
+                    $reached[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref))] = true;
                 }
                 $schemas[] = $this->textWireLocalTarget(openApi: $openApi, ref: $ref);
             }
@@ -1623,7 +1535,7 @@ trait RendersCommonDtoParts
             }
         }
 
-        return $this->textWireComponentCache[$document] = $reached;
+        return $this->run->textWireComponentCache[$document] = $reached;
     }
 
     /**
@@ -1642,7 +1554,7 @@ trait RendersCommonDtoParts
 
         $operations = [];
         foreach ($pathItem as $method => $operation) {
-            if (is_string($method) && $this->isHttpMethod($method) && is_array($operation)) {
+            if (is_string($method) && OperationSchemas::isHttpMethod($method) && is_array($operation)) {
                 $operations[] = $operation;
             }
         }
@@ -1659,7 +1571,7 @@ trait RendersCommonDtoParts
             $body = $this->textWireResolved(openApi: $openApi, node: $operation['requestBody'] ?? null);
             $content = $body !== null && is_array($body['content'] ?? null) ? $body['content'] : [];
             foreach ($content as $mediaType => $media) {
-                if (is_string($mediaType) && !$this->isJsonMediaTypeName($mediaType) && is_array($media)) {
+                if (is_string($mediaType) && !OperationSchemas::isJsonMediaTypeName($mediaType) && is_array($media)) {
                     $schemas[] = $media['schema'] ?? null;
                 }
             }

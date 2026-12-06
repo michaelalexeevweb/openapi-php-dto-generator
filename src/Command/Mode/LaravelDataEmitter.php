@@ -2,8 +2,22 @@
 
 declare(strict_types=1);
 
-namespace OpenapiPhpDtoGenerator\Command\Rendering;
+namespace OpenapiPhpDtoGenerator\Command\Mode;
 
+use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\LaravelPropertyRules;
+use OpenapiPhpDtoGenerator\Command\Emit\LaravelValidationRules;
+use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
+use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\RenderedClass;
+use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
+use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
+use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use RuntimeException;
 
 /**
@@ -29,12 +43,16 @@ use RuntimeException;
  *
  * The rule translator and the interpreter are NOT reimplemented: `laravelRulesForProperty()`,
  * `laravelNestedRules()`, `laravelItemRulesForProperty()` and `renderLaravelInterpreterBlock()` come
- * from `RendersLaravelValidation` and produce exactly the same rule array and the same messages, which is what
+ * from `LaravelValidationRules` and produce exactly the same rule array and the same messages, which is what
  * lets the parity suites hold both modes to one expectation.
  *
- * @phpstan-import-type SchemaProperty from \OpenapiPhpDtoGenerator\Command\GenerateDtoCommand
+ * Made per run with the run's config, state and services (`DtoGenerator::beginRun()`).
+ *
+ * @phpstan-import-type SchemaProperty from GenerateDtoCommand
+ *
+ * @internal
  */
-trait RendersLaravelDataDto
+final class LaravelDataEmitter implements ModeEmitter
 {
     /** The wire-format trait's helpers a class may call; one called means the class `use`s the trait. */
     private const array LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS = ['openApiEmptyObjects', 'openApiRawRequestBody', 'openApiDataNodesAt'];
@@ -46,13 +64,67 @@ trait RendersLaravelDataDto
      */
     private const string LARAVEL_DATA_UNTYPED = 'mixed';
 
-    /**
-     * The classes a discriminated union can be reached from, see `laravelDataMorphReach()`; null until
-     * asked, reset with every generation.
-     *
-     * @var array<string, true>|null
-     */
-    private ?array $laravelDataMorphReachCache = null;
+    public function __construct(
+        private readonly GenerationRun $run,
+        private readonly SchemaPlacement $placement,
+        private readonly PhpEmission $emission,
+        private readonly SchemaShapes $shapes,
+        private readonly InheritanceModel $inheritance,
+        private readonly UnionModel $unions,
+        private readonly PropertyDetails $details,
+        private readonly TypeResolver $types,
+        private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly DtoParts $parts,
+        private readonly LaravelValidationRules $laravelRules,
+        private readonly LaravelPropertyRules $propertyRules,
+    ) {
+    }
+
+    /** The interpreter spells the branch out, as laravel mode does (`LaravelValidationRules`). */
+    public function unionRefBranchChecks(string $ref, string $qualifiedBranchClass, ?array $definition): array
+    {
+        return $this->laravelRules->laravelSpelledOutRefBranch($ref);
+    }
+
+    /** A fold recorded while the classes were analysed is not one of theirs. */
+    public function beginRendering(): void
+    {
+        $this->laravelRules->forgetLaravelRecursiveFolds();
+    }
+
+    public function renderDto(string $namespace, string $className, array $schemaMetadata): RenderedClass
+    {
+        // Flattened as in laravel mode, and for one more reason: laravel-data reads the CONSTRUCTOR to
+        // learn a class's properties, so an inherited property that never reaches this constructor would
+        // not be hydrated at all.
+        $rendered = $this->interpreter->recordingTraitUses(fn(): string => $this->renderLaravelDataDtoClass(
+            namespace: $namespace,
+            className: $className,
+            properties: $this->parts->flattenedProperties($className, $schemaMetadata['properties']),
+            unionTypes: $schemaMetadata['unionTypes'],
+            discriminator: $schemaMetadata['discriminator'] ?? null,
+            isAbstract: $schemaMetadata['abstract'] ?? false,
+        ));
+
+        return new RenderedClass(code: $rendered['code'], traits: $rendered['traits'], warnings: []);
+    }
+
+    public function companions(string $namespace, string $className): array
+    {
+        return [];
+    }
+
+    public function renderTrait(string $traitName, string $namespace): string
+    {
+        return $traitName === $this->interpreter->wireFormatTraitName()
+            ? $this->renderLaravelDataWireFormatTrait($namespace)
+            : $this->laravelRules->renderLaravelValidationTrait($namespace);
+    }
+
+    public function endRendering(): array
+    {
+        return [];
+    }
 
     /**
      * @param array<int, SchemaProperty> $properties
@@ -72,7 +144,7 @@ trait RendersLaravelDataDto
         // abstract `Data` base implementing `PropertyMorphableData`, whose `morph()` picks the member
         // class from the discriminator value. So the base is an abstract class here and the members
         // `extends` it.
-        if (($isAbstract && is_array($discriminator)) || $this->laravelIsAllOfDiscriminatorBase($className)) {
+        if (($isAbstract && is_array($discriminator)) || $this->propertyRules->laravelIsAllOfDiscriminatorBase($className)) {
             return $this->renderLaravelDataMorphBase($namespace, $className);
         }
 
@@ -90,11 +162,11 @@ trait RendersLaravelDataDto
         $morphBase = $this->laravelDataMorphBaseFor($className);
         $morphDiscriminator = $morphBase === null || $this->laravelDataMorphBaseProperties($morphBase, $namespace) !== null
             ? null
-            : ($this->discriminatorSchemas[$morphBase]['propertyName'] ?? null);
+            : ($this->run->discriminatorSchemas[$morphBase]['propertyName'] ?? null);
 
         $useStatements = [];
         $dataBase = $morphBase === null
-            ? $this->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements)
+            ? $this->emission->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements)
             : null;
         $params = [];
         $rules = [];
@@ -104,7 +176,7 @@ trait RendersLaravelDataDto
         $parentArguments = [];
         $inputAliases = [];
         // A parameter class is read from a query string or a route, where nothing is a JSON boolean.
-        $checksScalarPaths = !array_key_exists($className, $this->parameterPayloadClasses);
+        $checksScalarPaths = !array_key_exists($className, $this->run->parameterPayloadClasses);
 
         foreach ($properties as $property) {
             $param = $this->resolveLaravelDataParam($property, $namespace);
@@ -133,7 +205,7 @@ trait RendersLaravelDataDto
                 }
                 if ($param['defaultExpression'] === 'null' && $param['declaredType'] !== self::LARAVEL_DATA_UNTYPED) {
                     // Already imported by the type above wherever it names `Optional`.
-                    $optionalRef = $this->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements);
+                    $optionalRef = $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements);
                     if (in_array($optionalRef, explode('|', $param['declaredType']), true)) {
                         $param['defaultExpression'] = sprintf('new %s()', $optionalRef);
                     }
@@ -144,28 +216,28 @@ trait RendersLaravelDataDto
 
             $rules[] = [
                 'path' => $property['openApiName'],
-                'rules' => $this->laravelRulesLiteral($this->laravelRulesForProperty($property, true)),
+                'rules' => $this->propertyRules->laravelRulesLiteral($this->propertyRules->laravelRulesForProperty($property, true)),
             ];
-            foreach ($this->laravelItemRulesForProperty($property) as $path => $itemRules) {
-                $rules[] = ['path' => $path, 'rules' => $this->laravelRulesLiteral($itemRules)];
+            foreach ($this->propertyRules->laravelItemRulesForProperty($property) as $path => $itemRules) {
+                $rules[] = ['path' => $path, 'rules' => $this->propertyRules->laravelRulesLiteral($itemRules)];
             }
-            $child = $this->laravelComposedChild($property);
+            $child = $this->propertyRules->laravelComposedChild($property);
             if ($child !== null) {
                 $nestedChildren[] = $child;
             } else {
-                foreach ($this->laravelNestedRules($property, [$className]) as $path => $nestedRules) {
-                    $rules[] = ['path' => $path, 'rules' => $this->laravelRulesLiteral($nestedRules)];
+                foreach ($this->propertyRules->laravelNestedRules($property, [$className]) as $path => $nestedRules) {
+                    $rules[] = ['path' => $path, 'rules' => $this->propertyRules->laravelRulesLiteral($nestedRules)];
                 }
             }
-            foreach ($this->laravelObjectShapePaths($property, '', [$className], recurse: $child === null) as $objectPath) {
+            foreach ($this->propertyRules->laravelObjectShapePaths($property, '', [$className], recurse: $child === null) as $objectPath) {
                 $objectShapePaths[] = $objectPath;
             }
-            $scalarCandidates = $checksScalarPaths ? $this->laravelScalarTypePaths($property, '', [$className], recurse: $child === null) : [];
+            $scalarCandidates = $checksScalarPaths ? $this->propertyRules->laravelScalarTypePaths($property, '', [$className], recurse: $child === null) : [];
             foreach ($scalarCandidates as $scalarPath => $scalarType) {
                 $scalarTypePaths[$scalarPath] = $scalarType;
             }
 
-            foreach ($this->laravelImportsForProperty($property, $namespace, $className) as $import) {
+            foreach ($this->laravelRules->laravelImportsForProperty($property, $namespace, $className) as $import) {
                 // Laravel mode imports it for the `match` in its own hydrator, which throws on an
                 // unmapped discriminator value. This mode emits no hydrator — laravel-data resolves the
                 // morph — so the same import would sit in the file unused.
@@ -186,7 +258,7 @@ trait RendersLaravelDataDto
         // a JSON body does not send for those types. Without a JSON body — a form post, a query string,
         // `validateAndCreate($array)` — only a JSON boolean on a number path is refused, from the
         // validator's data, so the string wires keep Laravel's reading.
-        $nestedVars = $this->laravelNestedTemplateVars(
+        $nestedVars = $this->propertyRules->laravelNestedTemplateVars(
             className: $className,
             nestedChildren: $nestedChildren,
             objectPaths: $objectShapePaths,
@@ -208,20 +280,20 @@ trait RendersLaravelDataDto
         $wireNameRestore = null;
         if ($integerWireNames !== []) {
             $wireNameRestore = [
-                'namesLiteral' => $this->renderPhpArrayLiteral($integerWireNames, 2),
-                'contextRef' => $this->libraryClassRef(
+                'namesLiteral' => $this->interpreter->renderPhpArrayLiteral($integerWireNames, 2),
+                'contextRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'contextFactoryRef' => $this->libraryClassRef(
+                'contextFactoryRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'optionalRef' => $this->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
-                'reflectionRef' => $this->libraryClassRef('ReflectionObject', $namespace, $useStatements),
-                'propertyRef' => $this->libraryClassRef('ReflectionProperty', $namespace, $useStatements),
+                'optionalRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
+                'reflectionRef' => $this->emission->libraryClassRef('ReflectionObject', $namespace, $useStatements),
+                'propertyRef' => $this->emission->libraryClassRef('ReflectionProperty', $namespace, $useStatements),
             ];
         }
 
@@ -248,8 +320,8 @@ trait RendersLaravelDataDto
         $jsonObjectProperties = [];
         if ($morphBase === null && !in_array('openApiJsonObjects', array_column($params, 'name'), true)) {
             foreach ($properties as $property) {
-                if ($this->holdsJsonObjectAsList($property) && ($property['writeOnly'] ?? null) !== true) {
-                    $jsonObjectProperties[] = $this->phpStringLiteral($property['name']) . ' => ' . $this->phpStringLiteral($property['openApiName']);
+                if ($this->parts->holdsJsonObjectAsList($property) && ($property['writeOnly'] ?? null) !== true) {
+                    $jsonObjectProperties[] = $this->emission->phpStringLiteral($property['name']) . ' => ' . $this->emission->phpStringLiteral($property['openApiName']);
                 }
             }
         }
@@ -257,12 +329,12 @@ trait RendersLaravelDataDto
         if ($wireNameRestore === null && ($emptyObjectWrite['writesNested'] || $temporalWrite !== null || $jsonObjectsLiteral !== null)) {
             $wireNameRestore = [
                 'namesLiteral' => null,
-                'contextRef' => $this->libraryClassRef(
+                'contextRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'contextFactoryRef' => $this->libraryClassRef(
+                'contextFactoryRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
                     namespace: $namespace,
                     useStatements: $useStatements,
@@ -286,18 +358,18 @@ trait RendersLaravelDataDto
                 }
             }
             if ($wireOrder !== [] && $wireOrder[array_key_last($wireOrder)] !== $morphDiscriminator) {
-                $schemaKeyOrderLiteral = $this->renderPhpArrayLiteral($wireOrder, 2);
+                $schemaKeyOrderLiteral = $this->interpreter->renderPhpArrayLiteral($wireOrder, 2);
             }
         }
         if ($wireNameRestore === null && $schemaKeyOrderLiteral !== null) {
             $wireNameRestore = [
                 'namesLiteral' => null,
-                'contextRef' => $this->libraryClassRef(
+                'contextRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'contextFactoryRef' => $this->libraryClassRef(
+                'contextFactoryRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
                     namespace: $namespace,
                     useStatements: $useStatements,
@@ -315,14 +387,14 @@ trait RendersLaravelDataDto
         $temporalUnionNames = [];
         $enumBesideDateEntries = [];
         foreach ($properties as $property) {
-            $enumsBesideDate = $this->laravelStringEnumsBesideDate($property['type']);
-            if ($this->isTemporalScalarUnion($property['type']) || $enumsBesideDate !== []) {
+            $enumsBesideDate = $this->laravelRules->laravelStringEnumsBesideDate($property['type']);
+            if ($this->parts->isTemporalScalarUnion($property['type']) || $enumsBesideDate !== []) {
                 $temporalUnionNames[] = $property['name'];
             }
             if ($enumsBesideDate !== []) {
                 $enumBesideDateEntries[] = sprintf(
                     '%s => [%s]',
-                    $this->phpStringLiteral($property['name']),
+                    $this->emission->phpStringLiteral($property['name']),
                     implode(', ', array_map(static fn(string $enum): string => $enum . '::class', $enumsBesideDate)),
                 );
             }
@@ -343,9 +415,9 @@ trait RendersLaravelDataDto
                 continue;
             }
             if (
-                $this->laravelUndiscriminatedUnionClasses($property) !== []
-                || $this->laravelInlineDiscriminator($property) !== null
-                || ($this->unionHasArrayMember($property['type']) && $this->laravelDataUnionClassToBuild($property['type']) !== null)
+                $this->unions->laravelUndiscriminatedUnionClasses($property) !== []
+                || $this->laravelRules->laravelInlineDiscriminator($property) !== null
+                || ($this->parts->unionHasArrayMember($property['type']) && $this->laravelDataUnionClassToBuild($property['type']) !== null)
             ) {
                 $uncastUnionNames[] = $property['name'];
             }
@@ -355,20 +427,20 @@ trait RendersLaravelDataDto
             $temporalUnionCast = [
                 'namesLiteral' => $temporalUnionNames === []
                     ? null
-                    : '[' . implode(', ', array_map($this->phpStringLiteral(...), $temporalUnionNames)) . ']',
+                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $temporalUnionNames)) . ']',
                 'uncastLiteral' => $uncastUnionNames === []
                     ? null
-                    : '[' . implode(', ', array_map($this->phpStringLiteral(...), $uncastUnionNames)) . ']',
+                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $uncastUnionNames)) . ']',
                 'enumsLiteral' => $enumBesideDateEntries === [] ? null : '[' . implode(', ', $enumBesideDateEntries) . ']',
-                'pipelineRef' => $this->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
-                'castPipeRef' => $this->libraryClassRef(
+                'pipelineRef' => $this->emission->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
+                'castPipeRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\DataPipes\CastPropertiesDataPipe',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'containerRef' => $this->libraryClassRef('Illuminate\Container\Container', $namespace, $useStatements),
-                'configRef' => $this->libraryClassRef('Spatie\LaravelData\Support\DataConfig', $namespace, $useStatements),
-                'propertyRef' => $this->libraryClassRef('Spatie\LaravelData\Support\DataProperty', $namespace, $useStatements),
+                'containerRef' => $this->emission->libraryClassRef('Illuminate\Container\Container', $namespace, $useStatements),
+                'configRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataConfig', $namespace, $useStatements),
+                'propertyRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataProperty', $namespace, $useStatements),
             ];
         }
 
@@ -393,13 +465,13 @@ trait RendersLaravelDataDto
         // `true` where the members are free-form, not the value itself: the property stays an array.
         $rawUntyped = [];
         foreach ($properties as $property) {
-            $segment = $this->laravelPathSegment($property['openApiName']);
-            foreach ($this->laravelFreeFormPaths(property: $property, prefix: '', visitedClasses: [$className], depth: 0) as $freeFormPath) {
+            $segment = $this->propertyRules->laravelPathSegment($property['openApiName']);
+            foreach ($this->propertyRules->laravelFreeFormPaths(property: $property, prefix: '', visitedClasses: [$className], depth: 0) as $freeFormPath) {
                 if ($freeFormPath === $segment || $freeFormPath === $segment . '.*') {
                     $rawUntyped[$property['name']] = sprintf(
                         '%s => [%s, %s]',
-                        $this->phpStringLiteral($property['name']),
-                        $this->phpStringLiteral($property['openApiName']),
+                        $this->emission->phpStringLiteral($property['name']),
+                        $this->emission->phpStringLiteral($property['openApiName']),
                         $freeFormPath === $segment ? 'false' : 'true',
                     );
                 }
@@ -411,31 +483,31 @@ trait RendersLaravelDataDto
             $untypedAbsence = [
                 'rawLiteral' => $rawUntyped === [] ? null : '[' . implode(', ', $rawUntyped) . ']',
                 'jsonObjectsLiteral' => $jsonObjectsLiteral,
-                'requestRef' => $readsBody ? $this->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements) : 'Request',
-                'stdClassRef' => $readsBody ? $this->libraryClassRef('stdClass', $namespace, $useStatements) : 'stdClass',
+                'requestRef' => $readsBody ? $this->emission->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements) : 'Request',
+                'stdClassRef' => $readsBody ? $this->emission->libraryClassRef('stdClass', $namespace, $useStatements) : 'stdClass',
                 'namesLiteral' => $untypedAbsentNames === []
                     ? null
-                    : '[' . implode(', ', array_map($this->phpStringLiteral(...), $untypedAbsentNames)) . ']',
+                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $untypedAbsentNames)) . ']',
                 'defaultedLiteral' => $defaultedNames === []
                     ? null
-                    : '[' . implode(', ', array_map($this->phpStringLiteral(...), $defaultedNames)) . ']',
+                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $defaultedNames)) . ']',
                 'defaultedProperties' => array_map(
                     callback: static fn(string $name): array => ['name' => $name, 'method' => 'is' . ucfirst($name) . 'Provided'],
                     array: $defaultedNames,
                 ),
-                'pipelineRef' => $this->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
-                'defaultsPipeRef' => $this->libraryClassRef(
+                'pipelineRef' => $this->emission->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
+                'defaultsPipeRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\DataPipes\DefaultValuesDataPipe',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'classRef' => $this->libraryClassRef('Spatie\LaravelData\Support\DataClass', $namespace, $useStatements),
-                'contextRef' => $this->libraryClassRef(
+                'classRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataClass', $namespace, $useStatements),
+                'contextRef' => $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Support\Creation\CreationContext',
                     namespace: $namespace,
                     useStatements: $useStatements,
                 ),
-                'optionalRef' => $this->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
+                'optionalRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
             ];
         }
 
@@ -444,7 +516,7 @@ trait RendersLaravelDataDto
         // the schema's order, the properties are declared above the constructor in the schema's order
         // instead: `{success, payload, message}` came out for a schema declaring `success, message,
         // payload`, where the other modes keep the schema's order.
-        $schemaOrder = array_column($this->inSchemaOrder($className, $params), 'name');
+        $schemaOrder = array_column($this->parts->inSchemaOrder($className, $params), 'name');
         $constructorOrder = [
             ...array_column(array_filter($params, static fn(array $param): bool => $param['required']), 'name'),
             ...array_column(array_filter($params, static fn(array $param): bool => !$param['required']), 'name'),
@@ -455,21 +527,21 @@ trait RendersLaravelDataDto
             || ($schemaOrder !== $constructorOrder
                 && array_filter($params, static fn(array $param): bool => $param['nullableWithDefault']) === []);
 
-        $interpreterConstraints = $this->laravelInterpreterConstraints($properties, $className);
-        $recursiveSchemas = array_filter($this->laravelRecursiveFolds, static fn(mixed $fold): bool => $fold !== []);
-        $readsEmptyContainers = $this->laravelReadsEmptyContainers(
+        $interpreterConstraints = $this->laravelRules->laravelInterpreterConstraints($properties, $className);
+        $recursiveSchemas = $this->laravelRules->laravelRecursiveSchemas();
+        $readsEmptyContainers = $this->laravelRules->laravelReadsEmptyContainers(
             className: $className,
             interpreterConstraints: $interpreterConstraints,
             recursiveSchemas: $recursiveSchemas,
         );
-        $interpreter = $this->renderLaravelInterpreterBlock(
+        $interpreter = $this->laravelRules->renderLaravelInterpreterBlock(
             constraints: $interpreterConstraints,
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
         // A request body is an object, and only the raw body still says whether `[]` was sent for it.
-        $rootIsObject = array_key_exists($className, $this->requestPayloadClasses)
-            && !array_key_exists($className, $this->parameterPayloadClasses);
+        $rootIsObject = array_key_exists($className, $this->run->requestPayloadClasses)
+            && !array_key_exists($className, $this->run->parameterPayloadClasses);
         $hasWithValidator = $interpreter['consts'] !== ''
             || $nestedVars['checksObjectPaths']
             || $nestedVars['checksScalarPaths']
@@ -477,48 +549,48 @@ trait RendersLaravelDataDto
             || $readsEmptyContainers;
 
         $validatorRef = $hasWithValidator
-            ? $this->libraryClassRef('Illuminate\Validation\Validator', $namespace, $useStatements)
+            ? $this->emission->libraryClassRef('Illuminate\Validation\Validator', $namespace, $useStatements)
             : null;
         // The raw request body is read by the wire-format trait (`openApiRawRequestBody()`), which names
         // the container and the request itself.
         $stdClassRef = null;
         if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths']) {
-            $stdClassRef = $this->libraryClassRef('stdClass', $namespace, $useStatements);
+            $stdClassRef = $this->emission->libraryClassRef('stdClass', $namespace, $useStatements);
         }
 
         $implementedInterfaces = [];
-        foreach ($this->laravelImplementedUnionInterfaces($className) as $unionInterface) {
+        foreach ($this->laravelRules->laravelImplementedUnionInterfaces($className) as $unionInterface) {
             // The discriminated base is `extends`, not `implements` — it is a class in this mode.
             if ($unionInterface === $morphBase) {
                 continue;
             }
-            $this->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
-            $implementedInterfaces[] = $this->formatClassNameForNamespace($unionInterface, $namespace);
+            $this->emission->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
+            $implementedInterfaces[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
         }
 
         $extends = null;
         if ($morphBase !== null) {
-            $this->appendImportForClass($useStatements, $morphBase, $namespace, $className);
-            $extends = $this->formatClassNameForNamespace($morphBase, $namespace);
+            $this->emission->appendImportForClass($useStatements, $morphBase, $namespace, $className);
+            $extends = $this->emission->formatClassNameForNamespace($morphBase, $namespace);
         }
         $morphGuard = $this->laravelDataMorphGuard($className, $namespace, $useStatements);
 
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        return $this->withGeneratedTraitUses(
-            php: $this->renderPhpTemplate('dto.laravel-data.php.twig', [
+        return $this->interpreter->withGeneratedTraitUses(
+            php: $this->emission->renderPhpTemplate('dto.laravel-data.php.twig', [
                 'namespace' => $namespace,
                 'imports' => $useStatements,
                 'className' => $className,
-                'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
+                'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
                 'extends' => $extends ?? $dataBase,
-                'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
+                'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
                 'validatorRef' => $validatorRef,
                 'stdClassRef' => $stdClassRef,
                 'parentArguments' => $parentArguments,
                 'declaresProperties' => $declaresProperties,
-                'declaredParams' => $this->inSchemaOrder($className, $params),
+                'declaredParams' => $this->parts->inSchemaOrder($className, $params),
                 'wireNameRestore' => $wireNameRestore,
                 'emptyObjectWrite' => $emptyObjectWrite,
                 'temporalWrite' => $temporalWrite,
@@ -528,19 +600,19 @@ trait RendersLaravelDataDto
                 'tracksDefaultedPresence' => $defaultedNames !== [],
                 'tracksJsonObjects' => $jsonObjectsLiteral !== null,
                 'jsonObjectsLiteral' => $jsonObjectsLiteral,
-                'parameterReads' => $this->laravelParameterReads($properties),
-                'rulesKeyType' => $this->laravelRulesKeyType(array_column($rules, 'path')),
+                'parameterReads' => $this->laravelRules->laravelParameterReads($properties),
+                'rulesKeyType' => $this->laravelRules->laravelRulesKeyType(array_column($rules, 'path')),
                 'morphBase' => null,
                 'implementedInterfaces' => $implementedInterfaces,
                 'interpreterConstsBlock' => $interpreter['consts'],
                 'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
-                'inputAliasesLiteral' => $inputAliases === [] ? null : $this->renderPhpArrayLiteral($inputAliases, 3),
+                'inputAliasesLiteral' => $inputAliases === [] ? null : $this->interpreter->renderPhpArrayLiteral($inputAliases, 3),
                 'usesInterpreter' => $interpreter['consts'] !== '',
-                'interpreterTraitUse' => self::GENERATED_TRAIT_USES_PLACEHOLDER,
-                'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-                'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-                'sourceSpecLink' => $this->resolveSpecLink($className),
-                'sourceRelated' => $this->relatedByClass[$className] ?? null,
+                'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
+                'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+                'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+                'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+                'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
                 'params' => $params,
                 'rules' => $rules,
                 'objectShapePaths' => $objectShapePaths,
@@ -558,7 +630,7 @@ trait RendersLaravelDataDto
             // `toJson()` and `toResponse()`, which write an empty object as `{}`.
             usesWireFormat: $emptyObjectWrite['rootMayBeEmpty'],
             validationHelpers: [],
-            wireHelpers: [...self::LARAVEL_SHARED_TRAIT_HELPERS, ...self::LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS],
+            wireHelpers: [...LaravelValidationRules::LARAVEL_SHARED_TRAIT_HELPERS, ...self::LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS],
         );
     }
 
@@ -578,35 +650,35 @@ trait RendersLaravelDataDto
         // names no mapping is refused when the schema is registered ("Discriminator mapping must be a
         // non-empty map in X"). A defensive `if` for either would be unreachable code pretending to be a
         // safety net.
-        $discriminator = $this->discriminatorSchemas[$className];
+        $discriminator = $this->run->discriminatorSchemas[$className];
         $propertyName = $discriminator['propertyName'];
         $mapping = $discriminator['mapping'];
 
         $useStatements = [];
-        $morphForRef = $this->libraryClassRef(
+        $morphForRef = $this->emission->libraryClassRef(
             fqcn: 'Spatie\LaravelData\Attributes\PropertyForMorph',
             namespace: $namespace,
             useStatements: $useStatements,
         );
-        $morphableRef = $this->libraryClassRef(
+        $morphableRef = $this->emission->libraryClassRef(
             fqcn: 'Spatie\LaravelData\Contracts\PropertyMorphableData',
             namespace: $namespace,
             useStatements: $useStatements,
         );
-        $dataBase = $this->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements);
+        $dataBase = $this->emission->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements);
 
         // The discriminator needs its wire name here as much as any other property, and for one more
         // reason: `DataMorphClassResolver` looks the value up by the property's name and by its INPUT
         // MAPPED name, so without the attribute a `pet_type` payload reaches neither. It then finds no
         // value at all, `morph()` is never asked, and a payload every other mode hydrates comes back as
         // `validation.required` on a property name the document never used.
-        $property = $this->normalizePropertyName($propertyName);
+        $property = $this->shapes->normalizePropertyName($propertyName);
         $attributes = [sprintf('#[%s]', $morphForRef)];
         if ($property !== $propertyName) {
             $attributes[] = sprintf(
                 '#[%s(%s)]',
-                $this->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $useStatements),
-                $this->phpStringLiteral($propertyName),
+                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $useStatements),
+                $this->emission->phpStringLiteral($propertyName),
             );
         }
 
@@ -616,13 +688,13 @@ trait RendersLaravelDataDto
             useStatements: $useStatements,
         );
         $enumTyped = false;
-        foreach ($this->getSchemaProperties($className) as $baseProperty) {
+        foreach ($this->types->getSchemaProperties($className) as $baseProperty) {
             if ($baseProperty['openApiName'] !== $propertyName) {
                 continue;
             }
-            $enumClass = $this->laravelEnumClass($baseProperty);
+            $enumClass = $this->propertyRules->laravelEnumClass($baseProperty);
             if ($enumClass !== null) {
-                $this->appendImportForClass($useStatements, $enumClass, $namespace, $className);
+                $this->emission->appendImportForClass($useStatements, $enumClass, $namespace, $className);
                 $enumTyped = true;
             }
         }
@@ -631,8 +703,8 @@ trait RendersLaravelDataDto
         // properties too. The discriminator carries `#[PropertyForMorph]` on its declaration.
         $declaredProperties = $this->laravelDataMorphBaseProperties($className, $namespace);
         if ($declaredProperties !== null) {
-            foreach ($this->getSchemaProperties($className) as $baseProperty) {
-                foreach ($this->laravelImportsForProperty($baseProperty, $namespace, $className) as $import) {
+            foreach ($this->types->getSchemaProperties($className) as $baseProperty) {
+                foreach ($this->laravelRules->laravelImportsForProperty($baseProperty, $namespace, $className) as $import) {
                     if ($import !== 'InvalidArgumentException') {
                         $useStatements[] = $import;
                     }
@@ -650,20 +722,20 @@ trait RendersLaravelDataDto
 
         // `DataMorphClassResolver` casts an enum-typed discriminator to its case before `morph()` sees
         // it, so the match has to read the value back out.
-        $enumRef = $enumTyped ? $this->libraryClassRef('BackedEnum', $namespace, $useStatements) : null;
+        $enumRef = $enumTyped ? $this->emission->libraryClassRef('BackedEnum', $namespace, $useStatements) : null;
 
         // laravel-data resolves the member class BEFORE it validates anything, so a root payload with an
         // unknown discriminator never reached a rule: `CannotCreateAbstractClass`, a 500. The base checks
         // the discriminator with the framework's validator first.
         $guard = [
-            'arrayableRef' => $this->libraryClassRef('Illuminate\Contracts\Support\Arrayable', $namespace, $useStatements),
-            'requestRef' => $this->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements),
-            'ruleRef' => $this->libraryClassRef('Illuminate\Validation\Rule', $namespace, $useStatements),
-            'validatorRef' => $this->libraryClassRef('Illuminate\Support\Facades\Validator', $namespace, $useStatements),
-            'exceptionRef' => $this->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
+            'arrayableRef' => $this->emission->libraryClassRef('Illuminate\Contracts\Support\Arrayable', $namespace, $useStatements),
+            'requestRef' => $this->emission->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements),
+            'ruleRef' => $this->emission->libraryClassRef('Illuminate\Validation\Rule', $namespace, $useStatements),
+            'validatorRef' => $this->emission->libraryClassRef('Illuminate\Support\Facades\Validator', $namespace, $useStatements),
+            'exceptionRef' => $this->emission->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
             // `strval`: a numeric discriminator value is an INT key once PHP has the mapping.
             'values' => '[' . implode(', ', array_map(
-                callback: $this->phpStringLiteral(...),
+                callback: $this->emission->phpStringLiteral(...),
                 array: array_map('strval', array_keys($mapping)),
             )) . ']',
         ];
@@ -671,10 +743,10 @@ trait RendersLaravelDataDto
         $members = [];
         $reachingMembers = [];
         foreach ($mapping as $discriminatorValue => $memberClass) {
-            $this->appendImportForClass($useStatements, $memberClass, $namespace, $className);
-            $memberRef = $this->formatClassNameForNamespace($memberClass, $namespace);
+            $this->emission->appendImportForClass($useStatements, $memberClass, $namespace, $className);
+            $memberRef = $this->emission->formatClassNameForNamespace($memberClass, $namespace);
             $members[] = [
-                'value' => $this->phpStringLiteral((string)$discriminatorValue),
+                'value' => $this->emission->phpStringLiteral((string)$discriminatorValue),
                 'class' => $memberRef,
             ];
             if (array_key_exists($memberClass, $this->laravelDataMorphReach())) {
@@ -685,11 +757,11 @@ trait RendersLaravelDataDto
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        return $this->renderPhpTemplate('dto.laravel-data.php.twig', [
+        return $this->emission->renderPhpTemplate('dto.laravel-data.php.twig', [
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
-            'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
             'extends' => null,
             'validatorRef' => null,
             'stdClassRef' => null,
@@ -714,10 +786,10 @@ trait RendersLaravelDataDto
             'implementedInterfaces' => [],
             'interpreterConstsBlock' => '',
             'hasObjectConstraints' => false,
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
             'params' => [],
             'rules' => [],
             'objectShapePaths' => [],
@@ -749,9 +821,9 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphDiscriminatorType(string $baseClass, string $namespace, array &$useStatements): string
     {
-        $propertyName = $this->discriminatorSchemas[$baseClass]['propertyName'] ?? null;
+        $propertyName = $this->run->discriminatorSchemas[$baseClass]['propertyName'] ?? null;
         $type = 'string';
-        foreach ($this->getSchemaProperties($baseClass) as $baseProperty) {
+        foreach ($this->types->getSchemaProperties($baseClass) as $baseProperty) {
             if ($baseProperty['openApiName'] === $propertyName) {
                 $param = $this->resolveLaravelDataParam($baseProperty, $namespace);
                 if ($param['tracksPresence']) {
@@ -766,7 +838,7 @@ trait RendersLaravelDataDto
             return $type;
         }
 
-        return $type . '|' . $this->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements);
+        return $type . '|' . $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements);
     }
 
     /**
@@ -774,10 +846,10 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphMemberMayOmitDiscriminator(string $baseClass): bool
     {
-        $propertyName = $this->discriminatorSchemas[$baseClass]['propertyName'] ?? null;
-        foreach (array_unique(array_values($this->discriminatorSchemas[$baseClass]['mapping'] ?? [])) as $memberClass) {
-            foreach ($this->getSchemaProperties($memberClass) as $memberProperty) {
-                if ($memberProperty['openApiName'] === $propertyName && !$this->propertyIsRequiredOnInput($memberProperty)) {
+        $propertyName = $this->run->discriminatorSchemas[$baseClass]['propertyName'] ?? null;
+        foreach (array_unique(array_values($this->run->discriminatorSchemas[$baseClass]['mapping'] ?? [])) as $memberClass) {
+            foreach ($this->types->getSchemaProperties($memberClass) as $memberProperty) {
+                if ($memberProperty['openApiName'] === $propertyName && !$this->unions->propertyIsRequiredOnInput($memberProperty)) {
                     return true;
                 }
             }
@@ -801,14 +873,14 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphBaseProperties(string $baseClass, string $namespace): ?array
     {
-        if (!$this->laravelIsAllOfDiscriminatorBase($baseClass)) {
+        if (!$this->propertyRules->laravelIsAllOfDiscriminatorBase($baseClass)) {
             return null;
         }
 
         $memberTypes = [];
-        foreach (array_unique(array_values($this->discriminatorSchemas[$baseClass]['mapping'])) as $memberClass) {
+        foreach (array_unique(array_values($this->run->discriminatorSchemas[$baseClass]['mapping'])) as $memberClass) {
             $memberTypes[$memberClass] = [];
-            foreach ($this->getSchemaProperties($memberClass) as $memberProperty) {
+            foreach ($this->types->getSchemaProperties($memberClass) as $memberProperty) {
                 $memberTypes[$memberClass][$memberProperty['openApiName']] = $this->resolveLaravelDataParam(
                     property: $memberProperty,
                     namespace: $namespace,
@@ -817,7 +889,7 @@ trait RendersLaravelDataDto
         }
 
         $declared = [];
-        foreach ($this->getSchemaProperties($baseClass) as $baseProperty) {
+        foreach ($this->types->getSchemaProperties($baseClass) as $baseProperty) {
             $param = $this->resolveLaravelDataParam($baseProperty, $namespace);
             $shared = array_filter(
                 array: $memberTypes,
@@ -827,7 +899,7 @@ trait RendersLaravelDataDto
                 $declared[] = $param;
                 continue;
             }
-            if ($baseProperty['openApiName'] === $this->discriminatorSchemas[$baseClass]['propertyName']) {
+            if ($baseProperty['openApiName'] === $this->run->discriminatorSchemas[$baseClass]['propertyName']) {
                 return null;
             }
         }
@@ -841,8 +913,8 @@ trait RendersLaravelDataDto
      */
     private function laravelDataIsMorphBase(string $className): bool
     {
-        return array_key_exists($className, $this->discriminatorSchemas)
-            && $this->laravelDiscriminatorBaseIsInterface($className);
+        return array_key_exists($className, $this->run->discriminatorSchemas)
+            && $this->laravelRules->laravelDiscriminatorBaseIsInterface($className);
     }
 
     /**
@@ -855,18 +927,18 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphReach(): array
     {
-        if ($this->laravelDataMorphReachCache !== null) {
-            return $this->laravelDataMorphReachCache;
+        if ($this->run->laravelDataMorphReachCache !== null) {
+            return $this->run->laravelDataMorphReachCache;
         }
 
         $reach = [];
         do {
             $grown = false;
-            foreach (array_keys($this->dtoSchemas) as $className) {
+            foreach (array_keys($this->run->dtoSchemas) as $className) {
                 if (array_key_exists($className, $reach) || $this->laravelDataIsMorphBase($className)) {
                     continue;
                 }
-                foreach ($this->getSchemaProperties($className) as $property) {
+                foreach ($this->types->getSchemaProperties($className) as $property) {
                     $target = $this->laravelDataMorphStepTarget($property)['class'] ?? null;
                     if ($this->laravelDataRefusesNullItems($property) || ($target !== null && ($this->laravelDataIsMorphBase($target) || array_key_exists($target, $reach)))) {
                         $reach[$className] = true;
@@ -878,7 +950,7 @@ trait RendersLaravelDataDto
             }
         } while ($grown);
 
-        return $this->laravelDataMorphReachCache = $reach;
+        return $this->run->laravelDataMorphReachCache = $reach;
     }
 
     /**
@@ -893,12 +965,12 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphStepTarget(array $property): ?array
     {
-        $nestedClass = $this->laravelDtoClass($property);
-        if ($nestedClass !== null && !$this->laravelIsEnumClass($nestedClass)) {
+        $nestedClass = $this->unions->laravelDtoClass($property);
+        if ($nestedClass !== null && !$this->unions->laravelIsEnumClass($nestedClass)) {
             return ['class' => $nestedClass, 'many' => false];
         }
-        $itemClass = $this->laravelDtoItemClass($property);
-        if ($itemClass !== null && !$this->laravelIsEnumClass($itemClass)) {
+        $itemClass = $this->unions->laravelDtoItemClass($property);
+        if ($itemClass !== null && !$this->unions->laravelIsEnumClass($itemClass)) {
             return ['class' => $itemClass, 'many' => true];
         }
 
@@ -911,9 +983,9 @@ trait RendersLaravelDataDto
         // the other members' payloads outright. It holds where an inline `discriminator` names the
         // member as well: the constructor builds that one, but laravel-data's messages-and-attributes
         // resolver still walks the first data class of the type, whatever the tag says.
-        foreach ($this->unionMembersBesideNull($this->laravelDataMorphBasesLast($property['type'])) as $member) {
-            $memberClass = $this->shortClassName($member);
-            if (!array_key_exists($memberClass, $this->dtoSchemas) || $this->laravelIsEnumClass($memberClass)) {
+        foreach ($this->unions->unionMembersBesideNull($this->laravelDataMorphBasesLast($property['type'])) as $member) {
+            $memberClass = PhpEmission::shortClassName($member);
+            if (!array_key_exists($memberClass, $this->run->dtoSchemas) || $this->unions->laravelIsEnumClass($memberClass)) {
                 continue;
             }
 
@@ -933,15 +1005,15 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphBasesLast(string $phpType): string
     {
-        $members = $this->unionMembersBesideNull($phpType);
+        $members = $this->unions->unionMembersBesideNull($phpType);
         if (str_contains($phpType, '<') || count($members) < 2) {
             return $phpType;
         }
         $first = [];
         $last = [];
         foreach ($members as $member) {
-            $memberClass = $this->shortClassName($member);
-            if (array_key_exists($memberClass, $this->dtoSchemas) && $this->laravelDataIsMorphBase($memberClass)) {
+            $memberClass = PhpEmission::shortClassName($member);
+            if (array_key_exists($memberClass, $this->run->dtoSchemas) && $this->laravelDataIsMorphBase($memberClass)) {
                 $last[] = $member;
             } else {
                 $first[] = $member;
@@ -977,7 +1049,7 @@ trait RendersLaravelDataDto
             && $target['many']
             && !$this->laravelDataIsMorphBase($target['class'])
             && !$this->laravelDataIsUnionInterface($target['class'])
-            && $this->laravelItemsNullable($property);
+            && $this->propertyRules->laravelItemsNullable($property);
     }
 
     /**
@@ -995,7 +1067,7 @@ trait RendersLaravelDataDto
         }
 
         $steps = [];
-        foreach ($this->getSchemaProperties($className) as $property) {
+        foreach ($this->types->getSchemaProperties($className) as $property) {
             $target = $this->laravelDataMorphStepTarget($property);
             if ($target === null) {
                 continue;
@@ -1007,11 +1079,11 @@ trait RendersLaravelDataDto
                 continue;
             }
             if ($union || $recurse) {
-                $this->appendImportForClass($useStatements, $target['class'], $namespace, $className);
+                $this->emission->appendImportForClass($useStatements, $target['class'], $namespace, $className);
             }
             $steps[] = [
                 'wireName' => $property['openApiName'],
-                'class' => $this->formatClassNameForNamespace($target['class'], $namespace),
+                'class' => $this->emission->formatClassNameForNamespace($target['class'], $namespace),
                 'many' => $target['many'],
                 'union' => $union,
                 'recurse' => $recurse,
@@ -1021,8 +1093,8 @@ trait RendersLaravelDataDto
 
         return [
             'steps' => $steps,
-            'arrayableRef' => $this->libraryClassRef('Illuminate\Contracts\Support\Arrayable', $namespace, $useStatements),
-            'exceptionRef' => $this->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
+            'arrayableRef' => $this->emission->libraryClassRef('Illuminate\Contracts\Support\Arrayable', $namespace, $useStatements),
+            'exceptionRef' => $this->emission->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
         ];
     }
 
@@ -1032,13 +1104,13 @@ trait RendersLaravelDataDto
     private function laravelDataMorphBaseFor(string $className): ?string
     {
         $bases = [];
-        foreach ($this->discriminatorSchemas as $baseClass => $discriminator) {
-            if (!$this->laravelDiscriminatorBaseIsInterface($baseClass)) {
+        foreach ($this->run->discriminatorSchemas as $baseClass => $discriminator) {
+            if (!$this->laravelRules->laravelDiscriminatorBaseIsInterface($baseClass)) {
                 // A discriminator on a plain object schema already uses ordinary inheritance.
                 continue;
             }
             // A member another document's own run writes names no union of this one.
-            if (in_array($className, array_values($discriminator['mapping']), true) && !$this->memberIsWrittenByItsOwnDocument($className, $baseClass)) {
+            if (in_array($className, array_values($discriminator['mapping']), true) && !$this->inheritance->memberIsWrittenByItsOwnDocument($className, $baseClass)) {
                 $bases[] = $baseClass;
             }
         }
@@ -1063,15 +1135,15 @@ trait RendersLaravelDataDto
         ?array $discriminator,
     ): string {
         $interfaceExtends = [];
-        foreach ($this->implementedUnionInterfaces($className, null) as $unionInterface) {
-            $interfaceExtends[] = $this->formatClassNameForNamespace($unionInterface, $namespace);
+        foreach ($this->parts->implementedUnionInterfaces($className, null) as $unionInterface) {
+            $interfaceExtends[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
         }
 
-        return $this->renderPhpTemplate('dto.laravel-data.php.twig', [
+        return $this->emission->renderPhpTemplate('dto.laravel-data.php.twig', [
             'namespace' => $namespace,
             'imports' => [],
             'className' => $className,
-            'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
             'extends' => null,
             'validatorRef' => null,
             'stdClassRef' => null,
@@ -1079,10 +1151,10 @@ trait RendersLaravelDataDto
             'morphBase' => null,
             'implementedInterfaces' => [],
             'interpreterConstsBlock' => '',
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
             'params' => [],
             'rules' => [],
             'objectShapePaths' => [],
@@ -1094,7 +1166,7 @@ trait RendersLaravelDataDto
             'checksObjectPaths' => false,
             // What an application tries a body that IS this union against (README.laravel-data, "A body that is a
             // union without a discriminator"); a member of two such unions redeclares the constant.
-            'unionMemberList' => $this->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
+            'unionMemberList' => $this->parts->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
             'unionMembers' => $unionTypes,
             'interfaceExtends' => $interfaceExtends,
             'discriminatorProperty' => is_array($discriminator) && is_string($discriminator['propertyName'] ?? null)
@@ -1126,8 +1198,8 @@ trait RendersLaravelDataDto
                 continue;
             }
             $i += strlen($match[0]);
-            $short = $this->shortClassName(ltrim($match[0], '\\'));
-            if ($depth < 2 || !array_key_exists($short, $this->dtoSchemas) || array_key_exists($short, $this->enumSchemas)) {
+            $short = PhpEmission::shortClassName(ltrim($match[0], '\\'));
+            if ($depth < 2 || !array_key_exists($short, $this->run->dtoSchemas) || array_key_exists($short, $this->run->enumSchemas)) {
                 $held .= $match[0];
                 continue;
             }
@@ -1155,10 +1227,10 @@ trait RendersLaravelDataDto
         $docType = null;
 
         if (str_contains($phpType, '<')) {
-            $docType = $this->formatDocblockTypeForNamespace($phpType, $namespace);
+            $docType = $this->emission->formatDocblockTypeForNamespace($phpType, $namespace);
             $phpType = 'array';
         } else {
-            $phpType = $this->formatPhpTypeForNamespace($phpType, $namespace);
+            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
         }
 
         // What the ITEMS of a temporal container really are here: strings.
@@ -1169,7 +1241,7 @@ trait RendersLaravelDataDto
         // emitting a `Cast` class of ours into a mode whose generated code currently depends on NOTHING
         // of this package. The declaration is made honest instead, and the divergence from runtime,
         // Symfony and Laravel modes is stated in the support matrix.
-        if ($docType !== null && $this->propertyHasTemporalItems($property)) {
+        if ($docType !== null && $this->parts->propertyHasTemporalItems($property)) {
             $docType = str_replace('DateTimeImmutable', 'string', $docType);
         }
         if ($docType !== null) {
@@ -1183,8 +1255,8 @@ trait RendersLaravelDataDto
         if ($property['openApiName'] !== $property['name']) {
             $attributes[] = sprintf(
                 '#[%s(%s)]',
-                $this->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $attributeImports),
-                $this->phpStringLiteral($property['openApiName']),
+                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $attributeImports),
+                $this->emission->phpStringLiteral($property['openApiName']),
             );
         }
 
@@ -1197,13 +1269,13 @@ trait RendersLaravelDataDto
         if (($property['writeOnly'] ?? null) === true) {
             $attributes[] = sprintf(
                 '#[%s]',
-                $this->libraryClassRef('Spatie\LaravelData\Attributes\Hidden', $namespace, $attributeImports),
+                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\Hidden', $namespace, $attributeImports),
             );
         }
 
-        $itemClass = $this->laravelDtoItemClass($property);
+        $itemClass = $this->unions->laravelDtoItemClass($property);
         $enumItemClass = null;
-        if ($itemClass !== null && $this->laravelIsEnumClass($itemClass)) {
+        if ($itemClass !== null && $this->unions->laravelIsEnumClass($itemClass)) {
             $enumItemClass = $itemClass;
             $itemClass = null;
         }
@@ -1217,7 +1289,7 @@ trait RendersLaravelDataDto
         if ($this->laravelDataSuppressesInferredNestedRules($property, $itemClass)) {
             $attributes[] = sprintf(
                 '#[%s]',
-                $this->libraryClassRef(
+                $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Attributes\WithoutValidation',
                     namespace: $namespace,
                     useStatements: $attributeImports,
@@ -1228,12 +1300,12 @@ trait RendersLaravelDataDto
         if ($itemClass !== null) {
             $attributes[] = sprintf(
                 '#[%s(%s::class)]',
-                $this->libraryClassRef(
+                $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Attributes\DataCollectionOf',
                     namespace: $namespace,
                     useStatements: $attributeImports,
                 ),
-                $this->formatClassNameForNamespace($itemClass, $namespace),
+                $this->emission->formatClassNameForNamespace($itemClass, $namespace),
             );
         }
 
@@ -1243,12 +1315,12 @@ trait RendersLaravelDataDto
         if (($property['inPath'] ?? null) === true) {
             $attributes[] = sprintf(
                 '#[%s(%s)]',
-                $this->libraryClassRef(
+                $this->emission->libraryClassRef(
                     fqcn: 'Spatie\LaravelData\Attributes\FromRouteParameter',
                     namespace: $namespace,
                     useStatements: $attributeImports,
                 ),
-                $this->phpStringLiteral($property['openApiName']),
+                $this->emission->phpStringLiteral($property['openApiName']),
             );
         }
 
@@ -1262,12 +1334,12 @@ trait RendersLaravelDataDto
         // `$property['nullable']` is the PHP type's nullability, which the walker sets for every
         // optional property — see `laravelSchemaDeclaresNullable()`. Here `null` and `Optional` are
         // separate union members, so only the document's answer will do.
-        $nullable = $this->laravelSchemaDeclaresNullable($property);
+        $nullable = $this->propertyRules->laravelSchemaDeclaresNullable($property);
 
         // A readOnly property is required of a RESPONSE only, so on the way IN it is `Optional` like
         // any other absent key — the `Optional` union member is this mode's answer to what runtime
         // mode spells `UnsetValue`.
-        $requiredOnInput = $this->propertyIsRequiredOnInput($property);
+        $requiredOnInput = $this->unions->propertyIsRequiredOnInput($property);
 
         // A schema default is the constructor's default, and laravel-data takes that for an absent key —
         // as runtime, Symfony and Laravel mode do. The property then always holds a value, so it is not
@@ -1276,7 +1348,7 @@ trait RendersLaravelDataDto
         $default = $property['default'] ?? null;
         if (!$requiredOnInput && $default !== null && $phpType !== self::LARAVEL_DATA_UNTYPED) {
             $plainType = $this->laravelDataDeclaredType($phpType, required: true, nullable: $nullable)[0];
-            $literal = $this->renderDefaultValue($default, ltrim($phpType, '?'), $plainType);
+            $literal = $this->details->renderDefaultValue($default, ltrim($phpType, '?'), $plainType);
             $schemaDefault = $literal === '' ? null : substr($literal, strlen(' = '));
         }
         $typedAsRequired = $requiredOnInput || $schemaDefault !== null;
@@ -1285,7 +1357,7 @@ trait RendersLaravelDataDto
         // a schema of that name has to get the fully qualified spelling in the type itself.
         $optionalRef = $typedAsRequired
             ? 'Optional'
-            : $this->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $attributeImports);
+            : $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $attributeImports);
 
         // An optional property with no type is `mixed`, which takes an `Optional` instance as it is: absent
         // is that instance, as for every typed optional, so `toArray()` leaves the key out. It defaulted to
@@ -1307,7 +1379,7 @@ trait RendersLaravelDataDto
         // constructor picks the case itself; `@var` keeps the real union, and the parameter takes the
         // backing value the payload carries as well.
         $variable = '$' . $property['name'];
-        $enumCast = $this->laravelWithUnionEnumCast($property['type'], $variable, $variable);
+        $enumCast = $this->laravelRules->laravelWithUnionEnumCast($property['type'], $variable, $variable);
 
         // The items of a list or map of enum values, likewise: laravel-data casts container items only
         // behind `data.features.cast_and_transform_iterables`, which ships off, so `["warm"]` stayed a
@@ -1317,7 +1389,7 @@ trait RendersLaravelDataDto
             $enumCast = sprintf(
                 'is_array(%1$s) ? array_map(static fn(mixed $item): mixed => %2$s($item) ? %3$s::from($item) : $item, %1$s) : %1$s',
                 $variable,
-                $this->enumSchemas[$enumItemClass]['type'] === 'int' ? 'is_int' : 'is_string',
+                $this->run->enumSchemas[$enumItemClass]['type'] === 'int' ? 'is_int' : 'is_string',
                 $enumItemClass,
             );
         }
@@ -1328,10 +1400,10 @@ trait RendersLaravelDataDto
         $unionDataClass = $enumItemClass === null ? $this->laravelDataUnionClassToBuild($property['type']) : null;
         if ($unionDataClass !== null) {
             // Beside a free-form object member, only the object the class accepts is the class.
-            $classMatch = $this->laravelClassMatchCondition($property, $variable);
+            $classMatch = $this->laravelRules->laravelClassMatchCondition($property, $variable);
             $enumCast = sprintf(
                 '%s ? %s : (%s)',
-                $this->unionHasArrayMember($property['type'])
+                $this->parts->unionHasArrayMember($property['type'])
                     ? sprintf('is_array(%1$s) && !array_is_list(%1$s)', $variable) . ($classMatch === null ? '' : ' && ' . $classMatch)
                     : sprintf('is_array(%s)', $variable),
                 $this->laravelDataBuildExpression(className: $unionDataClass, variable: $variable),
@@ -1341,7 +1413,7 @@ trait RendersLaravelDataDto
         // `Olive|Teal`: laravel-data casts such a union to ONE of its classes whatever the payload says,
         // so `{"dog": 1}` was refused for Olive's `cat`. The member is built here instead, as the first
         // class whose own schema the value matches — the validator has already decided one does.
-        $unionDataClasses = $enumItemClass === null && $unionDataClass === null ? $this->laravelUndiscriminatedUnionClasses($property) : [];
+        $unionDataClasses = $enumItemClass === null && $unionDataClass === null ? $this->unions->laravelUndiscriminatedUnionClasses($property) : [];
         if ($unionDataClasses !== []) {
             $lastDataClass = array_pop($unionDataClasses);
             $arms = [];
@@ -1349,14 +1421,14 @@ trait RendersLaravelDataDto
             foreach ($unionDataClasses as $memberClass) {
                 $arms[] = sprintf(
                     '%s => %s',
-                    $this->laravelUnionMemberMatchCondition($memberClass, $variable),
+                    $this->laravelRules->laravelUnionMemberMatchCondition($memberClass, $variable),
                     $this->laravelDataBuildExpression(className: $memberClass, variable: $variable),
                 );
             }
             $arms[] = 'default => ' . $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable);
             $enumCast = sprintf(
                 '%s ? match (true) { %s } : (%s)',
-                $this->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $variable),
+                $this->laravelRules->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $variable),
                 implode(', ', $arms),
                 $enumCast,
             );
@@ -1367,19 +1439,19 @@ trait RendersLaravelDataDto
         // 5}` came out a `Cat` — members that overlap apart from the tag both accept it — and `bark` was
         // dropped. A tag the mapping does not name is refused by the validator first; built without
         // one, it throws as Laravel mode's hydrator does.
-        $inlineDiscriminator = $enumItemClass === null && $unionDataClass === null ? $this->laravelInlineDiscriminator($property) : null;
+        $inlineDiscriminator = $enumItemClass === null && $unionDataClass === null ? $this->laravelRules->laravelInlineDiscriminator($property) : null;
         if ($inlineDiscriminator !== null) {
-            $tagAccess = sprintf('%s[%s]', $variable, $this->phpStringLiteral($inlineDiscriminator['propertyName']));
+            $tagAccess = sprintf('%s[%s]', $variable, $this->emission->phpStringLiteral($inlineDiscriminator['propertyName']));
             $arms = [];
             foreach ($inlineDiscriminator['mapping'] as $tagValue => $taggedClass) {
-                $arms[] = sprintf('%s => %s::from(%s)', $this->phpStringLiteral((string)$tagValue), $this->shortClassName($taggedClass), $variable);
+                $arms[] = sprintf('%s => %s::from(%s)', $this->emission->phpStringLiteral((string)$tagValue), PhpEmission::shortClassName($taggedClass), $variable);
                 // Any member: what matters below is that the parameter takes the payload array.
-                $unionDataClass = $this->shortClassName($taggedClass);
+                $unionDataClass = PhpEmission::shortClassName($taggedClass);
             }
             $arms[] = sprintf(
                 'default => throw new %s(sprintf(\'Unknown %s "%%s".\', (string)(%s ?? \'\')))',
-                $this->libraryClassRef('InvalidArgumentException', $namespace, $attributeImports),
-                str_replace('%', '%%', $this->escapeSingleQuoted($inlineDiscriminator['propertyName'])),
+                $this->emission->libraryClassRef('InvalidArgumentException', $namespace, $attributeImports),
+                str_replace('%', '%%', $this->emission->escapeSingleQuoted($inlineDiscriminator['propertyName'])),
                 $tagAccess,
             );
             $enumCast = sprintf(
@@ -1403,14 +1475,14 @@ trait RendersLaravelDataDto
         $propertyType = $declaredType;
         $parameterType = $declaredType;
         if ($enumCast !== $variable) {
-            $unitEnumRef = $this->libraryClassRef('UnitEnum', $namespace, $attributeImports);
+            $unitEnumRef = $this->emission->libraryClassRef('UnitEnum', $namespace, $attributeImports);
             $morphableRef = $morphBase === null
                 ? null
-                : $this->libraryClassRef('Spatie\LaravelData\Contracts\PropertyMorphableData', $namespace, $attributeImports);
+                : $this->emission->libraryClassRef('Spatie\LaravelData\Contracts\PropertyMorphableData', $namespace, $attributeImports);
             $propertyType = implode('|', array_unique(array_map(
                 callback: fn(string $member): string => match (true) {
-                    array_key_exists($this->shortClassName($member), $this->enumSchemas) => $unitEnumRef,
-                    $morphableRef !== null && $this->shortClassName($member) === $morphBase => $morphableRef,
+                    array_key_exists(PhpEmission::shortClassName($member), $this->run->enumSchemas) => $unitEnumRef,
+                    $morphableRef !== null && PhpEmission::shortClassName($member) === $morphBase => $morphableRef,
                     default => $member,
                 },
                 array: explode('|', $declaredType),
@@ -1434,7 +1506,7 @@ trait RendersLaravelDataDto
             'name' => $property['name'],
             'required' => $requiredOnInput,
             'openApiName' => $property['openApiName'],
-            'docDescription' => $this->resolveDocDescription($property),
+            'docDescription' => $this->parts->resolveDocDescription($property),
             'attributes' => $attributes,
             'attributeImports' => $attributeImports,
             'tracksPresence' => $tracksPresence,
@@ -1480,26 +1552,26 @@ trait RendersLaravelDataDto
             if (($property['writeOnly'] ?? null) === true) {
                 continue;
             }
-            if ($this->propertyIsRequiredOnInput($property)) {
+            if ($this->unions->propertyIsRequiredOnInput($property)) {
                 $rootMayBeEmpty = false;
             }
-            $nestedClass = $this->laravelDtoClass($property);
-            $itemClass = $this->laravelDtoItemClass($property);
+            $nestedClass = $this->unions->laravelDtoClass($property);
+            $itemClass = $this->unions->laravelDtoItemClass($property);
             if (
-                ($nestedClass !== null && !$this->laravelIsEnumClass($nestedClass))
-                || $this->unionClassMembers($property['type']) !== []
-                || $this->unionClassBesideScalars($property['type']) !== null
+                ($nestedClass !== null && !$this->unions->laravelIsEnumClass($nestedClass))
+                || $this->unions->unionClassMembers($property['type']) !== []
+                || $this->parts->unionClassBesideScalars($property['type']) !== null
             ) {
                 $nested[$property['name']] = $property['openApiName'];
 
                 continue;
             }
-            if ($itemClass !== null && !$this->laravelIsEnumClass($itemClass)) {
+            if ($itemClass !== null && !$this->unions->laravelIsEnumClass($itemClass)) {
                 $items[$property['name']] = $property['openApiName'];
             }
             // A map is held as a PHP array and transformed as one, so an empty map left as `[]`. A list of
             // `Data` is the items loop's already.
-            $shape = $this->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []);
+            $shape = $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []);
             if ($shape !== null && !($shape === 'list<object>' && array_key_exists($property['name'], $items))) {
                 $shapes[$property['openApiName']] = $shape;
             }
@@ -1510,13 +1582,13 @@ trait RendersLaravelDataDto
 
         return [
             'writesNested' => $nested !== [] || $items !== [] || $shapes !== [],
-            'nestedLiteral' => $nested === [] ? null : $this->renderPhpArrayLiteral($nested, 2),
-            'itemsLiteral' => $items === [] ? null : $this->renderPhpArrayLiteral($items, 2),
-            'shapesLiteral' => $shapes === [] ? null : $this->renderPhpArrayLiteral($shapes, 2),
+            'nestedLiteral' => $nested === [] ? null : $this->interpreter->renderPhpArrayLiteral($nested, 2),
+            'itemsLiteral' => $items === [] ? null : $this->interpreter->renderPhpArrayLiteral($items, 2),
+            'shapesLiteral' => $shapes === [] ? null : $this->interpreter->renderPhpArrayLiteral($shapes, 2),
             'rootMayBeEmpty' => $rootMayBeEmpty,
-            'stdClassRef' => $anyEmpty ? $this->libraryClassRef('stdClass', $namespace, $useStatements) : 'stdClass',
+            'stdClassRef' => $anyEmpty ? $this->emission->libraryClassRef('stdClass', $namespace, $useStatements) : 'stdClass',
             'dataRef' => $nested !== [] || $items !== []
-                ? $this->libraryClassRef('Spatie\LaravelData\Contracts\BaseData', $namespace, $useStatements)
+                ? $this->emission->libraryClassRef('Spatie\LaravelData\Contracts\BaseData', $namespace, $useStatements)
                 : 'BaseData',
         ];
     }
@@ -1551,9 +1623,9 @@ trait RendersLaravelDataDto
         }
 
         return [
-            'datesLiteral' => $dates === [] ? null : $this->renderPhpArrayLiteral($dates, 2),
-            'momentsLiteral' => $moments === [] ? null : $this->renderPhpArrayLiteral($moments, 2),
-            'dateRef' => $this->libraryClassRef('DateTimeInterface', $namespace, $useStatements),
+            'datesLiteral' => $dates === [] ? null : $this->interpreter->renderPhpArrayLiteral($dates, 2),
+            'momentsLiteral' => $moments === [] ? null : $this->interpreter->renderPhpArrayLiteral($moments, 2),
+            'dateRef' => $this->emission->libraryClassRef('DateTimeInterface', $namespace, $useStatements),
         ];
     }
 
@@ -1567,7 +1639,7 @@ trait RendersLaravelDataDto
     private function laravelDataTemporalWriteKind(array $property): ?string
     {
         $unionFormats = $property['unionTemporalFormats'] ?? [];
-        $temporalUnion = $this->isTemporalScalarUnion($property['type']) || $this->laravelStringEnumsBesideDate($property['type']) !== [];
+        $temporalUnion = $this->parts->isTemporalScalarUnion($property['type']) || $this->laravelRules->laravelStringEnumsBesideDate($property['type']) !== [];
         if ($temporalUnion) {
             return match ($unionFormats) {
                 ['date'] => 'date',
@@ -1575,7 +1647,7 @@ trait RendersLaravelDataDto
                 default => null,
             };
         }
-        if ($this->shortClassName(ltrim($property['type'], '?')) !== 'DateTimeImmutable') {
+        if (PhpEmission::shortClassName(ltrim($property['type'], '?')) !== 'DateTimeImmutable') {
             return null;
         }
         $temporalFormat = $property['temporalFormat'] ?? null;
@@ -1600,11 +1672,11 @@ trait RendersLaravelDataDto
         $widened = [];
         foreach ($members as $member) {
             $widened[] = $member;
-            $enumName = $this->shortClassName(ltrim($member, '?'));
-            if (!array_key_exists($enumName, $this->enumSchemas)) {
+            $enumName = PhpEmission::shortClassName(ltrim($member, '?'));
+            if (!array_key_exists($enumName, $this->run->enumSchemas)) {
                 continue;
             }
-            $backingType = $this->enumSchemas[$enumName]['type'] === 'int' ? 'int' : 'string';
+            $backingType = $this->run->enumSchemas[$enumName]['type'] === 'int' ? 'int' : 'string';
             if (!in_array($backingType, $members, true)) {
                 $widened[] = $backingType;
             }
@@ -1620,12 +1692,12 @@ trait RendersLaravelDataDto
      */
     private function laravelDataIsUnionInterface(string $className): bool
     {
-        $schema = $this->dtoSchemas[$className] ?? null;
+        $schema = $this->run->dtoSchemas[$className] ?? null;
 
         return is_array($schema)
             && (array_key_exists('oneOf', $schema) || array_key_exists('anyOf', $schema))
-            && !array_key_exists($className, $this->discriminatorSchemas)
-            && !$this->laravelIsAllOfDiscriminatorBase($className);
+            && !array_key_exists($className, $this->run->discriminatorSchemas)
+            && !$this->propertyRules->laravelIsAllOfDiscriminatorBase($className);
     }
 
     /**
@@ -1637,15 +1709,15 @@ trait RendersLaravelDataDto
      */
     private function laravelDataUnionClassToBuild(string $phpType): ?string
     {
-        $dataClass = $this->unionClassBesideScalars($phpType);
+        $dataClass = $this->parts->unionClassBesideScalars($phpType);
         if ($dataClass === null) {
             return null;
         }
-        if ($this->laravelDataIsUnionInterface($dataClass) && $this->laravelUnionComponentMembers($dataClass) !== []) {
+        if ($this->laravelDataIsUnionInterface($dataClass) && $this->unions->laravelUnionComponentMembers($dataClass) !== []) {
             return $dataClass;
         }
-        foreach ($this->unionMembersBesideNull($phpType) as $member) {
-            if (!in_array($member, ['string', 'int', 'float', 'bool'], true) && $this->shortClassName($member) !== $dataClass) {
+        foreach ($this->unions->unionMembersBesideNull($phpType) as $member) {
+            if (!in_array($member, ['string', 'int', 'float', 'bool'], true) && PhpEmission::shortClassName($member) !== $dataClass) {
                 return $dataClass;
             }
         }
@@ -1662,9 +1734,9 @@ trait RendersLaravelDataDto
      */
     private function laravelDataMorphBesideScalars(array $property): ?string
     {
-        $target = $this->unionClassBesideScalars($property['type']);
+        $target = $this->parts->unionClassBesideScalars($property['type']);
 
-        return $target !== null && $this->laravelDtoClass($property) === null && $this->laravelDataIsMorphBase($target)
+        return $target !== null && $this->unions->laravelDtoClass($property) === null && $this->laravelDataIsMorphBase($target)
             ? $target
             : null;
     }
@@ -1677,14 +1749,14 @@ trait RendersLaravelDataDto
      */
     private function laravelDataBuildExpression(string $className, string $variable): string
     {
-        $members = $this->laravelDataIsUnionInterface($className) ? $this->laravelUnionComponentMembers($className) : [];
+        $members = $this->laravelDataIsUnionInterface($className) ? $this->unions->laravelUnionComponentMembers($className) : [];
         if ($members === []) {
             return sprintf('%s::from(%s)', $className, $variable);
         }
         $lastMember = array_pop($members);
         $arms = [];
         foreach ($members as $member) {
-            $arms[] = sprintf('%s => %s::from(%s)', $this->laravelUnionMemberMatchCondition($member, $variable), $member, $variable);
+            $arms[] = sprintf('%s => %s::from(%s)', $this->laravelRules->laravelUnionMemberMatchCondition($member, $variable), $member, $variable);
         }
         $arms[] = sprintf('default => %s::from(%s)', $lastMember, $variable);
 
@@ -1720,10 +1792,10 @@ trait RendersLaravelDataDto
     {
         // `Shade|string` as well: laravel-data takes the union for its class member and resolved the
         // class's rules on every value, so a valid string was refused for the object's `required`.
-        $target = $itemClass ?? $this->laravelDtoClass($property) ?? $this->unionClassBesideScalars($property['type']);
+        $target = $itemClass ?? $this->unions->laravelDtoClass($property) ?? $this->parts->unionClassBesideScalars($property['type']);
         // `Olive|Teal` as well: laravel-data resolved the FIRST class's rules on every value, so a valid
         // Teal was refused for Olive's `required`. The emitted union interpreter judges the members.
-        if ($target === null && ($this->laravelUndiscriminatedUnionClasses($property) !== [] || $this->laravelInlineDiscriminator($property) !== null)) {
+        if ($target === null && ($this->unions->laravelUndiscriminatedUnionClasses($property) !== [] || $this->laravelRules->laravelInlineDiscriminator($property) !== null)) {
             return true;
         }
         if ($target === null) {
@@ -1737,8 +1809,8 @@ trait RendersLaravelDataDto
             return true;
         }
 
-        return !array_key_exists($target, $this->discriminatorSchemas)
-            || !$this->laravelDiscriminatorBaseIsInterface($target);
+        return !array_key_exists($target, $this->run->discriminatorSchemas)
+            || !$this->laravelRules->laravelDiscriminatorBaseIsInterface($target);
     }
 
     /**
@@ -1807,8 +1879,8 @@ trait RendersLaravelDataDto
         // A date beside a non-string scalar — `int|DateTimeImmutable` — is cast only when a string
         // arrives (see `pipeline()`), and then with the formats its branches name: the global ATOM cast
         // refused a `format: date` branch's `2018-06-18` after the rule had accepted it.
-        $temporalUnion = $this->isTemporalScalarUnion($property['type']) || $this->laravelStringEnumsBesideDate($property['type']) !== [];
-        if ($this->shortClassName(ltrim($property['type'], '?')) !== 'DateTimeImmutable' && !$temporalUnion) {
+        $temporalUnion = $this->parts->isTemporalScalarUnion($property['type']) || $this->laravelRules->laravelStringEnumsBesideDate($property['type']) !== [];
+        if (PhpEmission::shortClassName(ltrim($property['type'], '?')) !== 'DateTimeImmutable' && !$temporalUnion) {
             return [];
         }
 
@@ -1857,7 +1929,7 @@ trait RendersLaravelDataDto
             // a fraction, a space separator or no offset — all accepted by the rule — crashed the cast with
             // `CannotCastDate`. Cast as the plain date-time property is; written back as ATOM like it.
             $castFormats = $dateTimeCastFormats;
-        } elseif ($this->isDateOrDateTimeUnion($property['constraints'] ?? [])) {
+        } elseif ($this->parts->isDateOrDateTimeUnion($property['constraints'] ?? [])) {
             // A `oneOf` of a `format: date` and a `format: date-time` string: both shapes are this one
             // property, and the global ATOM cast refused `2026-12-01` after its own rule had accepted it.
             // The cast takes the first pattern that parses, and a date never parses as a date-time.
@@ -1867,8 +1939,8 @@ trait RendersLaravelDataDto
         }
 
         $castImports = [];
-        $withCastRef = $this->libraryClassRef('Spatie\LaravelData\Attributes\WithCast', $namespace, $castImports);
-        $castRef = $this->libraryClassRef(
+        $withCastRef = $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\WithCast', $namespace, $castImports);
+        $castRef = $this->emission->libraryClassRef(
             fqcn: 'Spatie\LaravelData\Casts\DateTimeInterfaceCast',
             namespace: $namespace,
             useStatements: $castImports,
@@ -1891,12 +1963,12 @@ trait RendersLaravelDataDto
         // modes do — the difference is declared in the normalization parity suite.
         if ($temporalFormat === 'Y-m-d') {
             $transformerImports = [];
-            $withTransformerRef = $this->libraryClassRef(
+            $withTransformerRef = $this->emission->libraryClassRef(
                 fqcn: 'Spatie\LaravelData\Attributes\WithTransformer',
                 namespace: $namespace,
                 useStatements: $transformerImports,
             );
-            $transformerRef = $this->libraryClassRef(
+            $transformerRef = $this->emission->libraryClassRef(
                 fqcn: 'Spatie\LaravelData\Transformers\DateTimeInterfaceTransformer',
                 namespace: $namespace,
                 useStatements: $transformerImports,
@@ -1920,13 +1992,13 @@ trait RendersLaravelDataDto
      */
     private function renderLaravelDataWireFormatTrait(string $namespace): string
     {
-        return $this->renderGeneratedTraitFile(
+        return $this->interpreter->renderGeneratedTraitFile(
             namespace: $namespace,
-            traitName: $this->wireFormatTraitName(),
+            traitName: $this->interpreter->wireFormatTraitName(),
             purpose: ' * How the laravel-data DTOs meet the wire: an empty object written as `{}` (`transform()`,'
                 . "\n * `toJson()`, `toResponse()`), and the raw request body and decoded data their raw-shape"
                 . "\n * checks read; and the blank-string rule every rule list is wrapped in.",
-            body: rtrim($this->renderTwig('trait.laravel.shared-helpers.php.twig', [])) . "\n\n" . rtrim($this->renderTwig('trait.laravel-data.wire-format.php.twig', [])),
+            body: rtrim($this->emission->renderTwig('trait.laravel.shared-helpers.php.twig', [])) . "\n\n" . rtrim($this->emission->renderTwig('trait.laravel-data.wire-format.php.twig', [])),
         );
     }
 }

@@ -30,7 +30,7 @@ final class Yii3RuleCoverageTest extends TestCase
      * same-namespace class, so a property is typed the framework's and the payload a TypeError.
      *
      * Driven end to end rather than asserted on the source, because both failures are invisible to a
-     * source assertion. {@see \OpenapiPhpDtoGenerator\Command\Rendering\NamesLibraryClasses}
+     * source assertion. {@see \OpenapiPhpDtoGenerator\Command\Emit\PhpEmission}
      */
     #[DataProvider('collidingFrameworkNameProvider')]
     public function testASchemaNamedLikeAFrameworkClassStillLoadsAndHydrates(string $schemaName): void

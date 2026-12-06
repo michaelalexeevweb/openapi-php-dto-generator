@@ -55,8 +55,8 @@ final class TemplateEscapingTest extends TestCase
         ],
         'dto.symfony.php.twig' => [
             'payloadConstBlock|raw' => 'the OPENAPI_PAYLOAD constant: names via phpStringLiteral()',
-            'validationConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
-            'validationMethodsBlock|raw' => 'the emitted interpreter methods (RendersSchemaInterpreter), fixed code around sanitized names',
+            'validationConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
+            'validationMethodsBlock|raw' => 'the emitted interpreter methods (SchemaInterpreterRenderer), fixed code around sanitized names',
             'param.contextAttribute|raw' => 'a #[Context] attribute from symfonyContextAttribute(), format strings via phpStringLiteral()',
             'param.temporalDefault|raw' => 'a `new DateTimeImmutable(…)` default, the date via escapeSingleQuoted() in the renderer',
             'param.presenceFallback|raw' => 'the presence comparison: a sanitized property name against its own default literal or temporal default',
@@ -66,7 +66,7 @@ final class TemplateEscapingTest extends TestCase
             'param.factoryOptionalDefault|raw' => 'the property\'s own default (shared default-literal builder, escapeSingleQuoted()) or ` = null`',
         ],
         'dto.laravel.php.twig' => [
-            'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
+            'interpreterConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
             'rule.rules|raw' => 'a Laravel rules array literal from laravelRulesLiteral(), strings via phpStringLiteral()',
             'param.defaultExpression|raw' => 'the default literal from the shared default-literal builder (escapeSingleQuoted())',
             'param.temporalGetterBody|raw' => 'the temporal getter body from temporalGetterBody(): fixed code, formats via phpStringLiteral()',
@@ -78,7 +78,7 @@ final class TemplateEscapingTest extends TestCase
             'attribute|raw' => 'a laravel-data attribute built with sprintf(), every document string via phpStringLiteral()',
             'member.value|raw' => 'a morph-map key literal via phpStringLiteral() (or an int for a numeric value)',
             'morphBase.guard.values|raw' => 'the discriminator values as an array literal, each via phpStringLiteral()',
-            'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
+            'interpreterConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
             'wireNameRestore.namesLiteral|raw' => 'integer-like wire names as an array literal from renderPhpArrayLiteral()',
             'schemaKeyOrderLiteral|raw' => 'the wire names in schema order as an array literal from renderPhpArrayLiteral()',
             'temporalUnionCast.enumsLiteral|raw' => 'property name (phpStringLiteral()) => list of generated enum class references (`Name::class`) as a PHP array literal',
@@ -97,7 +97,7 @@ final class TemplateEscapingTest extends TestCase
             'rule.rules|raw' => 'a Laravel rules array literal from laravelRulesLiteral(), strings via phpStringLiteral()',
         ],
         'dto.yii3.php.twig' => [
-            'interpreterConstsBlock|raw' => 'the emitted interpreter constants (RendersSchemaInterpreter), literals via renderPhpLiteral()',
+            'interpreterConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
             'param.getterValue|raw' => 'the getter expression from the yii3 renderer: sanitized property names and fixed code',
             "(param.default ?? 'null')|raw" => 'the schema default as a PHP literal from the shared default-literal builder',
             'param.createValue|raw' => 'the create() assignment expression: sanitized parameter names and fixed code',

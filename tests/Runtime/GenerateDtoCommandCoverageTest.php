@@ -8,6 +8,7 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use ReflectionProperty;
 use RuntimeException;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -1691,9 +1692,14 @@ final class GenerateDtoCommandCoverageTest extends TestCase
      */
     private function resolveUnion(array $propertySchema, string $keyword): mixed
     {
-        $method = new ReflectionMethod($this->generator, 'resolveComposedUnionPropertyType');
+        // The property model is a service of the command's DtoGenerator (3.1).
+        $generator = (new ReflectionProperty($this->generator, 'generator'))->getValue($this->generator);
+        $this->assertIsObject($generator);
+        $types = (new ReflectionProperty($generator, 'types'))->getValue($generator);
+        $this->assertIsObject($types);
+        $method = new ReflectionMethod($types, 'resolveComposedUnionPropertyType');
 
-        return $method->invoke($this->generator, $propertySchema, $keyword, 'Owner', 'prop');
+        return $method->invoke($types, $propertySchema, $keyword, 'Owner', 'prop');
     }
 
     public function testResolveComposedUnionPropertyTypeBranches(): void

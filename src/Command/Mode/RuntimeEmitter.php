@@ -2,23 +2,39 @@
 
 declare(strict_types=1);
 
-namespace OpenapiPhpDtoGenerator\Command\Rendering;
+namespace OpenapiPhpDtoGenerator\Command\Mode;
 
+use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
+use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\RenderedClass;
+use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
+use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
+use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
+use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
 
 /**
- * Runtime-mode rendering: DTOs implementing `GeneratedDtoInterface` with the constraint /
- * normalization / presence-tracking metadata consumed by this library's own services.
+ * Runtime mode: DTOs implementing `GeneratedDtoInterface`, with the constraint, normalization and
+ * presence-tracking metadata this library's own services read. No generated traits: the services are
+ * the runtime.
  *
- * Extracted from GenerateDtoCommand as a trait for the same reason as {@see RendersSymfonyDto}.
+ * Made per run with the run's config, state and services (`DtoGenerator::beginRun()`).
  *
- * @phpstan-import-type SchemaProperty from \OpenapiPhpDtoGenerator\Command\GenerateDtoCommand
- * @phpstan-import-type SchemaMetadata from \OpenapiPhpDtoGenerator\Command\GenerateDtoCommand
+ * @phpstan-import-type SchemaProperty from GenerateDtoCommand
+ * @phpstan-import-type SchemaMetadata from GenerateDtoCommand
  *
- * @phpstan-ignore trait.unused
+ * @internal
  */
-trait RendersRuntimeDto
+final class RuntimeEmitter implements ModeEmitter
 {
     /**
      * The styles the deserializer reads a parameter by: OpenAPI's — 3.0 and 3.1 define seven, 3.2 adds
@@ -30,6 +46,57 @@ trait RendersRuntimeDto
     private const array RUNTIME_PARAMETER_STYLES = [
         'form', 'simple', 'matrix', 'label', 'spaceDelimited', 'pipeDelimited', 'deepObject', 'cookie', 'json', 'querystring',
     ];
+
+    public function __construct(
+        private readonly GenerationConfig $config,
+        private readonly GenerationRun $run,
+        private readonly SchemaPlacement $placement,
+        private readonly PhpEmission $emission,
+        private readonly SchemaShapes $shapes,
+        private readonly NestedContainerValidation $nested,
+        private readonly ConstraintExtractor $constraints,
+        private readonly PropertyDetails $details,
+        private readonly TypeResolver $types,
+        private readonly SchemaClassifier $schemaClassifier,
+        private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly DtoParts $parts,
+    ) {
+    }
+
+    /** The model's own answer: runtime DTOs read the branch as the model spells it. */
+    public function unionRefBranchChecks(string $ref, string $qualifiedBranchClass, ?array $definition): ?array
+    {
+        return null;
+    }
+
+    public function beginRendering(): void
+    {
+    }
+
+    public function renderDto(string $namespace, string $className, array $schemaMetadata): RenderedClass
+    {
+        return new RenderedClass(
+            code: $this->renderRuntimeDtoClass($namespace, $className, $schemaMetadata),
+            traits: [],
+            warnings: [],
+        );
+    }
+
+    public function companions(string $namespace, string $className): array
+    {
+        return [];
+    }
+
+    /** Never asked: a runtime DTO uses no generated trait. */
+    public function renderTrait(string $traitName, string $namespace): string
+    {
+        throw new RuntimeException(sprintf('Mode %s has no %s trait.', GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME, $traitName === $this->interpreter->wireFormatTraitName() ? 'wire-format' : 'validation'));
+    }
+
+    public function endRendering(): array
+    {
+        return [];
+    }
 
     /**
      * Builds the property → allowEmptyValue map emitted as getParameterAllowEmptyValue().
@@ -76,13 +143,13 @@ trait RendersRuntimeDto
      */
     private function runtimeUnionInterfaceConstraints(string $namespace, string $className, array $unionTypes): ?string
     {
-        $memberList = $this->undiscriminatedUnionMemberList($className, $unionTypes);
+        $memberList = $this->parts->undiscriminatedUnionMemberList($className, $unionTypes);
         if ($memberList === null) {
             return null;
         }
         $branches = [];
         foreach ($memberList['members'] as $member) {
-            $branches[] = sprintf("['x-php-instanceof' => %s::class]", $this->formatClassNameForNamespace($member, $namespace));
+            $branches[] = sprintf("['x-php-instanceof' => %s::class]", $this->emission->formatClassNameForNamespace($member, $namespace));
         }
 
         return sprintf("['%s' => [%s]]", $memberList['keyword'], implode(', ', $branches));
@@ -106,10 +173,10 @@ trait RendersRuntimeDto
         // parameters, so imports must cover their types too (e.g. an inherited DateTimeImmutable
         // param). Scan own + parent properties — the same parent set the constructor emits.
         $importScanProperties = $extends !== null
-            ? array_merge($this->getParentProperties($extends), $properties)
+            ? array_merge($this->types->getParentProperties($extends), $properties)
             : $properties;
 
-        $imports = $this->collectGeneratedClassImports(
+        $imports = $this->emission->collectGeneratedClassImports(
             namespace: $namespace,
             className: $className,
             properties: $importScanProperties,
@@ -120,8 +187,8 @@ trait RendersRuntimeDto
 
         $useStatements = [];
 
-        $needsDateTimeImport = $this->needsDateTimeImmutableImport($importScanProperties);
-        $needsUploadedFileImport = $this->needsUploadedFileImport($importScanProperties);
+        $needsDateTimeImport = $this->emission->needsDateTimeImmutableImport($importScanProperties);
+        $needsUploadedFileImport = $this->emission->needsUploadedFileImport($importScanProperties);
 
         if ($needsDateTimeImport) {
             $useStatements[] = 'DateTimeImmutable';
@@ -139,21 +206,21 @@ trait RendersRuntimeDto
             // When this union is itself a branch of another union (a nested union), its interface
             // must extend the outer union interface so that its members satisfy the outer type too.
             $interfaceExtends = array_values(array_unique(array_map(
-                callback: fn(string $type): string => $this->formatClassNameForNamespace($type, $namespace),
+                callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
                 array: array_filter(
-                    array: $this->unionInterfacesByClass[$className] ?? [],
+                    array: $this->run->unionInterfacesByClass[$className] ?? [],
                     callback: static fn(string $parent): bool => $parent !== $className,
                 ),
             )));
 
-            return $this->renderPhpTemplate('dto.php.twig', [
+            return $this->emission->renderPhpTemplate('dto.php.twig', [
                 'namespace' => $namespace,
                 'imports' => $useStatements,
                 'className' => $className,
-                'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-                'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-                'sourceSpecLink' => $this->resolveSpecLink($className),
-                'sourceRelated' => $this->relatedByClass[$className] ?? null,
+                'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+                'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+                'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+                'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
                 // A union renders an INTERFACE: no body, so none of these are reached. They are
                 // passed because the template is shared, not because this branch names them.
                 'unsetValueRef' => 'UnsetValue',
@@ -163,7 +230,7 @@ trait RendersRuntimeDto
                 'unionMembers' => implode(
                     separator: '|',
                     array: array_map(
-                        callback: fn(string $type): string => $this->formatClassNameForNamespace($type, $namespace),
+                        callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
                         array: $unionTypes,
                     ),
                 ),
@@ -189,41 +256,41 @@ trait RendersRuntimeDto
 
         $classModifiers = $isAbstract
             ? 'abstract '
-            : (array_key_exists($className, $this->parentClasses) ? '' : 'final ');
+            : (array_key_exists($className, $this->run->parentClasses) ? '' : 'final ');
         // Every library class this file names goes through libraryClassRef(), so a document that calls
         // a schema `Stringable` gets `\Stringable` here instead of an import that would collide with
-        // its own class. {@see NamesLibraryClasses}
-        $fqcnNamespace = implode('\\', array_slice(explode('\\', $this->generatedDtoInterfaceImportFqcn), 0, -1));
+        // its own class. {@see \OpenapiPhpDtoGenerator\Command\Emit\PhpEmission::libraryClassRef()}
+        $fqcnNamespace = implode('\\', array_slice(explode('\\', $this->config->generatedDtoInterfaceImportFqcn), 0, -1));
         $generatedDtoInterfaceRef = $fqcnNamespace === $namespace
             ? 'GeneratedDtoInterface'
-            : $this->libraryClassRef($this->generatedDtoInterfaceImportFqcn, $namespace, $useStatements);
-        $jsonExceptionRef = $this->libraryClassRef('JsonException', $namespace, $useStatements);
-        $stringableRef = $this->libraryClassRef('Stringable', $namespace, $useStatements);
+            : $this->emission->libraryClassRef($this->config->generatedDtoInterfaceImportFqcn, $namespace, $useStatements);
+        $jsonExceptionRef = $this->emission->libraryClassRef('JsonException', $namespace, $useStatements);
+        $stringableRef = $this->emission->libraryClassRef('Stringable', $namespace, $useStatements);
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
         $implementedInterfaces = array_values(array_unique([
-            ...($this->unionInterfacesByClass[$className] ?? []),
+            ...($this->run->unionInterfacesByClass[$className] ?? []),
             $generatedDtoInterfaceRef,
             $stringableRef,
         ]));
         $implementedInterfaces = array_map(
-            callback: fn(string $type): string => $this->formatClassNameForNamespace($type, $namespace),
+            callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
             array: $implementedInterfaces,
         );
 
         $signature = $classModifiers . 'class ' . $className;
         if ($extends !== null) {
-            $signature .= ' extends ' . $this->formatClassNameForNamespace($extends, $namespace);
+            $signature .= ' extends ' . $this->emission->formatClassNameForNamespace($extends, $namespace);
         }
 
-        $ownProperties = $this->deduplicatePropertiesByLastDefinition($properties);
+        $ownProperties = $this->details->deduplicatePropertiesByLastDefinition($properties);
         $parentProperties = $extends !== null
-            ? $this->deduplicatePropertiesByLastDefinition($this->getParentProperties($extends))
+            ? $this->details->deduplicatePropertiesByLastDefinition($this->types->getParentProperties($extends))
             : [];
 
-        $parentByName = $this->indexPropertiesByName($parentProperties);
-        $ownByName = $this->indexPropertiesByName($ownProperties);
+        $parentByName = $this->details->indexPropertiesByName($parentProperties);
+        $ownByName = $this->details->indexPropertiesByName($ownProperties);
 
         foreach ($ownByName as $name => $ownProperty) {
             if (!array_key_exists($name, $parentByName)) {
@@ -237,8 +304,8 @@ trait RendersRuntimeDto
                         $className,
                         (string)$extends,
                         $name,
-                        $this->describePropertyType($parentByName[$name]),
-                        $this->describePropertyType($ownProperty),
+                        $this->details->describePropertyType($parentByName[$name]),
+                        $this->details->describePropertyType($ownProperty),
                     ),
                 );
             }
@@ -336,8 +403,8 @@ trait RendersRuntimeDto
         $parentHasObjectConstraints = false;
         $ancestor = $extends;
         for ($guard = 0; $ancestor !== null && !$parentHasObjectConstraints && $guard < 20; $guard++) {
-            $parentHasObjectConstraints = $this->resolveObjectConstraints($ancestor, $this->allOfParentOf($ancestor)) !== [];
-            $ancestor = $this->allOfParentOf($ancestor);
+            $parentHasObjectConstraints = $this->resolveObjectConstraints($ancestor, $this->parts->allOfParentOf($ancestor)) !== [];
+            $ancestor = $this->parts->allOfParentOf($ancestor);
         }
         $fastHydrator = $this->resolveFastHydratorPlan($ownProperties, $constructorParams, $extends, $discriminator);
         $aliasAssignments = $this->resolveAliasAssignments($ownProperties);
@@ -350,7 +417,7 @@ trait RendersRuntimeDto
             callback: static fn(array $param): bool => $param['usesUnsetSentinel'],
         ) !== [];
         $unsetValueRef = $needsUnsetValueImport
-            ? $this->libraryClassRef($this->unsetValueImportFqcn, $namespace, $useStatements)
+            ? $this->emission->libraryClassRef($this->config->unsetValueImportFqcn, $namespace, $useStatements)
             : 'UnsetValue';
 
         // The generated hydrator names two global classes. They are imported like every other class
@@ -359,8 +426,8 @@ trait RendersRuntimeDto
         $closureRef = 'Closure';
         $runtimeExceptionRef = 'RuntimeException';
         if ($fastHydrator !== null) {
-            $closureRef = $this->libraryClassRef('Closure', $namespace, $useStatements);
-            $runtimeExceptionRef = $this->libraryClassRef('RuntimeException', $namespace, $useStatements);
+            $closureRef = $this->emission->libraryClassRef('Closure', $namespace, $useStatements);
+            $runtimeExceptionRef = $this->emission->libraryClassRef('RuntimeException', $namespace, $useStatements);
         }
 
         // The note of a JSON object held as a list (`{}` as `[]`) is declared only where a property can hold one.
@@ -374,21 +441,21 @@ trait RendersRuntimeDto
             sort($useStatements);
         }
 
-        return $this->renderPhpTemplate('dto.php.twig', [
+        return $this->emission->renderPhpTemplate('dto.php.twig', [
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
-            'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
             'unionMembers' => null,
             // A member of two union interfaces — or of one, below a parent that may be a member of
             // another — would inherit `OPENAPI_UNION_CONSTRAINTS` twice, a fatal error at load. Its own
             // declaration overrides both; every interface keeps its own value.
-            'redeclaresUnionConstraints' => count($this->unionInterfacesByClass[$className] ?? []) > 1
-                || (($this->unionInterfacesByClass[$className] ?? []) !== [] && $extends !== null),
+            'redeclaresUnionConstraints' => count($this->run->unionInterfacesByClass[$className] ?? []) > 1
+                || (($this->run->unionInterfacesByClass[$className] ?? []) !== [] && $extends !== null),
             'signature' => $signature,
             'implementedInterfaces' => $implementedInterfaces,
             'privateProperties' => $privateProperties,
@@ -415,8 +482,8 @@ trait RendersRuntimeDto
             // Only on the class an operation names as its body: a subclass or a nested component says
             // nothing about how a request carries it, and the deserializer reads the method only where
             // the class declares it itself.
-            'requestBodyMediaTypes' => array_key_exists($className, $this->requestBodyMediaTypes)
-                ? $this->renderPhpLiteral($this->requestBodyMediaTypes[$className])
+            'requestBodyMediaTypes' => array_key_exists($className, $this->run->requestBodyMediaTypes)
+                ? $this->renderPhpLiteral($this->run->requestBodyMediaTypes[$className])
                 : null,
             'fastHydrator' => $fastHydrator,
             'unsetValueRef' => $unsetValueRef,
@@ -436,7 +503,7 @@ trait RendersRuntimeDto
             // call `parent::getParameterStyles()`, and a parent that skipped the method turns that
             // into `Call to undefined method`. Measured the hard way — the corpus's discriminated
             // unions and one plain `allOf` base both blew up before this flag existed.
-            'isExtendedByAnother' => array_key_exists($className, $this->parentClasses),
+            'isExtendedByAnother' => array_key_exists($className, $this->run->parentClasses),
             'parameterStyleAssignments' => $parameterStyleAssignments,
             'parameterAllowReservedAssignments' => $parameterAllowReservedAssignments,
             'parameterAllowEmptyValueAssignments' => $parameterAllowEmptyValueAssignments,
@@ -498,13 +565,13 @@ trait RendersRuntimeDto
         if (str_contains($phpType, '<') || $phpType === 'array' || $phpType === '?array') {
             $phpType = 'array';
         } else {
-            $phpType = $this->formatPhpTypeForNamespace($phpType, $namespace);
+            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
         }
         // `mixed` admits null whatever the schema says: nothing to narrow.
         if ($phpType === 'mixed') {
             return null;
         }
-        $rendered = $this->renderDefaultValue($property['default'], $phpType, $property['type']);
+        $rendered = $this->details->renderDefaultValue($property['default'], $phpType, $property['type']);
 
         return str_starts_with($rendered, ' = ') ? substr($rendered, 3) : null;
     }
@@ -535,25 +602,25 @@ trait RendersRuntimeDto
         $isArray = false;
 
         if (str_contains($phpType, '<')) {
-            $phpDocType = $this->formatDocblockTypeForNamespace($phpType, $namespace);
+            $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpType, $namespace);
             $phpType = 'array';
             $isArray = true;
         } elseif ($phpType === 'array' || $phpType === '?array') {
             // Direct array type (not generic)
             $isArray = true;
         } else {
-            $phpType = $this->formatPhpTypeForNamespace($phpType, $namespace);
-            $phpDocType = $this->formatDocblockTypeForNamespace($phpDocType, $namespace);
+            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
+            $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpDocType, $namespace);
         }
 
-        $type = $this->composePhpTypeHint($phpType, $property['nullable']);
+        $type = $this->details->composePhpTypeHint($phpType, $property['nullable']);
         $description = $property['description'] ?? null;
         $example = $property['example'] ?? null;
         $constraints = is_array($property['constraints'] ?? null) ? $property['constraints'] : [];
         $constraintsLine = $this->formatConstraintsForDocBlock($constraints);
         $docVarType = null;
         if ($phpType !== $phpDocType) {
-            $docVarType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
+            $docVarType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
         }
 
         return [
@@ -601,19 +668,19 @@ trait RendersRuntimeDto
         $isArray = false;
 
         if (str_contains($phpType, '<')) {
-            $phpDocType = $this->formatDocblockTypeForNamespace($phpType, $namespace);
+            $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpType, $namespace);
             $phpType = 'array';
             $isArray = true;
         } elseif ($phpType === 'array' || $phpType === '?array') {
             // Direct array type (not generic)
             $isArray = true;
         } else {
-            $phpType = $this->formatPhpTypeForNamespace($phpType, $namespace);
-            $phpDocType = $this->formatDocblockTypeForNamespace($phpDocType, $namespace);
+            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
+            $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpDocType, $namespace);
         }
 
-        $type = $this->composePhpTypeHint($phpType, $property['nullable']);
-        $defaultValue = $this->renderDefaultValue($property['default'], $phpType, $property['type']);
+        $type = $this->details->composePhpTypeHint($phpType, $property['nullable']);
+        $defaultValue = $this->details->renderDefaultValue($property['default'], $phpType, $property['type']);
 
         // Optional, presence-tracked properties carry the UnsetValue sentinel so they can be
         // omitted. A declared default (if any) stays as the constructor default — the sentinel only
@@ -647,10 +714,10 @@ trait RendersRuntimeDto
             if ($defaultValue === '') {
                 // Not the bare short name: a document is allowed to call a schema `UnsetValue`, and
                 // then this would read as ITS class and the constant would not exist.
-                // {@see NamesLibraryClasses}
+                // {@see \OpenapiPhpDtoGenerator\Command\Emit\PhpEmission::libraryClassRef()}
                 $ignoredImports = [];
                 $defaultValue = ' = '
-                    . $this->libraryClassRef($this->unsetValueImportFqcn, $namespace, $ignoredImports)
+                    . $this->emission->libraryClassRef($this->config->unsetValueImportFqcn, $namespace, $ignoredImports)
                     . '::UNSET';
             }
         } elseif (!$property['required'] && $defaultValue === '' && $property['nullable']) {
@@ -664,14 +731,14 @@ trait RendersRuntimeDto
         $docType = null;
 
         if ($phpType !== $phpDocType) {
-            $docType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
+            $docType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
         }
 
         $normalizedDescription = is_string($description) && $description !== ''
-            ? $this->stripDocAnnotationSentenceDot($description)
+            ? $this->parts->stripDocAnnotationSentenceDot($description)
             : null;
         $normalizedExample = is_string($example) && $example !== ''
-            ? $this->stripDocAnnotationSentenceDot($example)
+            ? $this->parts->stripDocAnnotationSentenceDot($example)
             : null;
         $shouldDocument = $normalizedDescription !== null
             || $normalizedExample !== null
@@ -762,14 +829,14 @@ trait RendersRuntimeDto
         $phpDocType = $property['type'];
 
         if (str_contains($phpType, '<')) {
-            $phpDocType = $this->formatDocblockTypeForNamespace($phpType, $namespace);
+            $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpType, $namespace);
             $phpType = 'array';
         } else {
-            $phpType = $this->formatPhpTypeForNamespace($phpType, $namespace);
-            $phpDocType = $this->formatDocblockTypeForNamespace($phpDocType, $namespace);
+            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
+            $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpDocType, $namespace);
         }
 
-        $type = $this->composePhpTypeHint($phpType, $property['nullable']);
+        $type = $this->details->composePhpTypeHint($phpType, $property['nullable']);
         $methodName = 'get' . ucfirst($property['name']);
         $description = $property['description'] ?? null;
         $example = $property['example'] ?? null;
@@ -810,7 +877,7 @@ trait RendersRuntimeDto
             && !($isParameterSource && !$property['required']);
 
         $itemsTemporalFormat = $property['itemsTemporalFormat'] ?? null;
-        $arrayItemPhpType = $phpType === 'array' ? $this->resolveArrayItemPhpType($property['type']) : '';
+        $arrayItemPhpType = $phpType === 'array' ? $this->parts->resolveArrayItemPhpType($property['type']) : '';
         // An array (or map) of `format: date` items is stored as DateTimeImmutable objects and owes
         // the reader the same formatted string the scalar getter returns. Without this the items
         // leave as RFC 3339 date-times and the response contradicts its own schema.
@@ -844,14 +911,14 @@ trait RendersRuntimeDto
             $returnKind = 'temporalArray';
             $expectedFormat = $itemsTemporalFormat;
             $phpDateFormat = $itemsTemporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
-            $docReturnType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
+            $docReturnType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
             // The formatter hands back strings, so its docblock says strings.
-            $wireDocReturnType = $this->composePhpTypeHint(
+            $wireDocReturnType = $this->details->composePhpTypeHint(
                 type: $this->replaceTemporalItemTypeWithString($phpDocType),
                 nullable: $property['nullable'],
             );
         } elseif ($phpType !== $phpDocType) {
-            $docReturnType = $this->composePhpTypeHint($phpDocType, $property['nullable']);
+            $docReturnType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
         }
 
         if ($usesUnsetSentinel && $unsetReadsAsNull) {
@@ -904,7 +971,7 @@ trait RendersRuntimeDto
             // more than one location: elsewhere the location is fixed and `is<Name>Provided()` says
             // everything there is to say.
             'locationMethodName' => $nameInSeveralLocations
-                ? 'is' . ucfirst($this->normalizePropertyName($property['openApiName'])) . 'In' . ucfirst($location)
+                ? 'is' . ucfirst($this->shapes->normalizePropertyName($property['openApiName'])) . 'In' . ucfirst($location)
                 : null,
             'presenceFlagName' => $this->resolvePresenceFlagName($property),
             'presenceAlwaysTrue' => $presenceAlwaysTrue,
@@ -944,11 +1011,11 @@ trait RendersRuntimeDto
             // its PHP type is `array` for both: `{}` is the same empty array as `[]`, and `{"0": 1}` the
             // list `[1]` is. The deserializer notes which it was in `DtoServiceSupport`; `toArray()` asks
             // it, as `DtoNormalizer` does, so an object it received is not written back as a list.
-            'mayHoldJsonObjectAsList' => $this->holdsJsonObjectAsList($property),
+            'mayHoldJsonObjectAsList' => $this->parts->holdsJsonObjectAsList($property),
             'hasArrayAdder' => str_starts_with($property['type'], 'array'),
             'arrayAdderMethodName' => 'addItemTo' . ucfirst($property['name']),
-            'arrayAdderItemType' => $this->resolveArrayItemPhpType($property['type']),
-            'arrayAdderItemNullable' => str_starts_with($this->resolveArrayItemPhpType($property['type']), '?'),
+            'arrayAdderItemType' => $this->parts->resolveArrayItemPhpType($property['type']),
+            'arrayAdderItemNullable' => str_starts_with($this->parts->resolveArrayItemPhpType($property['type']), '?'),
             'nullableArray' => $property['nullable'],
             'usesUnsetSentinel' => $usesUnsetSentinel,
             'getterUsesSentinel' => $getterUsesSentinel,
@@ -1054,7 +1121,7 @@ trait RendersRuntimeDto
         foreach ($discriminator['mapping'] as $value => $targetClass) {
             $mappingEntries[] = [
                 'value' => (string)$value,
-                'targetClass' => $this->formatClassNameForNamespace($targetClass, $namespace),
+                'targetClass' => $this->emission->formatClassNameForNamespace($targetClass, $namespace),
             ];
         }
 
@@ -1281,12 +1348,12 @@ trait RendersRuntimeDto
      */
     private function resolveObjectConstraints(string $className, ?string $extends = null): array
     {
-        $schema = self::withLoneAllOfBranchUnwrapped($this->dtoSchemas[$className] ?? []);
-        $extracted = $this->withConstraintSourceOf(
+        $schema = self::withLoneAllOfBranchUnwrapped($this->run->dtoSchemas[$className] ?? []);
+        $extracted = $this->shapes->withConstraintSourceOf(
             className: $className,
-            extraction: fn(): array => $this->extractValidationConstraints($schema),
+            extraction: fn(): array => $this->constraints->extractValidationConstraints($schema),
         );
-        $evaluation = $this->unevaluatedPropertiesEvaluation(schema: $schema, extracted: $extracted);
+        $evaluation = $this->parts->unevaluatedPropertiesEvaluation(schema: $schema, extracted: $extracted);
 
         // `unevaluatedProperties: false` closes the object on the declared names only while nothing else
         // evaluates a key. An `additionalProperties` beside it evaluates every key it is asked about, so
@@ -1323,20 +1390,20 @@ trait RendersRuntimeDto
         // An `anyOf` / `oneOf` beside the `allOf` the class is built from judges the object as a whole,
         // and nothing else carried it: `{allOf: [$ref Base, …], anyOf: [{required: [a]}, {required: [b]}]}`
         // accepted `{}`.
-        $objectConstraints = [...$objectConstraints, ...$this->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted)];
+        $objectConstraints = [...$objectConstraints, ...$this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted)];
 
         // What the `allOf` branches say about the keys: `allOf: [{properties: {crane}, additionalProperties:
         // false}, …]` emitted nothing here and the stray key was dropped unchecked. The evaluation slot
         // carries the branches itself where `unevaluatedProperties` reads them. The parent the class
         // extends brings its own; an `allOf` it already carries is kept in front, not overwritten.
-        $branchParts = $evaluation === [] ? $this->allOfBranchKeyConstraints(
+        $branchParts = $evaluation === [] ? $this->parts->allOfBranchKeyConstraints(
             schema: $schema,
             className: $className,
             objectKeywords: self::RUNTIME_OBJECT_LEVEL_KEYWORDS,
             inheritedParent: $extends,
         ) : [];
         if ($branchParts !== []) {
-            $inherited = $extends === null ? [] : ($this->resolveObjectConstraints($extends, $this->allOfParentOf($extends))['allOf'] ?? []);
+            $inherited = $extends === null ? [] : ($this->resolveObjectConstraints($extends, $this->parts->allOfParentOf($extends))['allOf'] ?? []);
             $objectConstraints['allOf'] = [...(is_array($inherited) ? array_values($inherited) : []), ...$branchParts];
         }
 
@@ -1344,7 +1411,7 @@ trait RendersRuntimeDto
         // here": no property carries a flag for it, so nothing else would ask. The deserializer asks
         // it of the raw body; a component's own list and the root's were checked by nothing, and
         // `{"vole": "x"}` was built into a class that requires `panda`.
-        $undeclaredRequired = $this->undeclaredRequiredNamesOfClass(schema: $schema, sourceClass: $className);
+        $undeclaredRequired = $this->parts->undeclaredRequiredNamesOfClass(schema: $schema, sourceClass: $className);
         if ($undeclaredRequired !== []) {
             $objectConstraints['required'] = $undeclaredRequired;
         }
@@ -1372,9 +1439,9 @@ trait RendersRuntimeDto
 
                 return $objectConstraints;
             }
-            $extraKeys = $this->withConstraintSourceOf(
+            $extraKeys = $this->shapes->withConstraintSourceOf(
                 className: $className,
-                extraction: fn(): array => $this->extractValidationConstraints($this->inlineNestedContainerValidation(
+                extraction: fn(): array => $this->constraints->extractValidationConstraints($this->nested->inlineNestedContainerValidation(
                     schema: $extraSchema,
                     belowMaterialization: true,
                 )),
@@ -1439,25 +1506,25 @@ trait RendersRuntimeDto
             return null;
         }
         foreach (array_keys($schema) as $keyword) {
-            if ($keyword !== '$ref' && !in_array($keyword, self::ALIAS_ANNOTATION_KEYWORDS, true)) {
+            if ($keyword !== '$ref' && !in_array($keyword, SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, true)) {
                 return null;
             }
         }
-        $refClass = $this->nestedRefClassName($ref, $this->getSchemaSourceFile($className));
-        $refSchema = $refClass === null ? null : $this->dtoSchemas[$refClass] ?? null;
+        $refClass = $this->nested->nestedRefClassName($ref, $this->shapes->getSchemaSourceFile($className));
+        $refSchema = $refClass === null ? null : $this->run->dtoSchemas[$refClass] ?? null;
         if (
             $refClass === null
             || !is_array($refSchema)
-            || array_key_exists($refClass, $this->enumSchemas)
+            || array_key_exists($refClass, $this->run->enumSchemas)
             || array_key_exists('oneOf', $refSchema)
             || array_key_exists('anyOf', $refSchema)
-            || !($this->soleTypeBesidesNull($refSchema['type'] ?? null) === 'object' || array_key_exists('properties', $refSchema) || array_key_exists('allOf', $refSchema))
+            || !($this->shapes->soleTypeBesidesNull($refSchema['type'] ?? null) === 'object' || array_key_exists('properties', $refSchema) || array_key_exists('allOf', $refSchema))
         ) {
             return null;
         }
 
         return [
-            'class' => ltrim(($this->schemaNamespaces[$refClass] ?? $this->baseNamespace) . '\\' . $refClass, '\\'),
+            'class' => ltrim(($this->run->schemaNamespaces[$refClass] ?? $this->run->baseNamespace) . '\\' . $refClass, '\\'),
             'nullable' => $this->schemaClassifier->honoursNullable($schema) || $this->schemaClassifier->declaresNull($refSchema),
         ];
     }
@@ -1550,11 +1617,11 @@ trait RendersRuntimeDto
         }
 
         if (is_int($value) || is_float($value)) {
-            return $this->numericLiteral($value);
+            return PhpEmission::numericLiteral($value);
         }
 
         if (is_string($value)) {
-            $escaped = $this->escapeSingleQuoted($value);
+            $escaped = $this->emission->escapeSingleQuoted($value);
             return "'" . $escaped . "'";
         }
 
@@ -1564,7 +1631,7 @@ trait RendersRuntimeDto
             foreach ($value as $key => $item) {
                 $itemLiteral = $this->renderPhpLiteral($item);
                 if (is_string($key)) {
-                    $escapedKey = $this->escapeSingleQuoted($key);
+                    $escapedKey = $this->emission->escapeSingleQuoted($key);
                     $items[] = "'" . $escapedKey . "' => " . $itemLiteral;
                     continue;
                 }
@@ -1839,35 +1906,6 @@ trait RendersRuntimeDto
 
     private function normalizeProvidedFlagName(string $propertyName): string
     {
-        return $this->normalizeTrackingFlagName($propertyName, 'Provided');
-    }
-
-    private function normalizeTrackingFlagName(string $propertyName, string $suffix): string
-    {
-        // Same class as `normalizePropertyName()`, and for the same reason: PHP identifiers accept
-        // `\x80-\xFF`, and stripping those bytes collapsed every non-ASCII name to `value` — so two
-        // such properties emitted `$valueProvided` twice and the class would not even load
-        // ("Cannot redeclare P::$valueProvided"). The flag name has to track the property name.
-        // The format characters go first, as they do from the property name the flag sits beside.
-        $splitResult = preg_split('/[^A-Za-z0-9\x80-\xFF]+/', $this->withoutFormatCharacters($propertyName));
-        $parts = array_values(array_filter($splitResult !== false ? $splitResult : [], static fn(string $part): bool => $part !== ''));
-
-        if ($parts === []) {
-            $camel = 'value';
-        } else {
-            $first = $parts[0];
-            $camel = strtoupper($first) === $first ? strtolower($first) : lcfirst($first);
-
-            for ($i = 1, $count = count($parts); $i < $count; $i++) {
-                $part = $parts[$i];
-                $camel .= ucfirst(strtolower($part));
-            }
-        }
-
-        if (is_numeric($camel[0])) {
-            $camel = 'value' . $camel;
-        }
-
-        return $camel . $suffix;
+        return $this->details->normalizeTrackingFlagName($propertyName, 'Provided');
     }
 }

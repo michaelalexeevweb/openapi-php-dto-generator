@@ -1,0 +1,1461 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenapiPhpDtoGenerator\Command\Schema;
+
+use LogicException;
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Mode\ModeEmitter;
+use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+
+/**
+ * The validation constraints of a property, extracted from its schema for the emitters and the schema
+ * interpreter: keywords that validate kept, those nothing can check scrubbed, enums spelled out, union
+ * branches that name a `$ref` resolved to what the branch checks (in this mode — the one question the
+ * model asks the mode, {@see ModeEmitter}), discriminator dispatch, and nested containers below a
+ * property inlined where no class is materialized ({@see NestedContainerValidation}).
+ *
+ * Made per run with the run's config, state, registry services and mode emitter
+ * (`DtoGenerator::beginRun()`). Which file a `$ref` resolves against, and how deep the extraction
+ * is, are kept in the run (`constraintSourceFile`, …), since the property model sets them too.
+ *
+ * @internal
+ */
+final class ConstraintExtractor
+{
+    /**
+     * Keywords that assert nothing. A subschema made only of these (or of nothing, `{}`) is the
+     * always-true schema — which is not the same thing as a subschema the validator cannot read.
+     */
+    private const array ANNOTATION_ONLY_KEYWORDS = [
+        'title',
+        'description',
+        '$comment',
+        'examples',
+        'example',
+        'default',
+        'deprecated',
+        'readOnly',
+        'writeOnly',
+        'externalDocs',
+        'xml',
+        '$id',
+        '$anchor',
+        '$schema',
+    ];
+
+    /**
+     * The `$ref` union branches being spelled out right now, innermost last. Spelling one out extracts
+     * the schema it names, which may hold the same branch again; a branch already on the stack is left
+     * unvalidatable, as it was before it was spelled out at all.
+     *
+     * @var array<string, true>
+     */
+    private array $spelledOutUnionRefs = [];
+
+    /** The run's mode, see `useModeEmitter()`. */
+    private ?ModeEmitter $modeEmitter = null;
+
+    public function __construct(
+        private readonly GenerationConfig $config,
+        private readonly GenerationRun $run,
+        private readonly EnumRegistry $enums,
+        private readonly SchemaShapes $shapes,
+        private readonly SchemaRegistry $registry,
+        private readonly InheritanceModel $inheritance,
+        private readonly UnionModel $unions,
+        private readonly NestedContainerValidation $nested,
+        private readonly SchemaClassifier $schemaClassifier,
+    ) {
+    }
+
+    /**
+     * The mode the run renders, asked about a union branch that names a `$ref`. Handed over once, right
+     * after the emitter is made: the emitter reads this service, so it cannot be one of its arguments.
+     */
+    public function useModeEmitter(ModeEmitter $modeEmitter): void
+    {
+        if ($this->modeEmitter !== null) {
+            throw new LogicException('The run already has its mode emitter.');
+        }
+        $this->modeEmitter = $modeEmitter;
+    }
+
+    /**
+     * The `anyOf` / `oneOf` written beside the `allOf` a class is built from, as extracted. Such a class
+     * is analyzed through its `allOf` (`analyzeSchema()`), so the union beside it is not a union type:
+     * it judges the object as a whole, and only a class-level check can carry it.
+     *
+     * @param array<string, mixed> $extracted
+     * @return array<string, mixed>
+     */
+    public function classLevelUnionsBesideAllOf(string $className, array $extracted): array
+    {
+        $schema = $this->run->dtoSchemas[$className] ?? [];
+        // Or beside the class's own properties, when the arms only name requirements — see
+        // `hasClassLevelUnionArmsOnly()`: that schema is a class too.
+        if ((!is_array($schema['allOf'] ?? null) || $schema['allOf'] === []) && !$this->shapes->hasClassLevelUnionArmsOnly($schema)) {
+            return [];
+        }
+        $unions = [];
+        foreach (['anyOf', 'oneOf'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null) && is_array($extracted[$keyword] ?? null)) {
+                $unions[$keyword] = $this->unions->unionHasReferenceBranch($schema[$keyword])
+                    ? $this->classLevelUnionWithReferencesInlined(className: $className, keyword: $keyword, branches: $schema[$keyword])
+                    : $extracted[$keyword];
+            }
+        }
+
+        return $unions;
+    }
+
+    /**
+     * A class-level union's branches with each `$ref` spelled out. The union judges the class's OWN
+     * payload — a raw object no branch class was ever built from — so "is a Cat" can never hold there:
+     * Symfony's callback matched no branch and refused every payload, and runtime counted each class
+     * branch undecided, so a payload of both branches went through a `oneOf`.
+     *
+     * @param array<mixed> $branches
+     */
+    public function classLevelUnionWithReferencesInlined(string $className, string $keyword, array $branches): mixed
+    {
+        return $this->shapes->withConstraintSourceOf(
+            className: $className,
+            extraction: fn(): mixed => $this->extractValidationConstraints(
+                $this->nested->inlineNestedContainerValidation(schema: [$keyword => $branches], belowMaterialization: true),
+            )[$keyword] ?? [],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     * @param array<string, true> $unmaterializedProperties for the schema of a whole CLASS: its properties
+     *     typed `mixed`, by wire name — a `$ref` union branch under one names a class nothing hydrates
+     * @return array<string, mixed>
+     */
+    public function extractValidationConstraints(array $propertySchema, array $unmaterializedProperties = []): array
+    {
+        // The inlining runs in the OUTERMOST extraction only, and then walks the whole tree itself.
+        //
+        // This function re-enters itself a lot — once per `oneOf`/`anyOf` branch, for `not`, and four
+        // more times from `scrubUnvalidatableSubschemas()` — and an inlining that ran on every entry
+        // peeled one more level off a self-referential component per pass. A recursive report tree
+        // exhausted memory before it finished generating. The walk below is recursive on its own, so
+        // one pass reaches everything a hundred passes would.
+        $outermost = $this->run->constraintExtractionDepth === 0;
+        $this->run->constraintExtractionDepth++;
+
+        try {
+            return $this->extractValidationConstraintsFrom(propertySchema: $propertySchema, mayInline: $outermost, unmaterializedProperties: $unmaterializedProperties);
+        } finally {
+            $this->run->constraintExtractionDepth--;
+        }
+    }
+
+    /**
+     * The documented 3.0 deviation — `nullable: true` admits null beside an `enum` or `const` that does
+     * not list it — applied below the property too. Only the property level had it, so a list item
+     * `{$ref: Kind, nullable: true}` and the union `anyOf: [{$ref: Kind}, {type: null}]` (canonicalized
+     * to that) refused the null item in every mode.
+     *
+     * It runs on the schema as written (with references inlined), before a 3.1 `type: [x, "null"]` is
+     * normalized into `nullable`, so that spelling keeps its JSON Schema strictness.
+     *
+     * @param array<string, mixed> $node
+     * @return array<string, mixed>
+     */
+    private function withNestedNullableEnumRelaxed(array $node, bool $isRoot = false): array
+    {
+        if (!$isRoot && $this->schemaClassifier->honoursNullable($node)) {
+            // `{$ref: Kind, nullable: true}`: the members arrive with the reference, later. Brought in
+            // here, beside the `$ref`, they win over the referenced ones when that is inlined.
+            $ref = $node['$ref'] ?? null;
+            if (is_string($ref) && !array_key_exists('enum', $node) && !array_key_exists('const', $node)) {
+                $referenced = $this->nested->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+                if (is_array($referenced['enum'] ?? null)) {
+                    $node['enum'] = $referenced['enum'];
+                } elseif (is_array($referenced) && array_key_exists('const', $referenced)) {
+                    $node['const'] = $referenced['const'];
+                }
+            }
+            if (is_array($node['enum'] ?? null) && !in_array(null, $node['enum'], true)) {
+                $node['enum'] = [...$node['enum'], null];
+            }
+            if (array_key_exists('const', $node) && $node['const'] !== null) {
+                $node['enum'] = [$node['const'], null];
+                $node = array_diff_key($node, ['const' => true]);
+            }
+        }
+
+        foreach (['items', 'additionalProperties', 'contains', 'propertyNames', 'unevaluatedItems', 'unevaluatedProperties'] as $key) {
+            if (is_array($node[$key] ?? null)) {
+                $node[$key] = $this->withNestedNullableEnumRelaxed($node[$key]);
+            }
+        }
+        foreach (['properties', 'patternProperties'] as $key) {
+            if (is_array($node[$key] ?? null)) {
+                foreach ($node[$key] as $name => $child) {
+                    // A property node is a PROPERTY: its own `nullable` may be a normalized 3.1 type
+                    // list, and the property level decides that from the raw keyword. Only its
+                    // containers are below it.
+                    if (is_array($child)) {
+                        $node[$key][$name] = $this->withNestedNullableEnumRelaxed($child, isRoot: true);
+                    }
+                }
+            }
+        }
+
+        return $node;
+    }
+
+    /**
+     * The documented 3.0 deviation (README.validation) applied to extracted constraints that carry
+     * `nullable: true`: an `enum` gains the null member, a `const` becomes the enum of it and null.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    private function withNullAdmittedBesideEnum(array $constraints): array
+    {
+        if (is_array($constraints['enum'] ?? null) && !in_array(null, $constraints['enum'], true)) {
+            $constraints['enum'] = [...$constraints['enum'], null];
+        }
+        if (array_key_exists('const', $constraints) && $constraints['const'] !== null) {
+            $const = $constraints['const'];
+            $withoutConst = [];
+            foreach ($constraints as $keyword => $value) {
+                if ($keyword !== 'const') {
+                    $withoutConst[$keyword] = $value;
+                }
+            }
+            $constraints = $withoutConst + ['enum' => [$const, null]];
+        }
+
+        return $constraints;
+    }
+
+    /**
+     * Runtime: a map whose values are `{allOf: [$ref Shape]}`, Shape a union component of classes, is
+     * typed `array<string, Shape>` like `additionalProperties: {$ref: Shape}`, and is read as that
+     * spelling, whose constraints name the members "is Circle", "is Square". The wrapper was inlined as Shape's schemas
+     * instead, which name no class, so `DtoDeserializer` had nothing to build a value from and refused
+     * every map as "unknown type". A list keeps the wrapper: its items stay untyped arrays there.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    private function runtimeUnionMapValueUnwrapped(array $propertySchema): array
+    {
+        $valueSchema = $propertySchema['additionalProperties'] ?? null;
+        if ($this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME || !is_array($valueSchema) || !$this->unions->isSingleRefAllOf($valueSchema)) {
+            return $propertySchema;
+        }
+        $beside = [];
+        foreach ($valueSchema as $keyword => $value) {
+            if ($keyword === 'allOf') {
+                continue;
+            }
+            if (!in_array($keyword, [...SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, ...SchemaBranches::NON_ASSERTING_KEYWORDS], true)) {
+                return $propertySchema;
+            }
+            $beside[$keyword] = $value;
+        }
+        $ref = $this->shapes->referenceOrSingleRefAllOf($valueSchema);
+        if ($ref === null || array_key_exists('$ref', $this->runtimeClassUnionSpelledOut(['$ref' => $ref]))) {
+            return $propertySchema;
+        }
+
+        return ['additionalProperties' => [...$beside, '$ref' => $ref]] + $propertySchema;
+    }
+
+    /**
+     * Runtime: a `$ref` to a component that is a union of classes and no `discriminator`
+     * (`Shade: {oneOf: [$ref Olive, $ref Teal]}`) is checked like the same union written inline — each
+     * branch "is that class". The property is typed with the union's interface, which names no members;
+     * these branches in the owner's `getConstraints()` are what `DtoDeserializer` builds the payload from,
+     * and `oneOf` says a payload two members accept is refused. Applied at every level the extractor
+     * reaches, so list items and map values of the union carry them too.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    private function runtimeClassUnionSpelledOut(array $propertySchema): array
+    {
+        $ref = $propertySchema['$ref'] ?? null;
+        if ($this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME || !is_string($ref)) {
+            return $propertySchema;
+        }
+        // A union component of another document is the interface its schema is registered as, read by
+        // its local pointer (`registeredComponentPointer()`): left as written, the property named the
+        // interface alone and `DtoDeserializer` refused every object as "Unsupported type".
+        $ref = str_starts_with($ref, '#/components/schemas/') ? $ref : $this->registry->registeredComponentPointer(ref: $ref, sourceFile: $this->run->constraintSourceFile);
+        if ($ref === null || !str_starts_with($ref, '#/components/schemas/')) {
+            return $propertySchema;
+        }
+        $interface = SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref));
+        $target = $this->run->dtoSchemas[$interface] ?? null;
+        if (!is_array($target) || array_key_exists('discriminator', $target) || !$this->shapes->rendersAsUnion($target)) {
+            return $propertySchema;
+        }
+        $unionKeywords = array_values(array_intersect(['oneOf', 'anyOf'], array_keys($target)));
+        if (count($unionKeywords) !== 1 || !is_array($target[$unionKeywords[0]]) || $target[$unionKeywords[0]] === []) {
+            return $propertySchema;
+        }
+        $unionKeyword = $unionKeywords[0];
+        // A `required` name an inline branch does not declare has no slot in the class written for it
+        // (`collectUnionTypes()` names it `<Union>OneOf<n>`), so it stays beside the member's marker.
+        $undeclaredByMember = [];
+        // A 3.0 `{$ref: Amber, nullable: true}` member admits null beside Amber, and keeps saying so.
+        $nullableMembers = [];
+        foreach (array_values(is_array($target[$unionKeyword] ?? null) ? $target[$unionKeyword] : []) as $index => $variant) {
+            $names = is_array($variant) && !array_key_exists('$ref', $variant) ? $this->unions->undeclaredRequiredNames($variant) : [];
+            if ($names !== []) {
+                $undeclaredByMember[$interface . ($unionKeyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1)] = $names;
+            }
+            if (is_array($variant) && is_string($variant['$ref'] ?? null) && $this->schemaClassifier->honoursNullable($variant)) {
+                $nullableMembers[] = $this->registry->schemaRefToClassName($variant['$ref'], $this->shapes->getSchemaSourceFile($interface) ?? $this->run->rootSpecFile);
+            }
+        }
+        // The members the interface was given — `$ref` branches and the classes written for inline
+        // object branches (`AnimalOneOf3`) alike, in declaration order.
+        $branches = [];
+        foreach ($this->run->unionInterfacesByClass as $member => $interfaces) {
+            if (in_array($interface, $interfaces, true) && array_key_exists($member, $this->run->dtoSchemas)) {
+                $branches[] = ['$ref' => '#/components/schemas/' . $member]
+                    + (array_key_exists($member, $undeclaredByMember) ? ['required' => $undeclaredByMember[$member]] : [])
+                    + (in_array($member, $nullableMembers, true) ? ['nullable' => true] : []);
+            }
+        }
+        if (count($branches) < 2) {
+            return $propertySchema;
+        }
+        $spelled = [];
+        foreach ($propertySchema as $keyword => $value) {
+            if ($keyword !== '$ref') {
+                $spelled[$keyword] = $value;
+            }
+        }
+        // What the component says beside its union — `type: object`, `properties`, `required` — applies
+        // to the same value (JSON Schema), so it goes along: `DtoDeserializer` checks it on the raw
+        // value, which still holds the keys no member class declares. Left behind, the component was
+        // not spelled out at all, and the interface named no member to build: every payload was
+        // refused as "Unsupported type".
+        foreach ($target as $keyword => $value) {
+            if (
+                $keyword === $unionKeyword
+                || array_key_exists($keyword, $spelled)
+                || in_array($keyword, SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, true)
+                || in_array($keyword, SchemaBranches::NON_ASSERTING_KEYWORDS, true)
+                || str_starts_with((string)$keyword, 'x-')
+            ) {
+                continue;
+            }
+            $spelled[$keyword] = $value;
+        }
+
+        return [...$spelled, $unionKeyword => $branches];
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     * @param array<string, true> $unmaterializedProperties see `extractValidationConstraints()`
+     * @return array<string, mixed>
+     */
+    private function extractValidationConstraintsFrom(array $propertySchema, bool $mayInline, array $unmaterializedProperties = []): array
+    {
+        // `enum: []` lists no member, so no value is one: the schema is `false`, whatever stands beside
+        // it. Every reader below skips an empty `enum` as "no enum", which made it admit EVERY value.
+        // Spelled as `not: true` — the array form of `false` every mode already enforces. The 3.0
+        // `nullable: true` keeps its documented meaning (README.validation: it admits null even where
+        // the enum does not list it), so beside it the one member left is null.
+        if (($propertySchema['enum'] ?? null) === []) {
+            return $this->schemaClassifier->honoursNullable($propertySchema) ? ['enum' => [null]] : ['not' => true];
+        }
+
+        $propertySchema = $this->runtimeClassUnionSpelledOut($propertySchema);
+        // A discriminated union one of whose members does not extend it is checked — at every level, a
+        // list item and a map value as much as the property — as the same union written inline: the
+        // value is typed by its members, and the tag picks the member to build.
+        $propertySchema = $this->unions->inlineSharedMemberUnionRef($propertySchema);
+        if ($mayInline && !$this->run->constraintRootUnmaterialized) {
+            $propertySchema = $this->runtimeUnionMapValueUnwrapped($propertySchema);
+        }
+        // Applied HERE rather than where the property schemas are prepared, because that is not the
+        // only entrance: Symfony, Laravel and Yii3 modes extract the constraints of a whole CLASS
+        // straight from its registered schema, so anything done to the prepared property schema was
+        // invisible to four modes out of five. Runtime mode alone saw it, which is exactly how the
+        // hole looked when measured.
+        if ($mayInline) {
+            $propertySchema = $this->withUnmaterializedPropertiesInlined(schema: $propertySchema, unmaterialized: $unmaterializedProperties);
+            $propertySchema = $this->nested->inlineNestedContainerValidation(
+                schema: $propertySchema,
+                belowMaterialization: $this->run->constraintRootUnmaterialized,
+            );
+            // On the inlined but not yet normalized schema: `nullable` here is still the KEYWORD, and a
+            // 3.1 `type: [x, "null"]` is still a type list, so the two stay apart.
+            $propertySchema = $this->withNestedNullableEnumRelaxed($propertySchema, isRoot: true);
+        }
+
+        $allowedKeys = [
+            'type',
+            'nullable',
+            'minimum',
+            'maximum',
+            'exclusiveMinimum',
+            'exclusiveMaximum',
+            'multipleOf',
+            'minLength',
+            'maxLength',
+            'pattern',
+            'format',
+            'minItems',
+            'maxItems',
+            'uniqueItems',
+            'items',
+            'contains',
+            'minContains',
+            'maxContains',
+            'prefixItems',
+            'const',
+            'if',
+            'then',
+            'else',
+            // Object-level constraints. DtoValidator enforces these against inline
+            // objects / map types (additionalProperties: {schema}) that are NOT
+            // materialized into a dedicated nested DTO.
+            'required',
+            'properties',
+            'additionalProperties',
+            'minProperties',
+            'maxProperties',
+            'dependentRequired',
+            'dependentSchemas',
+            'patternProperties',
+            'propertyNames',
+            // JSON Schema 2019-09/2020-12 (OpenAPI 3.1): enforced against inline composed
+            // objects/arrays that are not materialized into a dedicated nested DTO. May be a
+            // bool (kept verbatim) or a schema (scrubbed in scrubUnvalidatableSubschemas).
+            'unevaluatedProperties',
+            'unevaluatedItems',
+            // String content assertions (JSON Schema 2019-09/2020-12, OpenAPI 3.1).
+            // contentEncoding/contentMediaType are scalars; contentSchema is a subschema
+            // (scrubbed in scrubUnvalidatableSubschemas).
+            'contentEncoding',
+            'contentMediaType',
+            'contentSchema',
+        ];
+
+        // NOTE: property-level enums are usually materialized to PHP backed enums and therefore
+        // don't need an explicit enum validator here. If enum synthesis is not possible
+        // (`x-php-inline-enum=true`, e.g. bool/null members), keep enum as an inline constraint.
+        // Nullable PHP enum types also need it: permitting null by type does not add an enum member.
+
+        $constraints = [];
+        foreach ($allowedKeys as $key) {
+            if (!array_key_exists($key, $propertySchema)) {
+                continue;
+            }
+
+            $constraints[$key] = $propertySchema[$key];
+        }
+
+        if (
+            (
+                ($propertySchema['x-php-inline-enum'] ?? false) === true
+                || $this->schemaClassifier->declaresNull($propertySchema)
+                || !$this->enums->canGenerateBackedEnumFromSchema($propertySchema)
+            )
+            && is_array($propertySchema['enum'] ?? null)
+            && $propertySchema['enum'] !== []
+        ) {
+            $constraints['enum'] = $propertySchema['enum'];
+        }
+
+        // A DELIBERATE DEVIATION from OpenAPI 3.0.3 (README.validation): `nullable: true` admits null
+        // even where an `enum` or `const` beside it does not list it. The 3.0.3 text lets those keywords
+        // refuse null, but a document writing `nullable` next to them means "or null" — and 2.15.48
+        // read it that way. Only the 3.0 KEYWORD: the 3.1 spelling `type: [x, "null"]` is JSON Schema,
+        // where `enum` decides on its own, so the member has to be listed there.
+        if ($this->schemaClassifier->honoursNullable($propertySchema)) {
+            $constraints = $this->withNullAdmittedBesideEnum($constraints);
+        }
+
+        // A `string` + `format: binary` property is materialized as an UploadedFile, not a
+        // string. Forwarding `type: string` would make the validator reject the uploaded file
+        // ("param must be of type string") at deserialization time; the file is validated by its
+        // PHP type instead. Drop the string type/format so no string constraint applies.
+        if (($propertySchema['type'] ?? null) === 'string' && ($propertySchema['format'] ?? null) === 'binary') {
+            $constraints = array_diff_key($constraints, ['type' => true, 'format' => true]);
+        }
+
+        foreach (['oneOf', 'anyOf'] as $unionKey) {
+            $variants = $propertySchema[$unionKey] ?? null;
+            if (!is_array($variants) || $variants === []) {
+                continue;
+            }
+
+            // If any variant extracts to [] (e.g. a bare $ref the validator can't resolve),
+            // the oneOf/anyOf match count can't be enforced soundly — an empty branch is
+            // vacuously satisfied, which would over-count oneOf (false "more than one") and
+            // make anyOf always pass. In that case drop the whole keyword.
+            $branchConstraints = [];
+            // The member each kept branch names, by its position among the kept branches: the inlined
+            // branch carries no class of its own, so the discriminator check finds the member by index.
+            $branchMembers = [];
+            $hasUnvalidatableBranch = false;
+            foreach ($variants as $variant) {
+                // The 3.0 null branch, `{nullable: true}` and nothing else, is what types the property
+                // `?X`. It extracts to the bare permission, which the interpreter drops as asserting
+                // nothing — so the branch vanished and the `null` it stands for matched no branch.
+                if (is_array($variant) && SchemaBranches::isNullUnionBranch($this->schemaClassifier, $variant)) {
+                    $branchConstraints[] = ['type' => 'null'];
+
+                    continue;
+                }
+                // The always-true branch COUNTS: in `oneOf` it matches alongside any other branch.
+                if ($this->isVacuousSubschema($variant)) {
+                    $branchConstraints[] = true;
+
+                    continue;
+                }
+                // The never-true branch counts as well, by matching nothing. Skipped with the non-arrays,
+                // `anyOf: [false, false]` lost every branch, the keyword went with them, and a schema that
+                // admits no value admitted every one.
+                if ($variant === false) {
+                    $branchConstraints[] = false;
+
+                    continue;
+                }
+                if (!is_array($variant)) {
+                    continue;
+                }
+
+                // A branch's own `enum` is the branch: the generated PHP enum it also becomes types
+                // the property, not the branch, so dropped as a property-level enum is, the branch
+                // read `{type: string}` and matched every string. Kept as the members it lists.
+                //
+                // The `$ref` the branch names — bare, beside sibling keywords, or as an `allOf`
+                // fragment — is no constraint keyword, so it is taken apart from what stands beside
+                // it and judged by `unionRefBranch()`. Extracted together, the reference was lost
+                // whenever a sibling extracted to something: `{$ref: Count, maximum: 30}` read
+                // `{maximum: 30}` and matched every string beside a `type: string` branch.
+                [$branchRef, $besideRef] = $this->splitBranchReference(
+                    is_array($variant['enum'] ?? null) && $variant['enum'] !== [] ? [...$variant, 'x-php-inline-enum' => true] : $variant,
+                );
+                // Yii3 too: a union it cannot type is held raw (`string|int|float|bool|array`), and the
+                // branch class whose enum types took the members is never built — `{"newt": -10}`
+                // passed `enum: [-9]`.
+                // An arm of a class-level union (`hasClassLevelUnionArmsOnly()`) in every mode: its
+                // `{properties: {kind: {enum: [phone]}}}` types nothing, and with the members dropped the
+                // arm extracted to nothing, which took the whole `oneOf` with it.
+                if (
+                    $branchRef === null
+                    && (
+                        in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
+                        || $this->shapes->hasClassLevelUnionArmsOnly($propertySchema)
+                    )
+                ) {
+                    $besideRef = $this->unions->withPropertyEnumsSpelledOut($besideRef);
+                }
+                $extracted = $this->extractValidationConstraints(propertySchema: $besideRef);
+                if ($branchRef !== null) {
+                    $extracted = $this->unionRefBranch(ref: $branchRef, beside: $extracted, branch: $variant);
+                    // The 3.0 deviation once more, for `{allOf: [{$ref: Kind}], nullable: true}` as a
+                    // branch: the members arrive with the reference, AFTER the branch's own extraction
+                    // relaxed what it had, so the null its `nullable` admits was refused by the enum.
+                    if ($this->schemaClassifier->honoursNullable($variant) && $extracted !== [] && !array_key_exists('allOf', $extracted)) {
+                        $extracted = $this->withNullAdmittedBesideEnum([...$extracted, 'nullable' => true]);
+                    }
+                }
+                // A branch that extracted to the bare `nullable` permission asserts nothing either: it
+                // stood for a member the extraction could not read (an annotated reference in an `allOf`
+                // once), and kept as a branch it matched every value — `anyOf` accepted anything.
+                if ($extracted === [] || array_keys($extracted) === ['nullable']) {
+                    $hasUnvalidatableBranch = true;
+                    break;
+                }
+                $inlinedMember = $variant['x-php-inlined-member'] ?? null;
+                if ($branchRef !== null || is_string($inlinedMember)) {
+                    $branchMembers[count($branchConstraints)] = $branchRef !== null ? $this->registry->schemaRefToClassName($branchRef, $this->run->constraintSourceFile ?? $this->run->rootSpecFile) : $inlinedMember;
+                }
+                $branchConstraints[] = $extracted;
+            }
+
+            if (!$hasUnvalidatableBranch && $branchConstraints !== []) {
+                // `nullable: true` NEXT TO a union says the same thing as spelling a `{type: null}`
+                // variant inside it, and only the spelled form reached the emitted interpreter. So a
+                // document written the first way had its own `null` refused — "does not match any oneOf
+                // branch (expected integer or string, got null)" — in every mode but runtime, which reads
+                // the schema directly and always accepted it. Normalising the one spelling into the other
+                // is what closes that, and it reuses the branch matching that already worked.
+                if ($this->schemaClassifier->declaresNull($propertySchema) && !$this->unions->unionBranchesAcceptNull($branchConstraints)) {
+                    $branchConstraints[] = ['type' => 'null'];
+                }
+
+                $constraints[$unionKey] = $branchConstraints;
+                // The discriminator picks the variant under `anyOf` as much as under `oneOf`: without it an
+                // inline `anyOf` was hydrated by nothing in laravel mode — every payload a TypeError.
+                if (is_array($propertySchema['discriminator'] ?? null)) {
+                    $discriminator = $propertySchema['discriminator'];
+                    $propertyName = $discriminator['propertyName'] ?? null;
+                    $mapping = $discriminator['mapping'] ?? null;
+                    // No mapping means the implicit one, each member named by its schema — as the
+                    // component spelling already reads it. laravel mode hydrates an inline union only
+                    // through the dispatch below, so without it every payload, valid ones included,
+                    // reached the constructor as a bare array: a TypeError.
+                    // The runtime builds by the map as well: with the tag alone it built the first member
+                    // that took the payload, so `{"kind": "Blue", "wing": "x"}` became a Red under `anyOf`
+                    // — `wing` an extra key there — and passed.
+                    $laravelMode = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true);
+                    if ($mapping === null && ($laravelMode || $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME)) {
+                        $mapping = $this->shapes->implicitDiscriminatorMapping(['oneOf' => $variants]);
+                    }
+                    // The runtime deserializer tries every class member of a bare `oneOf` and refuses a
+                    // second match; a declared discriminator lets the tag choose instead, even with no
+                    // map to check it against — members that overlap apart from the tag are its point.
+                    if ($mapping === [] && is_string($propertyName) && $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
+                        $constraints['x-discriminator-property'] = $propertyName;
+                    }
+                    if (is_string($propertyName) && is_array($mapping) && $mapping !== []) {
+                        $classMap = [];
+                        foreach ($mapping as $discriminatorValue => $ref) {
+                            // A numeric key — `{"1": Red}` — is an integer once the document is decoded,
+                            // and was dropped with the discriminator it belonged to.
+                            if (!is_string($ref)) {
+                                continue;
+                            }
+                            $mappedClass = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+                            if ($mappedClass === 'mixed') {
+                                continue;
+                            }
+                            $classMap[(string)$discriminatorValue] = $mappedClass;
+                        }
+                        // laravel-data too: matched branch by branch, members that overlap apart from
+                        // the tag refused every valid payload as matching twice.
+                        $dispatched = $laravelMode && $classMap !== []
+                            ? $this->laravelDiscriminatorDispatch(
+                                variants: $variants,
+                                branchConstraints: $branchConstraints,
+                                propertyName: $propertyName,
+                                classMap: $classMap,
+                            )
+                            : null;
+                        if ($dispatched !== null) {
+                            $constraints = [...array_diff_key($constraints, [$unionKey => true]), ...$dispatched];
+                        } elseif ($classMap !== []) {
+                            $constraints['x-discriminator-property'] = $propertyName;
+                            $constraints['x-discriminator-php-property'] = $this->shapes->normalizePropertyName($propertyName);
+                            $constraints['x-discriminator-map'] = $classMap;
+                            // symfony and yii3 judge a member held as the decoded array, not as its class:
+                            // the tag must name the branch that matched, found here by its position.
+                            if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)) {
+                                $memberBranches = [];
+                                foreach ($classMap as $tag => $mappedClass) {
+                                    $branchIndex = array_search($mappedClass, $branchMembers, true);
+                                    if (is_int($branchIndex)) {
+                                        $memberBranches[$tag] = $branchIndex;
+                                    }
+                                }
+                                if ($memberBranches !== []) {
+                                    $constraints['x-discriminator-branches'] = $memberBranches;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // allOf: every branch must pass. Branches are usually `$ref`s the validator
+        // cannot resolve, so recurse and keep only branches that carry actionable
+        // constraints; a fully-unresolvable allOf is dropped entirely (no-op noise).
+        $allOf = $propertySchema['allOf'] ?? null;
+        if (is_array($allOf) && $allOf !== []) {
+            $branches = [];
+            foreach ($allOf as $branch) {
+                // `false` is the subschema nothing satisfies, so an `allOf` holding one can never
+                // pass and no sibling branch can rescue it. Skipping it the way a `true` member is
+                // skipped turned `allOf: [false, {type: string}]` into a plain `type: string`: the
+                // document said no value is valid and the emitted class accepted every string.
+                // Kept in the spelling `DtoValidator` already reads — there is nothing to translate.
+                if ($branch === false) {
+                    $branches = [false];
+                    break;
+                }
+                if (!is_array($branch)) {
+                    continue;
+                }
+                $extracted = $this->extractValidationConstraints($branch);
+                // These branches do not own PHP enum types; each membership assertion must survive.
+                if (is_array($branch['enum'] ?? null)) {
+                    $extracted['enum'] = $branch['enum'];
+                }
+                if ($extracted !== []) {
+                    $branches[] = $extracted;
+                }
+            }
+            if ($branches !== []) {
+                // Beside a discriminated union's dispatch, which is an `allOf` of its own.
+                $constraints['allOf'] = [...(is_array($constraints['allOf'] ?? null) ? $constraints['allOf'] : []), ...$branches];
+            }
+        }
+
+        // not: value must NOT match the subschema. Forwarded only when the recursively
+        // extracted subschema has actionable constraints — a `$ref`-only `not` would
+        // extract to an empty schema that every value vacuously satisfies, making the
+        // validator's "must not match" check fire a false positive on every value.
+        $not = $propertySchema['not'] ?? null;
+        // `not: true` forbids every value: `true` is the schema everything matches, so "must NOT
+        // match it" can never hold. It was dropped, and the property accepted anything. `not: false`
+        // is the mirror — nothing matches `false`, so the keyword constrains nothing — and it stays
+        // dropped, which is the same answer the empty-extraction guard below gives.
+        if ($this->isVacuousSubschema($not)) {
+            // `not: {}` is `not: true`: the empty schema matches everything, so nothing passes.
+            $constraints['not'] = true;
+        } elseif (is_array($not)) {
+            $extractedNot = $this->extractValidationConstraints($not);
+            if ($extractedNot !== []) {
+                $constraints['not'] = $extractedNot;
+            }
+        }
+
+        // Recursively scrub subschema-bearing keys: a $ref (or any unvalidatable subschema)
+        // extracts to [], which the validator can't resolve. Forwarding it verbatim is unsafe
+        // — most dangerously `if: {$ref}` would extract to a vacuously-true schema and apply
+        // `then` to every value. Drop what becomes empty (same guard as oneOf/anyOf/allOf/not).
+        $constraints = $this->scrubUnvalidatableSubschemas(
+            constraints: $constraints,
+            propertiesBesideReference: $this->hasReferenceBranch($propertySchema),
+        );
+
+        if (($propertySchema['readOnly'] ?? false) === true) {
+            $constraints['readOnly'] = true;
+        }
+
+        // OpenAPI 3.1: type: [string, null] → normalize to type: string, nullable: true
+        if (array_key_exists('type', $constraints) && is_array($constraints['type'])) {
+            $nonNullTypes = array_values(
+                array: array_filter($constraints['type'], static fn(mixed $t): bool => is_string($t) && $t !== 'null'),
+            );
+            if (count($nonNullTypes) < count($constraints['type'])) {
+                $constraints['nullable'] = true;
+            }
+            $constraints['type'] = count($nonNullTypes) === 1 ? $nonNullTypes[0] : $nonNullTypes;
+            if ($nonNullTypes === [] && in_array('null', $propertySchema['type'], true)) {
+                $constraints['type'] = 'null';
+            }
+        }
+
+        // The union spelling of the same permission, `anyOf: [{$ref: X}, {type: "null"}]`. The property
+        // is typed `?X` from it, but the null branch was all the constraints knew of the permission and
+        // it extracts to nothing, so an OPTIONAL property refused the null the document allows.
+        if (!array_key_exists('nullable', $constraints) && $this->unionHasNullBranch($propertySchema)) {
+            $constraints['nullable'] = true;
+        }
+
+        return $constraints;
+    }
+
+    /**
+     * The class schema with every property `$unmaterialized` names inlined as a schema nothing
+     * materializes — its `$ref`s, union branches included, spelled out. Passed to the outermost
+     * extraction only, so the class's nested schemas do not read it.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, true> $unmaterialized
+     * @return array<string, mixed>
+     */
+    private function withUnmaterializedPropertiesInlined(array $schema, array $unmaterialized): array
+    {
+        if ($unmaterialized === [] || !is_array($schema['properties'] ?? null)) {
+            return $schema;
+        }
+        $properties = [];
+        foreach ($schema['properties'] as $name => $property) {
+            $properties[$name] = is_array($property) && array_key_exists((string)$name, $unmaterialized)
+                ? $this->nested->inlineNestedContainerValidation(schema: $property, belowMaterialization: true)
+                : $property;
+        }
+        $schema['properties'] = $properties;
+
+        return $schema;
+    }
+
+    /**
+     * The `$ref` a union branch names, and what stands beside it: `{$ref: X, …siblings}` and
+     * `{allOf: [{$ref: X}, …fragments], …}` alike. A branch naming no reference, or more than one
+     * inside its `allOf`, comes back whole with no reference.
+     *
+     * @param array<string, mixed> $branch
+     * @return array{0: string|null, 1: array<string, mixed>}
+     */
+    public function splitBranchReference(array $branch): array
+    {
+        $ref = $branch['$ref'] ?? null;
+        if (is_string($ref)) {
+            $beside = [];
+            foreach ($branch as $keyword => $value) {
+                if ($keyword !== '$ref') {
+                    $beside[$keyword] = $value;
+                }
+            }
+
+            return [$ref, $beside];
+        }
+
+        $allOf = $branch['allOf'] ?? null;
+        if (!is_array($allOf) || !array_is_list($allOf)) {
+            return [null, $branch];
+        }
+        $refFragments = array_filter(
+            array: $allOf,
+            callback: fn(mixed $fragment): bool => SchemaBranches::isAnnotatedReference($this->schemaClassifier, $fragment),
+        );
+        if (count($refFragments) !== 1) {
+            return [null, $branch];
+        }
+        $refIndex = array_key_first($refFragments);
+        /** @var string $ref */
+        $ref = $refFragments[$refIndex]['$ref'];
+        $fragments = [];
+        foreach ($allOf as $index => $fragment) {
+            if ($index !== $refIndex) {
+                $fragments[] = $fragment;
+            }
+        }
+        $beside = [];
+        foreach ($branch as $keyword => $value) {
+            if ($keyword !== 'allOf') {
+                $beside[$keyword] = $value;
+            } elseif ($fragments !== []) {
+                $beside['allOf'] = $fragments;
+            }
+        }
+
+        return [$ref, $beside];
+    }
+
+    /**
+     * A union branch naming `$ref`, with the constraints of what stands beside the reference.
+     *
+     * Both apply (OpenAPI 3.1 reads siblings of a `$ref` as one more `allOf` member). A branch "is that
+     * class" is flat, because the interpreters read `x-php-instanceof` only on the branch itself;
+     * runtime judges the siblings next to it and Symfony leaves them to the class. A spelled-out target
+     * and its siblings become an `allOf`. A target no mode can judge leaves the siblings alone, as
+     * before — or nothing, and the union is unvalidatable.
+     *
+     * @param array<string, mixed> $beside
+     * @param array<string, mixed> $branch the branch as written, to tell whether it is a class of its own
+     * @return array<string, mixed>
+     */
+    private function unionRefBranch(string $ref, array $beside, array $branch): array
+    {
+        $target = $this->unionRefTarget($ref);
+        if ($target === []) {
+            return $beside;
+        }
+        if ($beside === []) {
+            return $target;
+        }
+
+        $asserting = [];
+        foreach ($beside as $keyword => $value) {
+            if (!in_array($keyword, ['nullable', 'readOnly'], true)) {
+                $asserting[$keyword] = $value;
+            }
+        }
+        if (array_key_exists('x-php-instanceof', $target)) {
+            // `{$ref: X, nullable: true}` is "X or null": the class check stays, and the `nullable`
+            // beside it lets the null through. Reduced to the bare `nullable`, the branch admitted any
+            // value — a `oneOf` then refused every value of its other branch as matching twice.
+            if ($asserting === []) {
+                return [...$target, ...$beside];
+            }
+            // A branch typed by a class of its own — an object reference beside keys that describe more
+            // of it — need not extend X, so it is not "is X" either: that class checks itself. Siblings
+            // that write no such class (`{type: object, allOf: [{$ref: X}]}`, a `maximum` beside the
+            // reference) leave the branch typed `X`: kept alone, they matched every object, and a
+            // `oneOf` refused each valid value of its other branch as matching twice.
+            if (!$this->unionRefBranchIsAClassOfItsOwn($ref, $branch)) {
+                // Both apply: a `type` beside the reference that leaves null out (`{$ref: Olive, type:
+                // object}`) refuses the null Olive admits. Merged flat, the target's `nullable` won,
+                // and runtime took a null no other mode did.
+                $siblingType = $asserting['type'] ?? null;
+                if (
+                    $siblingType !== null
+                    && !$this->schemaClassifier->honoursNullable($beside)
+                    && $siblingType !== 'null'
+                    && !(is_array($siblingType) && in_array('null', $siblingType, true))
+                ) {
+                    return [...$beside, ...array_diff_key($target, ['nullable' => true])];
+                }
+
+                return [...$beside, ...$target];
+            }
+
+            return $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME
+                ? $this->runtimeSpelledOutClassBranch(ref: $ref, branch: $branch, beside: $beside)
+                : $beside;
+        }
+        if ($asserting === []) {
+            return [...$target, ...$beside];
+        }
+
+        return ['allOf' => [$target, $asserting], ...array_diff_key($beside, $asserting)];
+    }
+
+    /**
+     * Runtime: a `$ref` branch with keywords beside it that is a class of its own, spelled out in full —
+     * the target's checks and the siblings', every enum as its members.
+     *
+     * `withOwnUnionBranchClassMarked()` replaces the spelling with "is that class" where it can. It
+     * cannot beside a member that admits an object — a map, a free-form object, an untyped branch: a
+     * payload the class refuses stays the raw array that member holds, and only the spelling still
+     * judges it. Spelled by its siblings alone, the branch lost the target's `required`, types and
+     * lengths, and a sibling enum had moved into an enum class: `{$ref: Sienna, properties: {raven:
+     * {enum: [0]}}}` beside a map of booleans let `{"tern": 5}` and `{"raven": 3}` through as that map.
+     *
+     * @param array<string, mixed> $branch the branch as written
+     * @param array<string, mixed> $beside the siblings as extracted, kept where the target cannot be spelled
+     * @return array<string, mixed>
+     */
+    private function runtimeSpelledOutClassBranch(string $ref, array $branch, array $beside): array
+    {
+        $inlinedTarget = $this->nested->inlineNestedContainerValidation(schema: ['$ref' => $ref], belowMaterialization: true);
+        $target = array_key_exists('$ref', $inlinedTarget) ? [] : $this->extractValidationConstraints(propertySchema: $inlinedTarget);
+        if ($target === []) {
+            return $beside;
+        }
+        [, $siblings] = $this->splitBranchReference($branch);
+        $asserting = [];
+        foreach ($siblings as $keyword => $value) {
+            if (!in_array($keyword, ['nullable', 'readOnly'], true)) {
+                $asserting[$keyword] = $value;
+            }
+        }
+        $spelledSiblings = $this->extractValidationConstraints(
+            propertySchema: $this->nested->inlineNestedContainerValidation(schema: $asserting, belowMaterialization: true),
+        );
+        $permissions = array_intersect_key($beside, ['nullable' => true]);
+
+        return $spelledSiblings === []
+            ? [...$target, ...$permissions]
+            : ['allOf' => [$target, $spelledSiblings], ...$permissions];
+    }
+
+    /**
+     * Whether a union branch naming `$ref` is typed by a class written for the branch itself, rather than
+     * by the class the reference names: what `unionBranchTypeOfItsOwn()` decides, with a bare reference
+     * resolved against the document whose constraints are being extracted.
+     *
+     * @param array<string, mixed> $branch
+     */
+    private function unionRefBranchIsAClassOfItsOwn(string $ref, array $branch): bool
+    {
+        if (!array_key_exists('$ref', $branch)) {
+            return $this->inheritance->unionBranchTypeOfItsOwn($branch, '') === 'class';
+        }
+        $refClass = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        $definition = $this->run->dtoSchemas[$refClass] ?? null;
+
+        // `referencedObjectSharedWithSiblings()`: only an `unevaluatedProperties` beside an object
+        // reference merges the two into a class of the branch's own.
+        return array_key_exists('unevaluatedProperties', $branch)
+            && !array_key_exists('allOf', $branch)
+            && is_array($definition)
+            && $this->registry->isObjectDtoComponent($refClass)
+            && !array_key_exists('oneOf', $definition)
+            && !array_key_exists('anyOf', $definition);
+    }
+
+    /**
+     * What a `$ref` union branch is checked by, in this mode.
+     *
+     * Laravel and yii3 validate the raw payload, so the branch is spelled out: an enum as its members,
+     * an object as its properties. Symfony and runtime hydrate the class the reference names, so the
+     * branch is "is that class" — except where no class is hydrated: a free-form object is typed
+     * `array`, and is spelled out in every mode. `[]` when nothing can judge it.
+     *
+     * A target that admits null itself — `nullable: true`, or 3.1's `type: [object, "null"]` — carries
+     * that `nullable` onto the branch, as an inline branch does: the class check and the spelled-out
+     * object both refused the null the reference allows.
+     *
+     * @return array<string, mixed>
+     */
+    private function unionRefTarget(string $ref): array
+    {
+        $target = $this->unionRefTargetChecks($ref);
+        if ($target === [] || !$this->schemaClassifier->componentAdmitsNull($this->registry->localComponentDefinition($ref) ?? [])) {
+            return $target;
+        }
+
+        return [...$target, 'nullable' => true];
+    }
+
+    /**
+     * The checks of `unionRefTarget()`, before the target's own null is carried.
+     *
+     * @return array<string, mixed>
+     */
+    private function unionRefTargetChecks(string $ref): array
+    {
+        if (array_key_exists($ref, $this->spelledOutUnionRefs)) {
+            return [];
+        }
+        $spelledOutBefore = $this->spelledOutUnionRefs;
+        $this->spelledOutUnionRefs[$ref] = true;
+        try {
+            $branchClass = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+            $definition = $this->run->dtoSchemas[$branchClass] ?? null;
+            if (is_array($definition) && $this->shapes->isFreeFormObjectSchema($definition)) {
+                return $this->extractValidationConstraints($definition);
+            }
+            // The qualified name in every mode: Symfony's interpreter resolved a short one against its
+            // own namespace, so a member of an external document (`--ref`, another namespace) matched
+            // nothing — `{"sable": {"robin": false}}` "does not match any oneOf branch".
+            $qualifiedBranchClass = ltrim(($this->run->schemaNamespaces[$branchClass] ?? $this->run->enumNamespaces[$branchClass] ?? $this->run->baseNamespace) . '\\' . $branchClass, '\\');
+            // Laravel and laravel-data spell the branch out for their interpreter; Symfony keeps "is that
+            // interface" for a union component and carries its members (the mode's answer, see
+            // `ModeEmitter::unionRefBranchChecks()`).
+            $modeChecks = $this->modeEmitter()->unionRefBranchChecks(ref: $ref, qualifiedBranchClass: $qualifiedBranchClass, definition: $definition);
+            if ($modeChecks !== null) {
+                return $modeChecks;
+            }
+            if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+                $inlined = $this->nested->inlineNestedContainerValidation(schema: ['$ref' => $ref], belowMaterialization: true);
+
+                return array_key_exists('$ref', $inlined) ? [] : $this->extractValidationConstraints($inlined);
+            }
+            // Runtime gets the name only of a class that is emitted: a reference to anything else stays
+            // as unjudgeable as before.
+            $isEmittedClass = array_key_exists($branchClass, $this->run->dtoSchemas) || array_key_exists($branchClass, $this->run->enumSchemas);
+            if ($branchClass === 'mixed' || (!$isEmittedClass && $this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY)) {
+                return [];
+            }
+            // Runtime: a union component of classes is spelled as its members, as the bare `$ref` is
+            // (`runtimeClassUnionSpelledOut()`). "Is that interface" named no member to build, and
+            // `DtoDeserializer` refused every object as "Unsupported type".
+            if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
+                $spelled = $this->runtimeClassUnionSpelledOut(['$ref' => $ref]);
+                if (!array_key_exists('$ref', $spelled)) {
+                    return $this->extractValidationConstraints($spelled);
+                }
+            }
+
+            return ['x-php-instanceof' => $qualifiedBranchClass];
+        } finally {
+            $this->spelledOutUnionRefs = $spelledOutBefore;
+        }
+    }
+
+    /**
+     * Whether a `oneOf`/`anyOf` has a branch that is only null: `{type: "null"}`, `{type: ["null"]}`, or
+     * the 3.0 `{nullable: true}` with nothing else.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function unionHasNullBranch(array $schema): bool
+    {
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches)) {
+                continue;
+            }
+            foreach ($branches as $branch) {
+                if (!is_array($branch)) {
+                    continue;
+                }
+                $type = $branch['type'] ?? null;
+                if ($type === 'null' || $type === ['null']) {
+                    return true;
+                }
+                if ($this->schemaClassifier->honoursNullable($branch) && SchemaBranches::isNullOnlyBranch($branch)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The class a `$ref` met while building a constraint names, in whichever document it points to:
+     * resolved against the document of the schema being rendered, the root spec otherwise.
+     *
+     * The constraint builders that asked "is this a component?" read `#/components/schemas/` only, so
+     * a reference into another document was nothing to them — yii3 left a discriminated union of
+     * another document undispatched and an enum of another document unchecked below a container.
+     */
+    public function constraintRefClassName(string $ref): ?string
+    {
+        return $this->nested->nestedRefClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+    }
+
+    /**
+     * {@see nestedScalarRefDefinition()} for a `$ref` met while building a constraint, in whichever
+     * document it points to — see {@see constraintRefClassName()}.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function constraintRefScalarDefinition(string $ref): ?array
+    {
+        return $this->nested->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+    }
+
+    /**
+     * Symfony mode: whether a `$ref` two containers deep names a discriminated union component the
+     * serializer builds — an interface whose `#[DiscriminatorMap]` names every member, none of them
+     * written by another document. See `nestedContainerValueBaseDocType()`.
+     */
+    public function symfonyBuildsNestedUnionRef(string $ref, ?string $currentSourceFile): bool
+    {
+        if ($this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
+            return false;
+        }
+        $className = $this->nested->nestedRefClassName($ref, $currentSourceFile);
+        $definition = $className === null ? null : $this->run->dtoSchemas[$className] ?? null;
+
+        return $className !== null
+            && array_key_exists($className, $this->run->discriminatorSchemas)
+            && is_array($definition)
+            && $this->shapes->rendersAsUnion($definition)
+            && !$this->symfonyUnionClassHasMemberWrittenElsewhere($className);
+    }
+
+    /**
+     * {@see symfonyUnionHasMemberWrittenElsewhere()} for the union's class: a list item or map value
+     * typed with it is held as the decoded array too, the class kept beside it for a DTO built by hand.
+     */
+    public function symfonyUnionClassHasMemberWrittenElsewhere(string $baseClass): bool
+    {
+        if (!$this->inheritance->isOneOfDiscriminatorBase($baseClass)) {
+            return false;
+        }
+        foreach ($this->run->discriminatorSchemas[$baseClass]['mapping'] as $memberClass) {
+            if ($this->inheritance->memberIsWrittenByItsOwnDocument($memberClass, $baseClass)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    public function markInlineEnumValidation(array $schema): array
+    {
+        if (
+            is_array($schema['enum'] ?? null)
+            && $schema['enum'] !== []
+            && !$this->enums->canGenerateBackedEnumFromSchema($schema)
+        ) {
+            $schema['x-php-inline-enum'] = true;
+        }
+
+        if (is_array($schema['items'] ?? null)) {
+            $schema['items'] = $this->markInlineEnumValidation($schema['items']);
+        }
+
+        return $schema;
+    }
+
+    /**
+     * An item's enum members, kept in the constraints although the item became a PHP enum.
+     *
+     * The enum TYPE is the check only where something casts to it, and not every mode does: yii3's
+     * hydrator left the items strings, so `["z"]` passed, and Laravel refused it at hydration — a
+     * ValueError, a 500 — because no `field.*` rule existed. The members let the interpreter judge an
+     * item whatever it holds; a hydrated enum compares by its backing value.
+     *
+     * @param array<string, mixed> $extracted
+     * @param array<string, mixed> $itemSchema
+     * @return array<string, mixed>
+     */
+    private function withItemEnumMembers(array $extracted, array $itemSchema): array
+    {
+        if (array_key_exists('enum', $extracted)) {
+            return $extracted;
+        }
+        $members = $itemSchema['enum'] ?? null;
+        $ref = $itemSchema['$ref'] ?? null;
+        // Any document, not only local pointers: an enum of another document as a map value or a list
+        // item kept nothing, and yii3 accepted `{"ka": 5}` and `{"ka": null}` against `enum: [-6]`. The
+        // members alone: the target's `type` beside them reported a query value that is no member
+        // twice, once as the wrong type it stayed uncast.
+        if (!is_array($members) && is_string($ref)) {
+            $members = $this->constraintRefScalarDefinition($ref)['enum'] ?? null;
+        }
+
+        return is_array($members) && $members !== [] ? ['enum' => $members] + $extracted : $extracted;
+    }
+
+    /**
+     * `{}`, `true`, or a subschema of annotations only: it matches every value.
+     *
+     * Such a subschema extracts to `[]` exactly like an unreadable `$ref`, and every guard that drops
+     * an empty extraction dropped it too — `not: {}` then refused nothing and `if: {}` never applied its
+     * `then`. The two have to be told apart BEFORE the extraction erases the difference.
+     */
+    private function isVacuousSubschema(mixed $schema): bool
+    {
+        if ($schema === true) {
+            return true;
+        }
+        if (!is_array($schema)) {
+            return false;
+        }
+        foreach (array_keys($schema) as $keyword) {
+            if (
+                !is_string($keyword)
+                || (!in_array($keyword, self::ANNOTATION_ONLY_KEYWORDS, true) && !str_starts_with($keyword, 'x-'))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a schema holds a `$ref`, or an `allOf` branch that is one: its `properties` then narrow
+     * the referenced class at the use site rather than describe a class of their own.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function hasReferenceBranch(array $schema): bool
+    {
+        if (is_string($schema['$ref'] ?? null)) {
+            return true;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $branch) {
+            if (is_array($branch) && is_string($branch['$ref'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Recursively re-extracts subschema-bearing constraint keys so that $ref-only / otherwise
+     * unvalidatable subschemas don't survive verbatim into the generated constraints (the
+     * validator can't resolve $ref and would either silently skip or — for `if` — falsely match).
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    private function scrubUnvalidatableSubschemas(array $constraints, bool $propertiesBesideReference = false): array
+    {
+        // Single-subschema keys: drop the key entirely when it extracts to nothing.
+        foreach (['items', 'contains', 'propertyNames', 'if', 'then', 'else', 'contentSchema'] as $key) {
+            if (!array_key_exists($key, $constraints) || !is_array($constraints[$key])) {
+                continue;
+            }
+            // The always-true schema is not "nothing": `if: {}` always applies `then`, `contains: {}`
+            // still wants one item, `items: {}` evaluates every item for `unevaluatedItems`.
+            if ($this->isVacuousSubschema($constraints[$key])) {
+                $constraints[$key] = true;
+
+                continue;
+            }
+            $extracted = $this->extractValidationConstraints($constraints[$key]);
+            if ($key === 'items') {
+                $extracted = $this->withItemEnumMembers($extracted, $constraints[$key]);
+            }
+            if ($extracted === []) {
+                $constraints = array_diff_key($constraints, [$key => true]);
+            } else {
+                $constraints[$key] = $extracted;
+            }
+        }
+
+        // additionalProperties / unevaluatedProperties / unevaluatedItems may be a bool
+        // (keep verbatim) or a schema (scrub). A schema that scrubs to [] means "allow
+        // anything" — a no-op for these keywords — so the key is dropped.
+        foreach (['additionalProperties', 'unevaluatedProperties', 'unevaluatedItems'] as $boolOrSchemaKey) {
+            if (!array_key_exists($boolOrSchemaKey, $constraints) || !is_array($constraints[$boolOrSchemaKey])) {
+                continue;
+            }
+            // `additionalProperties: {}` evaluates the extra keys, which `unevaluatedProperties` reads.
+            if ($this->isVacuousSubschema($constraints[$boolOrSchemaKey])) {
+                $constraints[$boolOrSchemaKey] = true;
+
+                continue;
+            }
+            $extracted = $this->extractValidationConstraints($constraints[$boolOrSchemaKey]);
+            if ($boolOrSchemaKey === 'additionalProperties') {
+                $extracted = $this->withItemEnumMembers($extracted, $constraints[$boolOrSchemaKey]);
+            }
+            if ($extracted === []) {
+                $constraints = array_diff_key($constraints, [$boolOrSchemaKey => true]);
+            } else {
+                $constraints[$boolOrSchemaKey] = $extracted;
+            }
+        }
+
+        // Schema-map keys: scrub each value, drop empties; drop the whole key if none remain.
+        $judgesOtherKeys = array_key_exists('additionalProperties', $constraints) || array_key_exists('unevaluatedProperties', $constraints);
+        foreach (['properties', 'patternProperties', 'dependentSchemas'] as $key) {
+            if (!array_key_exists($key, $constraints) || !is_array($constraints[$key])) {
+                continue;
+            }
+            $scrubbed = [];
+            foreach ($constraints[$key] as $name => $subSchema) {
+                // `false` admits nothing, which makes that entry the entire point of the keyword —
+                // `dependentSchemas: {a: false}` says "an object carrying `a` is invalid". Skipped
+                // with the unvalidatable subschemas, it said nothing at all. `true` constrains
+                // nothing and is dropped like any subschema that scrubs to empty.
+                if ($subSchema === false) {
+                    $scrubbed[$name] = false;
+
+                    continue;
+                }
+                // `true` / `{}` checks nothing but still EVALUATES the key: `additionalProperties:
+                // false` and `unevaluatedProperties` must not see it as an extra one.
+                if ($this->isVacuousSubschema($subSchema)) {
+                    $scrubbed[$name] = true;
+
+                    continue;
+                }
+                if (!is_array($subSchema)) {
+                    continue;
+                }
+                $extracted = $this->extractValidationConstraints($subSchema);
+                // A property's enum moved into a PHP enum only where its object became a class that
+                // declares it. Beside a reference the object is the referenced class, whose property
+                // never heard of the narrowing: `allOf: [$ref: Coral], properties: {bee: {enum: [3]}}`
+                // lost its members and accepted any `bee`. A hydrated enum compares by its value.
+                if ($propertiesBesideReference && $key === 'properties') {
+                    $extracted = $this->withItemEnumMembers($extracted, $subSchema);
+                }
+                if ($extracted !== []) {
+                    $scrubbed[$name] = $extracted;
+                } elseif ($key !== 'dependentSchemas' && $judgesOtherKeys) {
+                    // A DECLARED key whose schema extracts to nothing — a `$ref` to the class that
+                    // checks it — is still declared: dropped, `additionalProperties` judged it as an
+                    // extra key, and `{lid: {$ref: Shape}}, additionalProperties: false` refused `lid`.
+                    $scrubbed[$name] = true;
+                }
+            }
+            if ($scrubbed === []) {
+                $constraints = array_diff_key($constraints, [$key => true]);
+            } else {
+                $constraints[$key] = $scrubbed;
+            }
+        }
+
+        // prefixItems is positional — keep an empty slot as [] (a no-op constraint) rather than
+        // shifting indices.
+        if (array_key_exists('prefixItems', $constraints) && is_array($constraints['prefixItems'])) {
+            $scrubbed = [];
+            foreach ($constraints['prefixItems'] as $subSchema) {
+                // A BOOLEAN member turned into `[]` here, and for `false` that is its exact opposite:
+                // `[]` is the empty schema and the empty schema accepts everything, so a document
+                // closing a tuple position emitted a class that took anything there. `true` really is
+                // the empty schema, so only `false` needs saying — kept in the spelling
+                // `DtoValidator::expandBooleanSubschemas()` already reads.
+                if (is_bool($subSchema)) {
+                    $scrubbed[] = $subSchema === false ? false : [];
+
+                    continue;
+                }
+                $scrubbed[] = is_array($subSchema) ? $this->extractValidationConstraints($subSchema) : [];
+            }
+            $constraints['prefixItems'] = $scrubbed;
+        }
+
+        return $constraints;
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    public function applyDiscriminatorPropertyEnumIfNeeded(
+        string $ownerClassName,
+        string $propertyName,
+        array $propertySchema,
+    ): array {
+        $discriminator = $this->run->discriminatorSchemas[$ownerClassName] ?? null;
+        if ($discriminator === null || $discriminator['propertyName'] !== $propertyName) {
+            return $propertySchema;
+        }
+
+        $propertySchema['type'] = 'string';
+        $propertySchema['enum'] = array_keys($discriminator['mapping']);
+
+        return $propertySchema;
+    }
+
+    /**
+     * A discriminated `oneOf` property checked the way it is hydrated: by the variant its discriminator
+     * names. Matched branch by branch instead, a payload that fit none was reported against EVERY
+     * branch — `{"kind": "circle"}` was told it lacks `side` as well as `radius` — and once each error
+     * is keyed by its own field, a client highlights fields of a variant it never sent.
+     *
+     * Null when a branch is not a `$ref` the mapping names: then there is no variant to dispatch to,
+     * and the branch-by-branch match stays.
+     *
+     * @param array<int|string, mixed> $variants
+     * @param array<int, mixed> $branchConstraints
+     * @param array<array-key, string> $classMap
+     * @return array<string, mixed>|null
+     */
+    public function laravelDiscriminatorDispatch(
+        array $variants,
+        array $branchConstraints,
+        string $propertyName,
+        array $classMap,
+    ): ?array {
+        $branchByClass = [];
+        $acceptsNull = false;
+        foreach (array_values($variants) as $index => $variant) {
+            $branch = $branchConstraints[$index] ?? null;
+            if ($branch === ['type' => 'null']) {
+                $acceptsNull = true;
+
+                continue;
+            }
+            $ref = is_array($variant) ? ($variant['$ref'] ?? null) : null;
+            $class = is_string($ref) ? $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile) : 'mixed';
+            if (!is_array($branch) || !in_array($class, $classMap, true)) {
+                return null;
+            }
+            $branchByClass[$class] = $branch;
+        }
+        // `nullable: true` beside the union is appended as one more branch, past the variants.
+        $acceptsNull = $acceptsNull || in_array(['type' => 'null'], $branchConstraints, true);
+
+        $allOf = [[
+            'required' => [$propertyName],
+            'properties' => [$propertyName => ['enum' => array_map('strval', array_keys($classMap))]],
+        ]];
+        foreach ($classMap as $value => $class) {
+            $allOf[] = [
+                'if' => ['type' => 'object', 'properties' => [$propertyName => ['const' => (string)$value]], 'required' => [$propertyName]],
+                'then' => $branchByClass[$class] ?? [],
+            ];
+        }
+
+        // `type` at the top, where the rule map turns it into `array` — and `nullable` into `nullable`.
+        // The discriminator stays for the hydrator, which builds the variant it names.
+        $dispatched = [
+            'type' => 'object',
+            'allOf' => $allOf,
+            'x-discriminator-property' => $propertyName,
+            'x-discriminator-map' => $classMap,
+        ];
+
+        return $acceptsNull ? [...$dispatched, 'nullable' => true] : $dispatched;
+    }
+
+    private function modeEmitter(): ModeEmitter
+    {
+        return $this->modeEmitter ?? throw new LogicException('The run has no mode emitter yet.');
+    }
+}

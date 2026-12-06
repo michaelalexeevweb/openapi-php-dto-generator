@@ -2,8 +2,28 @@
 
 declare(strict_types=1);
 
-namespace OpenapiPhpDtoGenerator\Command\Rendering;
+namespace OpenapiPhpDtoGenerator\Command\Mode;
 
+use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
+use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\OperationSchemas;
+use OpenapiPhpDtoGenerator\Command\Generation\RenderedClass;
+use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
+use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
+use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
+use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
+use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 
 /**
@@ -35,9 +55,13 @@ use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
  *   parameters) and `#[UploadedFiles]`. There is no header or cookie attribute at all, which is why
  *   those two OpenAPI sources are unsupported in this mode.
  *
- * @phpstan-import-type SchemaProperty from \OpenapiPhpDtoGenerator\Command\GenerateDtoCommand
+ * Made per run with the run's config, state and services (`DtoGenerator::beginRun()`).
+ *
+ * @phpstan-import-type SchemaProperty from GenerateDtoCommand
+ *
+ * @internal
  */
-trait RendersYii3Dto
+final class Yii3Emitter implements ModeEmitter
 {
     /** Base class every emitted input extends; carries `ValidatedInputTrait`. */
     private const string YII3_ABSTRACT_INPUT = 'Yiisoft\Input\Http\AbstractInput';
@@ -140,14 +164,6 @@ trait RendersYii3Dto
     private string $yii3RulesOwner = '';
 
     /**
-     * The classes whose values may arrive as text, see `yii3StringWireClasses()`; null until asked,
-     * reset with every generation.
-     *
-     * @var array<string, true>|null
-     */
-    private ?array $yii3StringWireCache = null;
-
-    /**
      * Set while a trait is rendered: its bytes may not depend on the document's class names, so every
      * library class is spelled out and left to the trait file's own imports.
      */
@@ -200,7 +216,7 @@ trait RendersYii3Dto
      * A document may call a schema `Result`, `Data`, `Query` or `Nested` — ordinary words for an API —
      * and the emitted file would then carry `use Yiisoft\Validator\Result;` beside `class Result`,
      * which does not load at all, or let the import shadow the document's class in a sibling file.
-     * {@see NamesLibraryClasses}
+     * {@see PhpEmission::libraryClassRef()}
      */
     private const array YII3_LIBRARY_CLASSES = [
         'AbstractInput' => 'Yiisoft\Input\Http\AbstractInput',
@@ -227,6 +243,68 @@ trait RendersYii3Dto
         'WhenNull' => 'Yiisoft\Validator\EmptyCondition\WhenNull',
     ];
 
+    public function __construct(
+        private readonly GenerationRun $run,
+        private readonly SchemaPlacement $placement,
+        private readonly PhpEmission $emission,
+        private readonly SchemaShapes $shapes,
+        private readonly SchemaRegistry $registry,
+        private readonly InheritanceModel $inheritance,
+        private readonly UnionModel $unions,
+        private readonly NestedContainerValidation $nested,
+        private readonly ConstraintExtractor $constraints,
+        private readonly PropertyDetails $details,
+        private readonly TypeResolver $types,
+        private readonly SchemaClassifier $schemaClassifier,
+        private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly DtoParts $parts,
+    ) {
+    }
+
+    /** The model's own answer: the interpreter reads the branch as the model spells it. */
+    public function unionRefBranchChecks(string $ref, string $qualifiedBranchClass, ?array $definition): ?array
+    {
+        return null;
+    }
+
+    public function beginRendering(): void
+    {
+    }
+
+    public function renderDto(string $namespace, string $className, array $schemaMetadata): RenderedClass
+    {
+        // Flattened for the same reason as Symfony: the hydrator populates ONE constructor, so an
+        // inherited property that never reaches it would never be hydrated.
+        $rendered = $this->interpreter->recordingTraitUses(fn(): string => $this->renderYii3DtoClass(
+            namespace: $namespace,
+            className: $className,
+            properties: $this->parts->flattenedProperties($className, $schemaMetadata['properties']),
+            unionTypes: $schemaMetadata['unionTypes'],
+            discriminator: $schemaMetadata['discriminator'] ?? null,
+            extends: $schemaMetadata['extends'],
+            isAbstract: $schemaMetadata['abstract'] ?? false,
+        ));
+
+        return new RenderedClass(code: $rendered['code'], traits: $rendered['traits'], warnings: []);
+    }
+
+    public function companions(string $namespace, string $className): array
+    {
+        return [];
+    }
+
+    public function renderTrait(string $traitName, string $namespace): string
+    {
+        return $traitName === $this->interpreter->wireFormatTraitName()
+            ? $this->renderYii3WireFormatTrait($namespace)
+            : $this->renderYii3ValidationTrait($namespace);
+    }
+
+    public function endRendering(): array
+    {
+        return [];
+    }
+
     /**
      * How the file being rendered must spell a framework class: its short name, or fully qualified
      * when the document owns that name.
@@ -238,7 +316,7 @@ trait RendersYii3Dto
     {
         $fqcn ??= self::YII3_LIBRARY_CLASSES[$shortName] ?? $shortName;
 
-        return $this->yii3LibFullyQualified || $this->namespaceDeclaresClass($shortName, $this->yii3RenderNamespace)
+        return $this->yii3LibFullyQualified || $this->emission->namespaceDeclaresClass($shortName, $this->yii3RenderNamespace)
             ? '\\' . $fqcn
             : $shortName;
     }
@@ -266,7 +344,7 @@ trait RendersYii3Dto
         // class, so it becomes an interface its members implement.
         // The allOf pattern too: a variant `allOf`s the base, and flattened it cannot extend it. As a class
         // of its own the base was unrelated to every variant, so a property typed by it could hold none.
-        if ($unionTypes !== [] || ($isAbstract && $discriminator !== null) || $this->isAllOfDiscriminatorBase($className)) {
+        if ($unionTypes !== [] || ($isAbstract && $discriminator !== null) || $this->parts->isAllOfDiscriminatorBase($className)) {
             return $this->renderYii3UnionInterface(
                 namespace: $namespace,
                 className: $className,
@@ -278,7 +356,7 @@ trait RendersYii3Dto
         // Declared in the order the schema lists them, which is the order `getData()` writes the keys
         // in. They arrived required-first, and `{success, message, payload}` came out
         // `{success, payload, message}`, where every other mode keeps the schema's order.
-        $properties = $this->inSchemaOrder($className, $properties);
+        $properties = $this->parts->inSchemaOrder($className, $properties);
 
         $useStatements = [self::YII3_ABSTRACT_INPUT];
         $ruleImports = [];
@@ -321,14 +399,14 @@ trait RendersYii3Dto
         // accepted. What the emitted rules DO cover is pruned below instead, so one mistake is still
         // reported once.
         $interpreterConstraints = $this->yii3PruneNativelyCovered(
-            constraints: $this->filterInterpreterConstraints(
-                constraints: $this->withConstraintSourceOf(
+            constraints: $this->interpreter->filterInterpreterConstraints(
+                constraints: $this->shapes->withConstraintSourceOf(
                     className: $className,
-                    extraction: fn(): array => $this->extractValidationConstraints(
+                    extraction: fn(): array => $this->constraints->extractValidationConstraints(
                         propertySchema: $this->yii3WithNullableClassItemsSpelledOut(
                             schema: $this->yii3WithHeldArrayBranchesSpelledOut(
                                 schema: $this->yii3WithMapValuesInlined(
-                                    schema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->dtoSchemas[$className] ?? [], $className),
+                                    schema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
                                 ),
                                 className: $className,
                                 properties: $properties,
@@ -338,9 +416,9 @@ trait RendersYii3Dto
                     ),
                 ),
                 allowScalarKeywords: true,
-                unmaterializedProperties: $this->mixedPropertyNames($properties) + $this->yii3HeldDecodedPropertyNames($properties),
-                aroundNestedDtoProperties: $this->propertiesBesideTheirReferencedClass(
-                    classSchema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->dtoSchemas[$className] ?? [], $className),
+                unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $this->yii3HeldDecodedPropertyNames($properties),
+                aroundNestedDtoProperties: $this->interpreter->propertiesBesideTheirReferencedClass(
+                    classSchema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
                     properties: $properties,
                     className: $className,
                 ),
@@ -353,7 +431,7 @@ trait RendersYii3Dto
 
         $interpreter = $this->renderYii3InterpreterBlock(
             constraints: $this->yii3PruneReadOnlyFromRequired(
-                constraints: $this->withUnevaluatedPropertiesEvaluated(constraints: $interpreterConstraints, className: $className),
+                constraints: $this->parts->withUnevaluatedPropertiesEvaluated(constraints: $interpreterConstraints, className: $className),
                 properties: $properties,
             ),
         );
@@ -374,9 +452,9 @@ trait RendersYii3Dto
         // Computed BEFORE the imports are written: without this the union interface is emitted and
         // nothing implements it, so a property typed by the union could never hold a branch.
         $implements = [];
-        foreach ($this->implementedUnionInterfaces($className, $extends) as $unionInterface) {
-            $this->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
-            $implements[] = $this->formatClassNameForNamespace($unionInterface, $namespace);
+        foreach ($this->parts->implementedUnionInterfaces($className, $extends) as $unionInterface) {
+            $this->emission->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
+            $implements[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
         }
 
         // The framework's own contracts, and they are what make presence idiomatic: `hasProperty()`
@@ -424,23 +502,23 @@ trait RendersYii3Dto
 
         $listShapeBlock = $this->yii3ListShapeMethod($parameters, $ruleImports);
 
-        return $this->renderPhpTemplate('dto.yii3.php.twig', [
+        return $this->emission->renderPhpTemplate('dto.yii3.php.twig', [
             'namespace' => $namespace,
             'className' => $className,
-            'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
             'imports' => $this->yii3SortedImports($useStatements, $ruleImports, $sourceImports),
             'classAttributes' => $classAttributes,
             'libAbstractInput' => $this->yii3Lib('AbstractInput'),
             'implements' => $implements,
-            'redeclaresUnionMemberList' => $this->redeclaresUnionMemberList($className),
+            'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
             'params' => $parameters,
             'temporalParams' => $temporalParams,
             'shapedParams' => $shapedParams,
-            'interpreterTraitUse' => $this->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
+            'interpreterTraitUse' => $this->interpreter->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
             'payloadReadsBlock' => $payloadReads,
             'listShapeBlock' => $listShapeBlock,
@@ -577,7 +655,7 @@ trait RendersYii3Dto
     private function yii3IntegerRangeMethodBody(): string
     {
         $method = self::YII3_INTEGER_RANGE_METHOD;
-        $message = $this->phpStringLiteral('{Property} must be within the integer range (' . PHP_INT_MIN . ' to ' . PHP_INT_MAX . ').');
+        $message = $this->emission->phpStringLiteral('{Property} must be within the integer range (' . PHP_INT_MIN . ' to ' . PHP_INT_MAX . ').');
 
         return <<<PHP
                 /**
@@ -632,7 +710,7 @@ trait RendersYii3Dto
     private function yii3MultipleOfMethodBody(string $spelledDivisor, string $divisor): string
     {
         $method = self::YII3_MULTIPLE_OF_METHOD . $spelledDivisor;
-        $message = $this->phpStringLiteral('{Property} must be a multiple of ' . $divisor . '.');
+        $message = $this->emission->phpStringLiteral('{Property} must be a multiple of ' . $divisor . '.');
 
         return <<<PHP
                 /**
@@ -775,7 +853,7 @@ trait RendersYii3Dto
         if ($source === null && $property['openApiName'] !== $property['name']) {
             $ruleImports[] = 'Yiisoft\Hydrator\Attribute\Parameter\Data';
             $attributes[] = '#[' . $this->yii3Lib('Data')
-                . '(' . $this->phpStringLiteral(addcslashes($property['openApiName'], '\.')) . ')]';
+                . '(' . $this->emission->phpStringLiteral(addcslashes($property['openApiName'], '\.')) . ')]';
         }
 
         foreach ($this->yii3ValidationAttributes($property, $ruleImports) as $attribute) {
@@ -793,11 +871,11 @@ trait RendersYii3Dto
             // The ITEMS of a temporal container stay strings in this mode — `#[ToDateTime]` cannot
             // convert them (see the attribute emitter), so promising `DateTimeImmutable` here would
             // be a docblock the object never honours.
-            $docType = $this->formatDocblockTypeForNamespace($this->yii3HeldDocType($type), $namespace);
-            $createDocType = $this->formatDocblockTypeForNamespace($this->yii3HeldDocType($type, asBuilt: true), $namespace);
+            $docType = $this->emission->formatDocblockTypeForNamespace($this->yii3HeldDocType($type), $namespace);
+            $createDocType = $this->emission->formatDocblockTypeForNamespace($this->yii3HeldDocType($type, asBuilt: true), $namespace);
             $type = 'array';
         } else {
-            $type = $this->formatPhpTypeForNamespace($type, $namespace);
+            $type = $this->emission->formatPhpTypeForNamespace($type, $namespace);
             // A union interface cannot be built by the hydrator: a property typed by one stayed unfilled
             // and a request carrying it was refused as missing it. It holds the decoded array instead —
             // the interpreter picks the branch and checks it — or the member `create()` was given.
@@ -876,7 +954,7 @@ trait RendersYii3Dto
             $useStatements[] = 'Psr\Http\Message\UploadedFileInterface';
             $sourceImports[] = 'Yiisoft\Input\Http\Attribute\Parameter\UploadedFiles';
             $attributes[] = '#[' . $this->yii3Lib('UploadedFiles')
-                . '(' . $this->phpStringLiteral($property['openApiName']) . ')]';
+                . '(' . $this->emission->phpStringLiteral($property['openApiName']) . ')]';
         }
 
         // A generated class from ANOTHER namespace has to be imported, or the emitted file names a
@@ -888,15 +966,15 @@ trait RendersYii3Dto
             $referenced = ltrim(preg_replace('/^\??(?:array|list)<|>$/', '', $referenced) ?? '', '\?');
             if (
                 $referenced === ''
-                || (!array_key_exists($referenced, $this->dtoSchemas) && !array_key_exists($referenced, $this->enumSchemas))
+                || (!array_key_exists($referenced, $this->run->dtoSchemas) && !array_key_exists($referenced, $this->run->enumSchemas))
             ) {
                 continue;
             }
-            $this->appendImportForClass($useStatements, $referenced, $namespace, $property['name']);
+            $this->emission->appendImportForClass($useStatements, $referenced, $namespace, $property['name']);
         }
         // The value class of a map of maps sits deeper than the item-type strip above reaches.
-        foreach ($this->generatedClassesNamedByType($property['type']) as $nested) {
-            $this->appendImportForClass($useStatements, $nested, $namespace, $property['name']);
+        foreach ($this->emission->generatedClassesNamedByType($property['type']) as $nested) {
+            $this->emission->appendImportForClass($useStatements, $nested, $namespace, $property['name']);
         }
 
         // `mixed` is refused by the hydrator — measured: a `mixed` property, readonly or not, is left
@@ -915,7 +993,7 @@ trait RendersYii3Dto
         //
         // `?` cannot be combined with a union: `?int|string` is a parse error, which a nullable
         // oneOf produced. A union takes an explicit `|null` instead.
-        $nullable = $property['nullable'] || !$this->propertyIsRequiredOnInput($property);
+        $nullable = $property['nullable'] || !$this->unions->propertyIsRequiredOnInput($property);
         // A union that already admits null takes nothing: `string|int|null` plus `|null` is
         // "Duplicate type null is redundant", a fatal at load time — which the free-form union hit
         // the moment it was introduced.
@@ -967,10 +1045,10 @@ trait RendersYii3Dto
         // enum does not list stays as it came. Every other mode gives the case.
         $unionEnum = $this->yii3UnionEnumMember($property['type']);
         if ($unionEnum !== null && !$wireBoolean) {
-            $enumClass = $this->formatPhpTypeForNamespace($unionEnum, $namespace);
+            $enumClass = $this->emission->formatPhpTypeForNamespace($unionEnum, $namespace);
             $getterValue = sprintf(
                 '(is_%1$s($this->%2$s) ? (%3$s::tryFrom($this->%2$s) ?? $this->%2$s) : $this->%2$s)',
-                $this->enumSchemas[$unionEnum]['type'] === 'int' ? 'int' : 'string',
+                $this->run->enumSchemas[$unionEnum]['type'] === 'int' ? 'int' : 'string',
                 $property['name'],
                 $enumClass,
             );
@@ -996,9 +1074,9 @@ trait RendersYii3Dto
         // and `create()` takes cases and stores their values. Every other mode hands out cases.
         $enumItem = $this->yii3EnumContainerItem($property['type']);
         if ($enumItem !== null) {
-            $enumClass = $this->formatPhpTypeForNamespace($enumItem['enum'], $namespace);
-            $backing = $this->enumSchemas[$enumItem['enum']]['type'];
-            $getterDocType = $this->formatDocblockTypeForNamespace(ltrim($property['type'], '?'), $namespace);
+            $enumClass = $this->emission->formatPhpTypeForNamespace($enumItem['enum'], $namespace);
+            $backing = $this->run->enumSchemas[$enumItem['enum']]['type'];
+            $getterDocType = $this->emission->formatDocblockTypeForNamespace(ltrim($property['type'], '?'), $namespace);
             $createDocType = $getterDocType;
             $getterValue = $enumItem['nullableItem']
                 ? sprintf('array_map(static fn(?%2$s $item): ?%3$s => $item === null ? null : %3$s::from($item), $this->%1$s)', $property['name'], $backing, $enumClass)
@@ -1040,7 +1118,7 @@ trait RendersYii3Dto
         // Its default is therefore a fresh `stdClass` — a value no such property can hold, and no class of
         // ours: left out, the key stays absent; `null` is written. The docblock keeps the real type.
         $createType = $wireBoolean ? ($nullable ? '?bool' : 'bool') : $enumPropertyType;
-        $createMarker = $schemaNullable && !$this->propertyIsRequiredOnInput($property);
+        $createMarker = $schemaNullable && !$this->unions->propertyIsRequiredOnInput($property);
         $createMarkerType = null;
         if ($createMarker) {
             $useStatements[] = 'stdClass';
@@ -1051,7 +1129,7 @@ trait RendersYii3Dto
         // properties itself — so a REQUIRED property needs the same marker: null may be a value it holds,
         // and left out it must stay absent for the validator to report, as a payload without the key.
         $constructorMarkerType = $createMarkerType;
-        if (!$createMarker && $this->propertyIsRequiredOnInput($property)) {
+        if (!$createMarker && $this->unions->propertyIsRequiredOnInput($property)) {
             $constructorMarkerType = match (true) {
                 $createType === 'mixed' => 'mixed',
                 str_starts_with($createType, '?') => substr($createType, 1) . '|null',
@@ -1097,7 +1175,7 @@ trait RendersYii3Dto
             'attributes' => $attributes,
             'declaration' => 'public readonly ' . $declaredType . ' $' . $property['name'] . ';',
             'docType' => $docType,
-            'tracksPresence' => !$this->propertyIsRequiredOnInput($property),
+            'tracksPresence' => !$this->unions->propertyIsRequiredOnInput($property),
             'propertyType' => $propertyType,
             'name' => $property['name'],
             'openApiName' => $property['openApiName'],
@@ -1119,7 +1197,7 @@ trait RendersYii3Dto
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
             'writeOnly' => ($property['writeOnly'] ?? false) === true || ($property['readOnly'] ?? false) === true,
             'temporalFormat' => $this->yii3TemporalFormat($property, $propertyType),
-            'wireShape' => $this->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []),
+            'wireShape' => $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []),
         ];
     }
 
@@ -1207,12 +1285,12 @@ trait RendersYii3Dto
     {
         if (($property['inPath'] ?? false) === true) {
             $sourceImports[] = 'Yiisoft\Input\Http\Attribute\Parameter\Request';
-            return '#[' . $this->yii3Lib('Request') . '(' . $this->phpStringLiteral($property['openApiName']) . ')]';
+            return '#[' . $this->yii3Lib('Request') . '(' . $this->emission->phpStringLiteral($property['openApiName']) . ')]';
         }
 
         if (($property['inQuery'] ?? false) === true) {
             $sourceImports[] = 'Yiisoft\Input\Http\Attribute\Parameter\Query';
-            return '#[' . $this->yii3Lib('Query') . '(' . $this->phpStringLiteral($property['openApiName']) . ')]';
+            return '#[' . $this->yii3Lib('Query') . '(' . $this->emission->phpStringLiteral($property['openApiName']) . ')]';
         }
 
         return null;
@@ -1240,11 +1318,11 @@ trait RendersYii3Dto
     private function yii3ParameterListReader(array $property, array &$sourceImports): array
     {
         $item = $this->yii3ListItemTypeOf($property['type']);
-        if ($item === null || $this->isMapType(ltrim($property['type'], '?'))) {
+        if ($item === null || $this->unions->isMapType(ltrim($property['type'], '?'))) {
             return [];
         }
         $item = ltrim($item, '?');
-        if (!in_array($item, ['int', 'float', 'bool', 'string'], true) && !array_key_exists($item, $this->enumSchemas)) {
+        if (!in_array($item, ['int', 'float', 'bool', 'string'], true) && !array_key_exists($item, $this->run->enumSchemas)) {
             return [];
         }
 
@@ -1269,7 +1347,7 @@ trait RendersYii3Dto
         $sourceImports[] = self::YII3_LIBRARY_CLASSES['WhenNull'];
         $arguments = $separator === null
             ? 'splitResolvedValue: false, removeEmpty: true'
-            : 'separator: ' . $this->phpStringLiteral($separator);
+            : 'separator: ' . $this->emission->phpStringLiteral($separator);
 
         return [
             sprintf(
@@ -1320,7 +1398,7 @@ trait RendersYii3Dto
         // And through an `allOf` whose parts disagree on `type`: no value satisfies it, and the part the
         // property is declared as is what lets the raw rule below refuse what the cast would drop.
         $declaredType = $constraints['type']
-            ?? $this->foldScalarAllOfConstraints($constraints)['type']
+            ?? $this->interpreter->foldScalarAllOfConstraints($constraints)['type']
             ?? $this->yii3TypeBesideANullMember($constraints)
             ?? $this->yii3TypeOfAnAllOfPartDeclared(constraints: $constraints, phpType: $property['type']);
         $typeRule = is_string($declaredType)
@@ -1334,7 +1412,7 @@ trait RendersYii3Dto
         // keyword says nothing about it — `Length` refused `12` beside no `type`. Only what `type` pins
         // gets a rule; `yii3NativelyCoveredKeywords()` reads the same view, so the rest stays with the
         // interpreter, which applies each keyword to its own type.
-        $ruleConstraints = $this->withoutKeywordsTheTypeDoesNotPin(schema: $constraints, phpType: $property['type']);
+        $ruleConstraints = $this->parts->withoutKeywordsTheTypeDoesNotPin(schema: $constraints, phpType: $property['type']);
         // The scalar rules are collected first and rendered below: on a property the hydrator turns into
         // a generated backed enum they would judge the enum OBJECT, and `GreaterThanOrEqual(0)` or
         // `Length(min: 1)` refused every case of `{type: integer, minimum: 0, enum: [1, 2]}` — the
@@ -1361,7 +1439,7 @@ trait RendersYii3Dto
         }
 
         $pattern = $ruleConstraints['pattern'] ?? null;
-        if (is_string($pattern) && $pattern !== '' && $this->patternCompiles($pattern)) {
+        if (is_string($pattern) && $pattern !== '' && $this->interpreter->patternCompiles($pattern)) {
             $scalarRules[] = ['rule' => 'Regex', 'arguments' => [$this->yii3RegexLiteral($pattern)]];
         }
 
@@ -1374,7 +1452,7 @@ trait RendersYii3Dto
             $scalarRules[] = ['rule' => self::YII3_FORMAT_RULES[$format], 'arguments' => []];
         }
 
-        $enum = $this->enumSchemas[ltrim($property['type'], '?')] ?? null;
+        $enum = $this->run->enumSchemas[ltrim($property['type'], '?')] ?? null;
         if ($enum === null) {
             foreach ($scalarRules as ['rule' => $rule, 'arguments' => $arguments]) {
                 $attributes[] = $this->yii3Rule($rule, $arguments, $ruleImports);
@@ -1446,7 +1524,7 @@ trait RendersYii3Dto
                 // Nor beside a generated class — one or several — which arrives as an array `ToString`
                 // would empty. The `array` the property declares beside two classes is added after
                 // `$property['type']` was made, so the check above does not see it.
-                && !$this->unionHasGeneratedClassMember($property['type'])
+                && !$this->parts->unionHasGeneratedClassMember($property['type'])
                 && !($property['schemaNullable'] ?? $property['nullable'])
             ) {
                 $ruleImports[] = 'Yiisoft\Hydrator\Attribute\Parameter\ToString';
@@ -1516,7 +1594,7 @@ trait RendersYii3Dto
         // (the interpreter reports that one), so the raw null is refused. An optional property is
         // nullable in PHP and keeps its null, which the interpreter refuses itself.
         $schemaNullable = $property['schemaNullable'] ?? $property['nullable'];
-        $refusesNull = $this->propertyIsRequiredOnInput($property) && !$schemaNullable;
+        $refusesNull = $this->unions->propertyIsRequiredOnInput($property) && !$schemaNullable;
         // An OPTIONAL object or enum the schema does not let be null is the exception: the interpreter
         // leaves both to their class, so nothing refused `{"widget": null}` and it was written back as
         // null. The raw rule is the one check that sees it; a missing key is still skipped.
@@ -1544,8 +1622,8 @@ trait RendersYii3Dto
             && !$schemaNullable
             && !$isParameter
             && ($memberRules !== null
-                || array_key_exists($heldClass, $this->enumSchemas)
-                || (array_key_exists($heldClass, $this->dtoSchemas) && !$this->yii3IsUnionInterface($heldClass))
+                || array_key_exists($heldClass, $this->run->enumSchemas)
+                || (array_key_exists($heldClass, $this->run->dtoSchemas) && !$this->yii3IsUnionInterface($heldClass))
                 // An object held as an `array` — `properties: {}`, `anyOf: [$ref Closed]` — no less.
                 || $this->yii3SchemaPinsObject($constraints))
         ) {
@@ -1573,7 +1651,7 @@ trait RendersYii3Dto
                     'rule' => 'AnyRule',
                     'arguments' => [
                         '[' . implode(', ', array_keys($memberRules)) . ']',
-                        'message: ' . $this->phpStringLiteral($message),
+                        'message: ' . $this->emission->phpStringLiteral($message),
                     ],
                 ]],
                 skip: $skip,
@@ -1644,15 +1722,15 @@ trait RendersYii3Dto
         $heldType = ltrim($property['type'], '?');
         // Not for a union of types (`string|array<int>`): a scalar is one of its members. The `|` is
         // looked for outside the generics only — `array<int, array<int, float|int>>` is one list.
-        $holdsArray = count($this->unionMembersBesideNull($heldType)) === 1 && (
+        $holdsArray = count($this->unions->unionMembersBesideNull($heldType)) === 1 && (
             str_contains($heldType, '<')
             || $heldType === 'array'
-            || array_key_exists($heldType, $this->dtoSchemas)
+            || array_key_exists($heldType, $this->run->dtoSchemas)
             || $this->yii3IsUnionInterface($heldType)
         );
         $rawRules = [];
         if ($holdsArray && !$isParameter) {
-            $isList = str_contains($heldType, '<') && !$this->isMapType($heldType);
+            $isList = str_contains($heldType, '<') && !$this->unions->isMapType($heldType);
             $itemType = $this->yii3ArrayItemType($property);
             $itemClass = $itemType === null ? null : ltrim($itemType, '?');
             $listOfObjects = $isList && $itemClass !== null && $this->isGeneratedDtoType($itemClass) && !$this->yii3IsUnionInterface($itemClass);
@@ -1719,7 +1797,7 @@ trait RendersYii3Dto
         return [
             'rule' => 'Nested',
             'arguments' => [
-                '[' . implode(', ', array_map(fn(string $name): string => $this->phpStringLiteral($name) . ' => ' . $anyValue, $names)) . ']',
+                '[' . implode(', ', array_map(fn(string $name): string => $this->emission->phpStringLiteral($name) . ' => ' . $anyValue, $names)) . ']',
                 'requirePropertyPath: true',
                 "noPropertyPathMessage: 'Property \"{path}\" is required in {property}.'",
             ],
@@ -1761,11 +1839,11 @@ trait RendersYii3Dto
      */
     private function yii3UndeclaredRequiredNames(string $heldType, array $constraints): array
     {
-        if ($this->yii3IsUnionInterface($this->shortClassName($heldType))) {
+        if ($this->yii3IsUnionInterface(PhpEmission::shortClassName($heldType))) {
             return [];
         }
 
-        return $this->undeclaredRequiredNamesOfHeldClass(heldType: $heldType, constraints: $constraints);
+        return $this->parts->undeclaredRequiredNamesOfHeldClass(heldType: $heldType, constraints: $constraints);
     }
 
     /**
@@ -1802,21 +1880,6 @@ trait RendersYii3Dto
         }
 
         return false;
-    }
-
-    /**
-     * One `#[Validate]`: hydrator-validator's check of the RAW value, before the hydrator casts it.
-     *
-     * @param array<int, string> $arguments
-     * @param array<int, string> $ruleImports
-     */
-    private function yii3RawRule(string $rule, array $arguments, string $skip, array &$ruleImports): string
-    {
-        return $this->yii3RawRuleChain(
-            rules: [['rule' => $rule, 'arguments' => $arguments]],
-            skip: $skip,
-            ruleImports: $ruleImports,
-        );
     }
 
     /**
@@ -1888,7 +1951,7 @@ trait RendersYii3Dto
         if (is_string($format)) {
             return [$format];
         }
-        if ($depth >= self::SHAPE_PROBE_DEPTH) {
+        if ($depth >= DocumentLoader::SHAPE_PROBE_DEPTH) {
             return [];
         }
         $named = [];
@@ -1920,7 +1983,7 @@ trait RendersYii3Dto
     private function yii3TemporalParserRule(array $temporalFormats, string $propertyName, array &$ruleImports): array
     {
         $kind = $temporalFormats === ['time'] ? 'time' : 'date';
-        $message = $this->phpStringLiteral(sprintf('%s must be a %s.', ucfirst($propertyName), $kind));
+        $message = $this->emission->phpStringLiteral(sprintf('%s must be a %s.', ucfirst($propertyName), $kind));
         // Each alternative is a rule expression, or the rules of a `Composite` that must all pass.
         $alternatives = [];
         foreach ($temporalFormats as $temporalFormat) {
@@ -1935,7 +1998,7 @@ trait RendersYii3Dto
                 // Its digits AND its calendar: the pattern first, then the parser.
                 $alternatives[] = ['composite' => $this->yii3PatternThenRule(
                     pattern: self::YII3_STRICT_DATE_PATTERN,
-                    message: $this->phpStringLiteral(sprintf('%s must be a date.', ucfirst($propertyName))),
+                    message: $this->emission->phpStringLiteral(sprintf('%s must be a date.', ucfirst($propertyName))),
                     rule: $this->yii3Lib($dateRule, $fqcn),
                     ruleArguments: [sprintf("format: 'php:%s'", self::YII3_TEMPORAL_WIRE_FORMATS[$temporalFormat][0])],
                     ruleImports: $ruleImports,
@@ -1950,7 +2013,7 @@ trait RendersYii3Dto
                 $anyRuleFqcn = $this->yii3RuleClass('AnyRule');
                 $ruleImports[] = $anyRuleFqcn;
                 $alternatives[] = ['composite' => $this->yii3PatternThenRule(
-                    pattern: self::RFC3339_DATE_TIME_PATTERN,
+                    pattern: SchemaInterpreterRenderer::RFC3339_DATE_TIME_PATTERN,
                     message: $message,
                     rule: $this->yii3Lib('AnyRule', $anyRuleFqcn),
                     ruleArguments: ['[' . implode(', ', $parsers) . ']', 'message: ' . $message],
@@ -2006,7 +2069,7 @@ trait RendersYii3Dto
         return sprintf(
             '[new %s(%s, message: %s), new %s(%s)]',
             $this->yii3Lib('Regex', $regexFqcn),
-            $this->phpStringLiteral($pattern),
+            $this->emission->phpStringLiteral($pattern),
             $message,
             $rule,
             implode(', ', [...$ruleArguments, 'skipOnError: true']),
@@ -2056,7 +2119,7 @@ trait RendersYii3Dto
 
             // An enum member is one of its values, sent as the JSON scalar it is: without it the whole
             // union went unchecked and the cast turned `true` into the `"1"` a string branch accepts.
-            $enum = $this->enumSchemas[$member] ?? null;
+            $enum = $this->run->enumSchemas[$member] ?? null;
             if ($enum !== null) {
                 $inFqcn = $this->yii3RuleClass('In');
                 $ruleImports[] = $inFqcn;
@@ -2068,11 +2131,11 @@ trait RendersYii3Dto
             // A class or a list member is an array on the wire, and nothing else is: a scalar the cast
             // would turn into the class, or into `true` for `array|bool`, is refused here. The class's own
             // keywords are `Nested`'s, the list's the interpreter's.
-            $isGeneratedClass = array_key_exists($this->shortClassName($member), $this->dtoSchemas) && !$this->yii3IsUnionInterface($member);
+            $isGeneratedClass = array_key_exists(PhpEmission::shortClassName($member), $this->run->dtoSchemas) && !$this->yii3IsUnionInterface($member);
             // A union interface member is held as the decoded object (`renderYii3Parameter()`): an
             // object on the wire as well, its members the interpreter's. Without a rule for it the
             // union went unchecked, and the cast made `7` the `"7"` a string member accepts.
-            $isUnionInterface = array_key_exists($this->shortClassName($member), $this->dtoSchemas) && $this->yii3IsUnionInterface($member);
+            $isUnionInterface = array_key_exists(PhpEmission::shortClassName($member), $this->run->dtoSchemas) && $this->yii3IsUnionInterface($member);
             $scalar = match (true) {
                 $member === 'int' => ['Integer', 'an integer'],
                 $member === 'float' => ['Number', 'a number'],
@@ -2197,7 +2260,7 @@ trait RendersYii3Dto
                 $listed[] = $this->yii3NumberLiteral($value);
                 // JSON has one number type: `3.0` IS the 3 the enum lists, decoded to a float.
                 if (is_int($value)) {
-                    $listed[] = $this->numericLiteral((float)$value);
+                    $listed[] = PhpEmission::numericLiteral((float)$value);
                 }
             }
             $inFqcn = $this->yii3RuleClass('In');
@@ -2396,7 +2459,7 @@ trait RendersYii3Dto
         // judges the class by its attributes; an enum member is held as its backing scalar, which `In`
         // takes; a plain `array` member is the list `Each` takes. Before, any of the three beside the
         // class left the class unchecked: `{"elk": {"cat": "ga"}}` passed a `maxLength: 1` of the class.
-        $unionClass = $this->unionClassBesideScalars($property['type']);
+        $unionClass = $this->parts->unionClassBesideScalars($property['type']);
         // Beside `bool` the class is held as the decoded array (see `renderYii3Parameter()`), which
         // `Nested` refuses; the interpreter checks it against the class's branch.
         if ($unionClass !== null && $this->yii3UnionClassBesideBool($property['type'])) {
@@ -2407,7 +2470,7 @@ trait RendersYii3Dto
             foreach ($this->yii3TypeMembers($property['type']) as $member) {
                 // The hydrator keeps an enum member as its backing scalar, which `Nested` refused:
                 // `oneOf: [{type: string}, {type: integer, enum: [8]}, {type: object}]` turned `8` away.
-                $enum = $this->enumSchemas[$member] ?? null;
+                $enum = $this->run->enumSchemas[$member] ?? null;
                 if ($enum !== null) {
                     $inFqcn = $this->yii3RuleClass('In');
                     $ruleImports[] = $inFqcn;
@@ -2446,7 +2509,7 @@ trait RendersYii3Dto
             $ruleImports[] = 'Yiisoft\Hydrator\Attribute\Parameter\Collection';
 
             return [
-                '#[' . $this->yii3Lib('Collection') . '(' . $this->shortClassName($itemType) . '::class)]',
+                '#[' . $this->yii3Lib('Collection') . '(' . PhpEmission::shortClassName($itemType) . '::class)]',
                 $this->yii3Rule('Each', ['new Nested()'], $ruleImports),
             ];
         }
@@ -2482,7 +2545,7 @@ trait RendersYii3Dto
         // nested `Tag` carrying `#[FromBody]` re-read the WHOLE request body instead of the nested
         // value it was being hydrated from, so its constructor was never satisfied and the enclosing
         // object failed with "cannot be instantiated because it has 2 required parameters".
-        if (array_key_exists($className, $this->requestPayloadClasses)) {
+        if (array_key_exists($className, $this->run->requestPayloadClasses)) {
             $attribute = $allQuery ? 'FromQuery' : 'FromBody';
             $sourceImports[] = 'Yiisoft\Input\Http\Attribute\Data\\' . $attribute;
             $attributes[] = '#[' . $attribute . ']';
@@ -2526,28 +2589,28 @@ trait RendersYii3Dto
         $mapping = [];
         $soleUnion = $members !== [];
         foreach ($members as $member) {
-            if (count($this->implementedUnionInterfaces($member, $this->discriminatorBaseForMember($member))) !== 1) {
+            if (count($this->parts->implementedUnionInterfaces($member, $this->inheritance->discriminatorBaseForMember($member))) !== 1) {
                 $soleUnion = false;
             }
         }
         if ($soleUnion) {
             foreach ($discriminator['mapping'] ?? [] as $value => $member) {
-                $this->appendImportForClass($imports, $member, $namespace, $className);
-                $mapping[$value] = $this->shortClassName($member);
+                $this->emission->appendImportForClass($imports, $member, $namespace, $className);
+                $mapping[$value] = PhpEmission::shortClassName($member);
             }
         }
         // An undiscriminated union names its members instead, for the same caller to try them in turn; a
         // member of two such unions redeclares the constant (`redeclaresUnionMemberList()`).
-        $memberList = $discriminator === null ? $this->undiscriminatedUnionMemberList($className, $unionTypes) : null;
+        $memberList = $discriminator === null ? $this->parts->undiscriminatedUnionMemberList($className, $unionTypes) : null;
         foreach ($memberList['members'] ?? [] as $member) {
-            $this->appendImportForClass($imports, $member, $namespace, $className);
+            $this->emission->appendImportForClass($imports, $member, $namespace, $className);
         }
         // Every member is a data set, a rules provider and JSON-serializable, so the interface says so: code taking "any
         // generated object" by `DataSetInterface` refused a union-typed response, which is one of them.
         $extends = [];
         foreach (['DataSetInterface' => 'Yiisoft\Validator\DataSetInterface', 'RulesProviderInterface' => 'Yiisoft\Validator\RulesProviderInterface', 'JsonSerializable' => 'JsonSerializable'] as $short => $fqcn) {
             $extends[] = $this->yii3Lib($short);
-            if (!$this->namespaceDeclaresClass($short, $this->yii3RenderNamespace)) {
+            if (!$this->emission->namespaceDeclaresClass($short, $this->yii3RenderNamespace)) {
                 $imports[] = $fqcn;
             }
         }
@@ -2558,7 +2621,7 @@ trait RendersYii3Dto
         );
         sort($imports);
 
-        return $this->renderPhpTemplate('dto.yii3.php.twig', [
+        return $this->emission->renderPhpTemplate('dto.yii3.php.twig', [
             'imports' => array_values(array_unique($imports)),
             'interfaceExtends' => $extends,
             'interfaceGetters' => $interfaceGetters,
@@ -2566,21 +2629,21 @@ trait RendersYii3Dto
             'unionMemberList' => $memberList === null ? null : [
                 'keyword' => $memberList['keyword'],
                 'members' => array_map(
-                    callback: fn(string $member): string => $this->shortClassName($member),
+                    callback: fn(string $member): string => PhpEmission::shortClassName($member),
                     array: $memberList['members'],
                 ),
             ],
             'namespace' => $namespace,
             'className' => $className,
-            'classDeprecated' => $this->deprecatedByClass[$className] ?? false,
-            'sourceEndpoint' => $this->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->resolveSpecLink($className),
-            'sourceRelated' => $this->relatedByClass[$className] ?? null,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
             // A non-null `unionMembers` is what selects the interface branch of the template — the
             // same switch `dto.symfony.php.twig` uses, so the two modes read alike.
             'unionMembers' => array_map(
-                callback: fn(string $member): string => $this->shortClassName($member),
+                callback: fn(string $member): string => PhpEmission::shortClassName($member),
                 array: $members,
             ),
             'discriminatorProperty' => $discriminator === null ? null : $discriminator['propertyName'],
@@ -2606,12 +2669,12 @@ trait RendersYii3Dto
         $shared = null;
         $sharedImports = [];
         foreach ($members as $member) {
-            if (!array_key_exists($member, $this->dtoSchemas) || $this->yii3IsUnionInterface($member)) {
+            if (!array_key_exists($member, $this->run->dtoSchemas) || $this->yii3IsUnionInterface($member)) {
                 return [];
             }
 
             $getters = [];
-            foreach ($this->flattenedProperties($member, []) as $property) {
+            foreach ($this->parts->flattenedProperties($member, []) as $property) {
                 $ruleImports = [];
                 $sourceImports = [];
                 $useStatements = [];
@@ -2668,8 +2731,8 @@ trait RendersYii3Dto
     private function yii3ClassesImplementing(string $interface): array
     {
         $implementing = [];
-        foreach (array_keys($this->dtoSchemas) as $className) {
-            if (in_array($interface, $this->implementedUnionInterfaces($className, $this->allOfParentOf($className)), true)) {
+        foreach (array_keys($this->run->dtoSchemas) as $className) {
+            if (in_array($interface, $this->parts->implementedUnionInterfaces($className, $this->parts->allOfParentOf($className)), true)) {
                 $implementing[] = $className;
             }
         }
@@ -2691,7 +2754,7 @@ trait RendersYii3Dto
      */
     private function renderYii3InterpreterBlock(array $constraints): array
     {
-        $consts = $this->renderInterpreterConstants(constraints: $constraints);
+        $consts = $this->interpreter->renderInterpreterConstants(constraints: $constraints);
         if ($consts === '') {
             return ['consts' => '', 'methods' => '', 'entered' => false];
         }
@@ -2744,11 +2807,11 @@ trait RendersYii3Dto
     }
 PHP;
 
-        return $this->renderInterpreterTraitFile(
+        return $this->interpreter->renderInterpreterTraitFile(
             namespace: $namespace,
             purpose: ' * The OpenAPI schema interpreter of the yii3-mode DTOs: it checks what the rule attributes cannot'
                 . "\n * say — `oneOf`, `not`, `if`, a discriminator — through the DTO's class-level `#[Callback]`.",
-            methods: $reporter . "\n\n" . $this->renderEveryInterpreterBranch(
+            methods: $reporter . "\n\n" . $this->interpreter->renderEveryInterpreterBranch(
                 // The payload view hands the interpreter what the object HOLDS — a generated backed enum,
                 // a DateTimeImmutable — not the scalar the client sent.
                 valueKinds: ['enum' => true, 'temporal' => true],
@@ -2831,8 +2894,8 @@ PHP;
         // and the code cannot disagree about which names are the document's.
         $imports = array_values(array_filter(
             array: $imports,
-            callback: fn(string $import): bool => !$this->namespaceDeclaresClass(
-                shortName: $this->shortClassName($import),
+            callback: fn(string $import): bool => !$this->emission->namespaceDeclaresClass(
+                shortName: PhpEmission::shortClassName($import),
                 namespace: $this->yii3RenderNamespace,
             ),
         ));
@@ -2844,13 +2907,13 @@ PHP;
     private function yii3NumberLiteral(mixed $value): string
     {
         return is_float($value) || str_contains((string)$value, '.')
-            ? $this->numericLiteral((float)$value)
+            ? PhpEmission::numericLiteral((float)$value)
             : (string)(int)$value;
     }
 
     private function yii3RegexLiteral(string $pattern): string
     {
-        return $this->phpStringLiteral(DtoServiceSupport::delimitPattern($pattern));
+        return $this->emission->phpStringLiteral(DtoServiceSupport::delimitPattern($pattern));
     }
 
     /**
@@ -2863,7 +2926,7 @@ PHP;
     {
         $this->yii3LibFullyQualified = true;
         try {
-            $methods = rtrim($this->renderTwig('trait.yii3.wire-format.php.twig', []))
+            $methods = rtrim($this->emission->renderTwig('trait.yii3.wire-format.php.twig', []))
                 . "\n\n" . implode("\n\n", [
                     $this->yii3ListShapeMethodBody(),
                     $this->yii3ObjectItemMethodBody(),
@@ -2876,9 +2939,9 @@ PHP;
             $this->yii3LibFullyQualified = false;
         }
 
-        return $this->renderGeneratedTraitFile(
+        return $this->interpreter->renderGeneratedTraitFile(
             namespace: $namespace,
-            traitName: $this->wireFormatTraitName(),
+            traitName: $this->interpreter->wireFormatTraitName(),
             purpose: ' * What the yii3-mode input classes share around their data: the data-set contract the validator'
                 . "\n * reads, the wire form `getData()` and `json_encode()` write, the presence copies, and the raw"
                 . "\n * input checks a property's `#[Callback]` names. The class keeps the constants they read.",
@@ -2898,7 +2961,7 @@ PHP;
         $lines = [];
         foreach ($parameters as $parameter) {
             if ($parameter['payloadRead'] !== null) {
-                $lines[] = sprintf('        %s => %s,', $this->phpStringLiteral($parameter['openApiName']), $this->phpStringLiteral($parameter['payloadRead']));
+                $lines[] = sprintf('        %s => %s,', $this->emission->phpStringLiteral($parameter['openApiName']), $this->emission->phpStringLiteral($parameter['payloadRead']));
             }
         }
         $comment = "    /** OpenAPI name => how the validation payload reads a value it holds otherwise. */\n";
@@ -2953,7 +3016,7 @@ PHP;
                 ...(is_array($merged['required'] ?? null) ? $merged['required'] : []),
                 ...(is_array($branch['required'] ?? null) ? $branch['required'] : []),
             ];
-            $properties = $this->withRestatedPropertySchemas(
+            $properties = $this->parts->withRestatedPropertySchemas(
                 properties: is_array($merged['properties'] ?? null) ? $merged['properties'] : [],
                 restated: is_array($branch['properties'] ?? null) ? $branch['properties'] : [],
             );
@@ -2983,11 +3046,11 @@ PHP;
         // resolving it from the root made generation fail outright with `Referenced OpenAPI file not
         // found`. Introduced with this helper in 2.15.12, measured with a three-file fixture in 2.15.18;
         // runtime mode always used the owning file, which is why only yii3 broke.
-        $className = $this->schemaRefToClassName(
+        $className = $this->registry->schemaRefToClassName(
             ref: $ref,
-            currentSourceFile: $this->getSchemaSourceFile($ownerClass),
+            currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClass),
         );
-        $definition = $this->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas[$className] ?? null;
         if (!is_array($definition)) {
             return [];
         }
@@ -3146,7 +3209,7 @@ PHP;
     {
         // The view `yii3ValidationAttributes()` builds its rules from: a keyword `type` does not pin got
         // no rule, so it is not covered.
-        $schema = $this->withoutKeywordsTheTypeDoesNotPin(schema: $property['constraints'] ?? [], phpType: $property['type']);
+        $schema = $this->parts->withoutKeywordsTheTypeDoesNotPin(schema: $property['constraints'] ?? [], phpType: $property['type']);
         $covered = [];
 
         $unusableLimits = [];
@@ -3162,7 +3225,7 @@ PHP;
             }
             if (array_key_exists($keyword, $schema) && !$this->yii3BoundIsExclusiveByModifier($schema, $keyword)) {
                 // An uncompilable pattern got no rule (see `patternCompiles()`): the interpreter keeps it.
-                if ($keyword === 'pattern' && (!is_string($schema['pattern']) || $schema['pattern'] === '' || !$this->patternCompiles($schema['pattern']))) {
+                if ($keyword === 'pattern' && (!is_string($schema['pattern']) || $schema['pattern'] === '' || !$this->interpreter->patternCompiles($schema['pattern']))) {
                     continue;
                 }
                 $covered[] = $keyword;
@@ -3190,7 +3253,7 @@ PHP;
             is_string($schema['type'] ?? null)
             && array_key_exists($schema['type'], self::YII3_TYPE_RULES)
             && $this->yii3TypeRuleApplies($property)
-            && ($this->propertyIsRequiredOnInput($property) || $this->yii3SchemaAllowsNull($property))
+            && ($this->unions->propertyIsRequiredOnInput($property) || $this->yii3SchemaAllowsNull($property))
         ) {
             $covered[] = 'type';
         }
@@ -3244,7 +3307,7 @@ PHP;
         // For a REQUIRED property the generator's own flag is trustworthy — nothing else can have set
         // it — and it is the only place nullability declared through a `$ref` shows up, since the
         // property's own constraints carry the reference rather than the referenced keywords.
-        return $this->propertyIsRequiredOnInput($property) && $property['nullable'];
+        return $this->unions->propertyIsRequiredOnInput($property) && $property['nullable'];
     }
 
     /**
@@ -3323,7 +3386,7 @@ PHP;
         }
         $ref = $member['$ref'] ?? null;
         if (is_string($ref)) {
-            $alias = $this->nestedScalarRefDefinition($ref, $this->constraintSourceFile ?? $this->rootSpecFile);
+            $alias = $this->nested->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
 
             return is_array($alias) ? $this->yii3MemberScalarType($alias, $depth + 1) : null;
         }
@@ -3391,8 +3454,8 @@ PHP;
             && !str_contains($type, '|')
             && !str_contains($type, '<')
             && $type !== 'DateTimeImmutable'
-            && !array_key_exists($type, $this->enumSchemas)
-            && !array_key_exists($type, $this->dtoSchemas);
+            && !array_key_exists($type, $this->run->enumSchemas)
+            && !array_key_exists($type, $this->run->dtoSchemas);
     }
 
     /**
@@ -3422,24 +3485,24 @@ PHP;
      */
     private function yii3StringWireClasses(): array
     {
-        if ($this->yii3StringWireCache !== null) {
-            return $this->yii3StringWireCache;
+        if ($this->run->yii3StringWireCache !== null) {
+            return $this->run->yii3StringWireCache;
         }
 
         $queue = [];
-        foreach (array_keys($this->dtoSchemas) as $className) {
-            if (array_key_exists($className, $this->textWireComponentClasses($this->yii3DocumentOf($className)))) {
+        foreach (array_keys($this->run->dtoSchemas) as $className) {
+            if (array_key_exists($className, $this->parts->textWireComponentClasses($this->yii3DocumentOf($className)))) {
                 $queue[] = $className;
             }
         }
         // A parameters class and an inline body belong to an operation of this run's own document: no
         // other run writes them. A component sent as a body is among the document's own text wires above.
-        $operationRoots = array_keys($this->parameterPayloadClasses);
-        foreach (array_keys($this->requestPayloadClasses) as $className) {
-            $mediaTypes = $this->requestBodyMediaTypes[$className] ?? [];
+        $operationRoots = array_keys($this->run->parameterPayloadClasses);
+        foreach (array_keys($this->run->requestPayloadClasses) as $className) {
+            $mediaTypes = $this->run->requestBodyMediaTypes[$className] ?? [];
             $jsonOnly = $mediaTypes !== [];
             foreach ($mediaTypes as $mediaType) {
-                $jsonOnly = $jsonOnly && $this->isJsonMediaTypeName($mediaType);
+                $jsonOnly = $jsonOnly && OperationSchemas::isJsonMediaTypeName($mediaType);
             }
             if (!$jsonOnly) {
                 $operationRoots[] = $className;
@@ -3459,28 +3522,28 @@ PHP;
             }
             $reached[$className] = true;
             $next = $this->yii3ClassesImplementing($className);
-            foreach ($this->discriminatorSchemas[$className]['mapping'] ?? [] as $member) {
+            foreach ($this->run->discriminatorSchemas[$className]['mapping'] ?? [] as $member) {
                 $next[] = $member;
             }
-            foreach ($this->getSchemaProperties($className) as $property) {
+            foreach ($this->types->getSchemaProperties($className) as $property) {
                 preg_match_all('/[A-Za-z_][A-Za-z0-9_\\\]*/', $property['type'], $names);
                 foreach ($names[0] as $name) {
-                    $next[] = $this->shortClassName($name);
+                    $next[] = PhpEmission::shortClassName($name);
                 }
             }
-            $schema = $this->dtoSchemas[$className] ?? null;
+            $schema = $this->run->dtoSchemas[$className] ?? null;
             foreach (['oneOf', 'anyOf'] as $keyword) {
                 $branches = is_array($schema) && is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [];
                 foreach ($branches as $branch) {
                     $ref = is_array($branch) ? $branch['$ref'] ?? null : null;
                     if (is_string($ref)) {
-                        $next[] = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->getSchemaSourceFile($className));
+                        $next[] = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
                     }
                 }
             }
             foreach ($next as $nextClass) {
                 if (
-                    array_key_exists($nextClass, $this->dtoSchemas)
+                    array_key_exists($nextClass, $this->run->dtoSchemas)
                     && !array_key_exists($nextClass, $reached)
                     && $this->yii3DocumentOf($nextClass) === $this->yii3DocumentOf($className)
                 ) {
@@ -3489,7 +3552,7 @@ PHP;
             }
         }
 
-        return $this->yii3StringWireCache = $reached;
+        return $this->run->yii3StringWireCache = $reached;
     }
 
     /**
@@ -3498,7 +3561,7 @@ PHP;
      */
     private function yii3DocumentOf(string $className): string
     {
-        return $this->getSchemaSourceFile($className) ?? $this->rootSpecFile ?? '';
+        return $this->shapes->getSchemaSourceFile($className) ?? $this->run->rootSpecFile ?? '';
     }
 
     /**
@@ -3508,11 +3571,11 @@ PHP;
      */
     private function yii3DocumentComponentClasses(string $document): array
     {
-        $components = $this->preparedDocuments[$document]['components'] ?? null;
+        $components = $this->run->preparedDocuments[$document]['components'] ?? null;
         $schemas = is_array($components) && is_array($components['schemas'] ?? null) ? $components['schemas'] : [];
         $classes = [];
         foreach (array_keys($schemas) as $schemaName) {
-            $classes[$this->schemaClassName((string)$schemaName)] = true;
+            $classes[SchemaNames::schemaClassName((string)$schemaName)] = true;
         }
 
         return $classes;
@@ -3608,11 +3671,11 @@ PHP;
 
             $name = $match[0];
             $i += strlen($name);
-            $short = $this->shortClassName(ltrim($name, '\\'));
+            $short = PhpEmission::shortClassName(ltrim($name, '\\'));
             if ($short === 'DateTimeImmutable') {
                 $held .= 'string';
-            } elseif (array_key_exists($short, $this->enumSchemas)) {
-                $held .= $this->enumSchemas[$short]['type'];
+            } elseif (array_key_exists($short, $this->run->enumSchemas)) {
+                $held .= $this->run->enumSchemas[$short]['type'];
             } elseif ($this->isGeneratedDtoType($short) && !($depth === 1 && $short === $builtItem)) {
                 // The hydrator leaves it the decoded JSON; `create()` stores the object it is given.
                 $held .= $asBuilt ? $name : $name . '|array<string, mixed>';
@@ -3679,7 +3742,7 @@ PHP;
             ) {
                 continue;
             }
-            $schema['properties'][$name]['items'] = $this->inlineNestedContainerValidation(schema: $items, belowMaterialization: true);
+            $schema['properties'][$name]['items'] = $this->nested->inlineNestedContainerValidation(schema: $items, belowMaterialization: true);
         }
 
         return $schema;
@@ -3758,8 +3821,8 @@ PHP;
                 $branchRef = is_array($branch) && count($branch) === 1 && is_string($branch['$ref'] ?? null) ? $branch['$ref'] : null;
                 $referencedClass = $branchRef === null
                     ? null
-                    : $this->schemaRefToClassName(ref: $branchRef, currentSourceFile: $this->getSchemaSourceFile($className));
-                if ($branchRef !== null && is_array($this->dtoSchemas[$referencedClass]['allOf'] ?? null)) {
+                    : $this->registry->schemaRefToClassName(ref: $branchRef, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+                if ($branchRef !== null && is_array($this->run->dtoSchemas[$referencedClass]['allOf'] ?? null)) {
                     $branch = $this->yii3ResolvedRefSchema($branchRef, $className);
                 } elseif (is_array($branch)) {
                     // A `$ref` to a union COMPONENT is that union, held as the same array: its members
@@ -3772,12 +3835,12 @@ PHP;
                     continue;
                 }
                 $branch = $this->yii3WithHeldObjectBranchesSpelledOut($branch, $className, $depth + 1);
-                if ($this->interpreterShadowType($branch) !== 'object') {
+                if ($this->interpreter->interpreterShadowType($branch) !== 'object') {
                     $schema[$keyword][$index] = $branch;
 
                     continue;
                 }
-                $schema[$keyword][$index] = $this->inlineNestedContainerValidation(
+                $schema[$keyword][$index] = $this->nested->inlineNestedContainerValidation(
                     schema: $this->yii3WithAllOfFragmentsMerged($branch, $className),
                     belowMaterialization: true,
                 );
@@ -3812,7 +3875,7 @@ PHP;
     {
         // The single-member wrapper `allOf: [{$ref: Mauve}]` names the same component: left as it was,
         // the union stayed the component's and its `allOf`-built object member was cut to `{type: object}`.
-        $ref = $this->referenceOrSingleRefAllOf($propertySchema);
+        $ref = $this->shapes->referenceOrSingleRefAllOf($propertySchema);
         $nullable = $this->schemaClassifier->honoursNullable($propertySchema);
         if ($ref === null) {
             return $propertySchema;
@@ -3828,8 +3891,8 @@ PHP;
                 return $propertySchema;
             }
         }
-        $componentClass = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->getSchemaSourceFile($className));
-        $definition = $this->dtoSchemas[$componentClass] ?? null;
+        $componentClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+        $definition = $this->run->dtoSchemas[$componentClass] ?? null;
         if (!is_array($definition) || (!is_array($definition['oneOf'] ?? null) && !is_array($definition['anyOf'] ?? null))) {
             return $propertySchema;
         }
@@ -3929,7 +3992,7 @@ PHP;
     {
         $constraints = $property['constraints'] ?? [];
         if (
-            $this->unionClassBesideScalars($property['type']) === null
+            $this->parts->unionClassBesideScalars($property['type']) === null
             || (!is_array($constraints['oneOf'] ?? null) && !is_array($constraints['anyOf'] ?? null))
         ) {
             return false;
@@ -3951,7 +4014,7 @@ PHP;
      */
     private function yii3HoldsUnionInterfaceAsArray(string $phpType): bool
     {
-        $unionClass = $this->unionClassBesideScalars($phpType);
+        $unionClass = $this->parts->unionClassBesideScalars($phpType);
 
         return $unionClass !== null && $this->yii3IsUnionInterface($unionClass);
     }
@@ -3963,11 +4026,11 @@ PHP;
      */
     private function yii3HoldsUnionClassAsArray(string $phpType): bool
     {
-        $unionClass = $this->unionClassBesideScalars($phpType);
+        $unionClass = $this->parts->unionClassBesideScalars($phpType);
 
         return $unionClass !== null
             && !$this->yii3IsUnionInterface($unionClass)
-            && ($this->unionHasArrayMember($phpType) || $this->yii3UnionClassBesideBool($phpType));
+            && ($this->parts->unionHasArrayMember($phpType) || $this->yii3UnionClassBesideBool($phpType));
     }
 
     /**
@@ -4003,15 +4066,15 @@ PHP;
                 // to a LIST component likewise: its items, a discriminated union held as decoded arrays,
                 // were left `type: array` where the inline `items: {$ref: Shape}` got the members. Not
                 // beside sibling keywords, which read the target as an in-place applicator.
-                $mapRef = $this->referenceOrSingleRefAllOf($property);
-                $bareListRef = $mapRef !== null && $this->isAnnotatedReference($property) && $this->arrayAliasDefinition($mapRef) !== null;
-                if ($mapRef !== null && ($this->mapComponentDefinition($mapRef) !== null || $bareListRef)) {
-                    $property = $this->inlineArrayAliasForConstraints($property);
-                } elseif ($mapRef !== null && !array_key_exists('items', $property) && $this->arrayAliasDefinition($mapRef) !== null) {
+                $mapRef = $this->shapes->referenceOrSingleRefAllOf($property);
+                $bareListRef = $mapRef !== null && SchemaBranches::isAnnotatedReference($this->schemaClassifier, $property) && $this->registry->arrayAliasDefinition($mapRef) !== null;
+                if ($mapRef !== null && ($this->shapes->mapComponentDefinition($mapRef) !== null || $bareListRef)) {
+                    $property = $this->nested->inlineArrayAliasForConstraints($property);
+                } elseif ($mapRef !== null && !array_key_exists('items', $property) && $this->registry->arrayAliasDefinition($mapRef) !== null) {
                     // Beside sibling keywords the reference stays the applicator it is, but its `items`
                     // judge every item all the same: `{$ref: Shelf, maxItems: 2}` of a list of a nullable
                     // union held its items as decoded arrays, and checked none of them.
-                    $aliasItems = $this->inlineArrayAliasForConstraints($property)['items'] ?? null;
+                    $aliasItems = $this->nested->inlineArrayAliasForConstraints($property)['items'] ?? null;
                     if (is_array($aliasItems)) {
                         $property['items'] = $aliasItems;
                     }
@@ -4025,16 +4088,16 @@ PHP;
                         $property[$container] = $union;
                         continue;
                     }
-                    $ref = $this->referenceOrSingleRefAllOf($property[$container]);
+                    $ref = $this->shapes->referenceOrSingleRefAllOf($property[$container]);
                     // An inline object value is held as decoded too, so an enum or a `$ref` under it
                     // has no class to check it either.
                     $heldRaw = $ref !== null
-                        ? $this->nestedObjectRefDefinition($ref, $this->constraintSourceFile) !== null
+                        ? $this->nested->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile) !== null
                         : is_array($property[$container]['properties'] ?? null);
                     if ($container === 'additionalProperties' && $heldRaw) {
                         // Depth two: below where anything is materialized, which is what makes it
                         // inline the `$ref` itself and everything under it.
-                        $property[$container] = $this->inlineNestedContainerValidation(
+                        $property[$container] = $this->nested->inlineNestedContainerValidation(
                             schema: $property[$container],
                             depth: 2,
                         );
@@ -4067,8 +4130,8 @@ PHP;
             }
             $branches = [];
             foreach ($schema[$keyword] as $branch) {
-                $ref = is_array($branch) ? $this->referenceOrSingleRefAllOf($branch) : null;
-                $definition = $ref !== null ? $this->nestedScalarRefDefinition($ref, $this->constraintSourceFile ?? $this->rootSpecFile) : null;
+                $ref = is_array($branch) ? $this->shapes->referenceOrSingleRefAllOf($branch) : null;
+                $definition = $ref !== null ? $this->nested->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile) : null;
                 // The branch's 3.0 `nullable` stays with the members: `{allOf: [{$ref: Kind}], nullable:
                 // true}` written out as the bare enum refused the very null the branch admits.
                 $branches[] = is_array($definition) && is_array($definition['enum'] ?? null)
@@ -4111,7 +4174,7 @@ PHP;
                 if (!is_array($branch)) {
                     continue;
                 }
-                if ($this->isNullUnionBranch($branch)) {
+                if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch)) {
                     $nullBranches++;
                     continue;
                 }
@@ -4139,14 +4202,14 @@ PHP;
      */
     private function yii3UnionValueSchema(array $schema): ?array
     {
-        $ref = $this->referenceOrSingleRefAllOf($schema);
+        $ref = $this->shapes->referenceOrSingleRefAllOf($schema);
         // A union of another document is one too: read as local pointers only, it was no union, and
         // `{"kind": "zzz"}` — even a list — went through a property typed by it unchecked.
-        $className = $ref === null ? null : $this->constraintRefClassName($ref);
+        $className = $ref === null ? null : $this->constraints->constraintRefClassName($ref);
         if ($className === null || !$this->yii3IsUnionInterface($className)) {
             return null;
         }
-        $union = $this->dtoSchemas[$className] ?? [];
+        $union = $this->run->dtoSchemas[$className] ?? [];
 
         $discriminator = is_array($union['discriminator'] ?? null) ? $union['discriminator'] : [];
         $property = $discriminator['propertyName'] ?? null;
@@ -4154,17 +4217,17 @@ PHP;
         // A union that leaves `mapping` out still has one: OAS names each member by the schema name
         // behind its `$ref`. Reading only the written map left the chain empty, so the members fell
         // through to a bare `oneOf` and neither the value nor the member it names was checked.
-        if ($mapping === [] && is_string($property) && $this->hasUnionMembers($union)) {
-            $mapping = $this->implicitDiscriminatorMapping($union);
+        if ($mapping === [] && is_string($property) && $this->shapes->hasUnionMembers($union)) {
+            $mapping = $this->shapes->implicitDiscriminatorMapping($union);
         }
         $memberSchemas = [];
         foreach ($mapping as $value => $memberRef) {
-            $memberSchemas[$value] = is_string($memberRef) ? $this->yii3MemberSchema($memberRef, $this->getSchemaSourceFile($className)) : [];
+            $memberSchemas[$value] = is_string($memberRef) ? $this->yii3MemberSchema($memberRef, $this->shapes->getSchemaSourceFile($className)) : [];
         }
         // An object base that leaves `mapping` out has its variants named by the schemas that `allOf`
         // it; the document spells none of them, so the map the generator built is read instead.
-        if ($mapping === [] && !$this->hasUnionMembers($union)) {
-            foreach ($this->discriminatorSchemas[$className]['mapping'] ?? [] as $value => $memberClass) {
+        if ($mapping === [] && !$this->shapes->hasUnionMembers($union)) {
+            foreach ($this->run->discriminatorSchemas[$className]['mapping'] ?? [] as $value => $memberClass) {
                 $memberSchemas[$value] = $this->yii3MemberSchemaOfClass($memberClass);
             }
         }
@@ -4219,12 +4282,12 @@ PHP;
                     // — written out in full: left as it was, the reference went to a class the
                     // property never holds, and `{"fox": {"marten": "x"}}` passed both members.
                     $bareRef = is_string($member['$ref'] ?? null) && $this->yii3RefWithSiblingsAsAllOf($member) === $member;
-                    $memberRef = $bareRef || ($this->isSingleRefAllOf($member) && array_keys($member) === ['allOf'])
-                        ? $this->referenceOrSingleRefAllOf($member)
+                    $memberRef = $bareRef || ($this->unions->isSingleRefAllOf($member) && array_keys($member) === ['allOf'])
+                        ? $this->shapes->referenceOrSingleRefAllOf($member)
                         : null;
                     $member = $memberRef !== null
-                        ? $this->yii3MemberSchema($memberRef, $this->getSchemaSourceFile($className))
-                        : $this->inlineNestedContainerValidation(
+                        ? $this->yii3MemberSchema($memberRef, $this->shapes->getSchemaSourceFile($className))
+                        : $this->nested->inlineNestedContainerValidation(
                             schema: $this->yii3WithAllOfFragmentsMerged($this->yii3RefWithSiblingsAsAllOf($member), $className),
                             depth: 2,
                         );
@@ -4282,9 +4345,9 @@ PHP;
             }
         }
 
-        return $own === [] ? [] : $this->withConstraintSourceOf(
+        return $own === [] ? [] : $this->shapes->withConstraintSourceOf(
             className: $className,
-            extraction: fn(): array => $this->inlineNestedContainerValidation(schema: $own, depth: 2),
+            extraction: fn(): array => $this->nested->inlineNestedContainerValidation(schema: $own, depth: 2),
         );
     }
 
@@ -4298,8 +4361,8 @@ PHP;
     {
         // A member of another document (`ext.json#/components/schemas/Dog`) is read relative to the
         // union's own document: read as nothing, its `then` was empty and the member went unchecked.
-        $className = $this->schemaRefToClassName($ref, $sourceFile ?? $this->rootSpecFile);
-        if (!array_key_exists($className, $this->dtoSchemas)) {
+        $className = $this->registry->schemaRefToClassName($ref, $sourceFile ?? $this->run->rootSpecFile);
+        if (!array_key_exists($className, $this->run->dtoSchemas)) {
             return [];
         }
 
@@ -4313,10 +4376,10 @@ PHP;
     {
         // The member's `$ref`s are written relative to ITS document: read against the holder's, a member
         // of another document named a same-named file beside the root, and generation failed.
-        return $this->withConstraintSourceOf(
+        return $this->shapes->withConstraintSourceOf(
             className: $className,
-            extraction: fn(): array => $this->inlineNestedContainerValidation(
-                schema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->dtoSchemas[$className] ?? [], $className),
+            extraction: fn(): array => $this->nested->inlineNestedContainerValidation(
+                schema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
                 depth: 2,
             ),
         );
@@ -4329,9 +4392,9 @@ PHP;
     private function yii3IsUnionOfClasses(string $phpType): bool
     {
         $classes = 0;
-        foreach ($this->unionMembersBesideNull($phpType) as $member) {
-            $short = $this->shortClassName($member);
-            if (array_key_exists($short, $this->dtoSchemas) && !array_key_exists($short, $this->enumSchemas) && !$this->yii3IsUnionInterface($short)) {
+        foreach ($this->unions->unionMembersBesideNull($phpType) as $member) {
+            $short = PhpEmission::shortClassName($member);
+            if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas) && !$this->yii3IsUnionInterface($short)) {
                 $classes++;
             }
         }
@@ -4345,7 +4408,7 @@ PHP;
      */
     private function yii3HasUnionInterfaceMember(string $phpType): bool
     {
-        $members = $this->unionMembersBesideNull($phpType);
+        $members = $this->unions->unionMembersBesideNull($phpType);
         if (count($members) < 2) {
             return false;
         }
@@ -4363,8 +4426,8 @@ PHP;
      */
     private function yii3UnionClassBesideBool(string $phpType): bool
     {
-        return $this->unionClassBesideScalars($phpType) !== null
-            && in_array('bool', $this->unionMembersBesideNull($phpType), true);
+        return $this->parts->unionClassBesideScalars($phpType) !== null
+            && in_array('bool', $this->unions->unionMembersBesideNull($phpType), true);
     }
 
     /**
@@ -4375,7 +4438,7 @@ PHP;
      */
     private function yii3WithUnionClassFirst(string $type, string $phpType): string
     {
-        $unionClass = $this->unionClassBesideScalars($phpType);
+        $unionClass = $this->parts->unionClassBesideScalars($phpType);
         if ($unionClass === null || $this->yii3IsUnionInterface($unionClass)) {
             return $type;
         }
@@ -4384,7 +4447,7 @@ PHP;
         $first = [];
         $rest = [];
         foreach ($members as $member) {
-            if ($this->shortClassName(ltrim($member, '\\')) === $unionClass) {
+            if (PhpEmission::shortClassName(ltrim($member, '\\')) === $unionClass) {
                 $first[] = $member;
             } else {
                 $rest[] = $member;
@@ -4409,7 +4472,7 @@ PHP;
         $hasEnum = false;
         foreach (explode('|', ltrim($type, '?')) as $member) {
             $member = ltrim($member, '\\');
-            if (array_key_exists($member, $this->enumSchemas)) {
+            if (array_key_exists($member, $this->run->enumSchemas)) {
                 $hasEnum = true;
             } elseif (
                 !in_array($member, ['string', 'int', 'float', 'bool', 'null'], true)
@@ -4435,7 +4498,7 @@ PHP;
         $hasScalar = false;
         foreach (explode('|', ltrim($type, '?')) as $member) {
             $member = ltrim($member, '\\');
-            if (array_key_exists($member, $this->enumSchemas)) {
+            if (array_key_exists($member, $this->run->enumSchemas)) {
                 $enums[] = $member;
             } elseif (in_array($member, ['string', 'int', 'float', 'bool'], true)) {
                 $hasScalar = true;
@@ -4452,7 +4515,7 @@ PHP;
     private function yii3IsUnionInterface(string $type): bool
     {
         $className = ltrim($type, '?\\');
-        foreach ($this->unionInterfacesByClass as $interfaces) {
+        foreach ($this->run->unionInterfacesByClass as $interfaces) {
             if (in_array($className, $interfaces, true)) {
                 return true;
             }
@@ -4460,7 +4523,7 @@ PHP;
 
         // A DISCRIMINATED oneOf is not in that map — its members are linked through the discriminator —
         // yet it is rendered as an interface all the same, and a property typed by it was never filled.
-        return $this->isOneOfDiscriminatorBase($className) || $this->isAllOfDiscriminatorBase($className);
+        return $this->inheritance->isOneOfDiscriminatorBase($className) || $this->parts->isAllOfDiscriminatorBase($className);
     }
 
     /**
@@ -4476,7 +4539,7 @@ PHP;
         if (preg_match('/^\??array<(string,\s*)?\??\\\?([A-Za-z_][A-Za-z0-9_\\\]*)>$/', $type, $match) !== 1) {
             return null;
         }
-        $item = $this->shortClassName($match[2]);
+        $item = PhpEmission::shortClassName($match[2]);
         if (!$this->isGeneratedDtoType($item)) {
             return null;
         }
@@ -4496,9 +4559,9 @@ PHP;
         if (preg_match('/^\??array<(?:(?:string|int|array-key),\s*)?(\?)?\\\?([A-Za-z_][A-Za-z0-9_\\\]*)>$/', $type, $match) !== 1) {
             return null;
         }
-        $enum = $this->shortClassName($match[2]);
+        $enum = PhpEmission::shortClassName($match[2]);
 
-        return array_key_exists($enum, $this->enumSchemas)
+        return array_key_exists($enum, $this->run->enumSchemas)
             ? ['enum' => $enum, 'nullableItem' => $match[1] === '?']
             : null;
     }
@@ -4512,7 +4575,7 @@ PHP;
      */
     private function yii3DefaultExpression(array $property, string $type, ?string $docType): ?string
     {
-        if ($property['default'] === null || $this->propertyIsRequiredOnInput($property)) {
+        if ($property['default'] === null || $this->unions->propertyIsRequiredOnInput($property)) {
             return null;
         }
         if ($docType !== null) {
@@ -4520,14 +4583,14 @@ PHP;
         }
 
         $raw = ltrim($property['type'], '?\\');
-        $rendered = $this->renderDefaultValue($property['default'], $raw, $type);
+        $rendered = $this->details->renderDefaultValue($property['default'], $raw, $type);
         if ($rendered === '') {
             return null;
         }
         $expression = substr($rendered, strlen(' = '));
 
         // The case is resolved against the enum's short name; the file may have to spell it otherwise.
-        return array_key_exists($raw, $this->enumSchemas) && str_starts_with($expression, $raw . '::')
+        return array_key_exists($raw, $this->run->enumSchemas) && str_starts_with($expression, $raw . '::')
             ? $type . substr($expression, strlen($raw))
             : $expression;
     }
@@ -4587,8 +4650,8 @@ PHP;
         // checks the items' `enum`, found no `"2"` among `[1, 2, 3]`. The items read as the backing type;
         // a string-backed enum needs nothing.
         $readAs = ltrim($item, '?');
-        if (array_key_exists($readAs, $this->enumSchemas)) {
-            $readAs = $this->enumSchemas[$readAs]['type'];
+        if (array_key_exists($readAs, $this->run->enumSchemas)) {
+            $readAs = $this->run->enumSchemas[$readAs]['type'];
         }
         $cast = match ($readAs) {
             // `+ 0` reads digits past the range as a float, which the interpreter refuses; `(int)` made
@@ -4636,6 +4699,6 @@ PHP;
 
     private function isGeneratedDtoType(string $type): bool
     {
-        return array_key_exists(ltrim($type, '\\'), $this->dtoSchemas);
+        return array_key_exists(ltrim($type, '\\'), $this->run->dtoSchemas);
     }
 }
