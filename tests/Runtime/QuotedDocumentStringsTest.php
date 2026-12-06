@@ -269,7 +269,9 @@ final class QuotedDocumentStringsTest extends TestCase
                             'x-property-note' => $text('property x-value'),
                         ],
                         'color' => ['type' => 'string', 'enum' => [$text('enum'), 'plain'], 'x-enum-descriptions' => [$text('enum description'), 'plain']],
-                        'label' => ['type' => 'string', 'default' => $text('default'), 'pattern' => "^q'\\\\?\\'?>*/\\{x\\}\\\\$"],
+                        // The pattern sits beside no default: a default its own pattern refuses stops generation.
+                        'label' => ['type' => 'string', 'default' => $text('default')],
+                        'code' => ['type' => 'string', 'pattern' => "^q'\\\\?\\'?>*/\\{x\\}\\\\$"],
                         'shape' => ['$ref' => '#/components/schemas/Shape'],
                     ],
                 ],

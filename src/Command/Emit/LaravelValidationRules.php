@@ -925,10 +925,11 @@ PHP;
      */
     private function laravelPruneRuleCoveredKeywords(array $schema, array $property, bool $patternAsRule): array
     {
-        $consumed = [
-            ...$this->propertyRules->laravelRuleSpecFor($property, $patternAsRule)['consumed'],
-            ...$this->laravelInertKeywords($schema),
-        ];
+        $ruleConsumed = $this->propertyRules->laravelRuleSpecFor($property, $patternAsRule)['consumed'];
+        KeywordCoverage::assertCoverable(mode: KeywordCoverage::LARAVEL, covered: $ruleConsumed);
+        // Plus the keywords that assert nothing about this value at all — a format no mode checks, an
+        // array keyword on a string — which the interpreter would only skip.
+        $consumed = [...$ruleConsumed, ...$this->laravelInertKeywords($schema)];
 
         // Two different assertions share one keyword name. `$property['required']` is a bool — is the
         // KEY there — and the rule builder consumes it as `present`/`sometimes`. A `required` LIST on

@@ -1,4 +1,4 @@
-# laravel mode — 132 files, 30485 lines
+# laravel mode — 132 files, 30573 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -20305,6 +20305,7 @@ namespace GoldenCorpus;
 
 use BackedEnum;
 use DateTimeImmutable;
+use DateTimeInterface;
 use OverflowException;
 use stdClass;
 
@@ -20343,7 +20344,6 @@ use function is_float;
 use function is_infinite;
 use function is_int;
 use function is_nan;
-use function is_numeric;
 use function is_object;
 use function is_scalar;
 use function is_string;
@@ -20653,63 +20653,7 @@ trait OpenApiLaravelValidation
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && self::schemaHasAnyOpenApiKey($schema, ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) {
-            $minimum = self::openApiNumericConstraint($schema['minimum'] ?? null);
-
-            $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
-            if (is_numeric($exclusiveMinimum)) {
-                $bound = is_int($exclusiveMinimum) ? $exclusiveMinimum : (float)$exclusiveMinimum;
-                if (!($normalizedValue > $bound)) {
-                    $errors[] = sprintf('%s must be greater than %s', $path, self::stringifyOpenApiNumber($bound));
-                }
-            }
-            if ($minimum !== null) {
-                if (($schema['exclusiveMinimum'] ?? null) === true) {
-                    if (!($normalizedValue > $minimum)) {
-                        $errors[] = sprintf('%s must be greater than %s', $path, self::stringifyOpenApiNumber($minimum));
-                    }
-                } elseif (!($normalizedValue >= $minimum)) {
-                    $errors[] = sprintf('%s must be greater than or equal to %s', $path, self::stringifyOpenApiNumber($minimum));
-                }
-            }
-            $maximum = self::openApiNumericConstraint($schema['maximum'] ?? null);
-
-            $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
-            if (is_numeric($exclusiveMaximum)) {
-                $bound = is_int($exclusiveMaximum) ? $exclusiveMaximum : (float)$exclusiveMaximum;
-                if (!($normalizedValue < $bound)) {
-                    $errors[] = sprintf('%s must be less than %s', $path, self::stringifyOpenApiNumber($bound));
-                }
-            }
-            if ($maximum !== null) {
-                if (($schema['exclusiveMaximum'] ?? null) === true) {
-                    if (!($normalizedValue < $maximum)) {
-                        $errors[] = sprintf('%s must be less than %s', $path, self::stringifyOpenApiNumber($maximum));
-                    }
-                } elseif (!($normalizedValue <= $maximum)) {
-                    $errors[] = sprintf('%s must be less than or equal to %s', $path, self::stringifyOpenApiNumber($maximum));
-                }
-            }
-            $multipleOf = self::openApiNumericConstraint($schema['multipleOf'] ?? null);
-            if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
-                // Two integers: exact, never through a float ratio.
-                if ($normalizedValue % $multipleOf !== 0) {
-                    $errors[] = sprintf('%s must be a multiple of %s', $path, $multipleOf);
-                }
-            } elseif ($multipleOf !== null && $multipleOf > 0.0 && !self::isDecimalOpenApiMultiple($normalizedValue, $multipleOf)) {
-                // A float computed in PHP is off by an ulp: a whole, NON-ZERO ratio within 1e-9 counts.
-                // Only for a value that looks computed (16+ significant digits): a JSON number is
-                // spelled as sent, and `1.0000000001` is no multiple of 1.
-                $ratio = $normalizedValue / $multipleOf;
-                $mantissa = (string)preg_replace('/[eE].*$/', '', ltrim(var_export((float)$normalizedValue, true), '-'));
-                if (
-                    round($ratio) === 0.0
-                    || abs($ratio - round($ratio)) > 1e-9
-                    || abs($ratio) >= 2 ** 53
-                    || strlen(rtrim(ltrim(str_replace('.', '', $mantissa), '0'), '0')) < 16
-                ) {
-                    $errors[] = sprintf('%s must be a multiple of %s', $path, self::stringifyOpenApiNumber($multipleOf));
-                }
-            }
+            $errors = [...$errors, ...self::openApiNumericErrors($path, $normalizedValue, $schema)];
         }
 
         if ((is_int($normalizedValue) || is_float($normalizedValue)) && is_string($format = $schema['format'] ?? null)) {
@@ -20718,15 +20662,8 @@ trait OpenApiLaravelValidation
 
         if (is_string($normalizedValue) && self::schemaHasAnyOpenApiKey($schema, ['minLength', 'maxLength', 'pattern', 'format'])) {
             $length = mb_strlen($normalizedValue);
-            $minLength = self::openApiIntConstraint($schema['minLength'] ?? null);
-            if ($minLength !== null && $length < $minLength) {
-                $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
-            }
-            $maxLength = self::openApiIntConstraint($schema['maxLength'] ?? null);
-            if ($maxLength !== null && $length > $maxLength) {
-                $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
-            }
-            if (($maxLength === null || $length <= $maxLength) && is_string($pattern = $schema['pattern'] ?? null) && $pattern !== '') {
+            $errors = [...$errors, ...self::openApiLengthErrors($path, $length, $schema)];
+            if ((($maxLength = self::openApiIntConstraint($schema['maxLength'] ?? null)) === null || $length <= $maxLength) && is_string($pattern = $schema['pattern'] ?? null) && $pattern !== '') {
                 $regex = self::delimitOpenApiPattern($pattern);
                 set_error_handler(static fn(): bool => true);
                 try {
@@ -20770,7 +20707,7 @@ trait OpenApiLaravelValidation
                 } elseif (is_array($schema['contentSchema'] ?? null)) {
                     $errors = [
                         ...$errors,
-                        ...self::openApiContentShapeErrors($parsed, $schema['contentSchema'], $path, $depth + 1),
+                        ...self::openApiContentShapeErrors($path, $parsed, $schema['contentSchema'], $depth + 1),
                         ...self::validateOpenApiNode($parsed, $schema['contentSchema'], $path, $depth + 1),
                     ];
                 }
@@ -21414,10 +21351,12 @@ trait OpenApiLaravelValidation
      */
     private static function openApiJsonValueFingerprint(mixed $value, int $depth = 0): ?string
     {
-        if ($depth >= 256) {
+        if ($depth >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
             return null;
         }
-
+        if ($value instanceof BackedEnum) {
+            $value = $value->value;
+        }
         if (is_float($value)) {
             if (!is_finite($value)) {
                 return serialize($value);
@@ -21429,6 +21368,11 @@ trait OpenApiLaravelValidation
                 // Binary representation stays exact even when serialize_precision is overridden.
                 return 'float:' . bin2hex(pack('E', $value));
             }
+        }
+        // A hydrated date has no public state: through get_object_vars() every date was `{}`, so two
+        // distinct dates were equal under uniqueItems.
+        if ($value instanceof DateTimeInterface) {
+            return 'date-time:' . $value->format('Y-m-d\TH:i:s.uP');
         }
         $isObject = is_object($value) || (is_array($value) && !array_is_list($value));
         if (is_object($value)) {
@@ -21469,6 +21413,11 @@ trait OpenApiLaravelValidation
         return array_any($keys, fn(string $key): bool => array_key_exists($key, $schema));
     }
 
+    /**
+     * A document pattern (ECMA-262) as a delimited PCRE regex: an already escaped delimiter is not
+     * escaped twice, `\d` `\w` `\b` keep their ASCII meaning under the Unicode modifier, and the
+     * escapes and classes PCRE spells differently are translated.
+     */
     private static function delimitOpenApiPattern(string $pattern, bool $unicode = true): string
     {
         $delimited = '#';
@@ -21481,12 +21430,12 @@ trait OpenApiLaravelValidation
                 $next = $pattern[$i + 1];
                 // ECMA-262 `\uXXXX` and `\u{X…}` are PCRE's `\x{…}`; PCRE has no `\u` at all.
                 if ($next === 'u' && preg_match('/\G(?:\{([0-9A-Fa-f]{1,6})\}|([0-9A-Fa-f]{4}))/', $pattern, $hex, 0, $i + 2) === 1) {
-                    $delimited .= '\\x{' . ($hex[1] !== '' ? $hex[1] : $hex[2]) . '}';
+                    $delimited .= '\x{' . ($hex[1] !== '' ? $hex[1] : $hex[2]) . '}';
                     $i += 1 + strlen($hex[0]);
                     continue;
                 }
-                // ECMA-262 `\p{…}` under the `u` flag names a property as PCRE does not: see
-                // `openApiUnicodePropertyName()`. Without the flag it is a plain `p`.
+                // ECMA-262 `\p{…}` under the `u` flag names a property as PCRE does not, and the name is
+                // translated. Without the flag it is a plain `p`.
                 if ($unicode && ($next === 'p' || $next === 'P') && preg_match('/\G\{([A-Za-z0-9_]+(?:=[A-Za-z0-9_]+)?)\}/', $pattern, $property, 0, $i + 2) === 1) {
                     $delimited .= '\\' . $next . '{' . self::openApiUnicodePropertyName($property[1]) . '}';
                     $i += 1 + strlen($property[0]);
@@ -21495,11 +21444,12 @@ trait OpenApiLaravelValidation
                 $i++;
                 // ECMA-262 `\v` is the one vertical TAB; PCRE's is a class that also holds `\n` and `\r`.
                 if ($next === 'v') {
-                    $delimited .= '\\x{B}';
+                    $delimited .= '\x{B}';
                     continue;
                 }
                 // ECMA-262 `\d` `\w` `\b` are ASCII, even under its `u` flag. PHP's `u` also turns on
-                // Unicode properties, where `\d` matches `٣` and `\w` matches `ж`: spell them out.
+                // Unicode properties, where `\d` matches `٣` and `\w` matches `ж`: spell them out. Inside
+                // a class as ranges; `\b` there is a backspace in both dialects.
                 $ascii = !$unicode ? null : ($inClass ? match ($next) {
                     'd' => '0-9',
                     'D' => '\x{0}-\x{2F}\x{3A}-\x{10FFFF}',
@@ -21530,7 +21480,7 @@ trait OpenApiLaravelValidation
             // ECMA-262 `[^]` is any character and `[]` none; PCRE reads the `]` as a member and the
             // class never closes, so every value failed as "invalid regex".
             if (!$inClass && $character === '[' && substr($pattern, $i, 3) === '[^]') {
-                $delimited .= '[\\s\\S]';
+                $delimited .= '[\s\S]';
                 $i += 2;
                 continue;
             }
@@ -21539,9 +21489,9 @@ trait OpenApiLaravelValidation
                 $i++;
                 continue;
             }
-            // ECMA-262 `.` stops at every line terminator; PCRE's stops at `\\n` alone.
+            // ECMA-262 `.` stops at every line terminator; PCRE's stops at `\n` alone.
             if (!$inClass && $character === '.') {
-                $delimited .= $unicode ? '[^\\n\\r\\x{2028}\\x{2029}]' : '[^\\n\\r]';
+                $delimited .= $unicode ? '[^\n\r\x{2028}\x{2029}]' : '[^\n\r]';
                 continue;
             }
             if (!$inClass && $character === '[') {
@@ -21551,11 +21501,11 @@ trait OpenApiLaravelValidation
                 // PCRE reads a `]` right after `[` or `[^` as a literal member, not as the end.
                 $inClass = false;
             }
-            $delimited .= $character === '#' ? '\\#' : $character;
+            $delimited .= $character === '#' ? '\#' : $character;
         }
 
-        // `D`: ECMA-262 `$` is the very end. PCRE's also matches before a final `\\n`, and
-        // `^[a-z]+$` let "abc\\n" through to a log line or a header.
+        // `D`: ECMA-262 `$` is the very end. PCRE's also matches before a final `\n`, and
+        // `^[a-z]+$` let "abc\n" through to a log line or a header.
         return $delimited . ($unicode ? '#uD' : '#D');
     }
 
@@ -21616,6 +21566,7 @@ trait OpenApiLaravelValidation
         };
     }
 
+    /** A count keyword's value as an integer: an int, or a float with no fraction. */
     private static function openApiIntConstraint(mixed $value): ?int
     {
         if (is_int($value)) {
@@ -21628,11 +21579,102 @@ trait OpenApiLaravelValidation
         return null;
     }
 
-    private static function openApiNumericConstraint(mixed $value): int|float|null
+    /**
+     * `minLength` / `maxLength` over a string of `$length` characters — the caller counts them once, since
+     * it also needs the count to skip a pattern over a value already too long.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private static function openApiLengthErrors(string $subject, int $length, array $schema): array
     {
-        return is_int($value) || is_float($value) ? $value : null;
+        $errors = [];
+        // An integer, as a document writes a length, is read without a call: this runs for every string.
+        $minLength = $schema['minLength'] ?? null;
+        $minLength = is_int($minLength) ? $minLength : self::openApiIntConstraint($minLength);
+        if ($minLength !== null && $length < $minLength) {
+            $errors[] = "{$subject} length must be at least {$minLength} characters";
+        }
+        $maxLength = $schema['maxLength'] ?? null;
+        $maxLength = is_int($maxLength) ? $maxLength : self::openApiIntConstraint($maxLength);
+        if ($maxLength !== null && $length > $maxLength) {
+            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+        }
+
+        return $errors;
     }
 
+    /**
+     * `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf` over a number, in their
+     * canonical form only: every bound an int or a float, a 3.0 boolean `exclusiveMinimum` already written as
+     * the numeric one. Two integers compare as integers — the only way
+     * `9007199254740993` can be told from `9007199254740992` — anything else as floats; a message keeps an
+     * integer bound an integer.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private static function openApiNumericErrors(string $subject, int|float $value, array $schema): array
+    {
+        $errors = [];
+
+        $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
+        if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
+            $errors[] = "{$subject} must be greater than " . self::stringifyOpenApiNumber($exclusiveMinimum);
+        }
+        $minimum = $schema['minimum'] ?? null;
+        if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
+            $errors[] = "{$subject} must be greater than or equal to " . self::stringifyOpenApiNumber($minimum);
+        }
+
+        $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
+        if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
+            $errors[] = "{$subject} must be less than " . self::stringifyOpenApiNumber($exclusiveMaximum);
+        }
+        $maximum = $schema['maximum'] ?? null;
+        if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
+            $errors[] = "{$subject} must be less than or equal to " . self::stringifyOpenApiNumber($maximum);
+        }
+
+        $multipleOf = $schema['multipleOf'] ?? null;
+        if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
+            // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
+            if ($value % $multipleOf !== 0) {
+                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+            }
+        } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !self::isDecimalOpenApiMultiple($value, $multipleOf)) {
+            // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
+            // whole, NON-ZERO ratio within 1e-9 still counts (a tolerance around zero said `1e-12` is a
+            // multiple of `0.1`). Only for a value that LOOKS computed, 16 or more significant digits: a
+            // JSON number is spelled as sent, and `1.0000000001` is no multiple of 1. Past 2^53 every
+            // ratio is whole.
+            $ratio = $value / $multipleOf;
+            if (
+                round($ratio) === 0.0
+                || abs($ratio - round($ratio)) > 1e-9
+                || abs($ratio) >= 2 ** 53
+                || self::openApiSignificantDigits((float)$value) < 16
+            ) {
+                $errors[] = "{$subject} must be a multiple of " . self::stringifyOpenApiNumber($multipleOf);
+            }
+        }
+
+        return $errors;
+    }
+
+    /** How many significant digits the shortest round-trip spelling of a float has. */
+    private static function openApiSignificantDigits(float $value): int
+    {
+        $mantissa = (string)preg_replace('/[eE].*$/', '', ltrim(var_export($value, true), '-'));
+
+        return strlen(rtrim(ltrim(str_replace('.', '', $mantissa), '0'), '0'));
+    }
+
+    /**
+     * `multipleOf` as JSON means it: the quotient is a whole number in DECIMAL. A float ratio with a
+     * tolerance said `1e-12` is a multiple of `0.1`. Both numbers are read at the shortest decimal
+     * spelling that round-trips, scaled to one exponent, and divided as a digit string.
+     */
     private static function isDecimalOpenApiMultiple(int|float $value, int|float $of): bool
     {
         if (!is_finite((float)$value) || !is_finite((float)$of) || $of <= 0) {
@@ -21691,26 +21733,32 @@ trait OpenApiLaravelValidation
         return [$digits === '' ? '0' : $digits, (int)$exponent - $fraction];
     }
 
+    /** A number as a message spells it: the JSON spelling, so `1.0E-5` reads `1.0e-5`. */
     private static function stringifyOpenApiNumber(int|float $value): string
     {
         $rendered = json_encode($value);
+
         return is_string($rendered) ? $rendered : (string)$value;
     }
 
+    /**
+     * Whether `$value` is a valid string of `format`. A format with no check here — `password`,
+     * `binary`, one this package does not know — accepts every value.
+     */
     private static function isValidOpenApiStringFormat(string $value, string $format): bool
     {
         return match ($format) {
             'date' => self::isValidOpenApiDateFormat($value),
-            'date-time' => self::isValidOpenApiDateTimeFormat($value),
-            'datetime' => self::isValidOpenApiDateTimeFormat($value),
+            'date-time', 'datetime' => self::isValidOpenApiDateTimeFormat($value),
             'time' => self::isValidOpenApiTimeFormat($value),
             'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
+            // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => self::isValidOpenApiIdnEmail($value),
             'uuid' => self::isValidOpenApiUuid($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
             'uri' => self::isValidOpenApiUri($value),
             'iri' => self::isValidOpenApiIri($value),
-            'uri-reference' => self::isValidOpenApiUriReference($value),
-            'iri-reference' => self::isValidOpenApiUriReference($value),
+            'uri-reference', 'iri-reference' => self::isValidOpenApiUriReference($value),
             'uri-template' => self::isValidOpenApiUriTemplate($value),
             'duration' => self::isValidOpenApiDuration($value),
             'json-pointer' => self::isValidOpenApiJsonPointer($value),
@@ -21721,18 +21769,17 @@ trait OpenApiLaravelValidation
             'ipv4' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false,
             'ipv6' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false,
             'byte' => self::isValidOpenApiBase64($value),
-            'password' => true,
-            'binary' => true,
             default => true,
         };
     }
 
     private static function isValidOpenApiDateFormat(string $value): bool
     {
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
             return false;
         }
         $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
+
         return $date !== false && $date->format('Y-m-d') === $value;
     }
 
@@ -21764,6 +21811,7 @@ trait OpenApiLaravelValidation
         return false;
     }
 
+    /** RFC 3339 full-time: `HH:MM:SS[.frac]` with a required `Z` or numeric offset. */
     private static function isValidOpenApiTimeFormat(string $value): bool
     {
         return preg_match('/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/D', $value) === 1;
@@ -21772,27 +21820,34 @@ trait OpenApiLaravelValidation
     private static function isValidOpenApiUuid(string $value): bool
     {
         // The shape only, as JSON Schema's `uuid` asks: version and variant nibbles are not looked at.
+        // Pinning them refused the nil and max UUIDs and the GUIDs .NET writes.
         return preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D', $value) === 1;
     }
 
+    /**
+     * An absolute URI, which is not the same thing as a URL: `urn:isbn:0451450523` is one too.
+     */
     private static function isValidOpenApiUri(string $value): bool
     {
         if (filter_var($value, FILTER_VALIDATE_URL) !== false) {
             return true;
         }
 
-        // The scheme-only shapes — `urn:`, `mailto:`, `tel:` — the URL filter has no notion of.
+        // The scheme-only shapes — `urn:`, `mailto:`, `tel:` — the URL filter has no notion of. Not one
+        // starting with `//`: the filter above judged those, and `http://[` is a malformed host.
         return preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:(?!\/\/)[^\s]+$/D', $value) === 1;
     }
 
     private static function isValidOpenApiIdnEmail(string $value): bool
     {
+        // Whatever the filter accepts stays accepted, first: a bracketed IP domain, a quoted local part.
         if (filter_var($value, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false) {
             return true;
         }
 
         // The filter checks the domain as ASCII: the local part is re-checked against a placeholder
-        // domain, and the domain goes to the internationalized hostname check.
+        // domain, and the domain goes to the internationalized hostname check. Split at the LAST `@`:
+        // a quoted local part may hold one.
         $at = strrpos($value, '@');
         if ($at === false || $at === 0 || $at === strlen($value) - 1) {
             return false;
@@ -21802,6 +21857,11 @@ trait OpenApiLaravelValidation
             && self::isValidOpenApiIdnHostname(substr($value, $at + 1));
     }
 
+    /**
+     * RFC 3986 URI-reference, absolute or relative; the empty string is a same-document reference.
+     * The full grammar is impractical: no whitespace or control character. Unicode passes, which also
+     * covers `iri-reference`.
+     */
     private static function isValidOpenApiUriReference(string $value): bool
     {
         return preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 1;
@@ -21839,21 +21899,31 @@ trait OpenApiLaravelValidation
         return preg_match('/^[a-zA-Z][a-zA-Z0-9+.\-]*:.+/', $value) === 1;
     }
 
+    /**
+     * ISO 8601 duration: the week form `PnW` alone, or at least one date or time component, with a
+     * `T` followed by a time component.
+     */
     private static function isValidOpenApiDuration(string $value): bool
     {
         return preg_match('/^P(?:\d+W|(?=\d|T)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)$/D', $value) === 1;
     }
 
+    /** RFC 6901: the empty string, or `/`-prefixed tokens in which `~` escapes only `0` and `1`. */
     private static function isValidOpenApiJsonPointer(string $value): bool
     {
         return preg_match('#^(/(?:[^/~]|~[01])*)*$#uD', $value) === 1;
     }
 
+    /** A non-negative integer without leading zeros, then `#` or a JSON Pointer: `0`, `1/foo`, `2#`. */
     private static function isValidOpenApiRelativeJsonPointer(string $value): bool
     {
         return preg_match('!^(0|[1-9][0-9]*)(?:#|(?:/(?:[^/~]|~[01])*)*)$!uD', $value) === 1;
     }
 
+    /**
+     * Whether the value compiles as a pattern. No `u` flag: `format: regex` asks only that, and UTF-8
+     * mode would refuse a valid byte-oriented pattern.
+     */
     private static function isValidOpenApiRegexFormat(string $value): bool
     {
         $regex = self::delimitOpenApiPattern($value, unicode: false);
@@ -21872,16 +21942,18 @@ trait OpenApiLaravelValidation
             return false;
         }
         // RFC 5891: a label must not begin with a combining mark — checked here, because an older
-        // symfony/polyfill-intl-idn converts such a label without complaint.
+        // symfony/polyfill-intl-idn converts such a label without complaint. The separators are the
+        // four UTS #46 maps to a dot.
         if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
             return false;
         }
         if (function_exists('idn_to_ascii')) {
             $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+
             return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
         }
         // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
-        // at either end — the runtime validator's reading, rather than refusing every value.
+        // at either end, rather than refusing every value.
         foreach (explode('.', $value) as $label) {
             if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1) {
                 return false;
@@ -21898,10 +21970,12 @@ trait OpenApiLaravelValidation
         }
 
         // The alphabet, padding and MIME line breaks (RFC 2045), nothing else: a space or a tab is not
-        // base64, as the runtime validator answers.
+        // base64.
         if (preg_match('/[^A-Za-z0-9+\/=\r\n]/', $value) === 1) {
             return false;
         }
+        // Padded to whole quanta, and canonical (RFC 4648 §3.2, §3.5): PHP's strict decoder also takes
+        // `YQ` without its `==` and `QR==` with stray bits.
         $trimmed = str_replace(["\r", "\n"], '', $value);
         if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
             return false;
@@ -21915,15 +21989,19 @@ trait OpenApiLaravelValidation
     }
 
     /**
+     * The integer range an OpenAPI numeric format implies: `int32` / `int64` / `uint32` / `uint64`
+     * hold whole numbers inside their range. `float` / `double` are PHP's double and add no bound.
+     *
      * @return array<int, string>
      */
-    private static function validateOpenApiNumericFormat(string $path, int|float $value, string $format): array
+    private static function validateOpenApiNumericFormat(string $subject, int|float $value, string $format): array
     {
         return match ($format) {
-            'int32' => self::validateOpenApiIntegerFormat($path, $value, -2147483648, 2147483647, 'int32'),
-            'int64' => self::validateOpenApiIntegerFormat($path, $value, PHP_INT_MIN, PHP_INT_MAX, 'int64'),
-            'uint32' => self::validateOpenApiIntegerFormat($path, $value, 0, 4294967295, 'uint32'),
-            'uint64' => self::validateOpenApiIntegerFormat($path, $value, 0, 18446744073709551615.0, 'uint64'),
+            'int32' => self::validateOpenApiIntegerFormat($subject, $value, -2147483648, 2147483647, $format),
+            'int64' => self::validateOpenApiIntegerFormat($subject, $value, PHP_INT_MIN, PHP_INT_MAX, $format),
+            'uint32' => self::validateOpenApiIntegerFormat($subject, $value, 0, 4294967295, $format),
+            // 2^64-1 exceeds PHP_INT_MAX, so the upper bound can only be expressed as a float.
+            'uint64' => self::validateOpenApiIntegerFormat($subject, $value, 0, 18446744073709551615.0, $format),
             default => [],
         };
     }
@@ -21931,30 +22009,24 @@ trait OpenApiLaravelValidation
     /**
      * @return array<int, string>
      */
-    private static function validateOpenApiIntegerFormat(string $path, int|float $value, int $min, int|float $max, string $format): array
+    private static function validateOpenApiIntegerFormat(string $subject, int|float $value, int $min, int|float $max, string $format): array
     {
         $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
 
         if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return [sprintf('%s must be an integer (%s)', $path, $format)];
+            return ["{$subject} must be an integer ({$format})"];
         }
 
-        if (is_float($value)) {
-            if ($format === 'int64' && $value >= 9223372036854775808.0) {
-                return [sprintf('%s must be within %s range (%s to %s)', $path, $format, $min, $maxLabel)];
-            }
-            if ($value < $min || $value > $max) {
-                return [sprintf('%s must be within %s range (%s to %s)', $path, $format, $min, $maxLabel)];
-            }
-
-            return [];
+        // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
+        // `$value > $max` misses an overflowing float. Any float at or beyond 2^63 is refused.
+        // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
+        // and refusing the documented maximum costs more than accepting one impossible value.
+        if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
+            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
         }
 
-        if ($value < $min) {
-            return [sprintf('%s must be within %s range (%s to %s)', $path, $format, $min, $maxLabel)];
-        }
-        if (is_int($max) && $value > $max) {
-            return [sprintf('%s must be within %s range (%s to %s)', $path, $format, $min, $maxLabel)];
+        if ($value < $min || $value > $max) {
+            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
         }
 
         return [];
@@ -22087,9 +22159,15 @@ trait OpenApiLaravelValidation
     }
 
     /**
+     * The one wire-shape question the type check cannot answer: a JSON array where only `object` is
+     * allowed. `type: object` accepts any PHP array, because a hydrated map `{}` IS `[]` — but an
+     * embedded document is decoded with its objects as stdClass, so every array in it is a JSON array.
+     * Walked along the keywords that address a position; a union branch cannot be decided alone and is
+     * left to the ordinary check.
+     *
      * @return array<int, string>
      */
-    private static function openApiContentShapeErrors(mixed $value, mixed $schema, string $path, int $depth): array
+    private static function openApiContentShapeErrors(string $subject, mixed $value, mixed $schema, int $depth): array
     {
         if (!is_array($schema) || $depth >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
             return [];
@@ -22098,52 +22176,62 @@ trait OpenApiLaravelValidation
         $type = $schema['type'] ?? null;
         $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
         if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return [sprintf('%s must be of type %s', $path, implode('|', array_filter($types, 'is_string')))];
+            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
         }
 
         $errors = [];
         foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $branch) {
-            $errors = [...$errors, ...self::openApiContentShapeErrors($value, $branch, $path, $depth + 1)];
+            $errors = [...$errors, ...self::openApiContentShapeErrors($subject, $value, $branch, $depth + 1)];
         }
 
         if ($value instanceof stdClass) {
             $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
             $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
             foreach (get_object_vars($value) as $name => $member) {
-                $errors = [
-                    ...$errors,
-                    ...self::openApiContentShapeErrors($member, $properties[$name] ?? $extra, $path . '.' . $name, $depth + 1),
-                ];
+                $errors = [...$errors, ...self::openApiContentShapeErrors("{$subject}.{$name}", $member, $properties[$name] ?? $extra, $depth + 1)];
             }
         } elseif (is_array($value)) {
             $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
             foreach ($value as $index => $member) {
-                $errors = [
-                    ...$errors,
-                    ...self::openApiContentShapeErrors($member, $prefix[$index] ?? $schema['items'] ?? null, $path . '[' . $index . ']', $depth + 1),
-                ];
+                $errors = [...$errors, ...self::openApiContentShapeErrors("{$subject}[{$index}]", $member, $prefix[$index] ?? $schema['items'] ?? null, $depth + 1)];
             }
         }
 
         return $errors;
     }
 
+    /**
+     * Decodes `contentEncoding`, or null when the value is not valid in it. The identity codecs
+     * (`7bit`, `8bit`, `binary`) and an unknown one (`base32`) take the value as it is.
+     */
     private static function decodeOpenApiContent(string $value, string $encoding): ?string
     {
-        return match (strtolower($encoding)) {
-            'base64' => self::isValidOpenApiBase64($value)
-                ? (base64_decode($value, true) === false ? null : base64_decode($value, true))
-                : null,
-            'base16' => $value === ''
-                ? ''
-                : ((strlen($value) % 2 !== 0 || !ctype_xdigit($value))
-                    ? null
-                    : (hex2bin($value) === false ? null : hex2bin($value))),
-            'quoted-printable' => quoted_printable_decode($value),
-            default => $value,
-        };
+        switch (strtolower($encoding)) {
+            case 'base64':
+                if (!self::isValidOpenApiBase64($value)) {
+                    return null;
+                }
+                $decoded = base64_decode($value, true);
+
+                return $decoded === false ? null : $decoded;
+            case 'base16':
+                if ($value === '') {
+                    return '';
+                }
+                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
+                    return null;
+                }
+                $decoded = hex2bin($value);
+
+                return $decoded === false ? null : $decoded;
+            case 'quoted-printable':
+                return quoted_printable_decode($value);
+            default:
+                return $value;
+        }
     }
 
+    /** `application/json` and every structured-suffix `+json` type (`application/ld+json`, …). */
     private static function isOpenApiJsonMediaType(string $mediaType): bool
     {
         $normalized = strtolower(trim(explode(';', $mediaType)[0]));

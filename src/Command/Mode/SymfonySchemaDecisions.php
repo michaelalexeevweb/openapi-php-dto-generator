@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\KeywordCoverage;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
@@ -1495,21 +1496,11 @@ final class SymfonySchemaDecisions
         if (is_int($exclusiveMin) || is_float($exclusiveMin)) {
             $specs[] = ['name' => 'GreaterThan', 'args' => PhpEmission::numericLiteral($exclusiveMin)];
             $covered[] = 'exclusiveMinimum';
-        } elseif ($exclusiveMin === true && (is_int($min) || is_float($min))) {
-            $specs[] = ['name' => 'GreaterThan', 'args' => PhpEmission::numericLiteral($min)];
-            $covered[] = 'exclusiveMinimum';
-            $covered[] = 'minimum';
-            $min = null;
         }
 
         if (is_int($exclusiveMax) || is_float($exclusiveMax)) {
             $specs[] = ['name' => 'LessThan', 'args' => PhpEmission::numericLiteral($exclusiveMax)];
             $covered[] = 'exclusiveMaximum';
-        } elseif ($exclusiveMax === true && (is_int($max) || is_float($max))) {
-            $specs[] = ['name' => 'LessThan', 'args' => PhpEmission::numericLiteral($max)];
-            $covered[] = 'exclusiveMaximum';
-            $covered[] = 'maximum';
-            $max = null;
         }
 
         $range = [];
@@ -1927,10 +1918,11 @@ final class SymfonySchemaDecisions
             return false;
         }
         $constraints = is_array($property['constraints'] ?? null) ? $property['constraints'] : [];
-        // What the property HOLDS while the key is absent: a container default is written as `[]`
-        // (`renderDefaultValue()`), so `{minItems: 2, default: [1, 2]}` holds an empty list, which
-        // `Assert\Count` refused on `{}` just the same.
-        $held = $this->symfonyPropertyHoldsAnArray($property) ? [] : $default;
+        // What the property HOLDS while the key is absent: a container default the property holds in
+        // another form is written as `[]` (`renderDefaultValue()`), so `{minItems: 1, default: [{…}]}`
+        // holds an empty list, which `Assert\Count` refused on `{}` just the same.
+        $held = $this->symfonyPropertyHoldsAnArray($property)
+            && $this->details->containerDefaultLiteral(default: $default, declaredType: $property['type']) === null ? [] : $default;
 
         return (new DtoValidator())->validate('default', $held, $constraints) !== [];
     }
@@ -2521,7 +2513,7 @@ final class SymfonySchemaDecisions
             if (!is_array($schema) || $covered === []) {
                 continue;
             }
-            $constraints['properties'][$name] = array_diff_key($schema, array_flip($covered));
+            $constraints['properties'][$name] = KeywordCoverage::withoutCovered(mode: KeywordCoverage::SYMFONY, schema: $schema, covered: $covered);
         }
 
         return $constraints;

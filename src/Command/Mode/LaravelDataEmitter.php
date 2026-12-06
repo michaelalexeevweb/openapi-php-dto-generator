@@ -1347,8 +1347,7 @@ final class LaravelDataEmitter implements ModeEmitter
         $schemaDefault = null;
         $default = $property['default'] ?? null;
         if (!$requiredOnInput && $default !== null && $phpType !== self::LARAVEL_DATA_UNTYPED) {
-            $plainType = $this->laravelDataDeclaredType($phpType, required: true, nullable: $nullable)[0];
-            $literal = $this->details->renderDefaultValue($default, ltrim($phpType, '?'), $plainType);
+            $literal = $this->details->renderDefaultValue($default, ltrim($phpType, '?'), $property['type']);
             $schemaDefault = $literal === '' ? null : substr($literal, strlen(' = '));
         }
         $typedAsRequired = $requiredOnInput || $schemaDefault !== null;

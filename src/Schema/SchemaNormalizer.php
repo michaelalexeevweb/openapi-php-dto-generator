@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Schema;
 
 use Closure;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 
 /**
  * Rewrites an OpenAPI document into its canonical spelling before anything classifies it: the same
@@ -53,7 +54,10 @@ use Closure;
  * 6. plain keywords say one thing one way: `type: [T]` is `type: T` and a `type` list is written once,
  *    in one order (`string integer number boolean array object`, `null` last); a 3.0 boolean
  *    `exclusiveMinimum: true` beside its `minimum` is the numeric `exclusiveMinimum` (a `false` or a lone
- *    flag says nothing); an `integer`'s bounds written as whole floats are integers and its
+ *    flag says nothing — in a 3.1 document too, where the flag is no keyword but has one reading) and a
+ *    number written as a string (`minimum: "5"`) is the number, both by `DtoSchemaKeywords::withCanonicalNumbers()`,
+ *    the runtime validator's own canonical step — so is a `default`, `const`, `example`, `enum` or `examples`
+ *    member written as a numeric string where the `type` admits numbers and no string; an `integer`'s bounds written as whole floats are integers and its
  *    `multipleOf: 1` says nothing; a 3.1 `const` whose value no enum class can carry (boolean, null, a
  *    fraction) is the one-value `enum`; `additionalProperties: true` beside named `properties`,
  *    `items: true|{}` and `required: []` say nothing (unless the documents use `unevaluated*`, which reads
@@ -560,7 +564,8 @@ final class SchemaNormalizer
     private function plainSpelled(array $schema): ?array
     {
         $spelled = $this->withTypeListSpelledOnce($schema);
-        $spelled = $this->openApi30 ? $this->withExclusiveFlagsAsBounds($spelled) : $spelled;
+        $spelled = DtoSchemaKeywords::withCanonicalNumbers($spelled);
+        $spelled = $this->withNumericDataAsNumbers($spelled);
         $spelled = $this->withIntegerBoundsAsIntegers($spelled);
         $spelled = $this->openApi30 ? $spelled : $this->withScalarConstAsEnum($spelled);
         $spelled = $this->withoutVacuousKeywords($spelled);
@@ -602,27 +607,40 @@ final class SchemaNormalizer
     }
 
     /**
-     * 3.0: `{minimum: m, exclusiveMinimum: true}` as `{exclusiveMinimum: m}` (the same for the maximum); a
-     * `false` flag, or a flag without its bound in the same schema, modifies nothing and goes.
+     * Where the `type` admits numbers and no string: a `default`, `const`, `example` and an `enum` or
+     * `examples` member written as a numeric string (`default: "5"`) is the number — of the type, or it is
+     * left as written (`"2.5"` on an `integer`, which `SpecDiagnostics` refuses). The one conversion of a
+     * data value; `SpecDiagnostics` warns about each.
      *
      * @param array<array-key, mixed> $schema
      * @return array<array-key, mixed>
      */
-    private function withExclusiveFlagsAsBounds(array $schema): array
+    private function withNumericDataAsNumbers(array $schema): array
     {
-        foreach (['minimum' => 'exclusiveMinimum', 'maximum' => 'exclusiveMaximum'] as $bound => $exclusive) {
-            $flag = $schema[$exclusive] ?? null;
-            if (!is_bool($flag)) {
-                continue;
-            }
-            $value = $schema[$bound] ?? null;
-            if ($flag && (is_int($value) || is_float($value))) {
-                $schema = $this->withKeyword(schema: $this->without(schema: $schema, keyword: $bound), keyword: $exclusive, value: $value);
+        $type = $schema['type'] ?? null;
+        $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
+        $integerOnly = in_array('integer', $types, true) && !in_array('number', $types, true);
+        if ((!$integerOnly && !in_array('number', $types, true)) || in_array('string', $types, true)) {
+            return $schema;
+        }
+        $asNumber = static function (mixed $value) use ($integerOnly): mixed {
+            $number = DtoSchemaKeywords::canonicalNumber($value);
 
-                continue;
+            if (!$integerOnly || !is_float($number)) {
+                return $number;
             }
-            if (!$flag || !array_key_exists($bound, $schema)) {
-                $schema = $this->without(schema: $schema, keyword: $exclusive);
+
+            return is_finite($number) && floor($number) === $number && abs($number) < 2 ** 52 ? (int)$number : $value;
+        };
+        foreach (['default', 'const', 'example'] as $keyword) {
+            if (array_key_exists($keyword, $schema) && is_string($schema[$keyword])) {
+                $schema = $this->withKeyword(schema: $schema, keyword: $keyword, value: $asNumber($schema[$keyword]));
+            }
+        }
+        foreach (['enum', 'examples'] as $keyword) {
+            $members = $schema[$keyword] ?? null;
+            if (is_array($members) && array_is_list($members)) {
+                $schema = $this->withKeyword(schema: $schema, keyword: $keyword, value: array_map($asNumber, $members));
             }
         }
 
@@ -1318,7 +1336,7 @@ final class SchemaNormalizer
             return false;
         }
         $type = $schema['type'] ?? null;
-        if ($type === 'null' || (is_array($type) && in_array('null', $type, true))) {
+        if (DtoSchemaKeywords::typeAdmitsNull($type)) {
             return false;
         }
         // Each member on its own: a keyword beside the union (`type: object`) refusing null says nothing

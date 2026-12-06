@@ -514,7 +514,7 @@ final class InheritanceModel
         }
         // The node's own 3.0 `nullable` relaxes its own `type`, not the fragments': merged in, it would
         // admit the `null` each fragment's `type` refuses (README.validation, `allOf` keeps each branch).
-        if (array_key_exists('nullable', $merged) || !$this->exclusiveBoundsBesideTheirBounds($merged)) {
+        if (array_key_exists('nullable', $merged)) {
             return null;
         }
         foreach ($branches as $branch) {
@@ -526,9 +526,6 @@ final class InheritanceModel
                 if ($branch === null || array_key_exists('nullable', $branch)) {
                     return null;
                 }
-            }
-            if (!$this->exclusiveBoundsBesideTheirBounds($branch)) {
-                return null;
             }
             foreach ($branch as $key => $value) {
                 // An annotation asserts nothing; a generator marker (`x-php-…`, `x-discriminator-…`) does,
@@ -561,23 +558,6 @@ final class InheritanceModel
         }
 
         return $merged;
-    }
-
-    /**
-     * A 3.0 boolean `exclusiveMinimum` / `exclusiveMaximum` qualifies the bound in ITS fragment; moved
-     * beside a bound from another fragment it would make that one exclusive.
-     *
-     * @param array<mixed> $fragment
-     */
-    private function exclusiveBoundsBesideTheirBounds(array $fragment): bool
-    {
-        foreach (['exclusiveMinimum' => 'minimum', 'exclusiveMaximum' => 'maximum'] as $exclusive => $bound) {
-            if (is_bool($fragment[$exclusive] ?? null) && !array_key_exists($bound, $fragment)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /**
@@ -786,6 +766,104 @@ final class InheritanceModel
             $this->run->discriminatorSchemas[$baseClass] = ['propertyName' => $propertyName, 'mapping' => $mapping];
         }
         $this->run->pendingAllOfDiscriminators = [];
+    }
+
+    /**
+     * A `discriminator.propertyName` that no member declares is still required on input — the
+     * discriminator chooses the member by it — and was dropped on output: the member had no field to
+     * keep the value in, so `toArray()` lost what the payload carried, and the payload did not
+     * round-trip. Each such discriminator is reported once, with the JSON pointer of its
+     * `propertyName`; in the modes whose serializer does not write the discriminator back itself, the
+     * property is declared (`{type: string}`, optional) on the class that lacks it — the members of a
+     * union, the base of an `allOf` hierarchy — so the value sent is the value written. Symfony's
+     * `DiscriminatorMap` and laravel-data's morph base already write it.
+     */
+    public function declareUndeclaredDiscriminatorProperties(): void
+    {
+        $declaresIt = !in_array(
+            needle: $this->config->mode,
+            haystack: [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA],
+            strict: true,
+        );
+        foreach ($this->run->discriminatorSchemas as $baseClass => $discriminator) {
+            $propertyName = $discriminator['propertyName'];
+            $baseSchema = $this->run->dtoSchemas[$baseClass] ?? null;
+            if (!is_array($baseSchema)) {
+                continue;
+            }
+            $holders = $this->shapes->rendersAsUnion($baseSchema)
+                ? array_values(array_unique(array_values($discriminator['mapping'])))
+                : [$baseClass];
+            $lacking = [];
+            foreach ($holders as $holder) {
+                if (array_key_exists($holder, $this->run->dtoSchemas) && !$this->schemaDeclaresProperty(className: $holder, propertyName: $propertyName, depth: 0)) {
+                    $lacking[] = $holder;
+                }
+            }
+            if ($lacking === []) {
+                continue;
+            }
+            $this->run->warnOnce(sprintf(
+                '"propertyName" at %s#/components/schemas/%s/discriminator/propertyName is "%s", which is not declared by %s; '
+                . 'it is required on input and written back on output — declare it.',
+                $this->shapes->getSchemaSourceFile($baseClass) ?? '',
+                strtr($this->run->componentNames[$baseClass] ?? $baseClass, ['~' => '~0', '/' => '~1']),
+                $propertyName,
+                implode(', ', $lacking),
+            ));
+            if (!$declaresIt) {
+                continue;
+            }
+            foreach ($lacking as $holder) {
+                $schema = $this->run->dtoSchemas[$holder];
+                $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+                $properties[$propertyName] = ['type' => 'string'];
+                $schema['properties'] = $properties;
+                $this->run->dtoSchemas[$holder] = $schema;
+            }
+        }
+    }
+
+    /**
+     * Whether a class's schema declares a property: among its own `properties` or in an `allOf` part,
+     * inline or a referenced class.
+     */
+    private function schemaDeclaresProperty(string $className, string $propertyName, int $depth): bool
+    {
+        $schema = $this->run->dtoSchemas[$className] ?? null;
+        if (!is_array($schema) || $depth > 32) {
+            return false;
+        }
+
+        return $this->partDeclaresProperty(part: $schema, className: $className, propertyName: $propertyName, depth: $depth);
+    }
+
+    /**
+     * @param array<array-key, mixed> $part
+     */
+    private function partDeclaresProperty(array $part, string $className, string $propertyName, int $depth): bool
+    {
+        if (is_array($part['properties'] ?? null) && array_key_exists($propertyName, $part['properties'])) {
+            return true;
+        }
+        foreach (is_array($part['allOf'] ?? null) ? $part['allOf'] : [] as $member) {
+            if (!is_array($member)) {
+                continue;
+            }
+            if (is_string($member['$ref'] ?? null)) {
+                $referenced = $this->registry->schemaRefToClassName(ref: $member['$ref'], currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+                if ($this->schemaDeclaresProperty(className: $referenced, propertyName: $propertyName, depth: $depth + 1)) {
+                    return true;
+                }
+
+                continue;
+            }
+            if ($this->partDeclaresProperty(part: $member, className: $className, propertyName: $propertyName, depth: $depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\KeywordCoverage;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
@@ -24,6 +25,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 
 /**
@@ -1433,7 +1435,7 @@ final class Yii3Emitter implements ModeEmitter
             ] as $keyword => $rule
         ) {
             $bound = $ruleConstraints[$keyword] ?? null;
-            if (is_numeric($bound) && !$this->yii3BoundIsExclusiveByModifier($ruleConstraints, $keyword)) {
+            if (is_numeric($bound)) {
                 $scalarRules[] = ['rule' => $rule, 'arguments' => [$this->yii3NumberLiteral($bound), "type: 'original'"]];
             }
         }
@@ -2231,11 +2233,6 @@ final class Yii3Emitter implements ModeEmitter
         ) {
             $bound = $branch[$keyword] ?? null;
             if (is_numeric($bound)) {
-                // The 3.0 spelling, `minimum: 5` beside `exclusiveMinimum: true`, is the strict
-                // comparison; the modifier itself is no number and is skipped as a bound.
-                if ($this->yii3BoundIsExclusiveByModifier($branch, $keyword)) {
-                    $rule = $keyword === 'minimum' ? 'GreaterThan' : 'LessThan';
-                }
                 $fqcn = $this->yii3RuleClass($rule);
                 $ruleImports[] = $fqcn;
                 $rules[] = sprintf("new %s(%s, type: 'original')", $this->yii3Lib($rule, $fqcn), $this->yii3NumberLiteral($bound));
@@ -2853,10 +2850,18 @@ PHP;
 
     /**
      * Whether yiisoft accepts these bounds. It throws while VALIDATING on a negative bound or on `min`
-     * above `max`, so such a pair gets no rule and stays with the interpreter, which reads it as written.
+     * above `max`, so such a pair gets no rule and stays with the interpreter, which reads it as written —
+     * as does a pair with a limit that is no whole number.
      */
     private function yii3LimitsAreUsable(mixed $min, mixed $max): bool
     {
+        // A limit that is no whole number (`maxLength: "short"`, `2.5`) is no count: every other mode
+        // ignores it, and `(int)` read `"short"` as `max: 0`.
+        foreach ([$min, $max] as $limit) {
+            if ($limit !== null && DtoSchemaKeywords::intConstraint($limit) === null) {
+                return false;
+            }
+        }
         if (($min !== null && (int)$min < 0) || ($max !== null && (int)$max < 0)) {
             return false;
         }
@@ -3161,14 +3166,11 @@ PHP;
                 continue;
             }
 
-            $covered = $this->yii3NativelyCoveredKeywords($property);
-            $kept = [];
-            foreach ($propertyConstraints[$name] as $keyword => $value) {
-                if (in_array($keyword, $covered, true)) {
-                    continue;
-                }
-                $kept[$keyword] = $value;
-            }
+            $kept = KeywordCoverage::withoutCovered(
+                mode: KeywordCoverage::YII3,
+                schema: $propertyConstraints[$name],
+                covered: $this->yii3NativelyCoveredKeywords($property),
+            );
 
             // Put `nullable` BACK. The filter drops it because Symfony expresses nullability in the
             // PHP type and its interpreter never needs it; here the interpreter is the only thing
@@ -3223,7 +3225,7 @@ PHP;
             if (in_array($keyword, $unusableLimits, true)) {
                 continue;
             }
-            if (array_key_exists($keyword, $schema) && !$this->yii3BoundIsExclusiveByModifier($schema, $keyword)) {
+            if (array_key_exists($keyword, $schema)) {
                 // An uncompilable pattern got no rule (see `patternCompiles()`): the interpreter keeps it.
                 if ($keyword === 'pattern' && (!is_string($schema['pattern']) || $schema['pattern'] === '' || !$this->interpreter->patternCompiles($schema['pattern']))) {
                     continue;
@@ -3259,28 +3261,6 @@ PHP;
         }
 
         return $covered;
-    }
-
-    /**
-     * Whether this bound is the OpenAPI 3.0 EXCLUSIVE spelling: `minimum: 3` next to
-     * `exclusiveMinimum: true`.
-     *
-     * The rule for it would be `GreaterThanOrEqual`, which is the wrong comparison, and emitting it
-     * also pruned `minimum` from the interpreter — the one place that implements the pairing. So the
-     * whole bound is left to the interpreter. Measured on `{"f":3}` against
-     * `minimum: 3, exclusiveMinimum: true`: accepted before, refused by every other mode.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private function yii3BoundIsExclusiveByModifier(array $schema, string $keyword): bool
-    {
-        $modifier = match ($keyword) {
-            'minimum', 'exclusiveMinimum' => 'exclusiveMinimum',
-            'maximum', 'exclusiveMaximum' => 'exclusiveMaximum',
-            default => null,
-        };
-
-        return $modifier !== null && ($schema[$modifier] ?? null) === true;
     }
 
     /**
@@ -4319,7 +4299,7 @@ PHP;
     {
         foreach ($members as $member) {
             $type = $member['type'] ?? null;
-            if ($type === 'null' || (is_array($type) && in_array('null', $type, true)) || $this->schemaClassifier->honoursNullable($member)) {
+            if (DtoSchemaKeywords::typeAdmitsNull($type) || $this->schemaClassifier->honoursNullable($member)) {
                 return true;
             }
         }
@@ -4583,7 +4563,7 @@ PHP;
         }
 
         $raw = ltrim($property['type'], '?\\');
-        $rendered = $this->details->renderDefaultValue($property['default'], $raw, $type);
+        $rendered = $this->details->renderDefaultValue($property['default'], $raw, $property['type']);
         if ($rendered === '') {
             return null;
         }
@@ -4596,34 +4576,14 @@ PHP;
     }
 
     /**
-     * A container default as the property holds it: `[]` always, a list of scalars when the items are
-     * plain scalars too; null for anything held in another form than the document writes it.
+     * A container default as the property holds it (`PropertyDetails::containerDefaultLiteral()`): `[]`
+     * always, a list or a map of plain scalars as written; null for anything held in another form.
      *
      * @param SchemaProperty $property
      */
     private function yii3ContainerDefault(array $property): ?string
     {
-        $default = $property['default'];
-        if (!is_array($default)) {
-            return null;
-        }
-        if ($default === []) {
-            return '[]';
-        }
-
-        $item = ltrim($this->yii3ListItemTypeOf($property['type']) ?? '', '?');
-        if (!array_is_list($default) || !in_array($item, ['int', 'float', 'string', 'bool'], true)) {
-            return null;
-        }
-        $values = [];
-        foreach ($default as $value) {
-            if (!is_scalar($value)) {
-                return null;
-            }
-            $values[] = var_export($value, true);
-        }
-
-        return '[' . implode(', ', $values) . ']';
+        return $this->details->containerDefaultLiteral(default: $property['default'], declaredType: $property['type']);
     }
 
     /**

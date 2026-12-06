@@ -1602,7 +1602,7 @@ PHP;
         $temporalDefault = null;
         $defaultLiteral = '';
         if (!$required && $default !== null) {
-            $rendered = $this->details->renderDefaultValue($default, $phpType, $this->details->composePhpTypeHint($phpType, $schemaNullable));
+            $rendered = $this->details->renderDefaultValue($default, $phpType, $property['type']);
             if (PhpEmission::shortClassName(ltrim($phpType, '?')) === 'DateTimeImmutable') {
                 $expression = ltrim($rendered, ' =');
                 $temporalDefault = $expression === '' ? null : $expression;
@@ -1617,7 +1617,7 @@ PHP;
         // so a temporal default needs no special case here.
         $factoryDefault = '';
         if ($required && $default !== null) {
-            $factoryDefault = $this->details->renderDefaultValue($default, $phpType, $this->details->composePhpTypeHint($phpType, $schemaNullable));
+            $factoryDefault = $this->details->renderDefaultValue($default, $phpType, $property['type']);
         }
 
         // Without a usable default an optional property starts as null, so its type must admit it.

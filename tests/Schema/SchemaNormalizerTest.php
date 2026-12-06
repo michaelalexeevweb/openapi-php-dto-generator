@@ -278,10 +278,32 @@ final class SchemaNormalizerTest extends TestCase
             ['type' => 'number', 'minimum' => 1, 'exclusiveMinimum' => true, 'maximum' => 9, 'exclusiveMaximum' => false],
             ['type' => 'number', 'exclusiveMinimum' => 1, 'maximum' => 9],
         ];
-        yield '3.1 boolean exclusive bound left as written (no keyword there)' => [
+        // No keyword in 3.1, but it has one reading, and every layer read it so: written canonical, so
+        // nothing downstream has to know the boolean spelling.
+        yield '3.1 boolean exclusive bound as the numeric one too' => [
             '3.1.0',
             ['type' => 'number', 'minimum' => 1, 'exclusiveMinimum' => true],
-            ['type' => 'number', 'minimum' => 1, 'exclusiveMinimum' => true],
+            ['type' => 'number', 'exclusiveMinimum' => 1],
+        ];
+        yield 'a bound written as a string is the number' => [
+            '3.1.0',
+            ['type' => 'number', 'minimum' => '1', 'maximum' => '2.5', 'multipleOf' => '0.5'],
+            ['type' => 'number', 'minimum' => 1, 'maximum' => 2.5, 'multipleOf' => 0.5],
+        ];
+        yield 'a count written as a string is the number' => [
+            '3.0.3',
+            ['type' => 'string', 'minLength' => '2', 'maxLength' => '8'],
+            ['type' => 'string', 'minLength' => 2, 'maxLength' => 8],
+        ];
+        yield '3.0 flag beside a string bound' => [
+            '3.0.3',
+            ['type' => 'number', 'minimum' => '1', 'exclusiveMinimum' => true],
+            ['type' => 'number', 'exclusiveMinimum' => 1],
+        ];
+        yield 'a flag beside no numeric bound goes' => [
+            '3.0.3',
+            ['type' => 'number', 'minimum' => 'low', 'exclusiveMinimum' => true],
+            ['type' => 'number', 'minimum' => 'low'],
         ];
         yield 'integer bounds as whole floats are integers, multipleOf 1 says nothing' => [
             '3.1.0',

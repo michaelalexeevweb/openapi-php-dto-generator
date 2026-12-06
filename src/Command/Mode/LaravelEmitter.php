@@ -877,7 +877,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         $default = $property['default'] ?? null;
 
-        return $default === null ? '' : $this->details->renderDefaultValue($default, $phpType, $phpType);
+        return $default === null ? '' : $this->details->renderDefaultValue($default, $phpType, $property['type']);
     }
 
     /**

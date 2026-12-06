@@ -308,6 +308,48 @@ file and schema remain supported, including recursive references.
 DTOs, enums and Laravel FormRequests must also have distinct generated classes and output files.
 Collisions stop generation before publication, preserving the previous output.
 
+## Spec diagnostics
+
+Before anything is generated the document is read as written, and every finding names the keyword and
+the JSON pointer it stands at — `<file>#/components/schemas/Widget/properties/size/default`.
+
+**Errors** stop generation (exit code 1, all of them in one message, nothing written). No spec value is
+coerced into another type, and a schema that contradicts itself has no reading:
+
+- a numeric keyword that is no number (`maximum: "large"`, `minLength: true`), a length or count that is
+  no whole number (`maxLength: 2.5`, `"2.5"`) or is negative, `multipleOf` ≤ 0;
+- `default`, `const` or an `enum` member of another type than the schema's `type` (`default: "abc"` on
+  an integer, `enum: ["a", 1]` on a string, `default: null` where null is not admitted);
+- a `default` or `const` the schema's own keywords refuse (`default: 1` beside `minimum: 10`, a value
+  outside the `enum`, against the `pattern`, the `format` or a length);
+- an empty range: `minimum` above `maximum` (an `exclusive*` bound meeting the other one too),
+  `minLength` / `minItems` / `minProperties` / `minContains` above its `max*`; an empty `enum: []` (a 3.0
+  `nullable` beside it admits null, so that one is no error);
+- a `pattern` (or `patternProperties` key) no regex engine compiles, or that is no string;
+- `additionalProperties` that is neither a boolean nor a schema, `uniqueItems` that is no boolean,
+  `readOnly` and `writeOnly` both true.
+
+**Warnings** are printed and generation goes on:
+
+- a number written as a string where a number is expected (`minimum: "5"`, `default: "5"` on an
+  integer) — read as the number, the one conversion;
+- an `example` or `examples` member of another type, or one the schema's own keywords refuse —
+  `"example" at <file>#/…/example is 1721125613, which is not of the schema's type string; it is only
+  documentation.` An example changes no behaviour: the generated docblock quotes it as written;
+- a spelling of the other OpenAPI version: a 3.1 keyword in a 3.0 document (`const`, a `type` list,
+  `type: null`, `prefixItems`, `if`/`then`/`else`, `$defs`, `examples`, `unevaluated*` — once per
+  keyword), `nullable` or a boolean `exclusiveMinimum` / `exclusiveMaximum` in a 3.1 document, a 3.0
+  `$ref` with asserting keywords beside it (applied, although 3.0 says to ignore them);
+- what is ignored: a lone boolean `exclusive*` without its bound, `items` written as a list (the
+  draft-4 tuple), a `format` no mode checks (once per format), a 3.0 `type: array` without `items`, a
+  `pattern` valid in ECMA-262 that PCRE cannot compile (an unbounded lookbehind: it matches no value);
+- what is skipped: a parameter with neither `schema` nor `content`, a parameter whose `in` is no
+  OpenAPI 3 location (`in: body`), a request body with no JSON or form media type (it stays empty);
+- a `discriminator.propertyName` the members do not declare: it is required on input and written back
+  on output.
+
+Unknown keywords and non-JSON responses are not reported.
+
 ## Large documents
 
 The generator holds the whole document and the whole output in memory until it publishes, so that a

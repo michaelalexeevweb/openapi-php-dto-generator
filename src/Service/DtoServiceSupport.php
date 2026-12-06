@@ -24,80 +24,13 @@ final class DtoServiceSupport
      */
     private const int MAX_NESTED_UNION_DEPTH = 16;
 
-    /** ECMA-262 ASCII escapes outside a character class. */
-    private const array ASCII_ATOM_ESCAPES = [
-        'd' => '[0-9]',
-        'D' => '[^0-9]',
-        'w' => '[A-Za-z0-9_]',
-        'W' => '[^A-Za-z0-9_]',
-        'b' => '(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))',
-        'B' => '(?:(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<![A-Za-z0-9_])(?![A-Za-z0-9_]))',
-    ];
-
-    /** The same inside a class, as ranges; `\b` there is a backspace in both dialects. */
-    private const array ASCII_CLASS_ESCAPES = [
-        'd' => '0-9',
-        'D' => '\x{0}-\x{2F}\x{3A}-\x{10FFFF}',
-        'w' => 'A-Za-z0-9_',
-        'W' => '\x{0}-\x{2F}\x{3A}-\x{40}\x{5B}-\x{5E}\x{60}\x{7B}-\x{10FFFF}',
-    ];
-
     /**
-     * ECMA-262's General_Category values that PCRE does not know by that name — the long names and
-     * their aliases — mapped to the short name PCRE does know. ECMA-262 accepts both spellings under
-     * its `u` flag (`\p{Letter}` and `\p{L}`); PCRE only the short one, and a long name was a pattern
-     * that never compiled.
-     *
-     * `LC` goes to `L&`, the spelling every PCRE version reads; the short names map to themselves only
-     * where that is needed, so the rest pass through untouched.
+     * ECMA-262's General_Category values PCRE does not know by that name, mapped to the short name it
+     * does — see {@see DtoSchemaKeywords::UNICODE_GENERAL_CATEGORIES}, where the table lives.
      *
      * @var array<string, string>
      */
-    public const array UNICODE_GENERAL_CATEGORIES = [
-        'Cased_Letter' => 'L&',
-        'LC' => 'L&',
-        'Close_Punctuation' => 'Pe',
-        'Connector_Punctuation' => 'Pc',
-        'Control' => 'Cc',
-        'cntrl' => 'Cc',
-        'Currency_Symbol' => 'Sc',
-        'Dash_Punctuation' => 'Pd',
-        'Decimal_Number' => 'Nd',
-        'digit' => 'Nd',
-        'Enclosing_Mark' => 'Me',
-        'Final_Punctuation' => 'Pf',
-        'Format' => 'Cf',
-        'Initial_Punctuation' => 'Pi',
-        'Letter' => 'L',
-        'Letter_Number' => 'Nl',
-        'Line_Separator' => 'Zl',
-        'Lowercase_Letter' => 'Ll',
-        'Mark' => 'M',
-        'Combining_Mark' => 'M',
-        'Math_Symbol' => 'Sm',
-        'Modifier_Letter' => 'Lm',
-        'Modifier_Symbol' => 'Sk',
-        'Nonspacing_Mark' => 'Mn',
-        'Number' => 'N',
-        'Open_Punctuation' => 'Ps',
-        'Other' => 'C',
-        'Other_Letter' => 'Lo',
-        'Other_Number' => 'No',
-        'Other_Punctuation' => 'Po',
-        'Other_Symbol' => 'So',
-        'Paragraph_Separator' => 'Zp',
-        'Private_Use' => 'Co',
-        'Punctuation' => 'P',
-        'punct' => 'P',
-        'Separator' => 'Z',
-        'Space_Separator' => 'Zs',
-        'Spacing_Mark' => 'Mc',
-        'Surrogate' => 'Cs',
-        'Symbol' => 'S',
-        'Titlecase_Letter' => 'Lt',
-        'Unassigned' => 'Cn',
-        'Uppercase_Letter' => 'Lu',
-    ];
+    public const array UNICODE_GENERAL_CATEGORIES = DtoSchemaKeywords::UNICODE_GENERAL_CATEGORIES;
 
     /**
      * The generated member that notes the fields of a built DTO holding a JSON OBJECT as a PHP list.
@@ -202,112 +135,25 @@ final class DtoServiceSupport
     }
 
     /**
-     * Delimit a schema pattern without escaping an already escaped delimiter twice, and keep the
-     * ECMA-262 ASCII meaning of `\d` `\w` `\b` under the Unicode modifier.
+     * A document pattern as a delimited PCRE regex: {@see DtoSchemaKeywords::delimitPattern()}, the one
+     * translation the runtime services, the generator's native rules and the validation traits share.
      */
     public static function delimitPattern(string $pattern, bool $unicode = true): string
     {
-        $delimited = '#';
-        $length = strlen($pattern);
-        $inClass = false;
-        $classOpenedAt = -1;
-        for ($i = 0; $i < $length; $i++) {
-            $character = $pattern[$i];
-            if ($character === '\\' && $i + 1 < $length) {
-                $next = $pattern[$i + 1];
-                // ECMA-262 `\uXXXX` and `\u{X…}` are PCRE's `\x{…}`; PCRE has no `\u` at all.
-                if ($next === 'u' && preg_match('/\G(?:\{([0-9A-Fa-f]{1,6})\}|([0-9A-Fa-f]{4}))/', $pattern, $hex, 0, $i + 2) === 1) {
-                    $delimited .= '\x{' . ($hex[1] !== '' ? $hex[1] : $hex[2]) . '}';
-                    $i += 1 + strlen($hex[0]);
-                    continue;
-                }
-                // ECMA-262 `\p{…}` under the `u` flag names a property as PCRE does not: see
-                // `unicodePropertyName()`. Without the flag it is a plain `p`, as it always was here.
-                if ($unicode && ($next === 'p' || $next === 'P') && preg_match('/\G\{([A-Za-z0-9_]+(?:=[A-Za-z0-9_]+)?)\}/', $pattern, $property, 0, $i + 2) === 1) {
-                    $delimited .= '\\' . $next . '{' . self::unicodePropertyName($property[1]) . '}';
-                    $i += 1 + strlen($property[0]);
-                    continue;
-                }
-                $i++;
-                // ECMA-262 `\v` is the one vertical TAB; PCRE's is a class that also holds `\n` and `\r`.
-                if ($next === 'v') {
-                    $delimited .= '\x{B}';
-                    continue;
-                }
-                // ECMA-262 `\d` `\w` `\b` are ASCII, even under its `u` flag. PHP's `u` also turns on
-                // Unicode properties, where `\d` matches `٣` and `\w` matches `ж`: spell them out.
-                $ascii = $unicode ? ($inClass ? self::ASCII_CLASS_ESCAPES : self::ASCII_ATOM_ESCAPES)[$next] ?? null : null;
-                $delimited .= $ascii ?? '\\' . $next;
-                continue;
-            }
-            if ($inClass && $character === '[' && ($pattern[$i + 1] ?? '') === ':') {
-                // A POSIX class carries its own `]`; copied whole, it cannot close the outer class.
-                $end = strpos($pattern, ':]', $i + 2);
-                if ($end !== false) {
-                    $delimited .= substr($pattern, $i, $end + 2 - $i);
-                    $i = $end + 1;
-                    continue;
-                }
-            }
-            // ECMA-262 `[^]` is any character and `[]` none; PCRE reads the `]` as a member and the
-            // class never closes, so every value failed as "invalid regex".
-            if (!$inClass && $character === '[' && substr($pattern, $i, 3) === '[^]') {
-                $delimited .= '[\s\S]';
-                $i += 2;
-                continue;
-            }
-            if (!$inClass && $character === '[' && ($pattern[$i + 1] ?? '') === ']') {
-                $delimited .= '(?!)';
-                $i++;
-                continue;
-            }
-            // ECMA-262 `.` stops at every line terminator; PCRE's stops at `\n` alone.
-            if (!$inClass && $character === '.') {
-                $delimited .= $unicode ? '[^\n\r\x{2028}\x{2029}]' : '[^\n\r]';
-                continue;
-            }
-            if (!$inClass && $character === '[') {
-                $inClass = true;
-                $classOpenedAt = ($pattern[$i + 1] ?? '') === '^' ? $i + 1 : $i;
-            } elseif ($inClass && $character === ']' && $i > $classOpenedAt + 1) {
-                // PCRE reads a `]` right after `[` or `[^` as a literal member, not as the end.
-                $inClass = false;
-            }
-            $delimited .= $character === '#' ? '\#' : $character;
-        }
-
-        // `D`: ECMA-262 `$` is the very end. PCRE's also matches before a final `\n`, and
-        // `^[a-z]+$` let "abc\n" through to a log line or a header.
-        return $delimited . ($unicode ? '#uD' : '#D');
+        return DtoSchemaKeywords::delimitPattern($pattern, $unicode);
     }
 
     /**
-     * The PCRE spelling of an ECMA-262 Unicode property name — the part between the braces of `\p{…}`.
-     *
-     * - a General_Category value, alone or as `General_Category=…` / `gc=…`: its short name
-     *   (`Letter` → `L`, `gc=Lu` → `Lu`);
-     * - `Script=…` / `sc=…`: the bare script name, which is how PCRE has always read a script
-     *   (`Script=Greek` → `Greek`);
-     * - anything else — a binary property (`Alphabetic`), `Script_Extensions=…` — as written: PCRE
-     *   reads those under the same names, and one it does not know stays a pattern that does not
-     *   compile, reported as such.
+     * The PCRE spelling of an ECMA-262 Unicode property name: {@see DtoSchemaKeywords::unicodePropertyName()}.
      */
     public static function unicodePropertyName(string $name): string
     {
-        $parts = explode('=', $name, 2);
-        if (count($parts) === 1) {
-            return self::UNICODE_GENERAL_CATEGORIES[$name] ?? $name;
-        }
-
-        return match ($parts[0]) {
-            'General_Category', 'gc' => self::UNICODE_GENERAL_CATEGORIES[$parts[1]] ?? $parts[1],
-            'Script', 'sc' => $parts[1],
-            default => $name,
-        };
+        return DtoSchemaKeywords::unicodePropertyName($name);
     }
 
     /**
-     * What a property's own constraints say about `null`: the OpenAPI 3.0 `nullable` when it is there,
+     * What a property's own constraints say about `null` — {@see DtoSchemaKeywords::constraintsAdmitNull()},
+     * the one null stance the runtime services and the generator share: the OpenAPI 3.0 `nullable` when it is there,
      * `true` for a `null` type (3.1 `type: [string, "null"]`), a `oneOf` / `anyOf` member that admits
      * null or an `allOf` every member of which lets it through (one of them saying so), and null when
      * they say nothing — the caller then decides by whether the property is required and its PHP type
@@ -318,21 +164,7 @@ final class DtoServiceSupport
      */
     public static function constraintsAdmitNull(array $constraints): ?bool
     {
-        if (array_key_exists('nullable', $constraints)) {
-            return $constraints['nullable'] === true;
-        }
-        if (self::typeAdmitsNull($constraints['type'] ?? null)) {
-            return true;
-        }
-        // The members are read through nested unions: `allOf: [{type: string, nullable: true}]` on an
-        // optional property took its null for "just optional" and refused it.
-        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
-            if (self::compositionNullStance($constraints, $keyword, 0) === true) {
-                return true;
-            }
-        }
-
-        return null;
+        return DtoSchemaKeywords::constraintsAdmitNull($constraints);
     }
 
     /**
@@ -536,84 +368,5 @@ final class DtoServiceSupport
         }
 
         return self::$noteProperties[$class][$member];
-    }
-
-    /**
-     * Whether a schema lets `null` through: true when it says so (`nullable: true`, a `null` type, an
-     * `enum` or `const` that lists null, a composition that does), null when it does not speak about
-     * null at all (no `type`, `nullable`, `enum`, `const` or composition that does), false when it
-     * keeps null out.
-     *
-     * @param array<array-key, mixed> $schema
-     */
-    private static function schemaNullStance(array $schema, int $depth): ?bool
-    {
-        $stances = [];
-        if (array_key_exists('nullable', $schema)) {
-            $stances[] = $schema['nullable'] === true;
-        } elseif (array_key_exists('type', $schema)) {
-            $stances[] = self::typeAdmitsNull($schema['type']);
-        }
-        if (array_key_exists('enum', $schema)) {
-            $stances[] = is_array($schema['enum']) && in_array(null, $schema['enum'], true);
-        }
-        if (array_key_exists('const', $schema)) {
-            $stances[] = $schema['const'] === null;
-        }
-        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
-            $stances[] = self::compositionNullStance($schema, $keyword, $depth);
-        }
-
-        return self::allNullStances($stances);
-    }
-
-    /**
-     * A `oneOf` / `anyOf` lets null through when one member does (a member that does not speak about
-     * null lets everything through); an `allOf` when every member does. Null when the keyword is absent
-     * or its members do not speak about null, false past the nesting bound.
-     *
-     * @param array<array-key, mixed> $schema
-     */
-    private static function compositionNullStance(array $schema, string $keyword, int $depth): ?bool
-    {
-        $members = $schema[$keyword] ?? null;
-        if (!is_array($members) || $members === []) {
-            return null;
-        }
-        if ($depth >= self::MAX_NESTED_UNION_DEPTH) {
-            return false;
-        }
-        $stances = [];
-        foreach ($members as $member) {
-            $stances[] = is_array($member) ? self::schemaNullStance($member, $depth + 1) : null;
-        }
-        if ($keyword === 'allOf') {
-            return self::allNullStances($stances);
-        }
-        if (in_array(true, $stances, true)) {
-            return true;
-        }
-
-        return in_array(null, $stances, true) ? null : false;
-    }
-
-    /**
-     * Stances that must all hold: false when one keeps null out, true when one lets it through and the
-     * rest do not speak, null when none speaks.
-     *
-     * @param list<bool|null> $stances
-     */
-    private static function allNullStances(array $stances): ?bool
-    {
-        if (in_array(false, $stances, true)) {
-            return false;
-        }
-
-        return in_array(true, $stances, true) ? true : null;
-    }
-
-    private static function typeAdmitsNull(mixed $type): bool
-    {
-        return $type === 'null' || (is_array($type) && in_array('null', $type, true));
     }
 }

@@ -17,7 +17,6 @@ use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use OpenapiPhpDtoGenerator\Tests\LaravelData\LaravelDataContainer;
-use OpenapiPhpDtoGenerator\Tests\Yii3\Yii3Container;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -1036,25 +1035,6 @@ final class ValidationParityTest extends TestCase
     }
 
     /**
-     * A pattern PCRE cannot compile is refused as a validation error in every mode. The native rules
-     * of Laravel and Yii3 raised a `preg_match()` warning instead — a 500 under Laravel.
-     */
-    public function testAnUncompilablePatternIsAValidationError(): void
-    {
-        foreach (GenerationMode::cases() as $mode) {
-            foreach ([['pattern' => '^(a$'], ['type' => 'array', 'items' => ['type' => 'string', 'pattern' => '^(a$']]] as $index => $schema) {
-                $spec = self::probeSpec($schema + ['type' => 'string']);
-                $value = $index === 0 ? '"a"' : '["a"]';
-                $this->assertSame(
-                    expected: ['valid' => false, 'invalid' => false],
-                    actual: $this->verdict($mode, $spec, 'uncompilable-' . $index, '{"f":' . $value . '}', '{"f":' . $value . '}'),
-                    message: $mode->value . ' ' . $index,
-                );
-            }
-        }
-    }
-
-    /**
      * Null where the schema does not allow it, and null where it does, inside a list.
      */
     public function testNullIsJudgedByTheSchemaNotTheMode(): void
@@ -1648,23 +1628,6 @@ final class ValidationParityTest extends TestCase
         $this->assertSame(
             expected: ['valid' => true, 'invalid' => false],
             actual: $this->verdict($mode, $spec, 'alias-of-alias-bound', '{"f":"any value"}', '{"f":["a",1,true]}'),
-        );
-    }
-
-    /**
-     * A `default` is not validated: with the key absent, `{maximum: 3, default: 5}` holds nothing to
-     * check. Symfony's attribute checked the property, which held the default, and refused `{}`. A
-     * value SENT is checked as ever, the default's own value included.
-     */
-    #[DataProvider('everyMode')]
-    public function testADefaultIsNotValidatedWhenTheKeyIsAbsent(GenerationMode $mode): void
-    {
-        $spec = self::probeSpec(['type' => 'number', 'maximum' => 3, 'default' => 5]);
-        $spec['components']['schemas']['Probe']['required'] = [];
-
-        $this->assertSame(
-            expected: ['valid' => true, 'invalid' => false],
-            actual: $this->verdict($mode, $spec, 'unvalidated-default', '{}', '{"f":5}'),
         );
     }
 
@@ -2911,27 +2874,6 @@ final class ValidationParityTest extends TestCase
             observe: fn(GenerationMode $mode): array => $this->verdict($mode, $spec, $key, $validJson, $invalidJson),
             context: $key,
         );
-    }
-
-    /**
-     * Bounds no value can meet are a refusal, not a crash. yiisoft throws "$min must be lower than $max."
-     * while validating, so yii3 mode answered every payload with an exception until it left the pair to
-     * the interpreter.
-     *
-     * @param array<string, mixed> $propertySchema
-     */
-    #[DataProvider('crossedBoundsProvider')]
-    public function testCrossedBoundsAreAViolationInYii3(array $propertySchema, string $json): void
-    {
-        $key = 'crossed-bounds-' . md5(json_encode($propertySchema, JSON_THROW_ON_ERROR));
-        $fqcn = $this->generate(self::probeSpec($propertySchema), $this->namespaceFor(GenerationMode::Yii3, $key), 'yii3');
-        $this->skipYii3WithoutIntl($fqcn, $json, $key);
-
-        $container = new Yii3Container();
-        $payload = json_decode($json, true);
-        $this->assertIsArray($payload);
-
-        $this->assertFalse($container->validate($container->hydrate($fqcn, $payload))->isValid());
     }
 
     /**

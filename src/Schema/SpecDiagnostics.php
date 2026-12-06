@@ -1,0 +1,858 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenapiPhpDtoGenerator\Schema;
+
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
+use OpenapiPhpDtoGenerator\Service\DtoValidator;
+
+/**
+ * What a document says that the generator cannot read as written, found on the document AS WRITTEN so
+ * every message names a JSON pointer its author can find (`<file>#/components/schemas/Widget/default`).
+ *
+ * Two kinds:
+ *
+ * - an ERROR is a value of the wrong type (`maximum: "large"`, `default: "abc"` on an integer, an
+ *   `enum` member of another type, a `pattern` no regex engine compiles) or a schema that contradicts
+ *   itself (`minimum` above `maximum`, a `default` its own keywords refuse, an empty `enum`, …).
+ *   Generation stops: no value is coerced into another type, and a contradiction has no reading;
+ * - a WARNING is a spelling the generator reads, ignores or converts while the document is still
+ *   usable: a number written as a string (`minimum: "5"` — the ONE conversion), a keyword of the other
+ *   OpenAPI version, a format nothing checks, a parameter or a body no mode reads — and an `example` or
+ *   `examples` member the schema contradicts: it is only documentation (a docblock quotes it as
+ *   written), so it changes no behaviour, unlike a `default` or a `const`.
+ *
+ * Pure: a document in, findings out, in document order and each once.
+ *
+ * @internal
+ */
+final class SpecDiagnostics
+{
+    public const string ERROR = 'error';
+
+    public const string WARNING = 'warning';
+
+    /** Data values that only document: one that contradicts its schema is a warning, not an error. */
+    private const array DOCUMENTATION_VALUES = ['example', 'examples'];
+
+    /** Count keywords: a non-negative whole number each. */
+    private const array COUNT_KEYWORDS = [
+        'minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains',
+    ];
+
+    /** The pairs no value satisfies once the lower limit exceeds the upper one. */
+    private const array COUNT_RANGES = [
+        'minLength' => 'maxLength',
+        'minItems' => 'maxItems',
+        'minProperties' => 'maxProperties',
+        'minContains' => 'maxContains',
+    ];
+
+    /** The JSON types a `type` can name. */
+    private const array JSON_TYPES = ['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'];
+
+    /** The keywords a value is judged by ({@see valueErrors()}): one schema's own, none of its subschemas. */
+    private const array LEAF_KEYWORDS = [
+        'type', 'enum', 'const', 'format', 'pattern', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
+        'multipleOf', 'minLength', 'maxLength', 'minItems', 'maxItems', 'uniqueItems', 'minProperties', 'maxProperties',
+    ];
+
+    /** Keywords 3.0 does not define; a 3.0 document using one is read as 3.1 reads it. */
+    private const array KEYWORDS_31 = ['const', 'prefixItems', 'if', 'then', 'else', '$defs', 'examples', 'unevaluatedProperties', 'unevaluatedItems'];
+
+    /** What may stand beside a 3.0 `$ref` without asserting anything (or is honoured there, `nullable`). */
+    private const array REFERENCE_ANNOTATIONS = [
+        '$ref', 'description', 'title', 'deprecated', 'default', 'example', 'examples', '$comment', 'externalDocs',
+        'readOnly', 'writeOnly', 'xml', 'nullable', 'discriminator', 'summary',
+    ];
+
+    /** The formats some mode checks or types by; any other is checked nowhere. */
+    private const array KNOWN_FORMATS = [
+        'date', 'date-time', 'datetime', 'time', 'duration', 'email', 'idn-email', 'hostname', 'idn-hostname', 'ipv4',
+        'ipv6', 'uri', 'uri-reference', 'iri', 'iri-reference', 'uri-template', 'uuid', 'json-pointer',
+        'relative-json-pointer', 'regex', 'byte', 'binary', 'password', 'int32', 'int64', 'uint32', 'uint64', 'float',
+        'double',
+    ];
+
+    /** Single subschemas. */
+    private const array SUBSCHEMA_KEYWORDS = [
+        'additionalProperties', 'unevaluatedProperties', 'unevaluatedItems', 'additionalItems', 'not', 'if', 'then',
+        'else', 'contains', 'propertyNames', 'contentSchema',
+    ];
+
+    /** Maps of named subschemas. */
+    private const array SUBSCHEMA_MAPS = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'];
+
+    /** Lists of subschemas. */
+    private const array SUBSCHEMA_LISTS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'];
+
+    private const array OPERATIONS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace', 'query'];
+
+    private const array PARAMETER_LOCATIONS = ['path', 'query', 'querystring', 'header', 'cookie'];
+
+    /** @var array<string, array{severity: string, message: string}> */
+    private array $findings = [];
+
+    private bool $openApi30 = false;
+
+    private bool $openApi31 = false;
+
+    private ?DtoValidator $validator = null;
+
+    private function __construct(
+        private readonly string $file,
+    ) {
+    }
+
+    /**
+     * The findings for one document, in document order, each once. `$file` prefixes every pointer
+     * (`''` for a document handed over as an array); a document without its own `openapi` field is read
+     * as `$assumedVersion` says (the root document's, for a referenced file).
+     *
+     * @param array<array-key, mixed> $document
+     * @return list<array{severity: string, message: string}>
+     */
+    public static function of(array $document, string $file = '', ?string $assumedVersion = null): array
+    {
+        $diagnostics = new self($file);
+        $version = $document['openapi'] ?? null;
+        $version = is_string($version) ? $version : ($assumedVersion ?? '');
+        $diagnostics->openApi30 = str_starts_with($version, '3.0');
+        $diagnostics->openApi31 = str_starts_with($version, '3.1') || str_starts_with($version, '3.2');
+        $diagnostics->document(document: $document);
+
+        return array_values($diagnostics->findings);
+    }
+
+    /**
+     * @param array<array-key, mixed> $document
+     */
+    private function document(array $document): void
+    {
+        $isOpenApi = array_key_exists('openapi', $document) || array_key_exists('paths', $document)
+            || array_key_exists('components', $document) || array_key_exists('webhooks', $document);
+        if (!$isOpenApi) {
+            // A referenced file may be a bare schema, or a JSON Schema document of `$defs`.
+            $this->schema(node: $document, pointer: '#');
+
+            return;
+        }
+        foreach ($this->entries($document['paths'] ?? null) as $path => $item) {
+            $this->pathItem(node: $item, pointer: '#/paths/' . self::escaped($path));
+        }
+        foreach ($this->entries($document['webhooks'] ?? null) as $name => $item) {
+            $this->pathItem(node: $item, pointer: '#/webhooks/' . self::escaped($name));
+        }
+        $components = is_array($document['components'] ?? null) ? $document['components'] : [];
+        $sections = [
+            'schemas' => $this->schema(...),
+            'parameters' => $this->parameter(...),
+            'requestBodies' => $this->requestBody(...),
+            'responses' => $this->response(...),
+            'headers' => $this->header(...),
+            'pathItems' => $this->pathItem(...),
+            'callbacks' => $this->callback(...),
+        ];
+        foreach ($sections as $section => $visit) {
+            foreach ($this->entries($components[$section] ?? null) as $name => $node) {
+                $visit($node, '#/components/' . $section . '/' . self::escaped($name));
+            }
+        }
+        foreach (['$defs', 'definitions'] as $keyword) {
+            foreach ($this->entries($document[$keyword] ?? null) as $name => $node) {
+                $this->schema(node: $node, pointer: '#/' . $keyword . '/' . self::escaped($name));
+            }
+        }
+    }
+
+    private function pathItem(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        $this->parameters(node: $node['parameters'] ?? null, pointer: $pointer . '/parameters');
+        foreach (self::OPERATIONS as $method) {
+            $operation = $node[$method] ?? null;
+            if (!is_array($operation)) {
+                continue;
+            }
+            $at = $pointer . '/' . $method;
+            $this->parameters(node: $operation['parameters'] ?? null, pointer: $at . '/parameters');
+            $this->requestBody(node: $operation['requestBody'] ?? null, pointer: $at . '/requestBody');
+            foreach ($this->entries($operation['responses'] ?? null) as $status => $response) {
+                $this->response(node: $response, pointer: $at . '/responses/' . self::escaped($status));
+            }
+            foreach ($this->entries($operation['callbacks'] ?? null) as $name => $callback) {
+                $this->callback(node: $callback, pointer: $at . '/callbacks/' . self::escaped($name));
+            }
+        }
+    }
+
+    private function callback(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        foreach ($node as $expression => $item) {
+            $this->pathItem(node: $item, pointer: $pointer . '/' . self::escaped($expression));
+        }
+    }
+
+    private function parameters(mixed $node, string $pointer): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        foreach ($node as $index => $parameter) {
+            $this->parameter(node: $parameter, pointer: $pointer . '/' . $index);
+        }
+    }
+
+    private function parameter(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        $name = is_scalar($node['name'] ?? null) ? (string)$node['name'] : '';
+        $in = $node['in'] ?? null;
+        if (!in_array($in, self::PARAMETER_LOCATIONS, true)) {
+            $this->warn(sprintf(
+                '"in" at %s is %s, which is no OpenAPI 3 parameter location (%s); parameter "%s" is skipped.',
+                $this->at($pointer . '/in'),
+                self::shown($in),
+                implode(', ', self::PARAMETER_LOCATIONS),
+                $name,
+            ));
+        }
+        $schema = $node['schema'] ?? null;
+        $content = $node['content'] ?? null;
+        if (!is_array($schema) && !is_array($content)) {
+            $this->warn(sprintf('Parameter "%s" at %s has neither "schema" nor "content"; it is skipped.', $name, $this->at($pointer)));
+        }
+        if (is_array($schema)) {
+            $this->schema(node: $schema, pointer: $pointer . '/schema');
+            // A parameter's `example` documents its schema's value; the generator carries it over.
+            if (array_key_exists('example', $node) && !array_key_exists('$ref', $schema)) {
+                $this->value(keyword: 'example', value: $node['example'], schema: $schema, pointer: $pointer . '/example');
+            }
+        }
+        foreach ($this->entries($content) as $mediaType => $media) {
+            $this->mediaType(node: $media, pointer: $pointer . '/content/' . self::escaped($mediaType));
+        }
+    }
+
+    private function requestBody(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        $content = $this->entries($node['content'] ?? null);
+        $read = false;
+        foreach (array_keys($content) as $mediaType) {
+            $normalized = strtolower(trim(explode(';', (string)$mediaType)[0]));
+            if (
+                $normalized === 'application/json' || str_ends_with($normalized, '+json') || str_contains($normalized, '*')
+                || in_array($normalized, ['application/x-www-form-urlencoded', 'multipart/form-data'], true)
+            ) {
+                $read = true;
+            }
+        }
+        if ($content !== [] && !$read) {
+            $this->warn(sprintf(
+                'Request body at %s has only %s; the generated code reads JSON and form bodies, so this body stays empty.',
+                $this->at($pointer . '/content'),
+                implode(', ', array_map(strval(...), array_keys($content))),
+            ));
+        }
+        foreach ($content as $mediaType => $media) {
+            $this->mediaType(node: $media, pointer: $pointer . '/content/' . self::escaped($mediaType));
+        }
+    }
+
+    private function response(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        foreach ($this->entries($node['headers'] ?? null) as $name => $header) {
+            $this->header(node: $header, pointer: $pointer . '/headers/' . self::escaped($name));
+        }
+        foreach ($this->entries($node['content'] ?? null) as $mediaType => $media) {
+            $this->mediaType(node: $media, pointer: $pointer . '/content/' . self::escaped($mediaType));
+        }
+    }
+
+    private function header(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        if (is_array($node['schema'] ?? null)) {
+            $this->schema(node: $node['schema'], pointer: $pointer . '/schema');
+        }
+        foreach ($this->entries($node['content'] ?? null) as $mediaType => $media) {
+            $this->mediaType(node: $media, pointer: $pointer . '/content/' . self::escaped($mediaType));
+        }
+    }
+
+    private function mediaType(mixed $node, string $pointer): void
+    {
+        if (!is_array($node) || array_key_exists('$ref', $node)) {
+            return;
+        }
+        if (is_array($node['schema'] ?? null)) {
+            $this->schema(node: $node['schema'], pointer: $pointer . '/schema');
+        }
+        foreach ($this->entries($node['encoding'] ?? null) as $part => $encoding) {
+            foreach ($this->entries(is_array($encoding) ? $encoding['headers'] ?? null : null) as $name => $header) {
+                $this->header(node: $header, pointer: $pointer . '/encoding/' . self::escaped($part) . '/headers/' . self::escaped($name));
+            }
+        }
+    }
+
+    private function schema(mixed $node, string $pointer): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+        $errorsBefore = $this->errorCount();
+        $this->versionKeywords(schema: $node, pointer: $pointer);
+        $this->numberKeywords(schema: $node, pointer: $pointer);
+        $this->keywordKinds(schema: $node, pointer: $pointer);
+        $this->enumMembers(schema: $node, pointer: $pointer);
+        // A value is judged by the keywords only when they are themselves sound, or the message would
+        // be about them; its type is judged always.
+        $soundKeywords = $this->errorCount() === $errorsBefore;
+        foreach (['default', 'const', 'example'] as $keyword) {
+            if (array_key_exists($keyword, $node)) {
+                $this->value(keyword: $keyword, value: $node[$keyword], schema: $node, pointer: $pointer . '/' . $keyword, judgeKeywords: $soundKeywords);
+            }
+        }
+        $examples = $node['examples'] ?? null;
+        if (is_array($examples) && array_is_list($examples)) {
+            foreach ($examples as $index => $example) {
+                $this->value(keyword: 'examples', value: $example, schema: $node, pointer: $pointer . '/examples/' . $index, judgeKeywords: $soundKeywords);
+            }
+        }
+
+        foreach (self::SUBSCHEMA_KEYWORDS as $keyword) {
+            $this->schema(node: $node[$keyword] ?? null, pointer: $pointer . '/' . $keyword);
+        }
+        $items = $node['items'] ?? null;
+        if (is_array($items) && !($items !== [] && array_is_list($items))) {
+            $this->schema(node: $items, pointer: $pointer . '/items');
+        }
+        foreach (self::SUBSCHEMA_MAPS as $keyword) {
+            foreach ($this->entries($node[$keyword] ?? null) as $name => $subschema) {
+                $this->schema(node: $subschema, pointer: $pointer . '/' . $keyword . '/' . self::escaped($name));
+            }
+        }
+        foreach (self::SUBSCHEMA_LISTS as $keyword) {
+            $members = $node[$keyword] ?? null;
+            if (is_array($members) && array_is_list($members)) {
+                foreach ($members as $index => $member) {
+                    $this->schema(node: $member, pointer: $pointer . '/' . $keyword . '/' . $index);
+                }
+            }
+        }
+    }
+
+    /**
+     * What one OpenAPI version defines and the document's other does not; each kind once per document.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function versionKeywords(array $schema, string $pointer): void
+    {
+        $type = $schema['type'] ?? null;
+        if ($this->openApi30) {
+            foreach (self::KEYWORDS_31 as $keyword) {
+                if (array_key_exists($keyword, $schema)) {
+                    $this->warnOncePerDocument(
+                        key: 'keyword31:' . $keyword,
+                        warning: sprintf('"%s" at %s is an OpenAPI 3.1 keyword in a 3.0 document; it is read as 3.1 reads it.', $keyword, $this->at($pointer . '/' . $keyword)),
+                    );
+                }
+            }
+            if (is_array($type) || $type === 'null') {
+                $this->warnOncePerDocument(
+                    key: is_array($type) ? 'typeList' : 'typeNull',
+                    warning: sprintf(
+                        '"type" at %s is %s, an OpenAPI 3.1 spelling in a 3.0 document; it is read as 3.1 reads it.',
+                        $this->at($pointer . '/type'),
+                        self::shown($type),
+                    ),
+                );
+            }
+            if (array_key_exists('$ref', $schema)) {
+                $asserting = [];
+                foreach (array_keys($schema) as $keyword) {
+                    if (!in_array($keyword, self::REFERENCE_ANNOTATIONS, true) && !str_starts_with((string)$keyword, 'x-')) {
+                        $asserting[] = (string)$keyword;
+                    }
+                }
+                if ($asserting !== []) {
+                    $this->warn(sprintf(
+                        '"$ref" at %s has %s beside it; OpenAPI 3.0 ignores what stands beside a $ref, the generator applies it.',
+                        $this->at($pointer . '/$ref'),
+                        implode(', ', array_map(static fn(string $keyword): string => '"' . $keyword . '"', $asserting)),
+                    ));
+                }
+            }
+            // What else says how the items look — a tuple, the evaluated rest, a composition — is no omission.
+            $itemsSaidOtherwise = array_intersect_key($schema, array_flip(['items', 'prefixItems', 'unevaluatedItems', 'allOf', 'anyOf', 'oneOf'])) !== [];
+            if ($type === 'array' && !$itemsSaidOtherwise) {
+                $this->warn(sprintf('"type" at %s is "array" without "items", which OpenAPI 3.0 requires; any item is accepted.', $this->at($pointer . '/type')));
+            }
+        }
+        if ($this->openApi31 && array_key_exists('nullable', $schema)) {
+            $this->warnOncePerDocument(
+                key: 'nullable31',
+                warning: sprintf('"nullable" at %s is no OpenAPI 3.1 keyword; write "type": [..., "null"].', $this->at($pointer . '/nullable')),
+            );
+        }
+        foreach (['exclusiveMinimum' => 'minimum', 'exclusiveMaximum' => 'maximum'] as $exclusive => $bound) {
+            if (!is_bool($schema[$exclusive] ?? null)) {
+                continue;
+            }
+            if ($this->openApi31) {
+                $this->warnOncePerDocument(
+                    key: 'flag31:' . $exclusive,
+                    warning: sprintf(
+                        '"%s" at %s is a boolean, the OpenAPI 3.0 spelling, in a 3.1 document; it is read as 3.0 reads it.',
+                        $exclusive,
+                        $this->at($pointer . '/' . $exclusive),
+                    ),
+                );
+            }
+            if ($schema[$exclusive] === true && !array_key_exists($bound, $schema)) {
+                $this->warn(sprintf('"%s" at %s is true beside no "%s"; it is ignored.', $exclusive, $this->at($pointer . '/' . $exclusive), $bound));
+            }
+        }
+        $items = $schema['items'] ?? null;
+        if (is_array($items) && $items !== [] && array_is_list($items)) {
+            $this->warn(sprintf('"items" at %s is a list (the draft-4 tuple form); it is ignored — use "prefixItems".', $this->at($pointer . '/items')));
+        }
+        $format = $schema['format'] ?? null;
+        if (is_string($format) && !in_array($format, self::KNOWN_FORMATS, true)) {
+            $this->warnOncePerDocument(
+                key: 'format:' . $format,
+                warning: sprintf('"format" at %s is "%s", a format no mode checks; any value is accepted.', $this->at($pointer . '/format'), $format),
+            );
+        }
+    }
+
+    /**
+     * The numeric keywords: a number each (a numeric string is read as one, with a warning), a count a
+     * non-negative whole number, `multipleOf` positive, and no range empty.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function numberKeywords(array $schema, string $pointer): void
+    {
+        $numbers = [];
+        foreach (DtoSchemaKeywords::NUMBER_KEYWORDS as $keyword) {
+            if (!array_key_exists($keyword, $schema)) {
+                continue;
+            }
+            $value = $schema[$keyword];
+            $at = $this->at($pointer . '/' . $keyword);
+            if (is_bool($value) && in_array($keyword, ['exclusiveMinimum', 'exclusiveMaximum'], true)) {
+                continue;
+            }
+            $isCount = in_array($keyword, self::COUNT_KEYWORDS, true);
+            if ($isCount && (is_int($value) || is_float($value) || is_numeric($value)) && DtoSchemaKeywords::intConstraint(DtoSchemaKeywords::canonicalNumber($value)) === null) {
+                // A count is a whole number: `2.5` — or `"2.5"` — is no count, and is not read as one.
+                $this->error(sprintf('"%s" at %s is %s, not a whole number.', $keyword, $at, self::shown($value)));
+
+                continue;
+            }
+            if (is_string($value) && is_numeric($value)) {
+                $this->warn(sprintf(
+                    '"%s" at %s is the string "%s"; read as the number %s — write it as a number.',
+                    $keyword,
+                    $at,
+                    $value,
+                    self::shown(DtoSchemaKeywords::canonicalNumber($value)),
+                ));
+                $value = DtoSchemaKeywords::canonicalNumber($value);
+            }
+            if (!is_int($value) && !is_float($value)) {
+                $this->error(sprintf('"%s" at %s is %s, not a number.', $keyword, $at, self::shown($value)));
+
+                continue;
+            }
+            if ($isCount) {
+                if ($value < 0) {
+                    $this->error(sprintf('"%s" at %s is %s; a count cannot be negative.', $keyword, $at, self::shown($value)));
+
+                    continue;
+                }
+            }
+            if ($keyword === 'multipleOf' && $value <= 0) {
+                $this->error(sprintf('"multipleOf" at %s is %s; it must be greater than 0.', $at, self::shown($value)));
+
+                continue;
+            }
+            $numbers[$keyword] = $value;
+        }
+
+        foreach (self::COUNT_RANGES as $lower => $upper) {
+            if (array_key_exists($lower, $numbers) && array_key_exists($upper, $numbers) && $numbers[$lower] > $numbers[$upper]) {
+                $this->emptyRange(lower: $lower, upper: $upper, numbers: $numbers, pointer: $pointer);
+            }
+        }
+        // The value range, the 3.0 boolean flags read as 3.0 reads them.
+        $flags = [];
+        foreach (['exclusiveMinimum' => 'minimum', 'exclusiveMaximum' => 'maximum'] as $exclusive => $bound) {
+            if (($schema[$exclusive] ?? null) === true && array_key_exists($bound, $numbers)) {
+                $flags[$bound] = true;
+            }
+        }
+        $lowers = array_intersect_key($numbers, ['minimum' => true, 'exclusiveMinimum' => true]);
+        $uppers = array_intersect_key($numbers, ['maximum' => true, 'exclusiveMaximum' => true]);
+        foreach ($lowers as $lower => $low) {
+            foreach ($uppers as $upper => $high) {
+                // A bound is open when it is an `exclusive*` one, or a 3.0 flag makes it so.
+                $open = $lower === 'exclusiveMinimum' || $upper === 'exclusiveMaximum'
+                    || array_key_exists($lower, $flags) || array_key_exists($upper, $flags);
+                if ($low > $high || ($open && $low >= $high)) {
+                    $this->emptyRange(lower: $lower, upper: $upper, numbers: $numbers, pointer: $pointer);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<string, int|float> $numbers
+     */
+    private function emptyRange(string $lower, string $upper, array $numbers, string $pointer): void
+    {
+        $this->error(sprintf(
+            '"%s" %s at %s is not below "%s" %s; no value is valid.',
+            $lower,
+            self::shown($numbers[$lower]),
+            $this->at($pointer),
+            $upper,
+            self::shown($numbers[$upper]),
+        ));
+    }
+
+    /**
+     * Keywords of a fixed kind written as another kind, and the contradictions that are no number.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function keywordKinds(array $schema, string $pointer): void
+    {
+        if (array_key_exists('pattern', $schema)) {
+            $pattern = $schema['pattern'];
+            if (!is_string($pattern)) {
+                $this->error(sprintf('"pattern" at %s is %s, not a string.', $this->at($pointer . '/pattern'), self::shown($pattern)));
+            } else {
+                $this->regex(pattern: $pattern, keyword: 'pattern', pointer: $pointer . '/pattern');
+            }
+        }
+        foreach ($this->entries($schema['patternProperties'] ?? null) as $pattern => $subschema) {
+            $this->regex(pattern: (string)$pattern, keyword: 'patternProperties', pointer: $pointer . '/patternProperties/' . self::escaped($pattern));
+        }
+        if (array_key_exists('additionalProperties', $schema) && !is_bool($schema['additionalProperties']) && !is_array($schema['additionalProperties'])) {
+            $this->error(sprintf(
+                '"additionalProperties" at %s is %s; it must be a boolean or a schema.',
+                $this->at($pointer . '/additionalProperties'),
+                self::shown($schema['additionalProperties']),
+            ));
+        }
+        if (array_key_exists('uniqueItems', $schema) && !is_bool($schema['uniqueItems'])) {
+            $this->error(sprintf('"uniqueItems" at %s is %s, not a boolean.', $this->at($pointer . '/uniqueItems'), self::shown($schema['uniqueItems'])));
+        }
+        if (($schema['readOnly'] ?? null) === true && ($schema['writeOnly'] ?? null) === true) {
+            $this->error(sprintf('"readOnly" and "writeOnly" at %s are both true; the property could be neither sent nor received.', $this->at($pointer)));
+        }
+    }
+
+    private function regex(string $pattern, string $keyword, string $pointer): void
+    {
+        $reason = null;
+        set_error_handler(static function (int $level, string $message) use (&$reason): bool {
+            $reason = preg_replace('/^preg_match\(\): /', '', $message);
+
+            return true;
+        });
+        try {
+            $compiled = preg_match(DtoSchemaKeywords::delimitPattern($pattern), '');
+        } finally {
+            restore_error_handler();
+        }
+        if ($compiled === false && str_contains((string)$reason, 'lookbehind')) {
+            // Valid ECMA-262 that PCRE cannot compile (an unbounded lookbehind): a limit of the engine,
+            // not of the document. It matches no value — a failed branch under `anyOf`, `not`, `if`.
+            $this->warn(sprintf(
+                '"%s" at %s is "%s", which PCRE cannot compile (%s); it matches no value.',
+                $keyword,
+                $this->at($pointer),
+                $pattern,
+                $reason,
+            ));
+
+            return;
+        }
+        if ($compiled === false) {
+            $this->error(sprintf(
+                '"%s" at %s is "%s", which is no valid regular expression (%s).',
+                $keyword,
+                $this->at($pointer),
+                $pattern,
+                $reason ?? preg_last_error_msg(),
+            ));
+        }
+    }
+
+    /**
+     * `enum`: a non-empty list whose every member has the schema's type.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function enumMembers(array $schema, string $pointer): void
+    {
+        if (!array_key_exists('enum', $schema)) {
+            return;
+        }
+        $enum = $schema['enum'];
+        $at = $pointer . '/enum';
+        if (!is_array($enum) || ($enum !== [] && !array_is_list($enum))) {
+            $this->error(sprintf('"enum" at %s is %s, not a list.', $this->at($at), self::shown($enum)));
+
+            return;
+        }
+        // A 3.0 `nullable` beside it lists null (the library's reading): only null is valid, not nothing.
+        if ($enum === [] && ($schema['nullable'] ?? null) !== true) {
+            $this->error(sprintf('"enum" at %s is empty; no value is valid.', $this->at($at)));
+
+            return;
+        }
+        foreach ($enum as $index => $member) {
+            $this->typed(keyword: 'enum', value: $member, schema: $schema, pointer: $at . '/' . $index);
+        }
+    }
+
+    /**
+     * A data value of the schema (`default`, `const`, an example): of the schema's type, and accepted by
+     * the schema's own keywords — judged by the runtime validator, the reference reading of them.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function value(string $keyword, mixed $value, array $schema, string $pointer, bool $judgeKeywords = true): void
+    {
+        $typed = $this->typed(keyword: $keyword, value: $value, schema: $schema, pointer: $pointer);
+        if (!$typed['ok'] || !$judgeKeywords) {
+            return;
+        }
+        $leaf = $this->leafSchema($schema);
+        if ($leaf === []) {
+            return;
+        }
+        $this->validator ??= new DtoValidator();
+        $errors = $this->validator->validate('value', $typed['value'], $leaf);
+        if ($errors !== []) {
+            $this->contradiction(keyword: $keyword, message: sprintf(
+                '"%s" at %s is %s, which the schema itself refuses: %s',
+                $keyword,
+                $this->at($pointer),
+                self::shown($value),
+                rtrim(implode('; ', $errors), '.'),
+            ));
+        }
+    }
+
+    /**
+     * Whether a data value has the schema's type: no `type` (or one naming no JSON type) admits any. A
+     * numeric string where only numbers are admitted is read as the number, with a warning.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array{ok: bool, value: mixed}
+     */
+    private function typed(string $keyword, mixed $value, array $schema, string $pointer): array
+    {
+        $types = $this->types($schema);
+        if ($types === null || self::hasType(value: $value, types: $types)) {
+            return ['ok' => true, 'value' => $value];
+        }
+        if (is_string($value) && is_numeric($value) && !in_array('string', $types, true)) {
+            $number = DtoSchemaKeywords::canonicalNumber($value);
+            if (self::hasType(value: $number, types: $types)) {
+                $this->warn(sprintf(
+                    '"%s" at %s is the string "%s"; read as the number %s — write it as a number.',
+                    $keyword,
+                    $this->at($pointer),
+                    $value,
+                    self::shown($number),
+                ));
+
+                return ['ok' => true, 'value' => $number];
+            }
+        }
+        $this->contradiction(keyword: $keyword, message: sprintf(
+            '"%s" at %s is %s, which is not of the schema\'s type %s',
+            $keyword,
+            $this->at($pointer),
+            self::shown($value),
+            implode(' or ', $types),
+        ));
+
+        return ['ok' => false, 'value' => $value];
+    }
+
+    /**
+     * A data value its schema contradicts (`$message` without its full stop): an error for a value the
+     * generated code acts on (`default`, `const`, an `enum` member), a warning for one that only documents.
+     */
+    private function contradiction(string $keyword, string $message): void
+    {
+        if (in_array($keyword, self::DOCUMENTATION_VALUES, true)) {
+            $this->warn($message . '; it is only documentation.');
+
+            return;
+        }
+        $this->error($message . '.');
+    }
+
+    /**
+     * The JSON types a schema admits, null when it does not say (or names a type JSON does not have).
+     *
+     * @param array<array-key, mixed> $schema
+     * @return list<string>|null
+     */
+    private function types(array $schema): ?array
+    {
+        $type = $schema['type'] ?? null;
+        $types = is_string($type) ? [$type] : (is_array($type) && array_is_list($type) && $type !== [] ? $type : null);
+        if ($types === null) {
+            return null;
+        }
+        $names = [];
+        foreach ($types as $name) {
+            if (!is_string($name) || !in_array($name, self::JSON_TYPES, true)) {
+                return null;
+            }
+            $names[] = $name;
+        }
+        if (($schema['nullable'] ?? null) === true && !in_array('null', $names, true)) {
+            $names[] = 'null';
+        }
+
+        return $names;
+    }
+
+    /**
+     * @param list<string> $types
+     */
+    private static function hasType(mixed $value, array $types): bool
+    {
+        foreach ($types as $type) {
+            $matches = match ($type) {
+                'string' => is_string($value),
+                'integer' => is_int($value) || (is_float($value) && is_finite($value) && floor($value) === $value),
+                'number' => is_int($value) || is_float($value),
+                'boolean' => is_bool($value),
+                'null' => $value === null,
+                'array' => is_array($value) && array_is_list($value),
+                default => is_array($value) && ($value === [] || !array_is_list($value)),
+            };
+            if ($matches) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The schema's own value keywords in their canonical form — no subschema, and a 3.0 `nullable` as
+     * the `null` it admits.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function leafSchema(array $schema): array
+    {
+        $leaf = [];
+        foreach (self::LEAF_KEYWORDS as $keyword) {
+            if (array_key_exists($keyword, $schema)) {
+                $leaf[$keyword] = $schema[$keyword];
+            }
+        }
+        $types = $this->types($schema);
+        if ($types !== null) {
+            $leaf['type'] = count($types) === 1 ? $types[0] : $types;
+        } else {
+            $leaf = DtoSchemaKeywords::withoutKeyword($leaf, 'type');
+        }
+        if (is_array($leaf['enum'] ?? null)) {
+            $members = [];
+            foreach ($leaf['enum'] as $member) {
+                $members[] = DtoSchemaKeywords::canonicalNumber($member);
+            }
+            if (($schema['nullable'] ?? null) === true && !in_array(null, $members, true)) {
+                $members[] = null;
+            }
+            $leaf['enum'] = $members;
+        }
+        if (array_key_exists('const', $leaf) && $types !== null && !in_array('string', $types, true)) {
+            $leaf['const'] = DtoSchemaKeywords::canonicalNumber($leaf['const']);
+        }
+        /** @var array<string, mixed> $canonical */
+        $canonical = DtoSchemaKeywords::withCanonicalNumbers($leaf);
+
+        return $canonical;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function entries(mixed $node): array
+    {
+        return is_array($node) ? $node : [];
+    }
+
+    private function at(string $pointer): string
+    {
+        return $this->file . $pointer;
+    }
+
+    private function errorCount(): int
+    {
+        return count(array_filter($this->findings, static fn(array $finding): bool => $finding['severity'] === self::ERROR));
+    }
+
+    private function error(string $message): void
+    {
+        $this->findings[self::ERROR . $message] ??= ['severity' => self::ERROR, 'message' => $message];
+    }
+
+    private function warn(string $message): void
+    {
+        $this->findings[self::WARNING . $message] ??= ['severity' => self::WARNING, 'message' => $message];
+    }
+
+    private function warnOncePerDocument(string $key, string $warning): void
+    {
+        if (!array_key_exists('once:' . $key, $this->findings)) {
+            $this->findings['once:' . $key] = ['severity' => self::WARNING, 'message' => $warning];
+        }
+    }
+
+    private static function escaped(int|string $key): string
+    {
+        return strtr((string)$key, ['~' => '~0', '/' => '~1']);
+    }
+
+    /** A value as JSON spells it. */
+    private static function shown(mixed $value): string
+    {
+        $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+
+        return is_string($encoded) ? $encoded : get_debug_type($value);
+    }
+}

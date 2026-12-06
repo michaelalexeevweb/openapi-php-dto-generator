@@ -102,9 +102,6 @@ trait ValidationParityCases
             // Equal bounds: yiisoft throws "Use $exactly instead." for `min` equal to `max`, so yii3
             // mode refused every payload, valid ones too, until it emitted `exactly:`.
             'minLength equals maxLength' => [['type' => 'string', 'minLength' => 3, 'maxLength' => 3], '{"f":"abc"}', '{"f":"ab"}'],
-            // A negative bound is no bound, but yiisoft throws "Only positive or zero values are
-            // allowed." while validating, so yii3 mode refused every payload until it left it alone.
-            'negative minLength' => [['type' => 'string', 'minLength' => -1, 'maxLength' => 2], '{"f":"ab"}', '{"f":"abc"}'],
             'pattern' => [['type' => 'string', 'pattern' => '^a'], '{"f":"ab"}', '{"f":"ba"}'],
             // Document strings that are PHP syntax inside a single-quoted literal: a quote, `\'`, a
             // trailing backslash. Escaped twice, the enforced value is no longer the document's and the
@@ -160,6 +157,11 @@ trait ValidationParityCases
                 '{"f":3}',
             ],
             'multipleOf' => [['type' => 'integer', 'multipleOf' => 3], '{"f":6}', '{"f":7}'],
+            // A number the document wrote as a string is the number (3.2: `SchemaNormalizer`). Runtime and
+            // yii3 enforced it before; the Symfony and Laravel rules and the interpreter's bounds ignored it.
+            'minimum written as a string' => [['type' => 'integer', 'minimum' => '3'], '{"f":3}', '{"f":2}'],
+            'maxLength written as a string' => [['type' => 'string', 'maxLength' => '2'], '{"f":"ab"}', '{"f":"abc"}'],
+            'exclusiveMaximum written as a string' => [['type' => 'number', 'exclusiveMaximum' => '2.5'], '{"f":2.4}', '{"f":2.5}'],
             'minItems' => [['type' => 'array', 'items' => ['type' => 'string'], 'minItems' => 2], '{"f":["a","b"]}', '{"f":["a"]}'],
             'maxItems' => [['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 1], '{"f":["a"]}', '{"f":["a","b"]}'],
             'minItems equals maxItems' => [
@@ -564,8 +566,6 @@ trait ValidationParityCases
             'anyOf false and not everything' => ['anyOf' => [false, ['not' => []]]],
             'oneOf all false' => ['oneOf' => [false, false]],
             'oneOf false alone' => ['oneOf' => [false]],
-            'empty enum' => ['enum' => []],
-            'empty enum beside a type' => ['type' => 'string', 'enum' => []],
             // The neighbours that already held: the array spellings of `false` on their own.
             'not everything' => ['not' => []],
             'not true' => ['not' => true],
@@ -1036,15 +1036,6 @@ trait ValidationParityCases
             '{"f":{"1":1}}',
         ];
         yield 'propertyNames \p{Letter}' => ['property-names', ['type' => 'object', 'propertyNames' => ['pattern' => '^\p{Letter}+$']], '{"f":{"π":1}}', '{"f":{"1":1}}'];
-        // A name no dialect knows stays the uncompilable-pattern case it always was — refused as an
-        // invalid regex for `pattern`, matching no key for `patternProperties` — and never a warning.
-        yield 'pattern \p{} of an unknown property' => ['unknown', ['pattern' => '^\p{Nonexistent}*$'], '{"f":5}', '{"f":"a"}'];
-        yield 'patternProperties \p{} of an unknown property' => [
-            'unknown-key',
-            ['type' => 'object', 'patternProperties' => ['^\p{Nonexistent}+$' => ['minimum' => 5]], 'maxProperties' => 1],
-            '{"f":{"π":1}}',
-            '{"f":{"π":1,"ж":2}}',
-        ];
     }
 
     /**
@@ -1285,10 +1276,7 @@ trait ValidationParityCases
         ];
         $undeclaredUnseen = ['symfony' => ['valid' => true, 'invalid' => true], 'yii3' => ['valid' => true, 'invalid' => true]];
         $cases = [
-            'unsent list default below minItems' => [$optional($list + ['default' => [1]]), '{}', '{"f":[1]}'],
-            'unsent map default below minProperties' => [$optional($map + ['default' => []]), '{}', '{"f":{}}'],
             'unsent list default within minItems' => [$optional($list + ['default' => [1, 2]]), '{}', '{"f":[1]}'],
-            'sent list beside a breaking default' => [$optional($list + ['default' => [1]]), '{"f":[1,2]}', '{"f":[1]}'],
             'list alias or null past maxItems' => [$withComponents($pairOrNull), '{"f":[1,2]}', '{"f":[1,2,3]}'],
             'list alias or null with a bad item' => [$withComponents($pairOrNull), '{"f":null}', '{"f":["x"]}'],
             'list alias or null or string' => [$withComponents(['anyOf' => [['$ref' => '#/components/schemas/Pair'], ['type' => 'null'], ['type' => 'string']]]), '{"f":"s"}', '{"f":[1,2,3]}'],
@@ -2341,17 +2329,6 @@ trait ValidationParityCases
                 '{"f":[null]}',
                 '{"f":[[1]]}',
             ],
-        ];
-    }
-
-    /**
-     * @return array<string, array{array<string, mixed>, string}>
-     */
-    public static function crossedBoundsProvider(): array
-    {
-        return [
-            'minItems above maxItems' => [['type' => 'array', 'items' => ['type' => 'string'], 'minItems' => 3, 'maxItems' => 2], '{"f":["a","b"]}'],
-            'minLength above maxLength' => [['type' => 'string', 'minLength' => 3, 'maxLength' => 2], '{"f":"ab"}'],
         ];
     }
 

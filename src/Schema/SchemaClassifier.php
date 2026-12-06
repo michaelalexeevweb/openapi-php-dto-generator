@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Schema;
 
 use Closure;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 
 /**
  * One answer to "what is this schema node" for a document the {@see SchemaNormalizer} has shaped: the
@@ -120,7 +121,7 @@ final readonly class SchemaClassifier
         }
         $type = $schema['type'] ?? null;
 
-        return $type === 'null' || is_array($type) && in_array('null', $type, true);
+        return DtoSchemaKeywords::typeAdmitsNull($type);
     }
 
     /**

@@ -773,7 +773,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         ];
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Enum schema BadIntEnum declares type integer but contains the string value "two"');
+        $this->expectExceptionMessage('"enum" at #/components/schemas/BadIntEnum/enum/1 is "two", which is not of the schema\'s type integer.');
 
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'NsBadEnum');
     }
@@ -798,7 +798,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         );
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Enum schema Level declares type integer but contains the float value 2.5');
+        $this->expectExceptionMessage('"enum" at #/components/schemas/Level/enum/1 is 2.5, which is not of the schema\'s type integer.');
 
         $this->generator->generateFromArray($spec([1, 2.5]), $this->outputDirectory, 'NsIntEnumBad');
     }
@@ -816,7 +816,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         ];
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Enum schema Choice declares type string but contains the null value null');
+        $this->expectExceptionMessage('"enum" at #/components/schemas/Choice/enum/1 is null, which is not of the schema\'s type string.');
 
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'NsNullNotNullable');
     }
@@ -843,7 +843,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $this->assertFileExists($this->outputDirectory . '/Choice.php');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Enum schema Choice declares type string but contains the bool value true');
+        $this->expectExceptionMessage('"enum" at #/components/schemas/Choice/enum/1 is true, which is not of the schema\'s type string.');
 
         $this->generator->generateFromArray($spec(['a', true], false), $this->outputDirectory, 'NsBoolEnum');
     }

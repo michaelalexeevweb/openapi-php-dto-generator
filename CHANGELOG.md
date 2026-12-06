@@ -3,6 +3,79 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.2.0 — 2026-12-06
+
+- DtoSchemaKeywords: shared keyword checks
+- validation traits copy its source
+- canonical numbers after the normalizer
+- one keyword-coverage table
+- null stance in one place
+- spec errors: wrong type, contradiction
+- spec warnings with JSON pointers
+- contradicting example: warning
+- array default kept
+- undeclared discriminator kept on output
+
+**Regenerate after upgrading** (symfony, laravel, laravel-data, yii3: the validation trait changed;
+runtime: replace the copied services — there is a NEW file, `DtoSchemaKeywords.php`, copied with the
+others by `--runtime-services-directory`).
+
+The JSON Schema keyword checks the runtime validator and the emitted interpreter both make are written
+once, in the new runtime service `DtoSchemaKeywords`: the string formats, the integer formats, the
+decimal `multipleOf`, `minimum` / `maximum` / `exclusive*`, `minLength` / `maxLength`, the JSON-equality
+fingerprint behind `uniqueItems` / `enum` / `const`, content decoding, and the ECMA-262 → PCRE pattern
+translation. `DtoValidator` calls it; the generator reads its PHP source and copies each method into the
+validation trait as a private method of its own, so a framework DTO still depends on nothing of this
+package. `InterpreterOracleTest` compares the two on ~22 000 cases; nothing it lists changed.
+
+After `SchemaNormalizer` the generator reads one spelling of the numeric keywords: an OpenAPI 3.0
+boolean `exclusiveMinimum` / `exclusiveMaximum` beside its bound is the numeric one — in a 3.1 document
+too — and the branches that read the boolean form in the interpreter and in the Symfony, Laravel and
+yii3 rule builders are gone. `DtoValidator::validate()` takes a raw schema and reads it in the same
+canonical form first, with the answers it gave before (`RawSchemaCanonicalFormTest`).
+
+One change in what is accepted, every framework mode: a bound or a count written as a string in the
+document (`minimum: "5"`, `maxLength: "8"`) is the number. Runtime and yii3's native rules already
+enforced it, and the interpreter did for `exclusiveMinimum` / `exclusiveMaximum`; the Symfony and Laravel
+rules and the interpreter's `minimum` / `maximum` / `multipleOf` / lengths ignored it. Generation warns
+about each such keyword, at its JSON pointer: `"minimum" at #/components/schemas/Widget/properties/size/minimum
+is the string "5"; read as the number 5 — write it as a number.` The same holds for a `default`, `const`,
+`enum` member or example written as a numeric string on a numeric `type`.
+
+**Behaviour change: a document that generated before may now fail.** The document is checked as written
+before anything is generated ([spec diagnostics](README.cli.md#spec-diagnostics)), and a value of the
+wrong type or a schema that contradicts itself is a generation error — exit code 1, every error in one
+message, each with the keyword and `<file>#/json/pointer`, nothing written. No value is coerced any more:
+
+- a numeric keyword that is no number (`maximum: "large"` was ignored with a warning), a length or count
+  that is no whole number (`maxLength: 2.5` — Laravel enforced `max:2.5`, the others ignored it) or is
+  negative, `multipleOf` ≤ 0;
+- `default` / `const` / `enum` member of another type than `type` — `default: "abc"` on an integer was
+  `= 0`, `default: true` on a string `= '1'`, `enum: ["a", 1]` made `1` the case `"1"`; `default: null`
+  where null is not admitted;
+- a default or `const` its own schema refuses (`minimum`, `enum`, `pattern`, `format`, lengths);
+- an empty range (`minimum` > `maximum`, `minLength` > `maxLength`, … `exclusive*` included), an empty
+  `enum`, `readOnly` and `writeOnly` both true;
+- a `pattern` that does not compile — it generated, and every payload then failed at runtime (an
+  unbounded lookbehind, valid ECMA-262 that PCRE cannot compile, is a warning: it matches no value);
+- `additionalProperties` neither a boolean nor a schema, `uniqueItems` no boolean.
+
+Fix the document at the pointer the message names. An `example` or `examples` member of another type, or
+one its schema refuses, is only documentation (the docblock quotes it as written): a warning, worded as
+the error would be plus `; it is only documentation.` New warnings, generation unchanged: a keyword of the
+other OpenAPI version (`const` and the other 3.1 keywords in 3.0, `nullable` and a boolean `exclusive*`
+in 3.1, a 3.0 `$ref` with asserting siblings), a lone boolean `exclusive*`, `items` as a list, a 3.0
+`type: array` without `items`, an unknown `format`, a parameter skipped (no `schema` / `content`, an `in`
+such as `body`), a request body with no JSON or form media type.
+
+Two fixes, every mode but where noted:
+
+- a valid container `default` (`type: array, default: ["a"]`, a map of scalars) is the property's default
+  as listed — it was `= []`. A container of objects, enum cases or dates keeps `[]`;
+- runtime, laravel, yii3: a `discriminator.propertyName` the members do not declare is kept on the member
+  and written back by `toArray()` — it was required on input and dropped on output (symfony and
+  laravel-data wrote it already). Every mode warns about it, at the `propertyName`'s pointer.
+
 ## 3.1.1 — 2026-12-06
 
 - interpreter differential oracle test

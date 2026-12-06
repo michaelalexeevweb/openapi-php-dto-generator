@@ -452,8 +452,9 @@ final class HostileDocumentTest extends TestCase
                             'format' => $tag('format'),
                             'pattern' => '^a' . $tag('pattern', "\r\n") . '$',
                             'description' => $tag('property description', "\r"),
-                            'example' => $tag('example', "\r"),
                         ],
+                        // Beside no pattern: an example its own pattern refuses would be a warning.
+                        'note' => ['type' => 'string', 'example' => $tag('example', "\r")],
                         'shade' => [
                             'type' => 'string',
                             'enum' => ['crimson', 'azure'],

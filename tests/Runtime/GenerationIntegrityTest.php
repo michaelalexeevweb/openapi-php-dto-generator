@@ -734,9 +734,10 @@ final class GenerationIntegrityTest extends TestCase
                     'description' => $text('LabelDescription'),
                     'example' => $text('LabelExample'),
                     'default' => $text('LabelDefault'),
-                    'pattern' => $pattern,
                     'format' => $text('Format'),
                 ],
+                // Beside no default or example: a default its own pattern refuses stops generation, an example warns.
+                'coded' => ['type' => 'string', 'pattern' => $pattern],
                 'tone' => [
                     'type' => 'string',
                     'enum' => [$text('ToneA'), $text('ToneB')],

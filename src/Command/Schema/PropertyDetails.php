@@ -1534,7 +1534,12 @@ final class PropertyDetails
         return null;
     }
 
-    public function renderDefaultValue(mixed $defaultValue, string $phpType, string $fullType): string
+    /**
+     * The schema `default` as a PHP default expression (` = …`), or `''` when there is none to give.
+     * `$declaredType` is the property's type as the generator spells it (`array<string>`, `array<string,
+     * int>`, …): a container default is written as it is held from it ({@see containerDefaultLiteral()}).
+     */
+    public function renderDefaultValue(mixed $defaultValue, string $phpType, string $declaredType): string
     {
         if ($defaultValue === null) {
             return '';
@@ -1589,10 +1594,61 @@ final class PropertyDetails
         }
 
         if ($phpType === 'array') {
-            return ' = []';
+            // A container the property holds in another form (objects, enum cases, dates) keeps the
+            // empty default it always had: no constant expression builds those.
+            return ' = ' . ($this->containerDefaultLiteral(default: $defaultValue, declaredType: $declaredType) ?? '[]');
         }
 
         return '';
+    }
+
+    /**
+     * A container `default` as the property holds it, as a PHP literal: `[]`, or a list
+     * (`array<V>`) or a map (`array<string, V>`) of plain scalars V as the document lists them. Null
+     * for a default the property holds in another form — items that are objects, enum cases or dates —
+     * or that does not have the container's shape. A valid `type: array, default: ["a"]` was `= []`.
+     */
+    public function containerDefaultLiteral(mixed $default, string $declaredType): ?string
+    {
+        if (!is_array($default)) {
+            return null;
+        }
+        if ($default === []) {
+            return '[]';
+        }
+        $type = ltrim($declaredType, '?\\');
+        if (!str_starts_with($type, 'array<') || !str_ends_with($type, '>')) {
+            return null;
+        }
+        $inner = substr($type, 6, -1);
+        $isMap = str_starts_with($inner, 'string, ');
+        $item = $isMap ? substr($inner, strlen('string, ')) : $inner;
+        if (!$isMap && (str_contains($item, ',') || !array_is_list($default))) {
+            return null;
+        }
+        $nullableItems = str_starts_with($item, '?') || str_ends_with($item, '|null');
+        $item = preg_replace('/^\?|\|null$/', '', $item) ?? $item;
+        $entries = [];
+        foreach ($default as $key => $value) {
+            $fits = match ($item) {
+                'int' => is_int($value),
+                'float' => is_int($value) || is_float($value),
+                'string' => is_string($value),
+                'bool' => is_bool($value),
+                default => false,
+            } || ($value === null && $nullableItems);
+            if (!$fits) {
+                return null;
+            }
+            $literal = match (true) {
+                $value === null => 'null',
+                is_float($value) || ($item === 'float' && is_int($value)) => var_export((float)$value, true),
+                default => var_export($value, true),
+            };
+            $entries[] = $isMap ? var_export((string)$key, true) . ' => ' . $literal : $literal;
+        }
+
+        return '[' . implode(', ', $entries) . ']';
     }
 
     /**

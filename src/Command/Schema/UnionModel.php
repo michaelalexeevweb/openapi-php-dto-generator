@@ -10,6 +10,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 
 /**
  * Union branches, as the emitters see them: the branch a union is written as — a scalar alias or a
@@ -1310,7 +1311,7 @@ final class UnionModel
                 continue;
             }
             $type = $branch['type'] ?? null;
-            if ($type === 'null' || (is_array($type) && in_array('null', $type, true))) {
+            if (DtoSchemaKeywords::typeAdmitsNull($type)) {
                 return true;
             }
             // A branch carrying `nullable` — an inline one, or a `$ref` to a component that admits

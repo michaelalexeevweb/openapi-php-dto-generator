@@ -506,13 +506,23 @@ final class DtoGenerator
         $data = (new SchemaResourceResolver())->resolve(document: $data, documentBase: $this->documents->fileUri($realFilePath));
         $rootOpenApiVersion = is_string($data['openapi'] ?? null) ? $data['openapi'] : null;
         $this->run->rootOpenApiVersion = $rootOpenApiVersion;
+        $warningsBeforePreparation = count($this->run->warnings());
         $data = $this->documents->preparedDocument(document: $data, sourceFile: $realFilePath);
+        // What preparing the document found is the run's to report, and `initializeGeneration()` starts
+        // the run afresh: carried over, or the CLI — which generates from a file — never printed the
+        // warnings a document handed over as an array got.
+        $preparationWarnings = array_slice($this->run->warnings(), $warningsBeforePreparation);
+        $specWarnings = $this->documents->specWarnings();
 
         $this->initializeGeneration(
             outputDirectory: $outputDirectory,
             namespace: $namespace,
             rootSpecFile: $realFilePath,
         );
+        foreach ($preparationWarnings as $warning) {
+            $this->run->warnOnce($warning);
+        }
+        $this->documents->keepSpecWarnings($specWarnings);
         // The run proper reads the documents a `$ref` leads to with the root's version too.
         $this->run->rootOpenApiVersion = $rootOpenApiVersion;
         // After initializeGeneration: it resets the per-run document state this reads into.
@@ -756,6 +766,7 @@ final class DtoGenerator
             'Service/DtoValidator.php',
             'Service/DtoDeserializer.php',
             'Service/DtoServiceSupport.php',
+            'Service/DtoSchemaKeywords.php',
         ];
 
         // PSR-7 deserializer is optional: only vendored when explicitly requested, so the
@@ -983,6 +994,7 @@ final class DtoGenerator
         // `anyOf: [{type: object, allOf: [{$ref: Base}]}]` — and a parent nobody listed was emitted
         // `final`, a fatal the moment the member class loads.
         $this->inheritance->detectParentClasses();
+        $this->inheritance->declareUndeclaredDiscriminatorProperties();
         $this->assertRequiredNamesAreDeclared();
 
         // Every schema is registered by now (including nested and external ones), which is what
@@ -1157,6 +1169,9 @@ final class DtoGenerator
         // Last, when every schema — declared, extracted and synthesised — is registered, and still
         // before a single byte has been written.
         $this->registry->assertEveryLocalReferenceResolved();
+        foreach ($this->documents->specWarnings() as $warning) {
+            $this->run->warnOnce($warning);
+        }
         $this->warnAboutImportsShadowingGeneratedClasses($pendingFiles);
         $this->warnAboutStaleTraitCopies($pendingFiles);
         foreach ($this->modeEmitter->endRendering() as $warning) {

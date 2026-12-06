@@ -5693,6 +5693,7 @@ final class GenerateDtoCommandTest extends TestCase
             'DtoDeserializer.php',
             'DtoDeserializerInterface.php',
             'DtoServiceSupport.php',
+            'DtoSchemaKeywords.php',
         ];
 
         foreach ($expectedFiles as $file) {

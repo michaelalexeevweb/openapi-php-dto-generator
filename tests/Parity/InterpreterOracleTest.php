@@ -6,6 +6,7 @@ namespace OpenapiPhpDtoGenerator\Tests\Parity;
 
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use PHPUnit\Framework\TestCase;
@@ -241,10 +242,12 @@ final class InterpreterOracleTest extends TestCase
     }
 
     /**
-     * The node as the generator hands it to the trait. Its one rewrite that changes no meaning: a boolean
-     * subschema is spelled `[]` / `['not' => []]` (`expandBooleanSubschemasForInterpreter()`), which every
-     * mode applies before the constant is written — the trait never meets a bare `false`. The method reads
-     * no state, so the renderer is made without its collaborators.
+     * The node as the generator hands it to the trait. Its two rewrites change no meaning: the numeric
+     * keywords in their canonical form (`DtoSchemaKeywords::withCanonicalNumbers()`, which `SchemaNormalizer`
+     * applies to every schema of a document — a 3.0 boolean `exclusiveMinimum` is the numeric one), and a
+     * boolean subschema spelled `[]` / `['not' => []]` (`expandBooleanSubschemasForInterpreter()`), which
+     * every mode applies before the constant is written — the trait never meets a bare `false`. The method
+     * reads no state, so the renderer is made without its collaborators.
      *
      * @param array<string, mixed> $schema
      * @return array<string, mixed>
@@ -253,7 +256,25 @@ final class InterpreterOracleTest extends TestCase
     {
         self::$renderer ??= (new ReflectionClass(SchemaInterpreterRenderer::class))->newInstanceWithoutConstructor();
 
-        return self::$renderer->expandBooleanSubschemasForInterpreter($schema);
+        return self::$renderer->expandBooleanSubschemasForInterpreter(self::canonicalNumbers($schema));
+    }
+
+    /**
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private static function canonicalNumbers(array $schema, bool $namesSchemas = false): array
+    {
+        $canonical = [];
+        foreach ($namesSchemas ? $schema : DtoSchemaKeywords::withCanonicalNumbers($schema) as $keyword => $value) {
+            // A data value is no schema: `enum`, `const`, `default` and the examples are kept as written.
+            // A map of names (`properties`, …) is no schema either; its values are.
+            $isData = !$namesSchemas && in_array($keyword, ['enum', 'const', 'default', 'example', 'examples', 'required', 'dependentRequired'], true);
+            $isMap = !$namesSchemas && in_array($keyword, ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'], true);
+            $canonical[$keyword] = is_array($value) && !$isData ? self::canonicalNumbers($value, namesSchemas: $isMap) : $value;
+        }
+
+        return $canonical;
     }
 
     /**

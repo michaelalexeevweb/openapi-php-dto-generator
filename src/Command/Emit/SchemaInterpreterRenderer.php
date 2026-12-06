@@ -16,6 +16,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Target\Emission\Syntax;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
 
@@ -77,6 +78,9 @@ final class SchemaInterpreterRenderer
      */
     private array $renderedClassTraits = [];
 
+    /** The trait's copies of the `DtoSchemaKeywords` checks, read from that class's source. */
+    private readonly KernelSource $kernel;
+
     /**
      * The RFC 3339 shape of a `format: date-time` string, as the interpreter checks it before its
      * patterns: an offset (`Z`, `z`, `+HH:MM` of a time of day) after an optional fraction, or one of
@@ -86,41 +90,16 @@ final class SchemaInterpreterRenderer
     public const string RFC3339_DATE_TIME_PATTERN = '/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D';
 
     /**
-     * Every `format` the emitted interpreter can actually check, as the match arm that checks it and
-     * the helpers that arm needs. A format absent from this map — or present with a `true` arm — is
-     * one no mode enforces, which is what `openApiInterpreterChecksFormat()` reports.
+     * Every string `format` the emitted interpreter checks — `DtoSchemaKeywords::isValidStringFormat()`
+     * has an arm for each. A format outside this list is one no mode enforces, which is what
+     * `openApiInterpreterChecksFormat()` reports.
      *
-     * @var array<string, array{0: string, 1: array<int, string>}>
+     * @var array<int, string>
      */
-    private const array OPENAPI_FORMAT_ARMS = [
-        'date' => ['$this->isValidOpenApiDateFormat($value)', ['date']],
-        'date-time' => ['$this->isValidOpenApiDateTimeFormat($value)', ['date-time']],
-        'datetime' => ['$this->isValidOpenApiDateTimeFormat($value)', ['date-time']],
-        'time' => ['$this->isValidOpenApiTimeFormat($value)', ['time']],
-        'email' => ['filter_var($value, FILTER_VALIDATE_EMAIL) !== false', []],
-        // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
-        'idn-email' => ['$this->isValidOpenApiIdnEmail($value)', ['idn-email', 'idn-hostname']],
-        'uuid' => ['$this->isValidOpenApiUuid($value)', ['uuid']],
-        // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value, and the
-        // runtime validator has always drawn that line. Mapping all four to the reference check made the
-        // emitted interpreter accept `/rel/path` for `format: uri` in both framework modes.
-        // The URL filter knows authority URIs only; `urn:isbn:0451450523` is a URI as well.
-        'uri' => ['$this->isValidOpenApiUri($value)', ['uri']],
-        'iri' => ['$this->isValidOpenApiIri($value)', ['iri']],
-        'uri-reference' => ['$this->isValidOpenApiUriReference($value)', ['uri-reference']],
-        'iri-reference' => ['$this->isValidOpenApiUriReference($value)', ['uri-reference']],
-        'uri-template' => ['$this->isValidOpenApiUriTemplate($value)', ['uri-reference', 'uri-template']],
-        'duration' => ['$this->isValidOpenApiDuration($value)', ['duration']],
-        'json-pointer' => ['$this->isValidOpenApiJsonPointer($value)', ['json-pointer']],
-        'relative-json-pointer' => ['$this->isValidOpenApiRelativeJsonPointer($value)', ['relative-json-pointer']],
-        'regex' => ['$this->isValidOpenApiRegexFormat($value)', ['regex']],
-        'hostname' => ['filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false', []],
-        'idn-hostname' => ['$this->isValidOpenApiIdnHostname($value)', ['idn-hostname']],
-        'ipv4' => ['filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false', []],
-        'ipv6' => ['filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false', []],
-        'byte' => ['$this->isValidOpenApiBase64($value)', ['base64']],
-        'password' => ['true', []],
-        'binary' => ['true', []],
+    private const array OPENAPI_STRING_FORMATS = [
+        'date', 'date-time', 'datetime', 'time', 'email', 'idn-email', 'uuid', 'uri', 'iri', 'uri-reference',
+        'iri-reference', 'uri-template', 'duration', 'json-pointer', 'relative-json-pointer', 'regex', 'hostname',
+        'idn-hostname', 'ipv4', 'ipv6', 'byte',
     ];
 
     /**
@@ -148,6 +127,7 @@ final class SchemaInterpreterRenderer
         private readonly InheritanceModel $inheritance,
         private readonly SchemaClassifier $schemaClassifier,
     ) {
+        $this->kernel = new KernelSource();
     }
 
     /**
@@ -1074,112 +1054,11 @@ PHP;
             ));
             $numericKeywordList = "'" . implode("', '", $numericKeywords) . "'";
 
-            // Three shapes per bound, because `exclusiveMinimum` has two spellings: a NUMBER
-            // (JSON Schema 2020-12) and a boolean modifier on `minimum` (OpenAPI 3.0). Only the
-            // spellings this document actually wrote are emitted — a schema saying `minimum: 10`
-            // has no runtime way to grow an `exclusiveMinimum`, so those branches would be dead.
-            $bound = static function (
-                bool $hasInclusive,
-                bool $hasExclusive,
-                string $inclusiveKey,
-                string $exclusiveKey,
-                string $reader,
-                string $comparison,
-                string $exclusiveMessage,
-                string $inclusiveMessage,
-            ): string {
-                if ($hasInclusive && $hasExclusive) {
-                    return <<<PHP
-            \${$exclusiveKey} = \$schema['{$exclusiveKey}'] ?? null;
-            if (is_numeric(\${$exclusiveKey})) {
-                \$bound = is_int(\${$exclusiveKey}) ? \${$exclusiveKey} : (float)\${$exclusiveKey};
-                if (!(\$normalizedValue {$comparison} \$bound)) {
-                    \$errors[] = sprintf('%s {$exclusiveMessage} %s', \$path, \$this->stringifyOpenApiNumber(\$bound));
-                }
-            }
-            if (\${$reader} !== null) {
-                if ((\$schema['{$exclusiveKey}'] ?? null) === true) {
-                    if (!(\$normalizedValue {$comparison} \${$reader})) {
-                        \$errors[] = sprintf('%s {$exclusiveMessage} %s', \$path, \$this->stringifyOpenApiNumber(\${$reader}));
-                    }
-                } elseif (!(\$normalizedValue {$comparison}= \${$reader})) {
-                    \$errors[] = sprintf('%s {$inclusiveMessage} %s', \$path, \$this->stringifyOpenApiNumber(\${$reader}));
-                }
-            }
-
-PHP;
-                }
-
-                if ($hasExclusive) {
-                    return <<<PHP
-            \${$exclusiveKey} = \$schema['{$exclusiveKey}'] ?? null;
-            if (is_numeric(\${$exclusiveKey})) {
-                \$bound = is_int(\${$exclusiveKey}) ? \${$exclusiveKey} : (float)\${$exclusiveKey};
-                if (!(\$normalizedValue {$comparison} \$bound)) {
-                    \$errors[] = sprintf('%s {$exclusiveMessage} %s', \$path, \$this->stringifyOpenApiNumber(\$bound));
-                }
-            }
-
-PHP;
-                }
-
-                if ($hasInclusive) {
-                    return <<<PHP
-            \${$reader} = \$this->openApiNumericConstraint(\$schema['{$inclusiveKey}'] ?? null);
-            if (\${$reader} !== null && !(\$normalizedValue {$comparison}= \${$reader})) {
-                \$errors[] = sprintf('%s {$inclusiveMessage} %s', \$path, \$this->stringifyOpenApiNumber(\${$reader}));
-            }
-
-PHP;
-                }
-
-                return '';
-            };
-
-            // The bound reader is shared by both branches of the two-spelling shape, so it is hoisted
-            // there and inlined in the single-spelling one.
-            $numericChecks = '';
-            if ($hasMinimum && $hasExclusiveMinimum) {
-                $numericChecks .= "            \$minimum = \$this->openApiNumericConstraint(\$schema['minimum'] ?? null);\n\n";
-            }
-            $numericChecks .= $bound($hasMinimum, $hasExclusiveMinimum, 'minimum', 'exclusiveMinimum', 'minimum', '>', 'must be greater than', 'must be greater than or equal to');
-
-            if ($hasMaximum && $hasExclusiveMaximum) {
-                $numericChecks .= "            \$maximum = \$this->openApiNumericConstraint(\$schema['maximum'] ?? null);\n\n";
-            }
-            $numericChecks .= $bound($hasMaximum, $hasExclusiveMaximum, 'maximum', 'exclusiveMaximum', 'maximum', '<', 'must be less than', 'must be less than or equal to');
-
-            if ($hasMultipleOf) {
-                $numericChecks .= <<<'PHP'
-            $multipleOf = $this->openApiNumericConstraint($schema['multipleOf'] ?? null);
-            if (is_int($normalizedValue) && is_int($multipleOf) && $multipleOf > 0) {
-                // Two integers: exact, never through a float ratio.
-                if ($normalizedValue % $multipleOf !== 0) {
-                    $errors[] = sprintf('%s must be a multiple of %s', $path, $multipleOf);
-                }
-            } elseif ($multipleOf !== null && $multipleOf > 0.0 && !$this->isDecimalOpenApiMultiple($normalizedValue, $multipleOf)) {
-                // A float computed in PHP is off by an ulp: a whole, NON-ZERO ratio within 1e-9 counts.
-                // Only for a value that looks computed (16+ significant digits): a JSON number is
-                // spelled as sent, and `1.0000000001` is no multiple of 1.
-                $ratio = $normalizedValue / $multipleOf;
-                $mantissa = (string)preg_replace('/[eE].*$/', '', ltrim(var_export((float)$normalizedValue, true), '-'));
-                if (
-                    round($ratio) === 0.0
-                    || abs($ratio - round($ratio)) > 1e-9
-                    || abs($ratio) >= 2 ** 53
-                    || strlen(rtrim(ltrim(str_replace('.', '', $mantissa), '0'), '0')) < 16
-                ) {
-                    $errors[] = sprintf('%s must be a multiple of %s', $path, $this->stringifyOpenApiNumber($multipleOf));
-                }
-            }
-
-PHP;
-            }
-
+            // The bounds are read in their canonical form only: `SchemaNormalizer` writes a 3.0 boolean
+            // `exclusiveMinimum` as the numeric one and a number written as a string as the number.
             $sections[] = sprintf(
-                "        if ((is_int(\$normalizedValue) || is_float(\$normalizedValue)) && \$this->schemaHasAnyOpenApiKey(\$schema, [%s])) {\n%s        }",
+                "        if ((is_int(\$normalizedValue) || is_float(\$normalizedValue)) && \$this->schemaHasAnyOpenApiKey(\$schema, [%s])) {\n            \$errors = [...\$errors, ...\$this->openApiNumericErrors(\$path, \$normalizedValue, \$schema)];\n        }",
                 $numericKeywordList,
-                rtrim($numericChecks, "\n") . "\n",
             );
         }
 
@@ -1200,32 +1079,14 @@ PHP;
             ));
             $stringKeywordList = "'" . implode("', '", $stringKeywords) . "'";
 
-            $lengthChecks = '';
-            if ($hasMinLength || $hasMaxLength) {
-                $lengthChecks .= "            \$length = mb_strlen(\$normalizedValue);\n";
-            }
-            if ($hasMinLength) {
-                $lengthChecks .= <<<'PHP'
-            $minLength = $this->openApiIntConstraint($schema['minLength'] ?? null);
-            if ($minLength !== null && $length < $minLength) {
-                $errors[] = sprintf('%s length must be at least %d characters', $path, $minLength);
-            }
+            $lengthChecks = $hasMinLength || $hasMaxLength ? <<<'PHP'
+            $length = mb_strlen($normalizedValue);
+            $errors = [...$errors, ...$this->openApiLengthErrors($path, $length, $schema)];
 
-PHP;
-            }
-            if ($hasMaxLength) {
-                $lengthChecks .= <<<'PHP'
-            $maxLength = $this->openApiIntConstraint($schema['maxLength'] ?? null);
-            if ($maxLength !== null && $length > $maxLength) {
-                $errors[] = sprintf('%s length must be at most %d characters', $path, $maxLength);
-            }
-
-PHP;
-            }
-
+PHP : '';
             // A value already too long is refused, and the length was the cheap question: running the
             // pattern over it as well let a long value buy a full backtrack-limit burn.
-            $withinMaxLength = $hasMaxLength ? '($maxLength === null || $length <= $maxLength) && ' : '';
+            $withinMaxLength = $hasMaxLength ? '(($maxLength = $this->openApiIntConstraint($schema[\'maxLength\'] ?? null)) === null || $length <= $maxLength) && ' : '';
             // A pattern `preg_match()` could not RUN has no verdict, so it is thrown like the depth
             // limit: `not`, `if` and `contains` read errors as "did not match" and passed a value the
             // engine gave up on, and the throw also ends the walk — the next item of a long list would
@@ -1260,7 +1121,7 @@ PHP : '';
             // Only a STRING format has an arm, and only then is `isValidOpenApiStringFormat()` emitted
             // (below). `format: int64` alone wrote the call without the method, so a wrong-typed value
             // ended in "Call to undefined method" instead of a violation.
-            $hasStringFormatArm = array_intersect($usedFormats, array_keys(self::OPENAPI_FORMAT_ARMS)) !== [];
+            $hasStringFormatArm = array_intersect($usedFormats, self::OPENAPI_STRING_FORMATS) !== [];
             $formatCheck = $hasFormat && $hasStringFormatArm ? <<<'PHP'
             if (is_string($format = $schema['format'] ?? null) && !$this->isValidOpenApiStringFormat($normalizedValue, $format)) {
                 $errors[] = sprintf('%s must match format %s', $path, $format);
@@ -1298,7 +1159,7 @@ PHP;
                 } elseif (is_array($schema['contentSchema'] ?? null)) {
                     $errors = [
                         ...$errors,
-                        ...$this->openApiContentShapeErrors($parsed, $schema['contentSchema'], $path, $depth + 1),
+                        ...$this->openApiContentShapeErrors($path, $parsed, $schema['contentSchema'], $depth + 1),
                         ...$this->validateOpenApiNode($parsed, $schema['contentSchema'], $path, $depth + 1),
                     ];
                 }
@@ -2252,69 +2113,7 @@ PHP;
         }
 
         if ($hasConst || $hasEnum || $hasUniqueItems) {
-            $equalityEnumUnwrap = $canHoldEnum
-                ? <<<'PHP'
-        if ($value instanceof \BackedEnum) {
-            $value = $value->value;
-        }
-PHP
-                : '';
-            // A hydrated date has no public state: through get_object_vars() every date was `{}`, so two
-            // distinct dates were equal under uniqueItems.
-            $equalityTemporalView = $canHoldTemporal
-                ? <<<'PHP'
-        if ($value instanceof \DateTimeInterface) {
-            return 'date-time:' . $value->format('Y-m-d\TH:i:s.uP');
-        }
-
-PHP
-                : '';
-            $sections[] = <<<PHP
-
-    /**
-     * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
-     * A missing fingerprint means traversal could not finish; callers must reject it.
-     */
-    private function openApiJsonValueFingerprint(mixed \$value, int \$depth = 0): ?string
-    {
-        if (\$depth >= 256) {
-            return null;
-        }
-{$equalityEnumUnwrap}
-        if (is_float(\$value)) {
-            if (!is_finite(\$value)) {
-                return serialize(\$value);
-            }
-            // The upper bound is exclusive: (float)PHP_INT_MAX is already 2^63.
-            if (\$value >= PHP_INT_MIN && \$value < -(float)PHP_INT_MIN && floor(\$value) === \$value) {
-                \$value = (int)\$value;
-            } else {
-                // Binary representation stays exact even when serialize_precision is overridden.
-                return 'float:' . bin2hex(pack('E', \$value));
-            }
-        }
-{$equalityTemporalView}        \$isObject = is_object(\$value) || (is_array(\$value) && !array_is_list(\$value));
-        if (is_object(\$value)) {
-            \$value = \$this->normalizeOpenApiStructuralValue(\$value);
-        }
-        if (!is_array(\$value)) {
-            return serialize(\$value);
-        }
-        if (\$isObject) {
-            ksort(\$value, SORT_STRING);
-        }
-        \$members = [];
-        foreach (\$value as \$key => \$item) {
-            \$fingerprint = \$this->openApiJsonValueFingerprint(\$item, \$depth + 1);
-            if (\$fingerprint === null) {
-                return null;
-            }
-            \$members[\$key] = \$fingerprint;
-        }
-
-        return (\$isObject ? 'object:' : 'array:') . serialize(\$members);
-    }
-PHP;
+            $sections[] = $this->kernel->methods('jsonValueFingerprint');
         }
 
         if ($needsGeneratedDtoSkip) {
@@ -2463,314 +2262,56 @@ PHP;
             // reads it (`\p{Letter}` → `\p{L}`), and so does this copy — but the name table is only
             // worth emitting where a document pattern names a property at all.
             $namesUnicodeProperties = $this->schemaPatternsNameUnicodeProperties($constraints);
-            $unicodePropertyArm = $namesUnicodeProperties ? <<<'PHP'
-                // ECMA-262 `\p{…}` under the `u` flag names a property as PCRE does not: see
-                // `openApiUnicodePropertyName()`. Without the flag it is a plain `p`.
-                if ($unicode && ($next === 'p' || $next === 'P') && preg_match('/\G\{([A-Za-z0-9_]+(?:=[A-Za-z0-9_]+)?)\}/', $pattern, $property, 0, $i + 2) === 1) {
-                    $delimited .= '\\' . $next . '{' . $this->openApiUnicodePropertyName($property[1]) . '}';
-                    $i += 1 + strlen($property[0]);
-                    continue;
-                }
-
-PHP : '';
-            $delimitMethod = <<<'PHP'
-
-    private function delimitOpenApiPattern(string $pattern, bool $unicode = true): string
-    {
-        $delimited = '#';
-        $length = strlen($pattern);
-        $inClass = false;
-        $classOpenedAt = -1;
-        for ($i = 0; $i < $length; $i++) {
-            $character = $pattern[$i];
-            if ($character === '\\' && $i + 1 < $length) {
-                $next = $pattern[$i + 1];
-                // ECMA-262 `\uXXXX` and `\u{X…}` are PCRE's `\x{…}`; PCRE has no `\u` at all.
-                if ($next === 'u' && preg_match('/\G(?:\{([0-9A-Fa-f]{1,6})\}|([0-9A-Fa-f]{4}))/', $pattern, $hex, 0, $i + 2) === 1) {
-                    $delimited .= '\\x{' . ($hex[1] !== '' ? $hex[1] : $hex[2]) . '}';
-                    $i += 1 + strlen($hex[0]);
-                    continue;
-                }
-%unicodePropertyArm%
-                $i++;
-                // ECMA-262 `\v` is the one vertical TAB; PCRE's is a class that also holds `\n` and `\r`.
-                if ($next === 'v') {
-                    $delimited .= '\\x{B}';
-                    continue;
-                }
-                // ECMA-262 `\d` `\w` `\b` are ASCII, even under its `u` flag. PHP's `u` also turns on
-                // Unicode properties, where `\d` matches `٣` and `\w` matches `ж`: spell them out.
-                $ascii = !$unicode ? null : ($inClass ? match ($next) {
-                    'd' => '0-9',
-                    'D' => '\x{0}-\x{2F}\x{3A}-\x{10FFFF}',
-                    'w' => 'A-Za-z0-9_',
-                    'W' => '\x{0}-\x{2F}\x{3A}-\x{40}\x{5B}-\x{5E}\x{60}\x{7B}-\x{10FFFF}',
-                    default => null,
-                } : match ($next) {
-                    'd' => '[0-9]',
-                    'D' => '[^0-9]',
-                    'w' => '[A-Za-z0-9_]',
-                    'W' => '[^A-Za-z0-9_]',
-                    'b' => '(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))',
-                    'B' => '(?:(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<![A-Za-z0-9_])(?![A-Za-z0-9_]))',
-                    default => null,
-                });
-                $delimited .= $ascii ?? '\\' . $next;
-                continue;
-            }
-            if ($inClass && $character === '[' && ($pattern[$i + 1] ?? '') === ':') {
-                // A POSIX class carries its own `]`; copied whole, it cannot close the outer class.
-                $end = strpos($pattern, ':]', $i + 2);
-                if ($end !== false) {
-                    $delimited .= substr($pattern, $i, $end + 2 - $i);
-                    $i = $end + 1;
-                    continue;
-                }
-            }
-            // ECMA-262 `[^]` is any character and `[]` none; PCRE reads the `]` as a member and the
-            // class never closes, so every value failed as "invalid regex".
-            if (!$inClass && $character === '[' && substr($pattern, $i, 3) === '[^]') {
-                $delimited .= '[\\s\\S]';
-                $i += 2;
-                continue;
-            }
-            if (!$inClass && $character === '[' && ($pattern[$i + 1] ?? '') === ']') {
-                $delimited .= '(?!)';
-                $i++;
-                continue;
-            }
-            // ECMA-262 `.` stops at every line terminator; PCRE's stops at `\\n` alone.
-            if (!$inClass && $character === '.') {
-                $delimited .= $unicode ? '[^\\n\\r\\x{2028}\\x{2029}]' : '[^\\n\\r]';
-                continue;
-            }
-            if (!$inClass && $character === '[') {
-                $inClass = true;
-                $classOpenedAt = ($pattern[$i + 1] ?? '') === '^' ? $i + 1 : $i;
-            } elseif ($inClass && $character === ']' && $i > $classOpenedAt + 1) {
-                // PCRE reads a `]` right after `[` or `[^` as a literal member, not as the end.
-                $inClass = false;
-            }
-            $delimited .= $character === '#' ? '\\#' : $character;
-        }
-
-        // `D`: ECMA-262 `$` is the very end. PCRE's also matches before a final `\\n`, and
-        // `^[a-z]+$` let "abc\\n" through to a log line or a header.
-        return $delimited . ($unicode ? '#uD' : '#D');
-    }
-PHP;
-            $sections[] = str_replace('%unicodePropertyArm%' . "\n", $unicodePropertyArm, $delimitMethod);
-            if ($namesUnicodeProperties) {
-                $sections[] = $this->renderOpenApiUnicodePropertyNameMethod();
-            }
+            $sections[] = $this->kernel->methods('delimitPattern');
+            $sections[] = $this->renderOpenApiUnicodePropertyNameMethod();
         }
 
         // Read helpers follow their own keywords: lengths/counts need the int reader, the numeric
         // bounds need the float one.
         if ($hasMinLength || $hasMaxLength || $needsCollectionCountValidation) {
-            $sections[] = <<<'PHP'
-
-    private function openApiIntConstraint(mixed $value): ?int
-    {
-        if (is_int($value)) {
-            return $value;
-        }
-        if (is_float($value) && floor($value) === $value) {
-            return (int)$value;
+            $sections[] = $this->kernel->methods('intConstraint');
         }
 
-        return null;
-    }
-PHP;
+        if ($hasMinLength || $hasMaxLength) {
+            $sections[] = $this->kernel->methods('lengthErrors');
         }
 
         if ($needsNumericValidation) {
-            $sections[] = <<<'PHP'
-
-    private function openApiNumericConstraint(mixed $value): int|float|null
-    {
-        return is_int($value) || is_float($value) ? $value : null;
-    }
-PHP;
+            $sections[] = $this->kernel->methods('numericErrors', 'significantDigits');
         }
 
         if ($hasMultipleOf) {
-            // Exact decimal `multipleOf` — see `DtoValidator::isDecimalMultiple()`.
-            $sections[] = <<<'PHP'
-
-    private function isDecimalOpenApiMultiple(int|float $value, int|float $of): bool
-    {
-        if (!is_finite((float)$value) || !is_finite((float)$of) || $of <= 0) {
-            return false;
-        }
-        [$valueDigits, $valueExponent] = $this->openApiDecimalParts($value);
-        [$ofDigits, $ofExponent] = $this->openApiDecimalParts($of);
-        if ($valueDigits === '0') {
-            return true;
-        }
-        $shift = $valueExponent - $ofExponent;
-        if ($shift < 0) {
-            // Scaling the value down must not cut off a non-zero digit.
-            if (strlen($valueDigits) <= -$shift || substr($valueDigits, $shift) !== str_repeat('0', -$shift)) {
-                return false;
-            }
-            $valueDigits = substr($valueDigits, 0, $shift);
-        } else {
-            $valueDigits .= str_repeat('0', $shift);
-        }
-        // Seventeen digits at most, so `$remainder * 10` cannot overflow; only an integer divisor
-        // can be longer, and next to a float value that is past exactness anyway.
-        if (strlen($ofDigits) > 17) {
-            return fmod((float)$value, (float)$of) === 0.0;
-        }
-        $divisor = (int)$ofDigits;
-        $remainder = 0;
-        foreach (str_split($valueDigits) as $digit) {
-            $remainder = ($remainder * 10 + (int)$digit) % $divisor;
-        }
-
-        return $remainder === 0;
-    }
-
-    /**
-     * @return array{0: string, 1: int} significant digits and the power of ten they are scaled by
-     */
-    private function openApiDecimalParts(int|float $number): array
-    {
-        if (is_int($number)) {
-            return [ltrim((string)$number, '-'), 0];
-        }
-        $number = abs($number);
-        $rendered = sprintf('%.16e', $number);
-        for ($precision = 0; $precision < 17; $precision++) {
-            $candidate = sprintf('%.' . $precision . 'e', $number);
-            if ((float)$candidate === $number) {
-                $rendered = $candidate;
-                break;
-            }
-        }
-        [$mantissa, $exponent] = explode('e', $rendered);
-        $fraction = strlen(explode('.', $mantissa . '.')[1]);
-        $digits = ltrim(str_replace('.', '', $mantissa), '0');
-
-        return [$digits === '' ? '0' : $digits, (int)$exponent - $fraction];
-    }
-PHP;
+            $sections[] = $this->kernel->methods('isDecimalMultiple', 'decimalParts');
         }
 
         if ($needsNumericValidation) {
-            $sections[] = <<<'PHP'
-
-    private function stringifyOpenApiNumber(int|float $value): string
-    {
-        $rendered = json_encode($value);
-        return is_string($rendered) ? $rendered : (string)$value;
-    }
-PHP;
+            $sections[] = $this->kernel->methods('stringifyNumber');
         }
 
         if ($usedFormats !== [] || $usedContentEncodings !== []) {
-            $formatArms = self::OPENAPI_FORMAT_ARMS;
-
-            $arms = '';
-            $neededHelpers = [];
-            foreach ($usedFormats as $usedFormat) {
-                if (!array_key_exists($usedFormat, $formatArms)) {
-                    continue;
-                }
-                [$expression, $helpers] = $formatArms[$usedFormat];
-                $arms .= sprintf("            '%s' => %s,\n", $usedFormat, $expression);
-                foreach ($helpers as $helper) {
-                    $neededHelpers[$helper] = true;
-                }
-            }
-
-            // Content decoding validates base64 payloads through the same helper.
-            if (in_array('base64', $usedContentEncodings, true)) {
-                $neededHelpers['base64'] = true;
-            }
-
-            if ($arms !== '') {
-                $sections[] = <<<PHP
-
-    private function isValidOpenApiStringFormat(string \$value, string \$format): bool
-    {
-        return match (\$format) {
-{$arms}            default => true,
-        };
-    }
-PHP;
-            }
-
-            foreach ($this->openApiFormatHelperSnippets(readsDateTimeLeniently: $readsDateTimeLeniently) as $helper => $snippet) {
-                if (array_key_exists($helper, $neededHelpers)) {
-                    $sections[] = $snippet;
-                }
-            }
+            // The checks are the runtime validator's own (`DtoSchemaKeywords`); only reading a date-time
+            // is the mode's.
+            $sections[] = $this->kernel->methods('isValidStringFormat', 'isValidDateFormat');
+            $sections[] = $this->renderOpenApiDateTimeFormatMethod(readsDateTimeLeniently: $readsDateTimeLeniently);
+            $sections[] = $this->kernel->methods(
+                'isValidTimeFormat',
+                'isValidUuid',
+                'isValidUri',
+                'isValidIdnEmail',
+                'isValidUriReference',
+                'isValidUriTemplate',
+                'isValidIri',
+                'isValidDuration',
+                'isValidJsonPointer',
+                'isValidRelativeJsonPointer',
+                'isValidRegexFormat',
+                'isValidIdnHostname',
+                'isValidBase64',
+            );
         }
 
         if ($needsNumericFormatValidation) {
-            $numericBounds = [
-                'int32' => '-2147483648, 2147483647',
-                'int64' => 'PHP_INT_MIN, PHP_INT_MAX',
-                'uint32' => '0, 4294967295',
-                'uint64' => '0, 18446744073709551615.0',
-            ];
-            $numericFormatArms = '';
-            foreach ($numericBounds as $numericFormat => $bounds) {
-                if (in_array($numericFormat, $usedNumericFormats, true)) {
-                    $numericFormatArms .= sprintf(
-                        "            '%s' => \$this->validateOpenApiIntegerFormat(\$path, \$value, %s, '%s'),\n",
-                        $numericFormat,
-                        $bounds,
-                        $numericFormat,
-                    );
-                }
-            }
-            $sections[] = <<<PHP
-
-    /**
-     * @return array<int, string>
-     */
-    private function validateOpenApiNumericFormat(string \$path, int|float \$value, string \$format): array
-    {
-        return match (\$format) {
-{$numericFormatArms}            default => [],
-        };
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function validateOpenApiIntegerFormat(string \$path, int|float \$value, int \$min, int|float \$max, string \$format): array
-    {
-        \$maxLabel = \$format === 'uint64' ? '18446744073709551615' : (string)\$max;
-
-        if (is_float(\$value) && (is_nan(\$value) || is_infinite(\$value) || floor(\$value) !== \$value)) {
-            return [sprintf('%s must be an integer (%s)', \$path, \$format)];
-        }
-
-        if (is_float(\$value)) {
-            if (\$format === 'int64' && \$value >= 9223372036854775808.0) {
-                return [sprintf('%s must be within %s range (%s to %s)', \$path, \$format, \$min, \$maxLabel)];
-            }
-            if (\$value < \$min || \$value > \$max) {
-                return [sprintf('%s must be within %s range (%s to %s)', \$path, \$format, \$min, \$maxLabel)];
-            }
-
-            return [];
-        }
-
-        if (\$value < \$min) {
-            return [sprintf('%s must be within %s range (%s to %s)', \$path, \$format, \$min, \$maxLabel)];
-        }
-        if (is_int(\$max) && \$value > \$max) {
-            return [sprintf('%s must be within %s range (%s to %s)', \$path, \$format, \$min, \$maxLabel)];
-        }
-
-        return [];
-    }
-PHP;
+            $sections[] = $this->kernel->methods('validateNumericFormat', 'validateIntegerFormat');
         }
 
         if ($needsApplicatorItems || $needsApplicatorProperties) {
@@ -2922,100 +2463,15 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
         }
 
         if ($hasContentSchema) {
-            // The one wire-shape question the type check cannot answer — a JSON array where only
-            // `object` is allowed — can be answered for an embedded document, decoded with its
-            // objects as stdClass. Same walk as `DtoValidator::contentShapeErrors()`.
-            $sections[] = <<<'PHP'
-
-    /**
-     * @return array<int, string>
-     */
-    private function openApiContentShapeErrors(mixed $value, mixed $schema, string $path, int $depth): array
-    {
-        if (!is_array($schema) || $depth >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
-            return [];
-        }
-
-        $type = $schema['type'] ?? null;
-        $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
-        if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return [sprintf('%s must be of type %s', $path, implode('|', array_filter($types, 'is_string')))];
-        }
-
-        $errors = [];
-        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $branch) {
-            $errors = [...$errors, ...$this->openApiContentShapeErrors($value, $branch, $path, $depth + 1)];
-        }
-
-        if ($value instanceof \stdClass) {
-            $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
-            $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
-            foreach (get_object_vars($value) as $name => $member) {
-                $errors = [
-                    ...$errors,
-                    ...$this->openApiContentShapeErrors($member, $properties[$name] ?? $extra, $path . '.' . $name, $depth + 1),
-                ];
-            }
-        } elseif (is_array($value)) {
-            $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
-            foreach ($value as $index => $member) {
-                $errors = [
-                    ...$errors,
-                    ...$this->openApiContentShapeErrors($member, $prefix[$index] ?? $schema['items'] ?? null, $path . '[' . $index . ']', $depth + 1),
-                ];
-            }
-        }
-
-        return $errors;
-    }
-PHP;
+            $sections[] = $this->kernel->methods('contentShapeErrors');
         }
 
         if ($hasContentEncoding) {
-            // Identity codecs (7bit/8bit/binary) and unknown ones share the permissive default, so
-            // only the transforming codecs the constant mentions need an arm.
-            $decodeArms = [
-                'base64' => <<<'PHP'
-            'base64' => $this->isValidOpenApiBase64($value)
-                ? (base64_decode($value, true) === false ? null : base64_decode($value, true))
-                : null,
-PHP,
-                'base16' => <<<'PHP'
-            'base16' => $value === ''
-                ? ''
-                : ((strlen($value) % 2 !== 0 || !ctype_xdigit($value))
-                    ? null
-                    : (hex2bin($value) === false ? null : hex2bin($value))),
-PHP,
-                'quoted-printable' => "            'quoted-printable' => quoted_printable_decode(\$value),",
-            ];
-            $emittedArms = '';
-            foreach ($decodeArms as $encoding => $arm) {
-                if (in_array($encoding, $usedContentEncodings, true)) {
-                    $emittedArms .= $arm . "\n";
-                }
-            }
-            $sections[] = <<<PHP
-
-    private function decodeOpenApiContent(string \$value, string \$encoding): ?string
-    {
-        return match (strtolower(\$encoding)) {
-{$emittedArms}            default => \$value,
-        };
-    }
-PHP;
+            $sections[] = $this->kernel->methods('decodeContent');
         }
 
         if ($hasContentMediaType) {
-            $sections[] = <<<'PHP'
-
-    private function isOpenApiJsonMediaType(string $mediaType): bool
-    {
-        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
-
-        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
-    }
-PHP;
+            $sections[] = $this->kernel->methods('isJsonMediaType');
         }
 
         // Sections are separated by exactly one blank line: some carry their own leading newline
@@ -3084,29 +2540,16 @@ PHP;
     }
 
     /**
-     * Emittable format-check helpers, keyed by the token the format arms request. Only the ones a
-     * DTO's own formats need end up in its generated code.
+     * The trait's `isValidOpenApiDateTimeFormat()`: the one format check that is the mode's own rather
+     * than `DtoSchemaKeywords`'s, because it follows how the mode reads a `DateTimeImmutable` property.
      *
      * @param bool $readsDateTimeLeniently whether the mode's own parser reads a `DateTimeImmutable`
      *                                     property loosely (Symfony), so a string date-time is judged by the
      *                                     shared patterns alone, with `t` and `z` in either case
-     * @return array<string, string>
      */
-    private function openApiFormatHelperSnippets(bool $readsDateTimeLeniently = false): array
+    private function renderOpenApiDateTimeFormatMethod(bool $readsDateTimeLeniently): string
     {
-        return [
-            'date' => <<<'PHP'
-
-    private function isValidOpenApiDateFormat(string $value): bool
-    {
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
-            return false;
-        }
-        $date = \DateTimeImmutable::createFromFormat('Y-m-d', $value);
-        return $date !== false && $date->format('Y-m-d') === $value;
-    }
-PHP,
-            'date-time' => $readsDateTimeLeniently ? <<<'PHP'
+        return $readsDateTimeLeniently ? <<<'PHP'
 
     private function isValidOpenApiDateTimeFormat(string $value): bool
     {
@@ -3160,184 +2603,7 @@ PHP . $this->emission->phpStringLiteral(self::RFC3339_DATE_TIME_PATTERN) . <<<'P
 
         return false;
     }
-PHP,
-            'time' => <<<'PHP'
-
-    private function isValidOpenApiTimeFormat(string $value): bool
-    {
-        return preg_match('/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/D', $value) === 1;
-    }
-PHP,
-            'uuid' => <<<'PHP'
-
-    private function isValidOpenApiUuid(string $value): bool
-    {
-        // The shape only, as JSON Schema's `uuid` asks: version and variant nibbles are not looked at.
-        return preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D', $value) === 1;
-    }
-PHP,
-            'uri' => <<<'PHP'
-
-    private function isValidOpenApiUri(string $value): bool
-    {
-        if (filter_var($value, FILTER_VALIDATE_URL) !== false) {
-            return true;
-        }
-
-        // The scheme-only shapes — `urn:`, `mailto:`, `tel:` — the URL filter has no notion of.
-        return preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:(?!\/\/)[^\s]+$/D', $value) === 1;
-    }
-PHP,
-            'idn-email' => <<<'PHP'
-
-    private function isValidOpenApiIdnEmail(string $value): bool
-    {
-        if (filter_var($value, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false) {
-            return true;
-        }
-
-        // The filter checks the domain as ASCII: the local part is re-checked against a placeholder
-        // domain, and the domain goes to the internationalized hostname check.
-        $at = strrpos($value, '@');
-        if ($at === false || $at === 0 || $at === strlen($value) - 1) {
-            return false;
-        }
-
-        return filter_var(substr($value, 0, $at) . '@example.com', FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false
-            && $this->isValidOpenApiIdnHostname(substr($value, $at + 1));
-    }
-PHP,
-            'uri-reference' => <<<'PHP'
-
-    private function isValidOpenApiUriReference(string $value): bool
-    {
-        return preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 1;
-    }
-PHP,
-            'uri-template' => <<<'PHP'
-
-    private function isValidOpenApiUriTemplate(string $value): bool
-    {
-        // RFC 6570: a URI-reference that may embed {expression} blocks. Every brace has to belong to a
-        // well-formed expression — an optional operator followed by a comma-separated list of varspecs,
-        // each a varname with an optional ":" prefix-length or "*" explode modifier. Strip the valid
-        // expressions; a surviving brace means the template is malformed.
-        if (!$this->isValidOpenApiUriReference($value)) {
-            return false;
-        }
-
-        if (!str_contains($value, '{')) {
-            return !str_contains($value, '}');
-        }
-
-        $expression = '\{[+#./;?&=,!@|]?(?:[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)'
-            . '(?:,[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)*\}';
-        $stripped = preg_replace('~' . $expression . '~u', '', $value);
-
-        return $stripped !== null && !str_contains($stripped, '{') && !str_contains($stripped, '}');
-    }
-PHP,
-            'iri' => <<<'PHP'
-
-    private function isValidOpenApiIri(string $value): bool
-    {
-        // RFC 3987 ABSOLUTE IRI: a scheme is required, and a scheme alone ("a:") is not usable.
-        // `FILTER_VALIDATE_URL` cannot stand in — it rejects non-ASCII.
-        if ($value === '' || preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 1) {
-            return false;
-        }
-
-        return preg_match('/^[a-zA-Z][a-zA-Z0-9+.\-]*:.+/', $value) === 1;
-    }
-PHP,
-            'duration' => <<<'PHP'
-
-    private function isValidOpenApiDuration(string $value): bool
-    {
-        return preg_match('/^P(?:\d+W|(?=\d|T)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)$/D', $value) === 1;
-    }
-PHP,
-            'json-pointer' => <<<'PHP'
-
-    private function isValidOpenApiJsonPointer(string $value): bool
-    {
-        return preg_match('#^(/(?:[^/~]|~[01])*)*$#uD', $value) === 1;
-    }
-PHP,
-            'relative-json-pointer' => <<<'PHP'
-
-    private function isValidOpenApiRelativeJsonPointer(string $value): bool
-    {
-        return preg_match('!^(0|[1-9][0-9]*)(?:#|(?:/(?:[^/~]|~[01])*)*)$!uD', $value) === 1;
-    }
-PHP,
-            'regex' => <<<'PHP'
-
-    private function isValidOpenApiRegexFormat(string $value): bool
-    {
-        $regex = $this->delimitOpenApiPattern($value, unicode: false);
-        set_error_handler(static fn(): bool => true);
-        try {
-            return preg_match($regex, '') !== false;
-        } finally {
-            restore_error_handler();
-        }
-    }
-PHP,
-            'idn-hostname' => <<<'PHP'
-
-    private function isValidOpenApiIdnHostname(string $value): bool
-    {
-        // `idn_to_ascii('')` throws, and no hostname is longer than 253 bytes.
-        if ($value === '' || strlen($value) > 253) {
-            return false;
-        }
-        // RFC 5891: a label must not begin with a combining mark — checked here, because an older
-        // symfony/polyfill-intl-idn converts such a label without complaint.
-        if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
-            return false;
-        }
-        if (function_exists('idn_to_ascii')) {
-            $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
-            return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
-        }
-        // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
-        // at either end — the runtime validator's reading, rather than refusing every value.
-        foreach (explode('.', $value) as $label) {
-            if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-PHP,
-            'base64' => <<<'PHP'
-
-    private function isValidOpenApiBase64(string $value): bool
-    {
-        if ($value === '') {
-            return true;
-        }
-
-        // The alphabet, padding and MIME line breaks (RFC 2045), nothing else: a space or a tab is not
-        // base64, as the runtime validator answers.
-        if (preg_match('/[^A-Za-z0-9+\/=\r\n]/', $value) === 1) {
-            return false;
-        }
-        $trimmed = str_replace(["\r", "\n"], '', $value);
-        if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
-            return false;
-        }
-        $decoded = base64_decode($trimmed, true);
-        if ($decoded === false) {
-            return false;
-        }
-
-        return rtrim(base64_encode($decoded), '=') === rtrim($trimmed, '=');
-    }
-PHP,
-        ];
+PHP;
     }
 
     /**
@@ -3353,7 +2619,7 @@ PHP,
         if ($this->interpreterRendersEveryBranch) {
             return match ($keyword) {
                 'type' => ['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'],
-                'format' => [...array_keys(self::OPENAPI_FORMAT_ARMS), ...self::OPENAPI_NUMERIC_FORMATS],
+                'format' => [...self::OPENAPI_STRING_FORMATS, 'password', 'binary', ...self::OPENAPI_NUMERIC_FORMATS],
                 'contentEncoding' => ['base64', 'base16', 'quoted-printable'],
                 default => [],
             };
@@ -3616,14 +2882,13 @@ PHP,
     }
 
     /**
-     * The emitted twin of `DtoValidator::unicodePropertyName()`, its General_Category table written
-     * out from `DtoServiceSupport::UNICODE_GENERAL_CATEGORIES` so the two cannot drift apart. The generated
-     * DTO depends on nothing of this package, hence a copy rather than a call.
+     * The trait's side of the `DtoSchemaKeywords::unicodePropertyName()` hook: the kernel's
+     * General_Category table written out as a `match`, so the two cannot drift apart.
      */
     private function renderOpenApiUnicodePropertyNameMethod(): string
     {
         $namesByShortName = [];
-        foreach (DtoServiceSupport::UNICODE_GENERAL_CATEGORIES as $name => $shortName) {
+        foreach (DtoSchemaKeywords::UNICODE_GENERAL_CATEGORIES as $name => $shortName) {
             $namesByShortName[$shortName][] = var_export($name, true);
         }
         $arms = '';
@@ -3799,6 +3064,15 @@ PHP;
         $filtered = [];
 
         foreach ($constraints as $key => $value) {
+            // A scalar keyword (`KeywordCoverage::SCALAR_KEYWORDS`) is the interpreter's only where the
+            // property's own scalar keywords are: elsewhere a native rule or the class checks it.
+            if (KeywordCoverage::isScalarKeyword($key)) {
+                if ($allowScalarKeywords) {
+                    $filtered[$key] = $value;
+                }
+
+                continue;
+            }
             switch ($key) {
                 case 'properties':
                     if (!is_array($value)) {
@@ -4065,24 +3339,6 @@ PHP;
                         $filtered[$key] = $value;
                     }
                     break;
-                case 'type':
-                case 'minLength':
-                case 'maxLength':
-                case 'pattern':
-                case 'format':
-                case 'contentEncoding':
-                case 'contentMediaType':
-                case 'minimum':
-                case 'maximum':
-                case 'exclusiveMinimum':
-                case 'exclusiveMaximum':
-                case 'multipleOf':
-                case 'minItems':
-                case 'maxItems':
-                    if ($allowScalarKeywords) {
-                        $filtered[$key] = $value;
-                    }
-                    break;
                 case 'uniqueItems':
                     $filtered[$key] = $value;
                     break;
@@ -4282,12 +3538,6 @@ PHP;
      */
     public function openApiInterpreterChecksFormat(string $format): bool
     {
-        if (in_array($format, self::OPENAPI_NUMERIC_FORMATS, true)) {
-            return true;
-        }
-
-        $arm = self::OPENAPI_FORMAT_ARMS[$format] ?? null;
-
-        return $arm !== null && $arm[0] !== 'true';
+        return in_array($format, self::OPENAPI_NUMERIC_FORMATS, true) || in_array($format, self::OPENAPI_STRING_FORMATS, true);
     }
 }

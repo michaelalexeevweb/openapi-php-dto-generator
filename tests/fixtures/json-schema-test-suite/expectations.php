@@ -101,6 +101,35 @@ return [
             ],
         ],
     ],
+    'default.json' => [
+        'invalid type for default' => [
+            '*' => [
+                'runtime' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/foo/default is [], which is not of the schema\'s type integer.'],
+                'symfony' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/foo/default is [], which is not of the schema\'s type integer.'],
+                'laravel' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/foo/default is [], which is not of the schema\'s type integer.'],
+                'laravel-data' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/foo/default is [], which is not of the schema\'s type integer.'],
+                'yii3' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/foo/default is [], which is not of the schema\'s type integer.'],
+            ],
+        ],
+        'invalid string value for default' => [
+            '*' => [
+                'runtime' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/bar/default is "bad", which the schema itself refuses: value length must be at least 4 charac...'],
+                'symfony' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/bar/default is "bad", which the schema itself refuses: value length must be at least 4 charac...'],
+                'laravel' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/bar/default is "bad", which the schema itself refuses: value length must be at least 4 charac...'],
+                'laravel-data' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/bar/default is "bad", which the schema itself refuses: value length must be at least 4 charac...'],
+                'yii3' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/bar/default is "bad", which the schema itself refuses: value length must be at least 4 charac...'],
+            ],
+        ],
+        'the default keyword does not do anything if the property is missing' => [
+            '*' => [
+                'runtime' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/alpha/default is 5, which the schema itself refuses: value must be less than or equal to 3.'],
+                'symfony' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/alpha/default is 5, which the schema itself refuses: value must be less than or equal to 3.'],
+                'laravel' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/alpha/default is 5, which the schema itself refuses: value must be less than or equal to 3.'],
+                'laravel-data' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/alpha/default is 5, which the schema itself refuses: value must be less than or equal to 3.'],
+                'yii3' => ['generation-fails', 'RuntimeException: "default" at #/components/schemas/Probe/properties/f/properties/alpha/default is 5, which the schema itself refuses: value must be less than or equal to 3.'],
+            ],
+        ],
+    ],
     'defs.json' => [
         'validate definition against metaschema' => [
             '*' => [
@@ -165,6 +194,15 @@ return [
         'enum with 1 does not match true' => [
             'float one is valid' => [
                 'symfony' => ['diverges', 'documented: the Symfony serializer refuses a float for an int-backed enum, as for an int property (README.support-matrix, 42.0 row)'],
+            ],
+        ],
+        'empty enum' => [
+            '*' => [
+                'runtime' => ['generation-fails', 'RuntimeException: "enum" at #/components/schemas/Probe/properties/f/enum is empty; no value is valid.'],
+                'symfony' => ['generation-fails', 'RuntimeException: "enum" at #/components/schemas/Probe/properties/f/enum is empty; no value is valid.'],
+                'laravel' => ['generation-fails', 'RuntimeException: "enum" at #/components/schemas/Probe/properties/f/enum is empty; no value is valid.'],
+                'laravel-data' => ['generation-fails', 'RuntimeException: "enum" at #/components/schemas/Probe/properties/f/enum is empty; no value is valid.'],
+                'yii3' => ['generation-fails', 'RuntimeException: "enum" at #/components/schemas/Probe/properties/f/enum is empty; no value is valid.'],
             ],
         ],
     ],
@@ -311,6 +349,17 @@ return [
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+            ],
+        ],
+    ],
+    'minContains.json' => [
+        'maxContains < minContains' => [
+            '*' => [
+                'runtime' => ['generation-fails', 'RuntimeException: "minContains" 3 at #/components/schemas/Probe/properties/f is not below "maxContains" 1; no value is valid.'],
+                'symfony' => ['generation-fails', 'RuntimeException: "minContains" 3 at #/components/schemas/Probe/properties/f is not below "maxContains" 1; no value is valid.'],
+                'laravel' => ['generation-fails', 'RuntimeException: "minContains" 3 at #/components/schemas/Probe/properties/f is not below "maxContains" 1; no value is valid.'],
+                'laravel-data' => ['generation-fails', 'RuntimeException: "minContains" 3 at #/components/schemas/Probe/properties/f is not below "maxContains" 1; no value is valid.'],
+                'yii3' => ['generation-fails', 'RuntimeException: "minContains" 3 at #/components/schemas/Probe/properties/f is not below "maxContains" 1; no value is valid.'],
             ],
         ],
     ],

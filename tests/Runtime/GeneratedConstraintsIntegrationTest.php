@@ -2045,7 +2045,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
                         'required' => ['boolOnly', 'mixed', 'nullableText'],
                         'properties' => [
                             'boolOnly' => ['type' => 'boolean', 'enum' => [true, false]],
-                            'mixed' => ['type' => 'string', 'enum' => [1, 'a', true]],
+                            'mixed' => ['type' => ['string', 'integer', 'boolean'], 'enum' => [1, 'a', true]],
                             'nullableText' => ['type' => ['string', 'null'], 'enum' => ['a', 'b', null]],
                         ],
                     ],

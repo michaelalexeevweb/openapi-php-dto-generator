@@ -53,5 +53,6 @@ final class ServiceIndependenceTest extends TestCase
         yield 'the deserializer builds the default validator only' => ['DtoDeserializer', ['DtoNormalizer' => 0, 'DtoValidator' => 1]];
         yield 'the normalizer builds the default validator only' => ['DtoNormalizer', ['DtoDeserializer' => 0, 'DtoValidator' => 1]];
         yield 'the shared support names no service' => ['DtoServiceSupport', ['DtoDeserializer' => 0, 'DtoNormalizer' => 0, 'DtoValidator' => 0]];
+        yield 'the keyword kernel names no service' => ['DtoSchemaKeywords', ['DtoDeserializer' => 0, 'DtoNormalizer' => 0, 'DtoValidator' => 0]];
     }
 }

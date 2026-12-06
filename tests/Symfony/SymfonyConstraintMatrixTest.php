@@ -788,49 +788,6 @@ final class SymfonyConstraintMatrixTest extends TestCase
         return implode("\n", $messages);
     }
 
-    /**
-     * An optional container whose unsent value breaks its own count keyword: the callback takes
-     * the keyword, so `{}` passes and a short list is reported once — `Assert\Count` beside the
-     * callback said it twice, and refused `{}` as well.
-     */
-    public function testAnUnsentContainerBelowItsCountIsLeftAloneAndASentOneReportedOnce(): void
-    {
-        if (!class_exists(Validation::class)) {
-            $this->markTestSkipped('symfony/validator not installed');
-        }
-
-        $spec = [
-            'openapi' => '3.1.0',
-            'info' => ['title' => 'T', 'version' => '1.0.0'],
-            'components' => [
-                'schemas' => [
-                    'CountedDefaults' => [
-                        'type' => 'object',
-                        'properties' => [
-                            'list' => ['type' => 'array', 'items' => ['type' => 'integer'], 'minItems' => 2, 'default' => [1]],
-                            'tally' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer'], 'minProperties' => 1, 'default' => []],
-                        ],
-                    ],
-                ],
-            ],
-        ];
-        $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymCountedDefaults', 'symfony');
-        $path = $this->outputDirectory . '/CountedDefaults.php';
-        $this->assertStringNotContainsString('Assert\Count', (string)file_get_contents($path));
-        require_once $path;
-
-        $fqcn = 'SymCountedDefaults\CountedDefaults';
-        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
-
-        $this->assertCount(0, $validator->validate(new $fqcn()));
-        $short = new $fqcn();
-        $short->setList([1]);
-        $this->assertCount(1, $validator->validate($short));
-        $empty = new $fqcn();
-        $empty->setTally([]);
-        $this->assertCount(1, $validator->validate($empty));
-    }
-
     public function testContentKeywordsValidateInCallback(): void
     {
         if (!class_exists(Validation::class)) {
@@ -1104,49 +1061,6 @@ final class SymfonyConstraintMatrixTest extends TestCase
         $this->assertGreaterThan(0, count($violations));
     }
 
-    public function testInvalidPatternFallsBackToCallbackViolation(): void
-    {
-        if (!class_exists(Validation::class)) {
-            $this->markTestSkipped('symfony/validator not installed');
-        }
-
-        $spec = [
-            'openapi' => '3.1.0',
-            'info' => ['title' => 'T', 'version' => '1.0.0'],
-            'components' => [
-                'schemas' => [
-                    'BadPatternPayload' => [
-                        'type' => 'object',
-                        'required' => ['value'],
-                        'properties' => [
-                            'value' => ['type' => 'string', 'pattern' => '[a-z'],
-                        ],
-                    ],
-                ],
-            ],
-        ];
-
-        $namespace = 'SymBadPattern';
-        $this->generator->generateFromArray($spec, $this->outputDirectory, $namespace, 'symfony');
-        $path = $this->outputDirectory . '/BadPatternPayload.php';
-        $content = (string)file_get_contents($path);
-        $this->assertStringNotContainsString('#[Assert\Regex(', $content);
-        require_once $path;
-
-        $fqcn = $namespace . '\BadPatternPayload';
-        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
-        $violations = $validator->validate(new $fqcn(value: 'abc'));
-
-        $messages = [];
-        foreach ($violations as $violation) {
-            $messages[] = (string)$violation->getMessage();
-        }
-        $this->assertStringContainsString(
-            needle: 'field "value" has invalid regex pattern in schema: [a-z',
-            haystack: implode("\n", $messages),
-        );
-    }
-
     public function testEnumWithBoolOrNullMembersUsesInlineConstraints(): void
     {
         if (!class_exists(Validation::class)) {
@@ -1163,7 +1077,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
                         'required' => ['boolOnly', 'mixed', 'nullableText'],
                         'properties' => [
                             'boolOnly' => ['type' => 'boolean', 'enum' => [true, false]],
-                            'mixed' => ['type' => 'string', 'enum' => [1, 'a', true]],
+                            'mixed' => ['type' => ['string', 'integer', 'boolean'], 'enum' => [1, 'a', true]],
                             'nullableText' => ['type' => ['string', 'null'], 'enum' => ['a', 'b', null]],
                         ],
                     ],

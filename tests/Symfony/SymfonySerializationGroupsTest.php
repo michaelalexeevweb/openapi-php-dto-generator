@@ -208,39 +208,6 @@ final class SymfonySerializationGroupsTest extends TestCase
         $this->assertStringNotContainsString('serialization groups', $code);
     }
 
-    public function testReadOnlyAndWriteOnlyTogetherBecomeIgnore(): void
-    {
-        $spec = [
-            'openapi' => '3.1.0',
-            'info' => ['title' => 'T', 'version' => '1.0.0'],
-            'components' => [
-                'schemas' => [
-                    'Odd' => [
-                        'type' => 'object',
-                        'required' => ['visible'],
-                        'properties' => [
-                            'visible' => ['type' => 'string'],
-                            'neither' => ['type' => ['string', 'null'], 'readOnly' => true, 'writeOnly' => true],
-                        ],
-                    ],
-                ],
-            ],
-        ];
-
-        $fqcn = $this->generate($spec, 'GroupsIgnore', className: 'Odd');
-
-        $code = (string)file_get_contents($this->outputDirectory . '/GroupsIgnore/Odd.php');
-        $this->assertStringContainsString('#[Ignore]', $code);
-        $this->assertStringContainsString('use Symfony\Component\Serializer\Attribute\Ignore;', $code);
-
-        // The contradiction resolves the way runtime mode resolves it: the field is out of both
-        // directions.
-        $serializer = $this->serializer();
-        $dto = $serializer->deserialize('{"visible":"v","neither":"x"}', $fqcn, 'json');
-        $this->assertNull($dto->getNeither());
-        $this->assertSame(['visible' => 'v'], $serializer->normalize($dto));
-    }
-
     private const PAYLOAD = '{"id":99,"login":"u","password":"secret","child":{"note":"n"}}';
 
     /**

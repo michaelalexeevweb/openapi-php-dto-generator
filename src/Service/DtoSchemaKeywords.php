@@ -1,0 +1,1070 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenapiPhpDtoGenerator\Service;
+
+use BackedEnum;
+use DateTimeImmutable;
+use DateTimeInterface;
+use LogicException;
+use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use stdClass;
+
+use function abs;
+use function array_filter;
+use function array_is_list;
+use function base64_decode;
+use function base64_encode;
+use function bin2hex;
+use function count;
+use function ctype_xdigit;
+use function explode;
+use function filter_var;
+use function floor;
+use function fmod;
+use function function_exists;
+use function get_object_vars;
+use function hex2bin;
+use function idn_to_ascii;
+use function implode;
+use function in_array;
+use function is_array;
+use function is_finite;
+use function is_float;
+use function is_infinite;
+use function is_int;
+use function is_nan;
+use function is_object;
+use function is_string;
+use function json_encode;
+use function ksort;
+use function ltrim;
+use function pack;
+use function preg_match;
+use function preg_replace;
+use function quoted_printable_decode;
+use function restore_error_handler;
+use function rtrim;
+use function serialize;
+use function set_error_handler;
+use function sprintf;
+use function str_contains;
+use function str_ends_with;
+use function str_repeat;
+use function str_replace;
+use function str_split;
+use function strlen;
+use function strpos;
+use function strrpos;
+use function strtolower;
+use function substr;
+use function trim;
+
+/**
+ * The JSON Schema keyword checks written ONCE: the runtime validator calls them, and the generator
+ * copies their source into each framework mode's validation trait (`KernelSource`), renamed to the
+ * trait's private methods. So a format, a decimal `multipleOf`, a JSON-equality fingerprint, a content
+ * decoding or a pattern translation answers the same in every mode by construction.
+ *
+ * Rules for what lives here, because the trait gets the code verbatim:
+ *
+ * - static, pure, no state;
+ * - a method the trait copies calls only other methods of this class (`self::x()`), PHP's own
+ *   functions and classes, and the constant `MAX_VALIDATION_DEPTH`;
+ * - a method whose answer is the host's own (how a date-time property is read, what an object looks
+ *   like as a payload) is a HOOK: the runtime body below serves the runtime services, and each trait
+ *   brings its own method under the trait's name. Those are listed in `KernelSource::HOST_HOOKS` and
+ *   are the only methods here that may use another class of this package.
+ *
+ * @internal machinery shared by the runtime services and the generated validation traits, not an API
+ */
+final class DtoSchemaKeywords
+{
+    /** How deep a fingerprint or an embedded document is walked before the check gives up. */
+    private const int MAX_VALIDATION_DEPTH = 256;
+
+    /** How many `anyOf`/`oneOf`/`allOf` levels the null stance reads through. */
+    private const int MAX_NESTED_UNION_DEPTH = 16;
+
+    /**
+     * ECMA-262's General_Category values that PCRE does not know by that name — the long names and
+     * their aliases — mapped to the short name PCRE does know. ECMA-262 accepts both spellings under
+     * its `u` flag (`\p{Letter}` and `\p{L}`); PCRE only the short one, and a long name was a pattern
+     * that never compiled.
+     *
+     * `LC` goes to `L&`, the spelling every PCRE version reads; the short names map to themselves only
+     * where that is needed, so the rest pass through untouched.
+     *
+     * @var array<string, string>
+     */
+    public const array UNICODE_GENERAL_CATEGORIES = [
+        'Cased_Letter' => 'L&',
+        'LC' => 'L&',
+        'Close_Punctuation' => 'Pe',
+        'Connector_Punctuation' => 'Pc',
+        'Control' => 'Cc',
+        'cntrl' => 'Cc',
+        'Currency_Symbol' => 'Sc',
+        'Dash_Punctuation' => 'Pd',
+        'Decimal_Number' => 'Nd',
+        'digit' => 'Nd',
+        'Enclosing_Mark' => 'Me',
+        'Final_Punctuation' => 'Pf',
+        'Format' => 'Cf',
+        'Initial_Punctuation' => 'Pi',
+        'Letter' => 'L',
+        'Letter_Number' => 'Nl',
+        'Line_Separator' => 'Zl',
+        'Lowercase_Letter' => 'Ll',
+        'Mark' => 'M',
+        'Combining_Mark' => 'M',
+        'Math_Symbol' => 'Sm',
+        'Modifier_Letter' => 'Lm',
+        'Modifier_Symbol' => 'Sk',
+        'Nonspacing_Mark' => 'Mn',
+        'Number' => 'N',
+        'Open_Punctuation' => 'Ps',
+        'Other' => 'C',
+        'Other_Letter' => 'Lo',
+        'Other_Number' => 'No',
+        'Other_Punctuation' => 'Po',
+        'Other_Symbol' => 'So',
+        'Paragraph_Separator' => 'Zp',
+        'Private_Use' => 'Co',
+        'Punctuation' => 'P',
+        'punct' => 'P',
+        'Separator' => 'Z',
+        'Space_Separator' => 'Zs',
+        'Spacing_Mark' => 'Mc',
+        'Surrogate' => 'Cs',
+        'Symbol' => 'S',
+        'Titlecase_Letter' => 'Lt',
+        'Unassigned' => 'Cn',
+        'Uppercase_Letter' => 'Lu',
+    ];
+
+    /**
+     * Whether `$value` is a valid string of `format`. A format with no check here — `password`,
+     * `binary`, one this package does not know — accepts every value.
+     */
+    public static function isValidStringFormat(string $value, string $format): bool
+    {
+        return match ($format) {
+            'date' => self::isValidDateFormat($value),
+            'date-time', 'datetime' => self::isValidDateTimeFormat($value),
+            'time' => self::isValidTimeFormat($value),
+            'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
+            // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
+            'idn-email' => self::isValidIdnEmail($value),
+            'uuid' => self::isValidUuid($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
+            'uri' => self::isValidUri($value),
+            'iri' => self::isValidIri($value),
+            'uri-reference', 'iri-reference' => self::isValidUriReference($value),
+            'uri-template' => self::isValidUriTemplate($value),
+            'duration' => self::isValidDuration($value),
+            'json-pointer' => self::isValidJsonPointer($value),
+            'relative-json-pointer' => self::isValidRelativeJsonPointer($value),
+            'regex' => self::isValidRegexFormat($value),
+            'hostname' => filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false,
+            'idn-hostname' => self::isValidIdnHostname($value),
+            'ipv4' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false,
+            'ipv6' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false,
+            'byte' => self::isValidBase64($value),
+            default => true,
+        };
+    }
+
+    public static function isValidDateFormat(string $value): bool
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
+            return false;
+        }
+        $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
+
+        return $date !== false && $date->format('Y-m-d') === $value;
+    }
+
+    /**
+     * HOOK — how a date-time string is read is the host's: the runtime services read it as the
+     * deserializer builds a `DateTimeImmutable` property, each framework mode as its own reader does.
+     */
+    public static function isValidDateTimeFormat(string $value): bool
+    {
+        return DtoServiceSupport::parseDateTime($value) !== null;
+    }
+
+    /** RFC 3339 full-time: `HH:MM:SS[.frac]` with a required `Z` or numeric offset. */
+    public static function isValidTimeFormat(string $value): bool
+    {
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/D', $value) === 1;
+    }
+
+    public static function isValidUuid(string $value): bool
+    {
+        // The shape only, as JSON Schema's `uuid` asks: version and variant nibbles are not looked at.
+        // Pinning them refused the nil and max UUIDs and the GUIDs .NET writes.
+        return preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D', $value) === 1;
+    }
+
+    /**
+     * An absolute URI, which is not the same thing as a URL: `urn:isbn:0451450523` is one too.
+     */
+    public static function isValidUri(string $value): bool
+    {
+        if (filter_var($value, FILTER_VALIDATE_URL) !== false) {
+            return true;
+        }
+
+        // The scheme-only shapes — `urn:`, `mailto:`, `tel:` — the URL filter has no notion of. Not one
+        // starting with `//`: the filter above judged those, and `http://[` is a malformed host.
+        return preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:(?!\/\/)[^\s]+$/D', $value) === 1;
+    }
+
+    public static function isValidIdnEmail(string $value): bool
+    {
+        // Whatever the filter accepts stays accepted, first: a bracketed IP domain, a quoted local part.
+        if (filter_var($value, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false) {
+            return true;
+        }
+
+        // The filter checks the domain as ASCII: the local part is re-checked against a placeholder
+        // domain, and the domain goes to the internationalized hostname check. Split at the LAST `@`:
+        // a quoted local part may hold one.
+        $at = strrpos($value, '@');
+        if ($at === false || $at === 0 || $at === strlen($value) - 1) {
+            return false;
+        }
+
+        return filter_var(substr($value, 0, $at) . '@example.com', FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false
+            && self::isValidIdnHostname(substr($value, $at + 1));
+    }
+
+    /**
+     * RFC 3986 URI-reference, absolute or relative; the empty string is a same-document reference.
+     * The full grammar is impractical: no whitespace or control character. Unicode passes, which also
+     * covers `iri-reference`.
+     */
+    public static function isValidUriReference(string $value): bool
+    {
+        return preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 1;
+    }
+
+    public static function isValidUriTemplate(string $value): bool
+    {
+        // RFC 6570: a URI-reference that may embed {expression} blocks. Every brace has to belong to a
+        // well-formed expression — an optional operator followed by a comma-separated list of varspecs,
+        // each a varname with an optional ":" prefix-length or "*" explode modifier. Strip the valid
+        // expressions; a surviving brace means the template is malformed.
+        if (!self::isValidUriReference($value)) {
+            return false;
+        }
+
+        if (!str_contains($value, '{')) {
+            return !str_contains($value, '}');
+        }
+
+        $expression = '\{[+#./;?&=,!@|]?(?:[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)'
+            . '(?:,[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)*\}';
+        $stripped = preg_replace('~' . $expression . '~u', '', $value);
+
+        return $stripped !== null && !str_contains($stripped, '{') && !str_contains($stripped, '}');
+    }
+
+    public static function isValidIri(string $value): bool
+    {
+        // RFC 3987 ABSOLUTE IRI: a scheme is required, and a scheme alone ("a:") is not usable.
+        // `FILTER_VALIDATE_URL` cannot stand in — it rejects non-ASCII.
+        if ($value === '' || preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 1) {
+            return false;
+        }
+
+        return preg_match('/^[a-zA-Z][a-zA-Z0-9+.\-]*:.+/', $value) === 1;
+    }
+
+    /**
+     * ISO 8601 duration: the week form `PnW` alone, or at least one date or time component, with a
+     * `T` followed by a time component.
+     */
+    public static function isValidDuration(string $value): bool
+    {
+        return preg_match('/^P(?:\d+W|(?=\d|T)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)$/D', $value) === 1;
+    }
+
+    /** RFC 6901: the empty string, or `/`-prefixed tokens in which `~` escapes only `0` and `1`. */
+    public static function isValidJsonPointer(string $value): bool
+    {
+        return preg_match('#^(/(?:[^/~]|~[01])*)*$#uD', $value) === 1;
+    }
+
+    /** A non-negative integer without leading zeros, then `#` or a JSON Pointer: `0`, `1/foo`, `2#`. */
+    public static function isValidRelativeJsonPointer(string $value): bool
+    {
+        return preg_match('!^(0|[1-9][0-9]*)(?:#|(?:/(?:[^/~]|~[01])*)*)$!uD', $value) === 1;
+    }
+
+    /**
+     * Whether the value compiles as a pattern. No `u` flag: `format: regex` asks only that, and UTF-8
+     * mode would refuse a valid byte-oriented pattern.
+     */
+    public static function isValidRegexFormat(string $value): bool
+    {
+        $regex = self::delimitPattern($value, unicode: false);
+        set_error_handler(static fn(): bool => true);
+        try {
+            return preg_match($regex, '') !== false;
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    public static function isValidIdnHostname(string $value): bool
+    {
+        // `idn_to_ascii('')` throws, and no hostname is longer than 253 bytes.
+        if ($value === '' || strlen($value) > 253) {
+            return false;
+        }
+        // RFC 5891: a label must not begin with a combining mark — checked here, because an older
+        // symfony/polyfill-intl-idn converts such a label without complaint. The separators are the
+        // four UTS #46 maps to a dot.
+        if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
+            return false;
+        }
+        if (function_exists('idn_to_ascii')) {
+            $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+
+            return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        }
+        // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
+        // at either end, rather than refusing every value.
+        foreach (explode('.', $value) as $label) {
+            if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static function isValidBase64(string $value): bool
+    {
+        if ($value === '') {
+            return true;
+        }
+
+        // The alphabet, padding and MIME line breaks (RFC 2045), nothing else: a space or a tab is not
+        // base64.
+        if (preg_match('/[^A-Za-z0-9+\/=\r\n]/', $value) === 1) {
+            return false;
+        }
+        // Padded to whole quanta, and canonical (RFC 4648 §3.2, §3.5): PHP's strict decoder also takes
+        // `YQ` without its `==` and `QR==` with stray bits.
+        $trimmed = str_replace(["\r", "\n"], '', $value);
+        if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
+            return false;
+        }
+        $decoded = base64_decode($trimmed, true);
+        if ($decoded === false) {
+            return false;
+        }
+
+        return rtrim(base64_encode($decoded), '=') === rtrim($trimmed, '=');
+    }
+
+    /**
+     * The integer range an OpenAPI numeric format implies: `int32` / `int64` / `uint32` / `uint64`
+     * hold whole numbers inside their range. `float` / `double` are PHP's double and add no bound.
+     *
+     * @return array<int, string>
+     */
+    public static function validateNumericFormat(string $subject, int|float $value, string $format): array
+    {
+        return match ($format) {
+            'int32' => self::validateIntegerFormat($subject, $value, -2147483648, 2147483647, $format),
+            'int64' => self::validateIntegerFormat($subject, $value, PHP_INT_MIN, PHP_INT_MAX, $format),
+            'uint32' => self::validateIntegerFormat($subject, $value, 0, 4294967295, $format),
+            // 2^64-1 exceeds PHP_INT_MAX, so the upper bound can only be expressed as a float.
+            'uint64' => self::validateIntegerFormat($subject, $value, 0, 18446744073709551615.0, $format),
+            default => [],
+        };
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function validateIntegerFormat(string $subject, int|float $value, int $min, int|float $max, string $format): array
+    {
+        $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
+
+        if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
+            return ["{$subject} must be an integer ({$format})"];
+        }
+
+        // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
+        // `$value > $max` misses an overflowing float. Any float at or beyond 2^63 is refused.
+        // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
+        // and refusing the documented maximum costs more than accepting one impossible value.
+        if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
+            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+        }
+
+        if ($value < $min || $value > $max) {
+            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+        }
+
+        return [];
+    }
+
+    /**
+     * `multipleOf` as JSON means it: the quotient is a whole number in DECIMAL. A float ratio with a
+     * tolerance said `1e-12` is a multiple of `0.1`. Both numbers are read at the shortest decimal
+     * spelling that round-trips, scaled to one exponent, and divided as a digit string.
+     */
+    public static function isDecimalMultiple(int|float $value, int|float $of): bool
+    {
+        if (!is_finite((float)$value) || !is_finite((float)$of) || $of <= 0) {
+            return false;
+        }
+        [$valueDigits, $valueExponent] = self::decimalParts($value);
+        [$ofDigits, $ofExponent] = self::decimalParts($of);
+        if ($valueDigits === '0') {
+            return true;
+        }
+        $shift = $valueExponent - $ofExponent;
+        if ($shift < 0) {
+            // Scaling the value down must not cut off a non-zero digit.
+            if (strlen($valueDigits) <= -$shift || substr($valueDigits, $shift) !== str_repeat('0', -$shift)) {
+                return false;
+            }
+            $valueDigits = substr($valueDigits, 0, $shift);
+        } else {
+            $valueDigits .= str_repeat('0', $shift);
+        }
+        // Seventeen digits at most, so `$remainder * 10` cannot overflow; only an integer divisor
+        // can be longer, and next to a float value that is past exactness anyway.
+        if (strlen($ofDigits) > 17) {
+            return fmod((float)$value, (float)$of) === 0.0;
+        }
+        $divisor = (int)$ofDigits;
+        $remainder = 0;
+        foreach (str_split($valueDigits) as $digit) {
+            $remainder = ($remainder * 10 + (int)$digit) % $divisor;
+        }
+
+        return $remainder === 0;
+    }
+
+    /**
+     * @return array{0: string, 1: int} significant digits and the power of ten they are scaled by
+     */
+    public static function decimalParts(int|float $number): array
+    {
+        if (is_int($number)) {
+            return [ltrim((string)$number, '-'), 0];
+        }
+        $number = abs($number);
+        $rendered = sprintf('%.16e', $number);
+        for ($precision = 0; $precision < 17; $precision++) {
+            $candidate = sprintf('%.' . $precision . 'e', $number);
+            if ((float)$candidate === $number) {
+                $rendered = $candidate;
+                break;
+            }
+        }
+        [$mantissa, $exponent] = explode('e', $rendered);
+        $fraction = strlen(explode('.', $mantissa . '.')[1]);
+        $digits = ltrim(str_replace('.', '', $mantissa), '0');
+
+        return [$digits === '' ? '0' : $digits, (int)$exponent - $fraction];
+    }
+
+    /** A number as a message spells it: the JSON spelling, so `1.0E-5` reads `1.0e-5`. */
+    public static function stringifyNumber(int|float $value): string
+    {
+        $rendered = json_encode($value);
+
+        return is_string($rendered) ? $rendered : (string)$value;
+    }
+
+    /**
+     * The numeric keywords: what the canonical form writes as a JSON number.
+     *
+     * @var list<string>
+     */
+    public const array NUMBER_KEYWORDS = [
+        'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength',
+        'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains',
+    ];
+
+    /**
+     * A schema's numeric keywords in their canonical form — what `SchemaNormalizer` writes for a document
+     * and what the runtime validator applies to a raw schema handed to its public `validate()`:
+     *
+     * - a number written as a string (`minimum: "5"`) is that number;
+     * - the OpenAPI 3.0 boolean `exclusiveMinimum: true` beside a numeric `minimum` is the numeric
+     *   `exclusiveMinimum` (the same for the maximum); a `false` flag, or a flag beside no numeric bound,
+     *   modifies nothing and goes.
+     *
+     * So every check downstream reads ONE spelling: a bound is an int or a float, and an `exclusive*`
+     * is a bound of its own. The array is returned unchanged when it is already canonical.
+     *
+     * @param array<array-key, mixed> $schema
+     * @param list<string> $keywords the numeric keywords to look at, all of them by default
+     * @return array<array-key, mixed>
+     */
+    public static function withCanonicalNumbers(array $schema, array $keywords = self::NUMBER_KEYWORDS): array
+    {
+        foreach ($keywords as $keyword) {
+            $value = $schema[$keyword] ?? null;
+            if (is_string($value) && is_numeric($value)) {
+                $schema[$keyword] = self::canonicalNumber($value);
+            }
+        }
+        foreach (['minimum' => 'exclusiveMinimum', 'maximum' => 'exclusiveMaximum'] as $bound => $exclusive) {
+            $flag = $schema[$exclusive] ?? null;
+            if (!is_bool($flag)) {
+                continue;
+            }
+            $value = $schema[$bound] ?? null;
+            if ($flag && (is_int($value) || is_float($value))) {
+                $schema[$exclusive] = $value;
+                $schema = self::withoutKeyword($schema, $bound);
+
+                continue;
+            }
+            $schema = self::withoutKeyword($schema, $exclusive);
+        }
+
+        return $schema;
+    }
+
+    /** A numeric string as the int or float it spells; anything else as it is. */
+    public static function canonicalNumber(mixed $value): mixed
+    {
+        if (!is_string($value) || !is_numeric($value)) {
+            return $value;
+        }
+        return filter_var($value, FILTER_VALIDATE_INT) !== false ? (int)$value : (float)$value;
+    }
+
+    /**
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    public static function withoutKeyword(array $schema, string $keyword): array
+    {
+        $rest = [];
+        foreach ($schema as $key => $value) {
+            if ($key !== $keyword) {
+                $rest[$key] = $value;
+            }
+        }
+
+        return $rest;
+    }
+
+    /** A count keyword's value as an integer: an int, or a float with no fraction. */
+    public static function intConstraint(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_float($value) && floor($value) === $value) {
+            return (int)$value;
+        }
+
+        return null;
+    }
+
+    /**
+     * `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf` over a number, in their
+     * canonical form only: every bound an int or a float, a 3.0 boolean `exclusiveMinimum` already written as
+     * the numeric one. Two integers compare as integers — the only way
+     * `9007199254740993` can be told from `9007199254740992` — anything else as floats; a message keeps an
+     * integer bound an integer.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    public static function numericErrors(string $subject, int|float $value, array $schema): array
+    {
+        $errors = [];
+
+        $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
+        if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
+            $errors[] = "{$subject} must be greater than " . self::stringifyNumber($exclusiveMinimum);
+        }
+        $minimum = $schema['minimum'] ?? null;
+        if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
+            $errors[] = "{$subject} must be greater than or equal to " . self::stringifyNumber($minimum);
+        }
+
+        $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
+        if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
+            $errors[] = "{$subject} must be less than " . self::stringifyNumber($exclusiveMaximum);
+        }
+        $maximum = $schema['maximum'] ?? null;
+        if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
+            $errors[] = "{$subject} must be less than or equal to " . self::stringifyNumber($maximum);
+        }
+
+        $multipleOf = $schema['multipleOf'] ?? null;
+        if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
+            // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
+            if ($value % $multipleOf !== 0) {
+                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+            }
+        } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !self::isDecimalMultiple($value, $multipleOf)) {
+            // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
+            // whole, NON-ZERO ratio within 1e-9 still counts (a tolerance around zero said `1e-12` is a
+            // multiple of `0.1`). Only for a value that LOOKS computed, 16 or more significant digits: a
+            // JSON number is spelled as sent, and `1.0000000001` is no multiple of 1. Past 2^53 every
+            // ratio is whole.
+            $ratio = $value / $multipleOf;
+            if (
+                round($ratio) === 0.0
+                || abs($ratio - round($ratio)) > 1e-9
+                || abs($ratio) >= 2 ** 53
+                || self::significantDigits((float)$value) < 16
+            ) {
+                $errors[] = "{$subject} must be a multiple of " . self::stringifyNumber($multipleOf);
+            }
+        }
+
+        return $errors;
+    }
+
+    /** How many significant digits the shortest round-trip spelling of a float has. */
+    public static function significantDigits(float $value): int
+    {
+        $mantissa = (string)preg_replace('/[eE].*$/', '', ltrim(var_export($value, true), '-'));
+
+        return strlen(rtrim(ltrim(str_replace('.', '', $mantissa), '0'), '0'));
+    }
+
+    /**
+     * `minLength` / `maxLength` over a string of `$length` characters — the caller counts them once, since
+     * it also needs the count to skip a pattern over a value already too long.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    public static function lengthErrors(string $subject, int $length, array $schema): array
+    {
+        $errors = [];
+        // An integer, as a document writes a length, is read without a call: this runs for every string.
+        $minLength = $schema['minLength'] ?? null;
+        $minLength = is_int($minLength) ? $minLength : self::intConstraint($minLength);
+        if ($minLength !== null && $length < $minLength) {
+            $errors[] = "{$subject} length must be at least {$minLength} characters";
+        }
+        $maxLength = $schema['maxLength'] ?? null;
+        $maxLength = is_int($maxLength) ? $maxLength : self::intConstraint($maxLength);
+        if ($maxLength !== null && $length > $maxLength) {
+            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+        }
+
+        return $errors;
+    }
+
+    /**
+     * What a property's own constraints say about `null`: the OpenAPI 3.0 `nullable` when it is there,
+     * `true` for a `null` type (3.1 `type: [string, "null"]`), a `oneOf` / `anyOf` member that admits
+     * null or an `allOf` every member of which lets it through (one of them saying so), and null when
+     * they say nothing — the caller then decides by whether the property is required and its PHP type
+     * admits null. The deserializer reads a property's null (and a list item's) by it, and the validator
+     * a raw object's property, so a null the one refuses is never one the other lets in.
+     *
+     * @param array<array-key, mixed> $constraints
+     */
+    public static function constraintsAdmitNull(array $constraints): ?bool
+    {
+        if (array_key_exists('nullable', $constraints)) {
+            return $constraints['nullable'] === true;
+        }
+        if (self::typeAdmitsNull($constraints['type'] ?? null)) {
+            return true;
+        }
+        // The members are read through nested unions: `allOf: [{type: string, nullable: true}]` on an
+        // optional property took its null for "just optional" and refused it.
+        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
+            if (self::compositionNullStance($constraints, $keyword, 0) === true) {
+                return true;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a schema lets `null` through: true when it says so (`nullable: true`, a `null` type, an
+     * `enum` or `const` that lists null, a composition that does), null when it does not speak about
+     * null at all (no `type`, `nullable`, `enum`, `const` or composition that does), false when it
+     * keeps null out.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    public static function schemaNullStance(array $schema, int $depth): ?bool
+    {
+        $stances = [];
+        if (array_key_exists('nullable', $schema)) {
+            $stances[] = $schema['nullable'] === true;
+        } elseif (array_key_exists('type', $schema)) {
+            $stances[] = self::typeAdmitsNull($schema['type']);
+        }
+        if (array_key_exists('enum', $schema)) {
+            $stances[] = is_array($schema['enum']) && in_array(null, $schema['enum'], true);
+        }
+        if (array_key_exists('const', $schema)) {
+            $stances[] = $schema['const'] === null;
+        }
+        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
+            $stances[] = self::compositionNullStance($schema, $keyword, $depth);
+        }
+
+        return self::allNullStances($stances);
+    }
+
+    /**
+     * A `oneOf` / `anyOf` lets null through when one member does (a member that does not speak about
+     * null lets everything through); an `allOf` when every member does. Null when the keyword is absent
+     * or its members do not speak about null, false past the nesting bound.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    public static function compositionNullStance(array $schema, string $keyword, int $depth): ?bool
+    {
+        $members = $schema[$keyword] ?? null;
+        if (!is_array($members) || $members === []) {
+            return null;
+        }
+        if ($depth >= self::MAX_NESTED_UNION_DEPTH) {
+            return false;
+        }
+        $stances = [];
+        foreach ($members as $member) {
+            $stances[] = is_array($member) ? self::schemaNullStance($member, $depth + 1) : null;
+        }
+        if ($keyword === 'allOf') {
+            return self::allNullStances($stances);
+        }
+        if (in_array(true, $stances, true)) {
+            return true;
+        }
+
+        return in_array(null, $stances, true) ? null : false;
+    }
+
+    /**
+     * Stances that must all hold: false when one keeps null out, true when one lets it through and the
+     * rest do not speak, null when none speaks.
+     *
+     * @param list<bool|null> $stances
+     */
+    public static function allNullStances(array $stances): ?bool
+    {
+        if (in_array(false, $stances, true)) {
+            return false;
+        }
+
+        return in_array(true, $stances, true) ? true : null;
+    }
+
+    /** Whether a `type` — one name or a list — admits null: `null`, or a list naming it. */
+    public static function typeAdmitsNull(mixed $type): bool
+    {
+        return $type === 'null' || (is_array($type) && in_array('null', $type, true));
+    }
+
+    /**
+     * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
+     * A missing fingerprint means traversal could not finish; callers must reject it.
+     */
+    public static function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
+    {
+        if ($depth >= self::MAX_VALIDATION_DEPTH) {
+            return null;
+        }
+        if ($value instanceof BackedEnum) {
+            $value = $value->value;
+        }
+        if (is_float($value)) {
+            if (!is_finite($value)) {
+                return serialize($value);
+            }
+            // The upper bound is exclusive: (float)PHP_INT_MAX is already 2^63.
+            if ($value >= PHP_INT_MIN && $value < -(float)PHP_INT_MIN && floor($value) === $value) {
+                $value = (int)$value;
+            } else {
+                // Binary representation stays exact even when serialize_precision is overridden.
+                return 'float:' . bin2hex(pack('E', $value));
+            }
+        }
+        // A hydrated date has no public state: through get_object_vars() every date was `{}`, so two
+        // distinct dates were equal under uniqueItems.
+        if ($value instanceof DateTimeInterface) {
+            return 'date-time:' . $value->format('Y-m-d\TH:i:s.uP');
+        }
+        $isObject = is_object($value) || (is_array($value) && !array_is_list($value));
+        if (is_object($value)) {
+            $value = self::objectPayload($value);
+        }
+        if (!is_array($value)) {
+            return serialize($value);
+        }
+        if ($isObject) {
+            ksort($value, SORT_STRING);
+        }
+        $members = [];
+        foreach ($value as $key => $item) {
+            $fingerprint = self::jsonValueFingerprint($item, $depth + 1);
+            if ($fingerprint === null) {
+                return null;
+            }
+            $members[$key] = $fingerprint;
+        }
+
+        return ($isObject ? 'object:' : 'array:') . serialize($members);
+    }
+
+    /**
+     * HOOK — an object as the payload it stands for: a generated DTO by its own wire view, any other
+     * object by its public state.
+     *
+     * @return array<array-key, mixed>
+     */
+    public static function objectPayload(object $value): array
+    {
+        return self::generatedDtoPayload($value) ?? get_object_vars($value);
+    }
+
+    /**
+     * A generated DTO's payload, or null for any other object and for a DTO missing a required field —
+     * the deserializer reports that itself, and the object keywords are skipped rather than reported a
+     * second, vaguer time.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function generatedDtoPayload(mixed $value): ?array
+    {
+        if (!$value instanceof GeneratedDtoInterface || $value instanceof BackedEnum) {
+            return null;
+        }
+
+        try {
+            return $value->toArray();
+        } catch (LogicException $e) {
+            // The ONE expected failure. Anything else is a defect in the generated code and must surface:
+            // catching Throwable hid a `TypeError` from the map-item cast. Same narrow catch as
+            // `DtoNormalizer::tryFastArray()`.
+            if (!str_contains($e->getMessage(), GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE)) {
+                throw $e;
+            }
+
+            return null;
+        }
+    }
+
+    /**
+     * Decodes `contentEncoding`, or null when the value is not valid in it. The identity codecs
+     * (`7bit`, `8bit`, `binary`) and an unknown one (`base32`) take the value as it is.
+     */
+    public static function decodeContent(string $value, string $encoding): ?string
+    {
+        switch (strtolower($encoding)) {
+            case 'base64':
+                if (!self::isValidBase64($value)) {
+                    return null;
+                }
+                $decoded = base64_decode($value, true);
+
+                return $decoded === false ? null : $decoded;
+            case 'base16':
+                if ($value === '') {
+                    return '';
+                }
+                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
+                    return null;
+                }
+                $decoded = hex2bin($value);
+
+                return $decoded === false ? null : $decoded;
+            case 'quoted-printable':
+                return quoted_printable_decode($value);
+            default:
+                return $value;
+        }
+    }
+
+    /** `application/json` and every structured-suffix `+json` type (`application/ld+json`, …). */
+    public static function isJsonMediaType(string $mediaType): bool
+    {
+        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
+
+        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
+    }
+
+    /**
+     * The one wire-shape question the type check cannot answer: a JSON array where only `object` is
+     * allowed. `type: object` accepts any PHP array, because a hydrated map `{}` IS `[]` — but an
+     * embedded document is decoded with its objects as stdClass, so every array in it is a JSON array.
+     * Walked along the keywords that address a position; a union branch cannot be decided alone and is
+     * left to the ordinary check.
+     *
+     * @return array<int, string>
+     */
+    public static function contentShapeErrors(string $subject, mixed $value, mixed $schema, int $depth): array
+    {
+        if (!is_array($schema) || $depth >= self::MAX_VALIDATION_DEPTH) {
+            return [];
+        }
+
+        $type = $schema['type'] ?? null;
+        $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
+        if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
+            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
+        }
+
+        $errors = [];
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $branch) {
+            $errors = [...$errors, ...self::contentShapeErrors($subject, $value, $branch, $depth + 1)];
+        }
+
+        if ($value instanceof stdClass) {
+            $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+            $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
+            foreach (get_object_vars($value) as $name => $member) {
+                $errors = [...$errors, ...self::contentShapeErrors("{$subject}.{$name}", $member, $properties[$name] ?? $extra, $depth + 1)];
+            }
+        } elseif (is_array($value)) {
+            $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
+            foreach ($value as $index => $member) {
+                $errors = [...$errors, ...self::contentShapeErrors("{$subject}[{$index}]", $member, $prefix[$index] ?? $schema['items'] ?? null, $depth + 1)];
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * A document pattern (ECMA-262) as a delimited PCRE regex: an already escaped delimiter is not
+     * escaped twice, `\d` `\w` `\b` keep their ASCII meaning under the Unicode modifier, and the
+     * escapes and classes PCRE spells differently are translated.
+     */
+    public static function delimitPattern(string $pattern, bool $unicode = true): string
+    {
+        $delimited = '#';
+        $length = strlen($pattern);
+        $inClass = false;
+        $classOpenedAt = -1;
+        for ($i = 0; $i < $length; $i++) {
+            $character = $pattern[$i];
+            if ($character === '\\' && $i + 1 < $length) {
+                $next = $pattern[$i + 1];
+                // ECMA-262 `\uXXXX` and `\u{X…}` are PCRE's `\x{…}`; PCRE has no `\u` at all.
+                if ($next === 'u' && preg_match('/\G(?:\{([0-9A-Fa-f]{1,6})\}|([0-9A-Fa-f]{4}))/', $pattern, $hex, 0, $i + 2) === 1) {
+                    $delimited .= '\x{' . ($hex[1] !== '' ? $hex[1] : $hex[2]) . '}';
+                    $i += 1 + strlen($hex[0]);
+                    continue;
+                }
+                // ECMA-262 `\p{…}` under the `u` flag names a property as PCRE does not, and the name is
+                // translated. Without the flag it is a plain `p`.
+                if ($unicode && ($next === 'p' || $next === 'P') && preg_match('/\G\{([A-Za-z0-9_]+(?:=[A-Za-z0-9_]+)?)\}/', $pattern, $property, 0, $i + 2) === 1) {
+                    $delimited .= '\\' . $next . '{' . self::unicodePropertyName($property[1]) . '}';
+                    $i += 1 + strlen($property[0]);
+                    continue;
+                }
+                $i++;
+                // ECMA-262 `\v` is the one vertical TAB; PCRE's is a class that also holds `\n` and `\r`.
+                if ($next === 'v') {
+                    $delimited .= '\x{B}';
+                    continue;
+                }
+                // ECMA-262 `\d` `\w` `\b` are ASCII, even under its `u` flag. PHP's `u` also turns on
+                // Unicode properties, where `\d` matches `٣` and `\w` matches `ж`: spell them out. Inside
+                // a class as ranges; `\b` there is a backspace in both dialects.
+                $ascii = !$unicode ? null : ($inClass ? match ($next) {
+                    'd' => '0-9',
+                    'D' => '\x{0}-\x{2F}\x{3A}-\x{10FFFF}',
+                    'w' => 'A-Za-z0-9_',
+                    'W' => '\x{0}-\x{2F}\x{3A}-\x{40}\x{5B}-\x{5E}\x{60}\x{7B}-\x{10FFFF}',
+                    default => null,
+                } : match ($next) {
+                    'd' => '[0-9]',
+                    'D' => '[^0-9]',
+                    'w' => '[A-Za-z0-9_]',
+                    'W' => '[^A-Za-z0-9_]',
+                    'b' => '(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))',
+                    'B' => '(?:(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<![A-Za-z0-9_])(?![A-Za-z0-9_]))',
+                    default => null,
+                });
+                $delimited .= $ascii ?? '\\' . $next;
+                continue;
+            }
+            if ($inClass && $character === '[' && ($pattern[$i + 1] ?? '') === ':') {
+                // A POSIX class carries its own `]`; copied whole, it cannot close the outer class.
+                $end = strpos($pattern, ':]', $i + 2);
+                if ($end !== false) {
+                    $delimited .= substr($pattern, $i, $end + 2 - $i);
+                    $i = $end + 1;
+                    continue;
+                }
+            }
+            // ECMA-262 `[^]` is any character and `[]` none; PCRE reads the `]` as a member and the
+            // class never closes, so every value failed as "invalid regex".
+            if (!$inClass && $character === '[' && substr($pattern, $i, 3) === '[^]') {
+                $delimited .= '[\s\S]';
+                $i += 2;
+                continue;
+            }
+            if (!$inClass && $character === '[' && ($pattern[$i + 1] ?? '') === ']') {
+                $delimited .= '(?!)';
+                $i++;
+                continue;
+            }
+            // ECMA-262 `.` stops at every line terminator; PCRE's stops at `\n` alone.
+            if (!$inClass && $character === '.') {
+                $delimited .= $unicode ? '[^\n\r\x{2028}\x{2029}]' : '[^\n\r]';
+                continue;
+            }
+            if (!$inClass && $character === '[') {
+                $inClass = true;
+                $classOpenedAt = ($pattern[$i + 1] ?? '') === '^' ? $i + 1 : $i;
+            } elseif ($inClass && $character === ']' && $i > $classOpenedAt + 1) {
+                // PCRE reads a `]` right after `[` or `[^` as a literal member, not as the end.
+                $inClass = false;
+            }
+            $delimited .= $character === '#' ? '\#' : $character;
+        }
+
+        // `D`: ECMA-262 `$` is the very end. PCRE's also matches before a final `\n`, and
+        // `^[a-z]+$` let "abc\n" through to a log line or a header.
+        return $delimited . ($unicode ? '#uD' : '#D');
+    }
+
+    /**
+     * HOOK (the trait writes the table out as a `match`) — the PCRE spelling of an ECMA-262 Unicode
+     * property name, the part between the braces of `\p{…}`:
+     *
+     * - a General_Category value, alone or as `General_Category=…` / `gc=…`: its short name
+     *   (`Letter` → `L`, `gc=Lu` → `Lu`);
+     * - `Script=…` / `sc=…`: the bare script name, which is how PCRE has always read a script;
+     * - anything else — a binary property (`Alphabetic`), `Script_Extensions=…` — as written: PCRE
+     *   reads those under the same names, and one it does not know stays a pattern that does not
+     *   compile, reported as such.
+     */
+    public static function unicodePropertyName(string $name): string
+    {
+        $parts = explode('=', $name, 2);
+        if (count($parts) === 1) {
+            return self::UNICODE_GENERAL_CATEGORIES[$name] ?? $name;
+        }
+
+        return match ($parts[0]) {
+            'General_Category', 'gc' => self::UNICODE_GENERAL_CATEGORIES[$parts[1]] ?? $parts[1],
+            'Script', 'sc' => $parts[1],
+            default => $name,
+        };
+    }
+}

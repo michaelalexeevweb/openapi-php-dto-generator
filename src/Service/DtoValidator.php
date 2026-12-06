@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Service;
 
 use BackedEnum;
-use DateTimeImmutable;
 use DateTimeInterface;
 use JsonException;
-use LogicException;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Contract\UnsetValue;
@@ -33,60 +31,34 @@ use function array_pop;
 use function array_push;
 use function array_unique;
 use function array_values;
-use function base64_decode;
-use function base64_encode;
-use function bin2hex;
 use function class_exists;
 use function count;
-use function ctype_xdigit;
-use function explode;
-use function filter_var;
 use function floor;
-use function fmod;
-use function function_exists;
 use function get_object_vars;
 use function gettype;
-use function hex2bin;
-use function idn_to_ascii;
 use function implode;
 use function in_array;
 use function is_array;
 use function is_bool;
 use function is_finite;
 use function is_float;
-use function is_infinite;
 use function is_int;
-use function is_nan;
-use function is_numeric;
 use function is_object;
 use function is_string;
 use function is_subclass_of;
 use function json_decode;
 use function json_encode;
-use function ksort;
 use function ltrim;
 use function mb_strlen;
-use function pack;
 use function preg_last_error;
 use function preg_match;
-use function preg_replace;
-use function quoted_printable_decode;
 use function restore_error_handler;
-use function round;
-use function rtrim;
-use function serialize;
 use function set_error_handler;
 use function sprintf;
 use function str_contains;
 use function str_ends_with;
-use function str_repeat;
-use function str_replace;
-use function str_split;
-use function strlen;
 use function strrpos;
-use function strtolower;
 use function substr;
-use function trim;
 use function var_export;
 
 final class DtoValidator implements DtoValidatorInterface
@@ -215,7 +187,24 @@ final class DtoValidator implements DtoValidatorInterface
      */
     private static function schemaRegex(string $pattern): string
     {
-        return self::$schemaRegexCache[$pattern] ??= DtoServiceSupport::delimitPattern($pattern);
+        return self::$schemaRegexCache[$pattern] ??= DtoSchemaKeywords::delimitPattern($pattern);
+    }
+
+    /** The keywords `DtoSchemaKeywords::numericErrors()` reads. */
+    private const array NUMERIC_BOUND_KEYWORDS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'];
+
+    /**
+     * A count keyword of a raw schema as an integer: its canonical number ({@see DtoSchemaKeywords::canonicalNumber()}),
+     * read as the shared checks read a count.
+     */
+    private static function countOf(mixed $value): ?int
+    {
+        // The common answers first, without a call: no keyword, or an integer as the document wrote it.
+        if ($value === null || is_int($value)) {
+            return $value;
+        }
+
+        return DtoSchemaKeywords::intConstraint(DtoSchemaKeywords::canonicalNumber($value));
     }
 
     /**
@@ -511,11 +500,11 @@ final class DtoValidator implements DtoValidatorInterface
             if (array_key_exists('enum', $constraints) && is_array($constraints['enum'])) {
                 // A backed enum getter returns the enum object; the schema's enum list holds raw
                 // scalars. Compare by ->value so a matching backed enum is not falsely rejected.
-                $fingerprint = $this->jsonValueFingerprint($value);
+                $fingerprint = DtoSchemaKeywords::jsonValueFingerprint($value);
                 $matches = false;
                 if ($fingerprint !== null) {
                     foreach ($constraints['enum'] as $candidate) {
-                        if ($fingerprint === $this->jsonValueFingerprint($candidate)) {
+                        if ($fingerprint === DtoSchemaKeywords::jsonValueFingerprint($candidate)) {
                             $matches = true;
                             break;
                         }
@@ -537,10 +526,10 @@ final class DtoValidator implements DtoValidatorInterface
 
             // const: compare the complete JSON value, including nested containers.
             if (array_key_exists('const', $constraints)) {
-                $fingerprint = $this->jsonValueFingerprint($value);
+                $fingerprint = DtoSchemaKeywords::jsonValueFingerprint($value);
                 if ($fingerprint === null) {
                     $errors[] = $this->unfinished("{$subject}: JSON equality traversal exceeds its limits");
-                } elseif ($fingerprint !== $this->jsonValueFingerprint($constraints['const'])) {
+                } elseif ($fingerprint !== DtoSchemaKeywords::jsonValueFingerprint($constraints['const'])) {
                     $constJson = json_encode($constraints['const']);
                     $errors[] = sprintf(
                         '%s must equal %s',
@@ -632,25 +621,33 @@ final class DtoValidator implements DtoValidatorInterface
             }
         }
 
-        if (
-            $isNumeric && (array_key_exists('minimum', $constraints)
-                || array_key_exists('maximum', $constraints)
-                || array_key_exists('exclusiveMinimum', $constraints)
-                || array_key_exists('exclusiveMaximum', $constraints)
-                || array_key_exists('multipleOf', $constraints))
-        ) {
-            // Passed WITHOUT a float cast: an integer beyond 2^53 loses its identity as a float, so
-            // `maximum: 9007199254740992` accepted `9007199254740993` — the two are one float. The
-            // comparisons below stay exact while both sides are integers.
-            $errors = [...$errors, ...$this->validateNumeric(
-                subject: $subject,
-                value: $scalar,
-                constraints: $constraints,
-            )];
+        if ($isNumeric) {
+            // One pass over the five bounds: is any there, and are they all canonical already (a generated
+            // DTO's always are)? A raw schema handed to `validate()` is read in the canonical form first —
+            // a bound written as a string, a 3.0 boolean `exclusiveMinimum` — the one spelling the shared
+            // check reads.
+            $hasBound = false;
+            $canonical = true;
+            foreach (self::NUMERIC_BOUND_KEYWORDS as $keyword) {
+                $bound = $constraints[$keyword] ?? null;
+                if ($bound !== null) {
+                    $hasBound = true;
+                    $canonical = $canonical && (is_int($bound) || is_float($bound));
+                }
+            }
+            if ($hasBound) {
+                // Passed WITHOUT a float cast: an integer beyond 2^53 loses its identity as a float, so
+                // `maximum: 9007199254740992` accepted `9007199254740993` — the two are one float.
+                $errors = [...$errors, ...DtoSchemaKeywords::numericErrors(
+                    $subject,
+                    $scalar,
+                    $canonical ? $constraints : DtoSchemaKeywords::withCanonicalNumbers($constraints, self::NUMERIC_BOUND_KEYWORDS),
+                )];
+            }
         }
 
         if ($isNumeric && is_string($constraints['format'] ?? null)) {
-            $errors = [...$errors, ...$this->validateNumericFormat(subject: $subject, value: $scalar, format: $constraints['format'])];
+            $errors = [...$errors, ...DtoSchemaKeywords::validateNumericFormat(subject: $subject, value: $scalar, format: $constraints['format'])];
         }
 
         if (
@@ -1130,7 +1127,7 @@ final class DtoValidator implements DtoValidatorInterface
             return null;
         }
         $undeclared = DtoServiceSupport::undeclaredKeysSentTo($value);
-        $payload = $undeclared === [] ? null : $this->generatedDtoPayload($value);
+        $payload = $undeclared === [] ? null : DtoSchemaKeywords::generatedDtoPayload($value);
         if ($payload === null) {
             return null;
         }
@@ -1595,179 +1592,24 @@ final class DtoValidator implements DtoValidatorInterface
      * @param array<string, mixed> $constraints
      * @return array<string>
      */
-    private function validateNumeric(string $subject, int|float $value, array $constraints): array
-    {
-        $errors = [];
-
-        // The RAW bound is kept beside the float one: when it and the value are both integers the
-        // comparison is done on integers, which is the only way `9007199254740993` can be told from
-        // `9007199254740992`. Error messages preserve integer bounds too.
-        $rawMinimum = $constraints['minimum'] ?? null;
-        $rawMaximum = $constraints['maximum'] ?? null;
-        $minimum = is_int($rawMinimum) ? $rawMinimum : $this->toFloatOrNull($rawMinimum);
-        $maximum = is_int($rawMaximum) ? $rawMaximum : $this->toFloatOrNull($rawMaximum);
-        $exclusiveMinimum = $constraints['exclusiveMinimum'] ?? null;
-        if (is_numeric($exclusiveMinimum)) {
-            $minExclusive = is_int($exclusiveMinimum) ? $exclusiveMinimum : (float)$exclusiveMinimum;
-            if (!self::isAbove($value, is_int($exclusiveMinimum) ? $exclusiveMinimum : $minExclusive)) {
-                $errors[] = "{$subject} must be greater than {$this->stringifyNumber($minExclusive)}";
-            }
-        }
-        if ($minimum !== null) {
-            if (($constraints['exclusiveMinimum'] ?? null) === true) {
-                if (!self::isAbove($value, is_int($rawMinimum) ? $rawMinimum : $minimum)) {
-                    $errors[] = "{$subject} must be greater than {$this->stringifyNumber($minimum)}";
-                }
-            } elseif (!self::isAtLeast($value, is_int($rawMinimum) ? $rawMinimum : $minimum)) {
-                $errors[] = "{$subject} must be greater than or equal to {$this->stringifyNumber($minimum)}";
-            }
-        }
-
-        $exclusiveMaximum = $constraints['exclusiveMaximum'] ?? null;
-        if (is_numeric($exclusiveMaximum)) {
-            $maxExclusive = is_int($exclusiveMaximum) ? $exclusiveMaximum : (float)$exclusiveMaximum;
-            if (!self::isBelow($value, is_int($exclusiveMaximum) ? $exclusiveMaximum : $maxExclusive)) {
-                $errors[] = "{$subject} must be less than {$this->stringifyNumber($maxExclusive)}";
-            }
-        }
-        if ($maximum !== null) {
-            if (($constraints['exclusiveMaximum'] ?? null) === true) {
-                if (!self::isBelow($value, is_int($rawMaximum) ? $rawMaximum : $maximum)) {
-                    $errors[] = "{$subject} must be less than {$this->stringifyNumber($maximum)}";
-                }
-            } elseif (!self::isAtMost($value, is_int($rawMaximum) ? $rawMaximum : $maximum)) {
-                $errors[] = "{$subject} must be less than or equal to {$this->stringifyNumber($maximum)}";
-            }
-        }
-
-        $rawMultipleOf = $constraints['multipleOf'] ?? null;
-        $multipleOf = $this->toFloatOrNull($rawMultipleOf);
-        if (is_int($value) && is_int($rawMultipleOf) && $rawMultipleOf > 0) {
-            // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
-            if ($value % $rawMultipleOf !== 0) {
-                $errors[] = "{$subject} must be a multiple of {$rawMultipleOf}";
-            }
-        } elseif ($multipleOf !== null && $multipleOf > 0.0 && !self::isDecimalMultiple($value, is_int($rawMultipleOf) ? $rawMultipleOf : $multipleOf)) {
-            // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp,
-            // so a whole ratio within 1e-9 still counts. Only a NON-ZERO one: a tolerance around zero
-            // is what said `1e-12` is a multiple of `0.1`.
-            // Only a value that LOOKS computed: 16 or more significant digits in its shortest spelling
-            // (`3.0000000000000004E-8`). A JSON number is spelled the way it was sent, and the
-            // tolerance accepted `1.0000000001` as a multiple of 1; past 2^53 every ratio is whole.
-            $ratio = $value / $multipleOf;
-            if (
-                round($ratio) === 0.0
-                || abs($ratio - round($ratio)) > 1e-9
-                || abs($ratio) >= 2 ** 53
-                || self::significantDigits((float)$value) < 16
-            ) {
-                $errors[] = "{$subject} must be a multiple of {$this->stringifyNumber($multipleOf)}";
-            }
-        }
-
-        return $errors;
-    }
-
-    /**
-     * Bound comparisons for `validateNumeric()`. Two integers compare as integers — through floats
-     * `9007199254740993` equals `9007199254740992` — anything else as floats. Static methods rather
-     * than closures: the closures were built four times over for every number validated.
-     */
-    private static function isAtLeast(int|float $value, int|float $bound): bool
-    {
-        return is_int($value) && is_int($bound) ? $value >= $bound : (float)$value >= (float)$bound;
-    }
-
-    private static function isAtMost(int|float $value, int|float $bound): bool
-    {
-        return is_int($value) && is_int($bound) ? $value <= $bound : (float)$value <= (float)$bound;
-    }
-
-    private static function isAbove(int|float $value, int|float $bound): bool
-    {
-        return is_int($value) && is_int($bound) ? $value > $bound : (float)$value > (float)$bound;
-    }
-
-    private static function isBelow(int|float $value, int|float $bound): bool
-    {
-        return is_int($value) && is_int($bound) ? $value < $bound : (float)$value < (float)$bound;
-    }
-
-    /**
-     * Enforces the integer range implied by OpenAPI numeric formats. `int32`/`int64`
-     * must hold whole numbers inside their respective signed ranges; a value that
-     * overflows int32 (or is fractional) is rejected. `float`/`double` map to PHP's
-     * native double and carry no extra bound, so they are accepted as-is.
-     *
-     * @return array<string>
-     */
-    private function validateNumericFormat(string $subject, int|float $value, string $format): array
-    {
-        return match ($format) {
-            'int32' => $this->validateIntegerFormat($subject, $value, -2147483648, 2147483647, 'int32'),
-            'int64' => $this->validateIntegerFormat($subject, $value, PHP_INT_MIN, PHP_INT_MAX, 'int64'),
-            'uint32' => $this->validateIntegerFormat($subject, $value, 0, 4294967295, 'uint32'),
-            // 2^64-1 exceeds PHP_INT_MAX, so the upper bound can only be expressed as a float.
-            'uint64' => $this->validateIntegerFormat($subject, $value, 0, 18446744073709551615.0, 'uint64'),
-            default => [],
-        };
-    }
-
-    /**
-     * @return array<string>
-     */
-    private function validateIntegerFormat(string $subject, int|float $value, int $min, int|float $max, string $format): array
-    {
-        $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
-
-        if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return ["{$subject} must be an integer ({$format})"];
-        }
-
-        // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63,
-        // so `$value > $max` misses an overflowing float. Reject any float at/beyond 2^63.
-        if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
-        }
-
-        // `uint64` gets no such guard, and that is measured rather than forgotten: its legal maximum
-        // `18446744073709551615` and the first illegal value `18446744073709551616` are THE SAME float
-        // once `json_decode()` is done, so a guard that refuses the boundary refuses a legal value and
-        // one that accepts it lets 2^64 through. Tried both; the boundary float is accepted, because a
-        // false rejection of the documented maximum costs live requests while the other direction costs
-        // one impossible-in-practice value. A document needing exact 64-bit unsigned range should carry
-        // it as `type: string` with a `pattern`, where nothing is rounded.
-
-        if ($value < $min) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
-        }
-        if ($value > $max) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
-        }
-
-        return [];
-    }
-
-    /**
-     * @param array<string, mixed> $constraints
-     * @return array<string>
-     */
     private function validateString(string $subject, string $value, array $constraints): array
     {
-        $errors = [];
         $length = mb_strlen($value);
-
-        if (($minLength = $this->toIntOrNull($constraints['minLength'] ?? null)) !== null && $length < $minLength) {
-            $errors[] = "{$subject} length must be at least {$minLength} characters";
-        }
-
-        if (($maxLength = $this->toIntOrNull($constraints['maxLength'] ?? null)) !== null && $length > $maxLength) {
-            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+        $errors = [];
+        $minLength = $constraints['minLength'] ?? null;
+        $maxLength = $constraints['maxLength'] ?? null;
+        if ($minLength !== null || $maxLength !== null) {
+            // Integers, as a generated DTO always writes them, need no canonical step.
+            if (!is_int($minLength ?? 0) || !is_int($maxLength ?? 0)) {
+                $constraints = DtoSchemaKeywords::withCanonicalNumbers($constraints, ['minLength', 'maxLength']);
+                $maxLength = DtoSchemaKeywords::intConstraint($constraints['maxLength'] ?? null);
+            }
+            $errors = DtoSchemaKeywords::lengthErrors($subject, $length, $constraints);
         }
 
         // A value already too long is refused, and the length was the cheap question: running a
         // document pattern over it as well let a long value buy a full backtrack-limit burn.
-        $tooLong = $maxLength !== null && $length > $maxLength;
+        $tooLong = is_int($maxLength) && $length > $maxLength;
         if (!$tooLong && is_string($pattern = $constraints['pattern'] ?? null) && $pattern !== '') {
             $match = $this->matchPattern(pattern: $pattern, subject: $value);
 
@@ -1789,7 +1631,7 @@ final class DtoValidator implements DtoValidatorInterface
         }
 
         $format = $constraints['format'] ?? null;
-        if (is_string($format) && !$this->isValidStringFormat(value: $value, format: $format)) {
+        if (is_string($format) && !DtoSchemaKeywords::isValidStringFormat($value, $format)) {
             $errors[] = "{$subject} must match format {$format}";
         }
 
@@ -1812,7 +1654,7 @@ final class DtoValidator implements DtoValidatorInterface
 
         $encoding = $constraints['contentEncoding'] ?? null;
         if (is_string($encoding)) {
-            $result = $this->decodeContent($value, $encoding);
+            $result = DtoSchemaKeywords::decodeContent($value, $encoding);
             if ($result === null) {
                 // Bad encoding: cannot proceed to media-type / schema checks.
                 return ["{$subject} is not valid {$encoding}-encoded content"];
@@ -1821,7 +1663,7 @@ final class DtoValidator implements DtoValidatorInterface
         }
 
         $mediaType = $constraints['contentMediaType'] ?? null;
-        if (!is_string($mediaType) || !$this->isJsonMediaType($mediaType)) {
+        if (!is_string($mediaType) || !DtoSchemaKeywords::isJsonMediaType($mediaType)) {
             // No JSON media type to parse against → nothing further to assert.
             return [];
         }
@@ -1836,83 +1678,12 @@ final class DtoValidator implements DtoValidatorInterface
         $contentSchema = $constraints['contentSchema'] ?? null;
         if (is_array($contentSchema) && $contentSchema !== []) {
             return [
-                ...$this->contentShapeErrors(subject: $subject, value: $parsed, schema: $contentSchema, depth: $depth + 1),
+                ...DtoSchemaKeywords::contentShapeErrors(subject: $subject, value: $parsed, schema: $contentSchema, depth: $depth + 1),
                 ...$this->validateConstraints($subject, $parsed, $contentSchema, $depth + 1),
             ];
         }
 
         return [];
-    }
-
-    /** How many significant digits the shortest round-trip spelling of a float has. */
-    private static function significantDigits(float $value): int
-    {
-        $mantissa = (string)preg_replace('/[eE].*$/', '', ltrim(var_export($value, true), '-'));
-
-        return strlen(rtrim(ltrim(str_replace('.', '', $mantissa), '0'), '0'));
-    }
-
-    /**
-     * `multipleOf` as JSON means it: the quotient is a whole number in DECIMAL. A float ratio with a
-     * tolerance said `1e-12` is a multiple of `0.1`. Both numbers are read at the shortest decimal
-     * spelling that round-trips, scaled to one exponent, and divided as a digit string.
-     */
-    private static function isDecimalMultiple(int|float $value, int|float $of): bool
-    {
-        if (!is_finite((float)$value) || !is_finite((float)$of) || $of <= 0) {
-            return false;
-        }
-        [$valueDigits, $valueExponent] = self::decimalParts($value);
-        [$ofDigits, $ofExponent] = self::decimalParts($of);
-        if ($valueDigits === '0') {
-            return true;
-        }
-        $shift = $valueExponent - $ofExponent;
-        if ($shift < 0) {
-            // Scaling the value down must not cut off a non-zero digit.
-            if (strlen($valueDigits) <= -$shift || substr($valueDigits, $shift) !== str_repeat('0', -$shift)) {
-                return false;
-            }
-            $valueDigits = substr($valueDigits, 0, $shift);
-        } else {
-            $valueDigits .= str_repeat('0', $shift);
-        }
-        // Seventeen digits at most, so `$remainder * 10` cannot overflow; only an integer divisor
-        // can be longer, and next to a float value that is past exactness anyway.
-        if (strlen($ofDigits) > 17) {
-            return fmod((float)$value, (float)$of) === 0.0;
-        }
-        $divisor = (int)$ofDigits;
-        $remainder = 0;
-        foreach (str_split($valueDigits) as $digit) {
-            $remainder = ($remainder * 10 + (int)$digit) % $divisor;
-        }
-
-        return $remainder === 0;
-    }
-
-    /**
-     * @return array{0: string, 1: int} significant digits and the power of ten they are scaled by
-     */
-    private static function decimalParts(int|float $number): array
-    {
-        if (is_int($number)) {
-            return [ltrim((string)$number, '-'), 0];
-        }
-        $number = abs($number);
-        $rendered = sprintf('%.16e', $number);
-        for ($precision = 0; $precision < 17; $precision++) {
-            $candidate = sprintf('%.' . $precision . 'e', $number);
-            if ((float)$candidate === $number) {
-                $rendered = $candidate;
-                break;
-            }
-        }
-        [$mantissa, $exponent] = explode('e', $rendered);
-        $fraction = strlen(explode('.', $mantissa . '.')[1]);
-        $digits = ltrim(str_replace('.', '', $mantissa), '0');
-
-        return [$digits === '' ? '0' : $digits, (int)$exponent - $fraction];
     }
 
     /**
@@ -1950,148 +1721,6 @@ final class DtoValidator implements DtoValidatorInterface
     }
 
     /**
-     * The one wire-shape question the type check cannot answer: a JSON array where only `object` is
-     * allowed. `type: object` accepts any PHP array, because a hydrated map `{}` IS `[]` — but an
-     * embedded document is decoded here with its objects as stdClass, so every array in it is a JSON
-     * array. Walked along the keywords that address a position; a union branch cannot be decided
-     * alone and is left to the ordinary check.
-     *
-     * @return array<string>
-     */
-    private function contentShapeErrors(string $subject, mixed $value, mixed $schema, int $depth): array
-    {
-        if (!is_array($schema) || $depth >= self::MAX_VALIDATION_DEPTH) {
-            return [];
-        }
-
-        $type = $schema['type'] ?? null;
-        $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
-        if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
-        }
-
-        $errors = [];
-        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $branch) {
-            $errors = [...$errors, ...$this->contentShapeErrors(subject: $subject, value: $value, schema: $branch, depth: $depth + 1)];
-        }
-
-        if ($value instanceof stdClass) {
-            $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
-            $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
-            foreach (get_object_vars($value) as $name => $member) {
-                $memberSchema = $properties[$name] ?? $extra;
-                $errors = [...$errors, ...$this->contentShapeErrors(
-                    subject: "{$subject}.{$name}",
-                    value: $member,
-                    schema: $memberSchema,
-                    depth: $depth + 1,
-                )];
-            }
-        } elseif (is_array($value)) {
-            $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
-            foreach ($value as $index => $member) {
-                $errors = [...$errors, ...$this->contentShapeErrors(
-                    subject: "{$subject}[{$index}]",
-                    value: $member,
-                    schema: $prefix[$index] ?? $schema['items'] ?? null,
-                    depth: $depth + 1,
-                )];
-            }
-        }
-
-        return $errors;
-    }
-
-    private function decodeContent(string $value, string $encoding): ?string
-    {
-        switch (strtolower($encoding)) {
-            case 'base64':
-                if (!$this->isValidBase64($value)) {
-                    return null;
-                }
-                $decoded = base64_decode($value, true);
-                return $decoded === false ? null : $decoded;
-            case 'base16':
-                if ($value === '') {
-                    return '';
-                }
-                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
-                    return null;
-                }
-                $decoded = hex2bin($value);
-                return $decoded === false ? null : $decoded;
-            case 'quoted-printable':
-                return quoted_printable_decode($value);
-            case '7bit':
-            case '8bit':
-            case 'binary':
-                // Identity transfer encodings: the string is already the content.
-                return $value;
-            default:
-                // Unknown codec (e.g. base32): accept leniently, no decode applied.
-                return $value;
-        }
-    }
-
-    private function isJsonMediaType(string $mediaType): bool
-    {
-        // application/json and any structured-suffix +json type (application/ld+json, …).
-        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
-        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
-    }
-
-    /**
-     * JSON equality: numeric value, unordered object keys, ordered lists, no scalar coercion.
-     * A missing fingerprint means traversal could not finish; callers must reject it.
-     */
-    private function jsonValueFingerprint(mixed $value, int $depth = 0): ?string
-    {
-        if ($depth >= self::MAX_VALIDATION_DEPTH) {
-            return null;
-        }
-        if ($value instanceof BackedEnum) {
-            $value = $value->value;
-        }
-        if (is_float($value)) {
-            if (!is_finite($value)) {
-                return serialize($value);
-            }
-            // The upper bound is exclusive: (float)PHP_INT_MAX is already 2^63.
-            if ($value >= PHP_INT_MIN && $value < -(float)PHP_INT_MIN && floor($value) === $value) {
-                $value = (int)$value;
-            } else {
-                // Binary representation stays exact even when serialize_precision is overridden.
-                return 'float:' . bin2hex(pack('E', $value));
-            }
-        }
-        // A hydrated date has no public state: through get_object_vars() every date was `{}`, so two
-        // distinct dates were equal under uniqueItems.
-        if ($value instanceof DateTimeInterface) {
-            return 'date-time:' . $value->format('Y-m-d\TH:i:s.uP');
-        }
-        $isObject = is_object($value) || (is_array($value) && !array_is_list($value));
-        if (is_object($value)) {
-            $value = $this->generatedDtoPayload($value) ?? get_object_vars($value);
-        }
-        if (!is_array($value)) {
-            return serialize($value);
-        }
-        if ($isObject) {
-            ksort($value, SORT_STRING);
-        }
-        $members = [];
-        foreach ($value as $key => $item) {
-            $fingerprint = $this->jsonValueFingerprint($item, $depth + 1);
-            if ($fingerprint === null) {
-                return null;
-            }
-            $members[$key] = $fingerprint;
-        }
-
-        return ($isObject ? 'object:' : 'array:') . serialize($members);
-    }
-
-    /**
      * @param array<array-key, mixed> $value
      * @param array<string, mixed> $constraints
      * @param array<array-key, mixed> $undeclaredKeysSent keys a generated DTO was sent beside its properties
@@ -2111,11 +1740,11 @@ final class DtoValidator implements DtoValidatorInterface
         // refused the body that met it.
         $count = count($value) + count(array_diff_key($undeclaredKeysSent, $value));
 
-        if (($minProperties = $this->toIntOrNull($constraints['minProperties'] ?? null)) !== null && $count < $minProperties) {
+        if (($minProperties = self::countOf($constraints['minProperties'] ?? null)) !== null && $count < $minProperties) {
             $errors[] = "{$subject} must have at least {$minProperties} " . ($minProperties === 1 ? 'property' : 'properties');
         }
 
-        if (($maxProperties = $this->toIntOrNull($constraints['maxProperties'] ?? null)) !== null && $count > $maxProperties) {
+        if (($maxProperties = self::countOf($constraints['maxProperties'] ?? null)) !== null && $count > $maxProperties) {
             $errors[] = "{$subject} must have at most {$maxProperties} " . ($maxProperties === 1 ? 'property' : 'properties');
         }
 
@@ -2318,11 +1947,11 @@ final class DtoValidator implements DtoValidatorInterface
         $errors = [];
         $count = count($value);
 
-        if (($minItems = $this->toIntOrNull($constraints['minItems'] ?? null)) !== null && $count < $minItems) {
+        if (($minItems = self::countOf($constraints['minItems'] ?? null)) !== null && $count < $minItems) {
             $errors[] = "{$subject} must contain at least {$minItems} items";
         }
 
-        if (($maxItems = $this->toIntOrNull($constraints['maxItems'] ?? null)) !== null && $count > $maxItems) {
+        if (($maxItems = self::countOf($constraints['maxItems'] ?? null)) !== null && $count > $maxItems) {
             // The array is refused already, and counting was the cheap question: walking every item
             // too let a request ten thousand items long pay a document pattern ten thousand times.
             return ["{$subject} must contain at most {$maxItems} items"];
@@ -2331,7 +1960,7 @@ final class DtoValidator implements DtoValidatorInterface
         if (($constraints['uniqueItems'] ?? false) === true) {
             $seen = [];
             foreach ($value as $item) {
-                $fingerprint = $this->jsonValueFingerprint($item);
+                $fingerprint = DtoSchemaKeywords::jsonValueFingerprint($item);
                 if ($fingerprint === null) {
                     $errors[] = $this->unfinished("{$subject}: JSON equality traversal exceeds its limits");
                     break;
@@ -2447,8 +2076,8 @@ final class DtoValidator implements DtoValidatorInterface
                 $errors = [...$errors, ...array_values(array_unique($incompleteMatch))];
             }
 
-            $minContains = $this->toIntOrNull($constraints['minContains'] ?? null) ?? 1;
-            $maxContains = $this->toIntOrNull($constraints['maxContains'] ?? null);
+            $minContains = self::countOf($constraints['minContains'] ?? null) ?? 1;
+            $maxContains = self::countOf($constraints['maxContains'] ?? null);
 
             if ($matchCount < $minContains) {
                 $errors[] = "{$subject} must contain at least {$minContains} item(s) matching the 'contains' schema";
@@ -2738,34 +2367,6 @@ final class DtoValidator implements DtoValidatorInterface
         return $evaluated;
     }
 
-    private function isValidStringFormat(string $value, string $format): bool
-    {
-        return match ($format) {
-            'date' => $this->isValidDateFormat(value: $value),
-            'date-time', 'datetime' => $this->isValidDateTimeFormat(value: $value),
-            'time' => $this->isValidTimeFormat(value: $value),
-            'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
-            'idn-email' => $this->isValidIdnEmail(value: $value),
-            'uuid' => $this->isValidUuid(value: $value),
-            'uri' => $this->isValidUri(value: $value),
-            'iri' => $this->isValidIri(value: $value),
-            'uri-reference', 'iri-reference' => $this->isValidUriReference(value: $value),
-            'uri-template' => $this->isValidUriTemplate(value: $value),
-            'duration' => $this->isValidDuration(value: $value),
-            'json-pointer' => $this->isValidJsonPointer(value: $value),
-            'relative-json-pointer' => $this->isValidRelativeJsonPointer(value: $value),
-            'regex' => $this->isValidRegexFormat(value: $value),
-            'hostname' => filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false,
-            'idn-hostname' => $this->isValidIdnHostname(value: $value),
-            'ipv4' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false,
-            'ipv6' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false,
-            'byte' => $this->isValidBase64(value: $value),
-            'password' => true,
-            'binary' => true,
-            default => true,
-        };
-    }
-
     private function keyMatchesPattern(string $key, string $pattern): ?bool
     {
         $match = $this->matchPattern(pattern: $pattern, subject: $key);
@@ -2814,275 +2415,6 @@ final class DtoValidator implements DtoValidatorInterface
         return false;
     }
 
-    /**
-     * An absolute URI, which is not the same thing as a URL.
-     *
-     * `FILTER_VALIDATE_URL` only knows the authority-based shapes — `http://`, `ftp://` and friends —
-     * so it refused `urn:isbn:0451450523` and `urn:uuid:…`, both perfectly valid URIs under RFC 3986
-     * and both things a real document uses as an identifier. A URI needs a scheme and something after
-     * the colon; whether that something starts with `//` is the difference between a URL and a URN, not
-     * between valid and invalid. The URL filter still answers for the authority-based forms, so nothing
-     * that passed before stops passing.
-     */
-    private function isValidUri(string $value): bool
-    {
-        if (filter_var($value, FILTER_VALIDATE_URL) !== false) {
-            return true;
-        }
-
-        // scheme ":" then a non-empty, space-free remainder, and NOT starting with `//`: an
-        // authority-based URI is exactly what the URL filter above already judged, and letting it in
-        // here would accept `http://[` — a malformed host — as valid. This branch is for the
-        // scheme-only shapes: `urn:`, `mailto:`, `tel:`.
-        return preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:(?!\/\/)[^\s]+$/D', $value) === 1;
-    }
-
-    private function isValidTimeFormat(string $value): bool
-    {
-        // RFC 3339 full-time: HH:MM:SS[.frac] with required Z or numeric offset.
-        return preg_match(
-            pattern: '/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/D',
-            subject: $value,
-        ) === 1;
-    }
-
-    private function isValidIri(string $value): bool
-    {
-        // RFC 3987 absolute IRI: a scheme is required and no whitespace/control chars are
-        // allowed. FILTER_VALIDATE_URL rejects non-ASCII, so it cannot be reused for IRIs;
-        // stricter structural validation of the Unicode path is impractical here.
-        if ($value === '' || preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 1) {
-            return false;
-        }
-
-        // A scheme alone ("a:") is not a usable IRI — require at least one char after it.
-        return preg_match('/^[a-zA-Z][a-zA-Z0-9+.\-]*:.+/', $value) === 1;
-    }
-
-    private function isValidDuration(string $value): bool
-    {
-        // ISO 8601 / RFC 3339 duration. The week form (PnW) is mutually exclusive with the
-        // Y/M/D/T components, so it is a separate alternative; otherwise at least one date
-        // or time component is required, and a "T" must be followed by a time component.
-        return preg_match(
-            pattern: '/^P(?:\d+W|(?=\d|T)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?)$/D',
-            subject: $value,
-        ) === 1;
-    }
-
-    private function isValidJsonPointer(string $value): bool
-    {
-        // RFC 6901: the empty string (whole document) or one-or-more "/"-prefixed tokens.
-        // Inside a token "~" is an escape and must be followed by "0" or "1".
-        return preg_match('#^(/(?:[^/~]|~[01])*)*$#uD', $value) === 1;
-    }
-
-    private function isValidRelativeJsonPointer(string $value): bool
-    {
-        // RFC draft: a non-negative integer (no leading zeros) optionally followed by either
-        // "#" (the key/index) or a JSON Pointer. Examples: "0", "1/foo", "2#".
-        return preg_match('!^(0|[1-9][0-9]*)(?:#|(?:/(?:[^/~]|~[01])*)*)$!uD', $value) === 1;
-    }
-
-    private function isValidUriReference(string $value): bool
-    {
-        // RFC 3986 URI-reference: absolute URI OR a relative reference. The empty string is a
-        // valid same-document reference. Structural full-grammar validation is impractical, so
-        // apply the sound, cheap invariant: no whitespace or control characters. (Unicode is
-        // permitted, which also covers iri-reference.)
-        return preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 1;
-    }
-
-    private function isValidUriTemplate(string $value): bool
-    {
-        // RFC 6570: a URI-reference that may embed {expression} blocks. Reject whitespace/control
-        // first, then require every brace to belong to a well-formed expression: an optional
-        // operator (+#./;?&=,!@|) followed by a comma-separated list of varspecs, each a varname
-        // with optional ":" prefix-length or "*" explode modifier. Stray/unbalanced braces fail.
-        if (preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 1) {
-            return false;
-        }
-        if (str_contains($value, '{')) {
-            $expression = '\{[+#./;?&=,!@|]?(?:[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)'
-                . '(?:,[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)*\}';
-            // Remove every valid expression; if any brace survives (in the leftover), the
-            // template is malformed.
-            $stripped = preg_replace('~' . $expression . '~u', '', $value);
-
-            return $stripped !== null && !str_contains($stripped, '{') && !str_contains($stripped, '}');
-        }
-
-        // No expressions at all: a stray closing brace is malformed.
-        return !str_contains($value, '}');
-    }
-
-    private function isValidIdnEmail(string $value): bool
-    {
-        // `idn-email` (RFC 6531) is an address whose local part may be Unicode AND whose domain may
-        // be an internationalized name. PHP's filter covers only the first half:
-        // `FILTER_FLAG_EMAIL_UNICODE` permits Unicode before the `@` and then validates what follows
-        // as an ASCII host, so `a@пример.рф` — the very thing this format exists for — was refused
-        // while `ф@example.com` passed. Measured both ways before this was written.
-        //
-        // Anything the filter accepts is still accepted, unchanged and first: that keeps the address
-        // forms it knows and this method does not model — a bracketed IP domain (`a@[192.168.0.1]`),
-        // a quoted local part — exactly as valid as they were. Only the internationalized-domain
-        // case is ADDED, so no address that validated before can stop validating.
-        if (filter_var($value, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false) {
-            return true;
-        }
-
-        // Split at the LAST `@`: a quoted local part may legally contain one.
-        $at = strrpos($value, '@');
-        if ($at === false || $at === 0 || $at === strlen($value) - 1) {
-            return false;
-        }
-
-        // The local part is re-checked against an ASCII placeholder domain so the filter's own rules
-        // for it still apply, and the domain goes to the internationalized hostname check that
-        // already exists — which handles intl being absent, as it is on some CLI builds.
-        return filter_var(
-            value: substr($value, 0, $at) . '@example.com',
-            filter: FILTER_VALIDATE_EMAIL,
-            options: FILTER_FLAG_EMAIL_UNICODE,
-        ) !== false
-            && $this->isValidIdnHostname(value: substr($value, $at + 1));
-    }
-
-    private function isValidIdnHostname(string $value): bool
-    {
-        // Internationalized hostname (RFC 5890). Prefer the intl extension: convert Unicode
-        // labels to ASCII (punycode) and validate the result as a plain hostname. Without intl,
-        // fall back to a pragmatic Unicode-aware label check (1-63 chars/label, no leading or
-        // trailing hyphen, total ≤ 253, no whitespace/control/dots-in-label).
-        if ($value === '' || strlen($value) > 253) {
-            return false;
-        }
-
-        // RFC 5891 §4.2.3.2: a label must not begin with a combining mark. ext-intl and a current
-        // symfony/polyfill-intl-idn refuse one inside idn_to_ascii(), but polyfill 1.15 — still
-        // allowed by the dependency ranges — converts it, and the fallback below allowed it too. So
-        // the rule is checked here, and the answer no longer depends on which converter is installed.
-        // The separators are the four UTS #46 maps to a dot.
-        if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
-            return false;
-        }
-
-        if (function_exists('idn_to_ascii')) {
-            $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
-            return is_string($ascii)
-                && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
-        }
-
-        foreach (explode('.', $value) as $label) {
-            if (
-                preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1
-            ) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function isValidRegexFormat(string $value): bool
-    {
-        // The value itself must be a compilable regular expression. preg_match returns
-        // false (not 0) when the pattern fails to compile. No `u` modifier: `format: regex`
-        // only asks whether the pattern compiles, and forcing UTF-8 would reject otherwise
-        // valid byte-oriented patterns.
-        $regex = DtoServiceSupport::delimitPattern($value, unicode: false);
-        set_error_handler(static fn(): bool => true);
-        try {
-            return preg_match($regex, '') !== false;
-        } finally {
-            restore_error_handler();
-        }
-    }
-
-    private function isValidUuid(string $value): bool
-    {
-        // The shape only, as JSON Schema's `uuid` asks and as Laravel's and yiisoft's rules check it:
-        // version and variant nibbles are not looked at. Pinning them refused the nil and max UUIDs,
-        // version-0 identifiers and the Microsoft/COM variant GUIDs .NET writes — all of them data a
-        // document calling the field a `uuid` sends.
-        return preg_match(
-            pattern: '/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D',
-            subject: $value,
-        ) === 1;
-    }
-
-    private function isValidDateFormat(string $value): bool
-    {
-        if ($value === '') {
-            return false;
-        }
-
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        if (!$date instanceof DateTimeImmutable) {
-            return false;
-        }
-
-        return $date->format('Y-m-d') === $value;
-    }
-
-    private function isValidDateTimeFormat(string $value): bool
-    {
-        // The deserializer's reader too, so a value held as decoded data is judged as a typed property is.
-        return DtoServiceSupport::parseDateTime($value) !== null;
-    }
-
-    private function isValidBase64(string $value): bool
-    {
-        if ($value === '') {
-            return true;
-        }
-
-        if (preg_match('/[^A-Za-z0-9\/+\r\n=]/', $value) === 1) {
-            return false;
-        }
-
-        // Padded to whole quanta, and canonical (RFC 4648 §3.2, §3.5): PHP's strict decoder also takes
-        // `YQ` without its `==` and `QR==` with stray bits, which the emitted interpreter refuses.
-        $trimmed = str_replace(["\r", "\n"], '', $value);
-        if ($trimmed === '' || strlen($trimmed) % 4 !== 0) {
-            return false;
-        }
-        $decoded = base64_decode($trimmed, true);
-
-        return $decoded !== false && rtrim(base64_encode($decoded), '=') === rtrim($trimmed, '=');
-    }
-
-    private function toFloatOrNull(mixed $value): ?float
-    {
-        if (!is_numeric($value)) {
-            return null;
-        }
-
-        return (float)$value;
-    }
-
-    private function toIntOrNull(mixed $value): ?int
-    {
-        if (!is_numeric($value)) {
-            return null;
-        }
-
-        $asFloat = (float)$value;
-        if ($asFloat !== (float)(int)$asFloat) {
-            return null;
-        }
-
-        return (int)$value;
-    }
-
-    private function stringifyNumber(int|float $value): string
-    {
-        $rendered = json_encode($value);
-
-        return is_string($rendered) ? $rendered : (string)$value;
-    }
-
     private function typeToOpenApi(mixed $value): string
     {
         return match (gettype($value)) {
@@ -3120,7 +2452,7 @@ final class DtoValidator implements DtoValidatorInterface
             return null;
         }
 
-        $dtoPayload = $this->generatedDtoPayload($value);
+        $dtoPayload = DtoSchemaKeywords::generatedDtoPayload($value);
         if ($dtoPayload !== null) {
             return $dtoPayload;
         }
@@ -3133,34 +2465,6 @@ final class DtoValidator implements DtoValidatorInterface
         }
 
         return get_object_vars($value);
-    }
-
-    /**
-     * A generated DTO as an OpenAPI-named payload, or null when the value is not one (or cannot be
-     * rendered because a required field was never provided — that is reported elsewhere).
-     *
-     * @return array<string, mixed>|null
-     */
-    private function generatedDtoPayload(mixed $value): ?array
-    {
-        if (!$value instanceof GeneratedDtoInterface || $value instanceof BackedEnum) {
-            return null;
-        }
-
-        try {
-            return $value->toArray();
-        } catch (LogicException $e) {
-            // The ONE expected failure: a required field was never provided, which the deserializer
-            // reports itself — skipping the object keywords here avoids a second, vaguer message.
-            // Anything else is a defect in the generated code and must surface: catching Throwable
-            // hid a `TypeError` from the map-item cast, so a broken response looked like a payload
-            // that simply had no object rules. Same narrow catch as `DtoNormalizer::tryFastArray()`.
-            if (!str_contains($e->getMessage(), GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE)) {
-                throw $e;
-            }
-
-            return null;
-        }
     }
 
     /**

@@ -13,6 +13,7 @@ use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\YamlParserProbe;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
+use OpenapiPhpDtoGenerator\Schema\SpecDiagnostics;
 use RuntimeException;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
@@ -85,6 +86,14 @@ final class DocumentLoader
      */
     private array $normalizingFiles = [];
 
+    /**
+     * The warnings `SpecDiagnostics` gives for the documents prepared so far, as keys (each once), in the
+     * order found.
+     *
+     * @var array<string, true>
+     */
+    private array $specWarnings = [];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -104,9 +113,55 @@ final class DocumentLoader
      */
     public function preparedDocument(array $document, ?string $sourceFile = null): array
     {
+        $this->diagnose(document: $document, sourceFile: $sourceFile);
         $canonical = $this->normalizedDocument(document: $this->hoistComponentSubschemas($this->foldJsonSchemaDefs($document)), sourceFile: $sourceFile);
 
         return $this->hoistInlineDiscriminatedUnions($this->flattenNullableDiscriminatedUnions($canonical));
+    }
+
+    /**
+     * The warnings `SpecDiagnostics` gives for the documents prepared so far, each once, in the order
+     * found; the generator reports them.
+     *
+     * @return list<string>
+     */
+    public function specWarnings(): array
+    {
+        return array_keys($this->specWarnings);
+    }
+
+    /**
+     * Takes over {@see specWarnings()} from the loader a document was prepared with before the run began.
+     *
+     * @param list<string> $warnings
+     */
+    public function keepSpecWarnings(array $warnings): void
+    {
+        foreach ($warnings as $warning) {
+            $this->specWarnings[$warning] = true;
+        }
+    }
+
+    /**
+     * The document as written, judged by `SpecDiagnostics`: its errors stop generation here, all of them
+     * in one message, before anything is read; its warnings are kept for the run to report.
+     *
+     * @param array<array-key, mixed> $document
+     */
+    private function diagnose(array $document, ?string $sourceFile): void
+    {
+        $errors = [];
+        foreach (SpecDiagnostics::of(document: $document, file: $sourceFile ?? '', assumedVersion: $this->run->rootOpenApiVersion) as $finding) {
+            if ($finding['severity'] === SpecDiagnostics::ERROR) {
+                $errors[] = $finding['message'];
+
+                continue;
+            }
+            $this->specWarnings[$finding['message']] = true;
+        }
+        if ($errors !== []) {
+            throw new RuntimeException(implode("\n", $errors));
+        }
     }
 
     /**
