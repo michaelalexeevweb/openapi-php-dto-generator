@@ -10,12 +10,11 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\TestCase;
 
 /**
- * An empty JSON array for a `type: object` whose fields are all optional is refused on a property, one
- * object further down, as an object item and as the object member of a union — the raw body says it is a
- * list, as runtime mode reads it — and taken for the empty object only as the whole body, what
- * `postJson()` sends with no data. A non-empty list is refused everywhere. Driven through
- * `from($request)` with the RAW JSON body, the path laravel-data validates, and through
- * `validateAndCreate()`, which has no raw body and reads the decoded `[]` as `{}`.
+ * An empty JSON array for a `type: object` whose fields are all optional is the empty object a PHP client
+ * sends — `json_encode([])` is `[]`, and a stored `{}` read back with `json_decode(…, true)` is `[]` too —
+ * on a property, one object further down, as an object item, as a map and as the object member of a union.
+ * A non-empty list stays refused: the raw body still says it is no object. Driven through `from($request)`
+ * with the RAW JSON body, the path laravel-data validates, and through `validateAndCreate()`.
  */
 final class EmptyJsonArrayForObjectTest extends TestCase
 {
@@ -36,20 +35,32 @@ final class EmptyJsonArrayForObjectTest extends TestCase
         $this->outputDirectory = '';
     }
 
-    public function testAnEmptyJsonArrayIsRefusedForAnObjectBelowTheRoot(): void
+    public function testAnEmptyJsonArrayIsAcceptedAsTheEmptyObject(): void
     {
         $fqcn = $this->generate() . '\WidgetsPostRequest';
 
-        foreach (['{"filters":{}}', '{"outer":{"inner":{}}}', '{"deep":[{}]}', '{"nested":{}}', '[]', '{"filters":{"colour":"red","size":2}}'] as $json) {
+        foreach (['{"filters":[]}', '{"filters":{}}', '{"outer":{"inner":[]}}', '{"outer":[]}', '{"keyed":[]}', '{"either":[]}', '{"deep":[[]]}', '{"nested":[]}', '{"slots":[{"hue":"red"},[]]}', '{"widths":[]}', '{"widths":{"left":2}}', '[]', '{"filters":{"colour":"red","size":2}}'] as $json) {
             $this->assertNull($this->errorsFor($fqcn, $json), $json);
         }
-        foreach (['{"filters":[]}', '{"outer":{"inner":[]}}', '{"outer":[]}', '{"keyed":[]}', '{"either":[]}', '{"deep":[[]]}', '{"nested":[]}'] as $json) {
-            $this->assertNotNull($this->errorsFor($fqcn, $json), $json);
-        }
-        $this->assertSame(['filters' => ['filters expects object, got array.']], $this->errorsFor($fqcn, '{"filters":[]}'));
 
         $dto = $fqcn::validateAndCreate(['filters' => []]);
         $this->assertInstanceOf($fqcn, $dto);
+    }
+
+    /**
+     * The `[]` taken for an object goes back out as the `{}` it stood for — the filters, the stored map
+     * and the object item alike — so a client that resends what it read keeps sending an object.
+     */
+    public function testAnEmptyJsonArrayTakenForAnObjectIsWrittenBackAsAnObject(): void
+    {
+        $fqcn = $this->generate() . '\WidgetsPostRequest';
+
+        /** @var string $written */
+        $written = LaravelDataContainer::withRequest(
+            json: '{"filters":[],"widths":[],"slots":[[]]}',
+            work: static fn(Request $request): string => $fqcn::from($request)->toJson(),
+        );
+        $this->assertSame('{"filters":{},"slots":[{}],"widths":{}}', $written);
     }
 
     public function testANonEmptyJsonArrayIsStillRefusedForAnObject(): void
@@ -63,6 +74,8 @@ final class EmptyJsonArrayForObjectTest extends TestCase
         $this->assertNotNull($this->errorsFor($fqcn, '{"deep":[[1]]}'));
         $this->assertNotNull($this->errorsFor($fqcn, '{"nested":[1]}'));
         $this->assertNotNull($this->errorsFor($fqcn, '{"either":[1]}'));
+        $this->assertNotNull($this->errorsFor($fqcn, '{"slots":[[1]]}'));
+        $this->assertNotNull($this->errorsFor($fqcn, '{"widths":[1]}'));
     }
 
     /**
@@ -115,6 +128,8 @@ final class EmptyJsonArrayForObjectTest extends TestCase
                                     'either' => ['oneOf' => [$optionalObject(['hue' => ['type' => 'string']]), ['type' => 'string']]],
                                     'deep' => ['anyOf' => [['type' => 'array', 'items' => ['type' => 'object']], ['type' => 'integer']]],
                                     'nested' => ['oneOf' => [['oneOf' => [['type' => 'object']]], ['type' => 'string']]],
+                                    'slots' => ['type' => 'array', 'items' => $optionalObject(['hue' => ['type' => 'string']])],
+                                    'widths' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
                                     'outer' => $optionalObject([
                                         'inner' => $optionalObject(['tint' => ['type' => 'string']]),
                                     ]),

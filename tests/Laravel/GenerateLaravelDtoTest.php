@@ -598,20 +598,20 @@ final class GenerateLaravelDtoTest extends TestCase
         // A JSON object whose keys are 0..n-1 is still an object — the check must not overreach.
         $this->assertSame([], $verdict('{"flags":{"0":1,"1":2}}'));
         $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[1,2]}'));
-        // `[]` is a list too, as runtime mode reads it (2.15.169 took it for the `{}` `json_encode([])`
-        // writes); the empty object is `{}`.
-        $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[]}'));
+        // `[]` is how PHP encodes an empty array — `json_encode([])` — so it is what a PHP client sends
+        // for `{}`: the empty object. A non-empty list stays refused (above).
+        $this->assertSame([], $verdict('{"flags":[]}'));
         $this->assertSame([], $verdict('{"flags":{}}'));
     }
 
     /**
-     * An empty JSON array for a `type: object` whose fields are all optional is refused on a property,
-     * one object further down, as an object item and as the object member of a union — as runtime mode
-     * refuses it — and taken for the empty object only as the whole body, what `postJson()` sends with
-     * no data. Driven through the real validator with the RAW body the FormRequest hands
-     * `withValidator()`.
+     * An empty JSON array for a `type: object` whose fields are all optional is the empty object a PHP
+     * client sends (`json_encode([])`, or a stored `{}` read back with `json_decode(…, true)`), on a
+     * property, one object further down, as an object item, as a map, as the object member of a union and
+     * as the whole body; a non-empty list stays refused. Driven through the real validator with the RAW
+     * body the FormRequest hands `withValidator()`.
      */
-    public function testAnEmptyJsonArrayIsRefusedForATypeObjectBelowTheRoot(): void
+    public function testAnEmptyJsonArrayIsTheEmptyObjectForATypeObject(): void
     {
         $target = $this->outputDirectory . '/LvEmptyObject';
         if (!is_dir($target)) {
@@ -637,6 +637,8 @@ final class GenerateLaravelDtoTest extends TestCase
                                 'either' => ['oneOf' => [$optionalObject(['hue' => ['type' => 'string']]), ['type' => 'string']]],
                                 'deep' => ['anyOf' => [['type' => 'array', 'items' => ['type' => 'object']], ['type' => 'integer']]],
                                 'nested' => ['oneOf' => [['oneOf' => [['type' => 'object']]], ['type' => 'string']]],
+                                'slots' => ['type' => 'array', 'items' => $optionalObject(['hue' => ['type' => 'string']])],
+                                'widths' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
                                 'outer' => $optionalObject([
                                     'inner' => $optionalObject(['tint' => ['type' => 'string']]),
                                 ]),
@@ -680,17 +682,22 @@ final class GenerateLaravelDtoTest extends TestCase
             return $errors;
         };
 
-        $this->assertSame(['filters expects object, got array.'], $verdict('{"filters":[]}'));
+        $this->assertSame([], $verdict('{"filters":[]}'));
         $this->assertSame([], $verdict('{"filters":{}}'));
-        $this->assertSame(['outer.inner expects object, got array.'], $verdict('{"outer":{"inner":[]}}'));
+        $this->assertSame([], $verdict('{"outer":{"inner":[]}}'));
         $this->assertSame([], $verdict('{"outer":{"inner":{}}}'));
-        $this->assertSame(['outer expects object, got array.'], $verdict('{"outer":[]}'));
-        $this->assertNotSame([], $verdict('{"keyed":[]}'));
-        $this->assertNotSame([], $verdict('{"either":[]}'));
-        $this->assertNotSame([], $verdict('{"deep":[[]]}'));
+        $this->assertSame([], $verdict('{"outer":[]}'));
+        $this->assertSame([], $verdict('{"keyed":[]}'));
+        $this->assertSame([], $verdict('{"either":[]}'));
+        $this->assertSame([], $verdict('{"deep":[[]]}'));
         $this->assertSame([], $verdict('{"deep":[{}]}'));
-        $this->assertNotSame([], $verdict('{"nested":[]}'));
+        $this->assertSame([], $verdict('{"nested":[]}'));
         $this->assertSame([], $verdict('{"nested":{}}'));
+        $this->assertSame([], $verdict('{"slots":[{"hue":"red"},[]]}'));
+        $this->assertSame([], $verdict('{"widths":[]}'));
+        $this->assertSame([], $verdict('{"widths":{"left":2}}'));
+        $this->assertNotSame([], $verdict('{"slots":[[1]]}'));
+        $this->assertNotSame([], $verdict('{"widths":[1]}'));
         $this->assertNotSame([], $verdict('{"deep":[[1]]}'));
         $this->assertNotSame([], $verdict('{"nested":[1]}'));
         $this->assertNotSame([], $verdict('{"keyed":[1]}'));
@@ -700,6 +707,23 @@ final class GenerateLaravelDtoTest extends TestCase
         $this->assertSame(['filters expects object, got array.'], $verdict('{"filters":["red"]}'));
         $this->assertSame(['outer.inner expects object, got array.'], $verdict('{"outer":{"inner":[1]}}'));
         $this->assertSame(['JSON body must be an object, got array.'], $verdict('[1]'));
+
+        // Written back, the `[]` taken for an object is the `{}` it stood for, so a client that resends
+        // what it read keeps sending an object.
+        $json = '{"filters":[],"widths":[],"slots":[[]]}';
+        $formRequest = \LvEmptyObject\WidgetsPostRequestFormRequest::create(
+            uri: '/widgets',
+            method: 'POST',
+            server: ['CONTENT_TYPE' => 'application/json'],
+            content: $json,
+        );
+        /** @var array<string, mixed> $rules */
+        $rules = $formRequest->rules();
+        $validator = $factory->make((array)json_decode($json, true), $rules);
+        $formRequest->withValidator($validator);
+        $this->assertFalse($validator->fails());
+        $dto = \LvEmptyObject\WidgetsPostRequest::fromValidated($validator->validated());
+        $this->assertSame('{"filters":{},"slots":[{}],"widths":{}}', json_encode($dto));
     }
 
     private function generateEndpointSpec(string $namespace): string

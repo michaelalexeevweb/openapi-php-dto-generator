@@ -452,9 +452,11 @@ strings — `"1"` was no int-backed enum case. A path parameter comes in later, 
 
 A request body sent as a non-empty JSON array is refused under `payload` with `JSON body must be an
 object, got array.`; it decodes to the PHP array an object keyed 0..n-1 does. At the root `[]` is the
-empty object, what `postJson()` sends with no data. Nested, `[]` for a `type: object` property is refused
-since 3.0 (`flags expects object, got array.`), as runtime mode refuses it — the body said list; an empty
-map is sent as `(object)[]`. The raw body decides the rest since 2.15.147: `{}` is refused for a list, and
+empty object, what `postJson()` sends with no data. Nested, `[]` for a `type: object` property is the
+empty object too — as an object item, a map and the object member of a union alike — because `json_encode([])`
+writes `[]`, and it is written back as `{}`; a NON-empty list is refused (`flags expects object, got array.`).
+3.0.0 to 4.0.0 refused the empty one as well, by mistake. A union with an `array` member takes `[]` as the
+list. The raw body decides the rest since 2.15.147: `{}` is refused for a list, and
 `{}` for a union of an object and an `array` member is judged as the object. Runtime mode refuses `[]`
 wherever an object is asked for, at the root and nested alike.
 

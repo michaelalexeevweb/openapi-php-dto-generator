@@ -839,11 +839,10 @@ type (`{}` itself included), anything below the members of a `type: object` that
 written `[]`. The serializer hands the class the body decoded to arrays, where `{}` and `[]` are the same
 value, and with no schema there to say which it was the class cannot put it back. Where the schema does
 say — a map, `anyOf: [{type: object}, {type: string}]`, a list of `anyOf: [{type: object}, {type:
-integer}]` — the empty object is `{}`. For the same reason two shapes runtime and both Laravel modes tell
-apart are one here: `[]` sent for a `type: object` property is taken as the empty object `{}` (runtime and
-Laravel refuse it), and a union of a list and an object held as one `array` (`anyOf: [{type: array},
-{type: object}]`) writes `{}` back as `[]` and `{"0": 1}` as `[1]`. Telling them apart needs the raw body,
-which the serializer never hands the class.
+integer}]` — the empty object is `{}`. `[]` sent for a `type: object` property is taken as the empty object
+`{}`, as both Laravel modes take it (runtime refuses it). For the same reason a union of a list and an
+object held as one `array` (`anyOf: [{type: array}, {type: object}]`) writes `{}` back as `[]` and
+`{"0": 1}` as `[1]`. Telling them apart needs the raw body, which the serializer never hands the class.
 
 ## A body that is a union without a discriminator
 

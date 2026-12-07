@@ -6021,6 +6021,10 @@ trait ValidationParityCases
                 [
                     'symfony' => ['{"owl":[]}' => null, '{"emu":[1]}' => null, '{"yak":[]}' => null, '{"cat":[]}' => null],
                     'yii3' => ['{"owl":[]}' => null, '{"emu":[1]}' => null, '{"yak":[]}' => null, '{"cat":[]}' => null],
+                    // README.support-matrix, the EMPTY JSON container row: laravel and laravel-data take `[]` for
+                    // `type: object` as the empty object a PHP client sends (`json_encode([])`); runtime judges it as sent.
+                    'laravel' => ['{"owl":[]}' => true, '{"yak":[]}' => true, '{"cat":[]}' => true],
+                    'laravel-data' => ['{"owl":[]}' => true, '{"yak":[]}' => true, '{"cat":[]}' => true],
                 ],
             ],
             // LV-R3-1: Laravel never runs a union member's own rules, so an enum on a property of an
@@ -6125,6 +6129,10 @@ trait ValidationParityCases
                 [
                     'symfony' => ['{"ant":{}}' => null, '{"bee":[]}' => null, '{"bee":{}}' => null, '{"dog":[]}' => null],
                     'yii3' => ['{"ant":{}}' => null, '{"bee":{}}' => null, '{"dog":[]}' => null],
+                    // README.support-matrix, the EMPTY JSON container row: laravel and laravel-data take `[]` for
+                    // `type: object` as the empty object a PHP client sends (`json_encode([])`); runtime judges it as sent.
+                    'laravel' => ['{"dog":[]}' => true],
+                    'laravel-data' => ['{"dog":[]}' => true],
                 ],
             ],
             // RT-C: `{}` held as `[]` in the `array`-typed field of a list-or-object union is judged on
@@ -6872,6 +6880,10 @@ trait ValidationParityCases
                         '{"robin":[[1,2]]}' => null,
                         '{"stork":[[1,2]]}' => null,
                     ],
+                    // README.support-matrix, the EMPTY JSON container row: laravel and laravel-data take `[]` for
+                    // `type: object` as the empty object a PHP client sends (`json_encode([])`); runtime judges it as sent.
+                    'laravel' => ['{"puffin":[[]]}' => true, '{"quail":[[]]}' => true],
+                    'laravel-data' => ['{"puffin":[[]]}' => true, '{"quail":[[]]}' => true],
                 ],
             ],
         ];
@@ -7221,6 +7233,10 @@ trait ValidationParityCases
                     // array `[]` for an object".
                     'symfony' => ['{"bag":[2]}' => true, '{"bag":[]}' => true],
                     'yii3' => ['{"bag":[2]}' => true, '{"bag":[]}' => true],
+                    // README.support-matrix, the EMPTY JSON container row: laravel and laravel-data take `[]` for
+                    // `type: object` as the empty object a PHP client sends (`json_encode([])`); runtime judges it as sent.
+                    'laravel' => ['{"bag":[]}' => true],
+                    'laravel-data' => ['{"bag":[]}' => true],
                 ],
             ],
             // LD-B: an array member beside an inline object does not cascade the object's rules.
@@ -10813,9 +10829,13 @@ trait ValidationParityCases
         $payloads = ['{"bark":{}}' => true, '{"bark":{"a":1}}' => true, '{"bark":[]}' => false, '{"bark":5}' => false];
         // Symfony and yii3 take a JSON list for an object: README.support-matrix, "a JSON array for a
         // `type: object` property".
+        // Laravel and laravel-data take `[]` as the empty object a PHP client sends (`json_encode([])`):
+        // README.support-matrix, the EMPTY JSON container row.
         $listTakenForAnObject = [
             'symfony' => ['{"bark":[]}' => null],
             'yii3' => ['{"bark":[]}' => null],
+            'laravel' => ['{"bark":[]}' => true],
+            'laravel-data' => ['{"bark":[]}' => true],
         ];
 
         // Cause: the object is an `allOf`.

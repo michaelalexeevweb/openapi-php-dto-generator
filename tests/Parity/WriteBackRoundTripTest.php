@@ -139,15 +139,16 @@ final class WriteBackRoundTripTest extends TestCase
 
     /**
      * The shapes whose schema asks for an object and nothing else, nullable twin included: `[]` sent for
-     * one is refused, as runtime refuses it.
+     * one is refused by runtime only, which judges the JSON as sent.
      */
     private const array OBJECT_ONLY = ['freeForm', 'labelMap', 'emptyChild', 'childMap', 'dayMap'];
 
     /**
-     * The modes handed the body decoded, where `[]` for an object is the `{}` it decodes the same as:
-     * accepted and written back as `{}` (README.symfony, README.yii3).
+     * The modes where `[]` for an object is the `{}` a PHP client sends as `json_encode([])`: accepted and
+     * written back as `{}` — symfony and yii3 are handed the body decoded, laravel and laravel-data let
+     * the empty list through on purpose (README.symfony, README.yii3, README.laravel, README.laravel-data).
      */
-    private const array EMPTY_LIST_IS_EMPTY_OBJECT = ['symfony', 'yii3'];
+    private const array EMPTY_LIST_IS_EMPTY_OBJECT = ['laravel', 'laravel-data', 'symfony', 'yii3'];
 
     private const array UNTYPED_DECODED = [
         '{"plain":"a","anything":{},"anythingOrNull":{}}' => '{"plain":"a","anything":[],"anythingOrNull":[]}',
@@ -244,12 +245,12 @@ final class WriteBackRoundTripTest extends TestCase
     }
 
     /**
-     * `[]` for a property whose schema asks for an object is refused wherever the raw body still says it
-     * was a list — runtime, laravel, laravel-data — and taken for `{}` where the framework decoded it
-     * first, as `EMPTY_LIST_IS_EMPTY_OBJECT` declares.
+     * `[]` for a property whose schema asks for an object is taken for `{}` and written back as `{}` in
+     * every mode `EMPTY_LIST_IS_EMPTY_OBJECT` declares, and refused by runtime, which judges the JSON as
+     * sent.
      */
     #[DataProvider('modes')]
-    public function testAnEmptyListForAnObjectIsRefusedWhereTheBodyIsRead(string $mode): void
+    public function testAnEmptyListForAnObjectIsRefusedByRuntimeOnly(string $mode): void
     {
         $generationMode = GenerationMode::from($mode);
         $fqcn = $this->generate(spec: self::spec(self::OBJECT_ONLY), namespace: $this->namespaceFor($generationMode, 'write-back-empty-list'), mode: $mode);

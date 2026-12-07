@@ -3,6 +3,23 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 4.0.1 — 2026-12-07
+
+- laravel(-data): `[]` object accepted again
+
+**Regenerate after upgrading** (laravel, laravel-data: the validation trait and the DTOs changed).
+
+- laravel / laravel-data: an empty JSON array `[]` sent for a `type: object` property (`{"filters": []}`) is
+  the empty object again — nested, as an object item, as a map (`{"widths": []}` for `additionalProperties:
+  {type: integer}`) and as the object member of a union, at any depth — and is written back as `{}`. A PHP
+  client sends it for `{}`: `json_encode([])` writes `[]`, and a stored `{}` read back with
+  `json_decode(…, true)` is `[]` again. 3.0.0 broke it, refusing such a value with "filters expects object,
+  got array." — a reversal of 2.15.169 nobody asked for; 4.0.1 restores 2.15.169. `required` and
+  `minProperties` judge the `[]` as that empty object. A non-empty list is still refused, and a union with
+  an `array` member still takes `[]` as the list. An object keyed `"0"`, `"1"` stays an object (3.1.1), and
+  `{}` is still written back `{}`. Runtime still refuses `[]` for an object (judged as sent); symfony and
+  yii3 take it, as before.
+
 ## 4.0.0 — 2026-12-07
 
 - JSON streams read by itemSchema
@@ -293,7 +310,7 @@ regenerate. Generation time and the generated DTOs' runtime measure the same as 
 - object-or-string `{}` kept
 - object-or-integer item `{}` kept
 - laravel-data: free-form `{}` kept
-- laravel, laravel-data: `[]` object refused
+- laravel, laravel-data: `[]` object refused (undone in 4.0.1)
 - list-or-object `{}` kept
 - runtime: `{"0":1}` object kept
 - runtime: adder drops object note
@@ -581,8 +598,8 @@ Fixed in 3.0:
   `$dto->x` of such a property now holds `stdClass` where it held an array. Symfony and yii3 are handed the
   body decoded and still write `[]` there (README.symfony, README.yii3);
 - laravel, laravel-data: `[]` sent for a `type: object` property (nested, an object item, the object member
-  of a union) is refused, as runtime refuses it — 2.15.169 took it for `{}`. The body root still takes `[]`.
-  Symfony and yii3 are handed the body decoded and still take it (UPGRADE-3.0);
+  of a union) is refused, as runtime refuses it — 2.15.169 took it for `{}` (undone in 4.0.1). The body root
+  still takes `[]`. Symfony and yii3 are handed the body decoded and still take it (UPGRADE-3.0);
 - runtime, laravel, laravel-data: a union of a list and an object held as one `array` (`anyOf: [{type: array},
   {type: object}]`) writes the object it was sent back as one — `{}` was written `[]` in laravel and
   laravel-data, and `{"0": 1}` `[1]` in every mode. Runtime's note is renamed `receivedJsonObjects`; laravel

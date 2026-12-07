@@ -439,6 +439,8 @@ return [
         'object type matches objects' => [
             'an array is not an object' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'laravel' => ['diverges', 'documented: an empty [] for an object is the empty object a PHP client sends, json_encode([]) (README.support-matrix, empty JSON array row)'],
+                'laravel-data' => ['diverges', 'documented: an empty [] for an object is the empty object a PHP client sends, json_encode([]) (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],

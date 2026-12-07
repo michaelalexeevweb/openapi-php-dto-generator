@@ -901,8 +901,8 @@ states. A `#[Validate]` of what the source read runs before the reader: an item 
   the body decoded to arrays, where `{}` and `[]` are the same value, and no schema says which it was.
   Where the schema does say — a map, `anyOf: [{type: object}, {type: string}]`, a list of `anyOf:
   [{type: object}, {type: integer}]` — the empty object is `{}`;
-- **`[]` for a `type: object` property is the empty object**, accepted and written `{}` — runtime and both
-  Laravel modes refuse it; and **a union of a list and an object held as one `array`** (`anyOf: [{type:
+- **`[]` for a `type: object` property is the empty object**, accepted and written `{}` — as both Laravel
+  modes take it; runtime refuses it; and **a union of a list and an object held as one `array`** (`anyOf: [{type:
   array}, {type: object}]`) writes `{}` back as `[]` and `{"0": 1}` as `[1]`. Both for the reason above:
   the decoded body no longer says which was sent;
 - **a union in a PAYLOAD is held as the decoded array**, not built — a `oneOf`/`anyOf` and an `allOf`

@@ -1,4 +1,4 @@
-# laravel mode — 16 files, 7361 lines
+# laravel mode — 16 files, 7369 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -1540,9 +1540,9 @@ final class Gallery implements JsonSerializable
         foreach (self::OPENAPI_OBJECT_PATHS as $path) {
             $segments = explode('.', (string)$path);
             foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too, as runtime mode refuses it: the body says list, and the empty object is `{}`.
-                // Only the root takes `[]` for the empty object — see `withValidator()`.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }
@@ -1998,7 +1998,10 @@ trait OpenApiLaravelValidation
         $normalizedValue = $value;
         $structuredValue = self::normalizeOpenApiStructuralValue($value);
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
-            $structuredValue = is_array($value) ? null : $structuredValue;
+            $structuredValue = is_array($value)
+                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                ? null
+                : $structuredValue;
         } elseif (
             is_array($structuredValue)
             && $structuredValue !== []
@@ -2322,7 +2325,8 @@ trait OpenApiLaravelValidation
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
-                $countsProperties = !is_array($value);
+                $countsProperties = !is_array($value)
+                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             }
             $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
@@ -2847,7 +2851,7 @@ trait OpenApiLaravelValidation
             'string' => is_string($value),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_object($value) || (is_array($value) && !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown)),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown))),
             'null' => $value === null,
             default => true,
         };
@@ -4607,7 +4611,10 @@ trait OpenApiLaravelValidation
         $normalizedValue = $value;
         $structuredValue = self::normalizeOpenApiStructuralValue($value);
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
-            $structuredValue = is_array($value) ? null : $structuredValue;
+            $structuredValue = is_array($value)
+                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                ? null
+                : $structuredValue;
         } elseif (
             is_array($structuredValue)
             && $structuredValue !== []
@@ -4931,7 +4938,8 @@ trait OpenApiLaravelValidation
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
-                $countsProperties = !is_array($value);
+                $countsProperties = !is_array($value)
+                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             }
             $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
@@ -5456,7 +5464,7 @@ trait OpenApiLaravelValidation
             'string' => is_string($value),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_object($value) || (is_array($value) && !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown)),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown))),
             'null' => $value === null,
             default => true,
         };

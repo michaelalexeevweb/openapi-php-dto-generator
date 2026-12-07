@@ -406,9 +406,9 @@ regenerate — the class then reads the form fields again.
 
 Not new in 3.0, but easy to miss when upgrading from a release older than 2.15.135: the runtime decodes
 the body itself and refuses an empty JSON array `[]` sent for a `type: object` field (`{"filters": []}`).
-Send `{}` — from PHP, `new \stdClass()` or `(object)[]`, because `json_encode([])` writes `[]`. Since 3.0
-laravel and laravel-data refuse it too (see their sections); symfony and yii3, handed the body decoded,
-still take `[]` for `{}`. A value handed to `deserializeValue()` already decoded still reads `[]` as `{}`.
+Send `{}` — from PHP, `new \stdClass()` or `(object)[]`, because `json_encode([])` writes `[]`. Laravel,
+laravel-data, symfony and yii3 take `[]` for `{}` (3.0.0 to 4.0.0 refused it in the two Laravel modes by
+mistake; 4.0.1 accepts it again). A value handed to `deserializeValue()` already decoded still reads `[]` as `{}`.
 
 ## Symfony mode
 
@@ -576,14 +576,13 @@ takes `@param <Dto>Payload $data`. PHPStan (level 7 and up) now checks a call wi
 reports an argument typed `array<string, mixed>`, such as `$request->validated()` passed straight in: use
 the generated FormRequest's `toDto()`, or a `@var <Dto>Payload` once the rules have run.
 
-### `[]` for an object is refused
+### `[]` for an object is refused (3.0.0 to 4.0.0 only)
 
-`withValidator()` reads the raw body and refused a NON-empty JSON array for a `type: object` property; an
-empty `[]` was taken as `{}` (2.15.169), because `json_encode([])` writes `[]`. In 3.0 it is refused like any
-other list (`filters expects object, got array.`), as runtime mode refuses it — nested properties, object
-items and the object member of a union alike. The body ROOT still takes `[]`, what `postJson()` sends with no
-data. What to change: a PHP client sends an empty map as `(object)[]` or `new \stdClass()`; a Laravel test
-that posted `['filters' => []]` posts `['filters' => (object)[]]`.
+`withValidator()` reads the raw body and refuses a NON-empty JSON array for a `type: object` property; an
+empty `[]` is taken as `{}` (2.15.169), because `json_encode([])` writes `[]`. 3.0.0 refused it like any
+other list (`filters expects object, got array.`) — a change nobody asked for, undone in **4.0.1**: upgrade
+to 4.0.1 or later and nothing changes for you here. On 3.0.0 to 4.0.0, a PHP client had to send an empty
+map as `(object)[]` or `new \stdClass()`.
 
 ### A list-or-object union keeps the object
 
@@ -637,9 +636,9 @@ built in code is unchanged.
   still works, one level further down it is `->`.
 - A `format: date-time` is written back with its microseconds, and a `format: date` beside an enum as
   `Y-m-d` (it was a date-time). A client that compared the old strings sees the precise ones.
-- `[]` sent for a `type: object` property is refused, as in laravel mode (see
-  [`[]` for an object is refused](#-for-an-object-is-refused)); the body root still takes it. Send
-  `(object)[]`.
+- `[]` sent for a `type: object` property was refused in 3.0.0 to 4.0.0, as in laravel mode (see
+  [`[]` for an object is refused](#-for-an-object-is-refused-300-to-400-only)); 4.0.1 takes it for `{}`
+  again.
 - A list-or-object union (`anyOf: [{type: array}, {type: object}]`) built by `from($request)` writes `{}`
   and `{"0": 1}` back as sent, not as `[]` and `[1]`; the constructor takes one more optional argument,
   `openApiJsonObjects`, filled by the pipeline. A class built from an array or nested in another class keeps

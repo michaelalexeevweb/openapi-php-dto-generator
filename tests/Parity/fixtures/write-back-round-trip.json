@@ -21,7 +21,9 @@
             "toArray": "array (\n  'plain' => 'a',\n  'days' => \n  array (\n  ),\n  'daysOrNull' => \n  array (\n  ),\n  'dayMap' => \n  (object) array(\n  ),\n  'dayMapOrNull' => \n  (object) array(\n  ),\n  'emptyChild' => \n  (object) array(\n  ),\n  'emptyChildOrNull' => \n  (object) array(\n  ),\n  'children' => \n  array (\n  ),\n  'childrenOrNull' => \n  array (\n  ),\n  'nullableChildren' => \n  array (\n  ),\n  'nullableChildrenOrNull' => \n  array (\n  ),\n  'childMap' => \n  (object) array(\n  ),\n  'childMapOrNull' => \n  (object) array(\n  ),\n  'labels' => \n  array (\n  ),\n  'labelsOrNull' => \n  array (\n  ),\n  'labelMap' => \n  (object) array(\n  ),\n  'labelMapOrNull' => \n  (object) array(\n  ),\n  'freeForm' => \n  (object) array(\n  ),\n  'freeFormOrNull' => \n  (object) array(\n  ),\n  'anything' => \n  (object) array(\n  ),\n  'anythingOrNull' => \n  (object) array(\n  ),\n  'shadeList' => \n  array (\n  ),\n  'shadeListOrNull' => \n  array (\n  ),\n  'mapList' => \n  array (\n  ),\n  'mapListOrNull' => \n  array (\n  ),\n  'objectItems' => \n  array (\n  ),\n  'objectItemsOrNull' => \n  array (\n  ),\n  'objectOrText' => \n  (object) array(\n  ),\n  'objectOrTextOrNull' => \n  (object) array(\n  ),\n  'listOrMap' => \n  (object) array(\n  ),\n  'listOrMapOrNull' => \n  (object) array(\n  ),\n)"
         },
         "empty list for objects": {
-            "verdict": "Refused"
+            "verdict": "Accepted",
+            "json": "{\"plain\":\"a\",\"emptyChild\":{},\"childMap\":{},\"childMapOrNull\":{},\"labelMap\":{},\"freeForm\":{},\"freeFormOrNull\":{}}",
+            "toArray": "array (\n  'plain' => 'a',\n  'emptyChild' => \n  (object) array(\n  ),\n  'childMap' => \n  (object) array(\n  ),\n  'childMapOrNull' => \n  (object) array(\n  ),\n  'labelMap' => \n  (object) array(\n  ),\n  'freeForm' => \n  (object) array(\n  ),\n  'freeFormOrNull' => \n  (object) array(\n  ),\n)"
         }
     },
     "laravel-data": {
@@ -46,7 +48,9 @@
             "toArray": "array (\n  'plain' => 'a',\n  'days' => \n  array (\n  ),\n  'daysOrNull' => \n  array (\n  ),\n  'dayMap' => \n  (object) array(\n  ),\n  'dayMapOrNull' => \n  (object) array(\n  ),\n  'emptyChild' => \n  (object) array(\n  ),\n  'emptyChildOrNull' => \n  (object) array(\n  ),\n  'children' => \n  array (\n  ),\n  'childrenOrNull' => \n  array (\n  ),\n  'nullableChildren' => \n  array (\n  ),\n  'nullableChildrenOrNull' => \n  array (\n  ),\n  'childMap' => \n  (object) array(\n  ),\n  'childMapOrNull' => \n  (object) array(\n  ),\n  'labels' => \n  array (\n  ),\n  'labelsOrNull' => \n  array (\n  ),\n  'labelMap' => \n  (object) array(\n  ),\n  'labelMapOrNull' => \n  (object) array(\n  ),\n  'freeForm' => \n  (object) array(\n  ),\n  'freeFormOrNull' => \n  (object) array(\n  ),\n  'anything' => \n  (object) array(\n  ),\n  'anythingOrNull' => \n  (object) array(\n  ),\n  'shadeList' => \n  array (\n  ),\n  'shadeListOrNull' => \n  array (\n  ),\n  'mapList' => \n  array (\n  ),\n  'mapListOrNull' => \n  array (\n  ),\n  'objectItems' => \n  array (\n  ),\n  'objectItemsOrNull' => \n  array (\n  ),\n  'objectOrText' => \n  (object) array(\n  ),\n  'objectOrTextOrNull' => \n  (object) array(\n  ),\n  'listOrMap' => \n  (object) array(\n  ),\n  'listOrMapOrNull' => \n  (object) array(\n  ),\n  'defaulted' => 'dflt',\n  'defaultedOrNull' => 'dflt',\n)"
         },
         "empty list for objects": {
-            "verdict": "Refused"
+            "verdict": "Accepted",
+            "json": "{\"plain\":\"a\",\"emptyChild\":{},\"childMap\":{},\"childMapOrNull\":{},\"labelMap\":{},\"freeForm\":{},\"freeFormOrNull\":{},\"defaulted\":\"dflt\",\"defaultedOrNull\":\"dflt\"}",
+            "toArray": "array (\n  'plain' => 'a',\n  'emptyChild' => \n  (object) array(\n  ),\n  'childMap' => \n  (object) array(\n  ),\n  'childMapOrNull' => \n  (object) array(\n  ),\n  'labelMap' => \n  (object) array(\n  ),\n  'freeForm' => \n  (object) array(\n  ),\n  'freeFormOrNull' => \n  (object) array(\n  ),\n  'defaulted' => 'dflt',\n  'defaultedOrNull' => 'dflt',\n)"
         }
     },
     "runtime": {

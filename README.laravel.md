@@ -260,11 +260,12 @@ UserPostRequest::withValidator($validator, $this->getContent());
 The generated FormRequest passes it for you. With the raw body in hand, a non-empty JSON array sent
 for a `type: object` property is refused (`flags expects object, got array.`) while a JSON object keyed
 `0..n-1` still passes. The EMPTY containers are told apart the same way: `{}` is refused for a list, and
-`{}` for a union of an object and an `array` member is judged as the object. An empty `[]` for a
-`type: object` property is refused as well since 3.0 (`flags expects object, got array.`), as runtime mode
-refuses it: the body said list, and the empty object is `{}` — a PHP client encoding an empty map sends
-`(object)[]` or `new \stdClass()`. A union with an `array` member takes `[]` as the list. Symfony and yii3
-mode, handed the body decoded, still take `[]` for an object — see the
+`{}` for a union of an object and an `array` member is judged as the object. An EMPTY `[]` for a
+`type: object` property is the empty object — nested, as an object item, as a map and as the object
+member of a union — because that is what a PHP client sends for `{}` (`json_encode([])` writes `[]`, and a
+stored `{}` read back with `json_decode(…, true)` is `[]` again); it is written back as `{}`. A union with
+an `array` member takes `[]` as the list. Runtime mode refuses `[]` for an object (it judges the JSON as
+sent); 3.0.0 to 4.0.0 refused it here too, by mistake — see the
 [support matrix](README.support-matrix.md#divergences). A union of a list and an object held as one
 `array` (`anyOf: [{type: array}, {type: object}]`) keeps the object it was sent: `{}` and `{"0": 1}` are
 written back as sent, not as `[]` and `[1]` — `fromValidated()` notes the keys, nested classes included.

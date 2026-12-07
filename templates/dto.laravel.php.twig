@@ -729,9 +729,9 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
         foreach ({% if reachesRecursion %}[...{{ objectPathsExpression }}, ...$recursivePaths['objectPaths']]{% else %}{{ objectPathsExpression }}{% endif %} as $path) {
 {{ splitPath }}            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                // `[]` too, as runtime mode refuses it: the body says list, and the empty object is `{}`.
-                // Only the root takes `[]` for the empty object — see `withValidator()`.
-                if (is_array($node)) {
+                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
+                // PHP client sends it for an empty object. A non-empty list is no object.
+                if (is_array($node) && $node !== []) {
                     $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
                 }
             }

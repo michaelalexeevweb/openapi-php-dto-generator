@@ -655,12 +655,17 @@ PHP;
             // the empty object. A list that survives is that object, so every key below is a NAME:
             // `{"0": 1, "1": 2}` skipped `additionalProperties` as list indexes and passed unchecked.
             // Over a raw body (`readsRawJsonShapes`) every JSON object is a `\stdClass`, so the shape is
-            // known rather than guessed: an array is the JSON array it was — `[]` too, which `required`
-            // and `minProperties` refused as an empty object — and an object keyed "0".."n-1" is still an
-            // object, whose names the list test took for indexes and left unchecked.
+            // known rather than guessed: a non-empty array is the JSON array it was, and an object keyed
+            // "0".."n-1" is still an object, whose names the list test took for indexes and left
+            // unchecked. `[]` is the empty object where `type` pins `object` alone — what `json_encode([])`
+            // sends for `{}` — so `required` and `minProperties` judge it as one there; elsewhere it is the
+            // list it says, which the object keywords leave alone.
             $prologue[] = ($readsRawJsonShapes ? <<<'PHP'
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
-            $structuredValue = is_array($value) ? null : $structuredValue;
+            $structuredValue = is_array($value)
+                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                ? null
+                : $structuredValue;
         } elseif (
 
 PHP : "        if (\n") . <<<'PHP'
@@ -1168,11 +1173,13 @@ PHP;
         }
 
         if ($needsCollectionCountValidation) {
-            // Over a raw body an array is a JSON array, `[]` included: no properties to count.
+            // Over a raw body a non-empty array is a JSON array: no properties to count. `[]` where `type`
+            // pins `object` alone is the empty object a PHP client sends, `json_encode([])`, and counts.
             $rawShapeCount = $readsRawJsonShapes ? <<<'PHP'
 
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
-                $countsProperties = !is_array($value);
+                $countsProperties = !is_array($value)
+                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             }
 PHP : '';
             $sections[] = <<<'PHP'
@@ -1882,12 +1889,12 @@ PHP;
                 // indistinguishable from a list, so any array satisfies `object` here. Only the runtime
                 // deserializer sees the raw JSON and can refuse an array for a `type: object` property —
                 // and Laravel, once it has put every JSON object of the raw body back as a `\stdClass`.
-                // There an array is the JSON array it was, `[]` included, as runtime refuses it (2.15.169
-                // took `[]` for the `{}` `json_encode([])` writes).
+                // There a non-empty array is the JSON array it was. `[]` still counts: it is how PHP encodes
+                // an empty array, `json_encode([])`, so it is what every PHP client sends for `{}`.
                 // The flag is the DTO's own (a trait declares no static state), and only a DTO that reads
                 // the raw body declares it: without it no JSON object shape is known.
                 'object' => $readsRawJsonShapes
-                    ? "is_object(\$value) || (is_array(\$value) && !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown))"
+                    ? "is_object(\$value) || (is_array(\$value) && (\$value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
                     : 'is_array($value) || is_object($value)',
                 'null' => '$value === null',
             ];

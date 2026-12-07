@@ -3575,10 +3575,13 @@ final class ValidationParityContinuedTest extends TestCase
                 key: 'object several containers down',
                 payloads: $payloads,
                 // Symfony and yii3 decode the body to PHP arrays before they validate it; their wire
-                // shape is not this question.
+                // shape is not this question. Laravel and laravel-data take an EMPTY `[]` for the empty
+                // object a PHP client sends (`json_encode([])`).
                 diverging: [
                     'symfony' => array_fill_keys(keys: array_keys($payloads), value: null),
                     'yii3' => array_fill_keys(keys: array_keys($payloads), value: null),
+                    'laravel' => array_intersect_key(['{"ivies":[[[]]]}' => true], $payloads),
+                    'laravel-data' => array_intersect_key(['{"ivies":[[[]]]}' => true], $payloads),
                 ],
             ),
         );
