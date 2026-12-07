@@ -12,7 +12,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
-use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use RuntimeException;
 
 /**
@@ -485,7 +485,7 @@ final class LaravelPropertyRules
 
         if ($patternAsRule && array_key_exists('pattern', $schema) && is_string($schema['pattern']) && $this->interpreter->patternCompiles($schema['pattern'])) {
             // Array form + explicit delimiters: a pattern containing `|` must not split the list.
-            $rules[] = $this->emission->phpStringLiteral('regex:' . DtoServiceSupport::delimitPattern($schema['pattern']));
+            $rules[] = $this->emission->phpStringLiteral('regex:' . DtoSchemaKeywords::delimitPattern($schema['pattern']));
             $consumed[] = 'pattern';
         }
 

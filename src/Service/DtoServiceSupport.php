@@ -10,8 +10,9 @@ use ReflectionProperty;
 
 /**
  * What the validator, the deserializer and the normalizer share, so that none of the three depends on
- * another: the spelling of a message, the ECMA-262 to PCRE pattern translation, one question about a
- * schema's containers, and the notes a built DTO keeps of the body it was sent.
+ * another: the spelling of a message, one question about a schema's containers, and the notes a built
+ * DTO keeps of the body it was sent. The keyword checks they share — patterns, `null`, formats — are
+ * {@see DtoSchemaKeywords}.
  *
  * Pure functions; the notes live in the DTO itself. Not instantiable.
  *
@@ -23,14 +24,6 @@ final class DtoServiceSupport
      * How many `anyOf`/`oneOf`/`allOf` levels {@see admitsObjectContainerOnly()} reads through.
      */
     private const int MAX_NESTED_UNION_DEPTH = 16;
-
-    /**
-     * ECMA-262's General_Category values PCRE does not know by that name, mapped to the short name it
-     * does — see {@see DtoSchemaKeywords::UNICODE_GENERAL_CATEGORIES}, where the table lives.
-     *
-     * @var array<string, string>
-     */
-    public const array UNICODE_GENERAL_CATEGORIES = DtoSchemaKeywords::UNICODE_GENERAL_CATEGORIES;
 
     /**
      * The generated member that notes the fields of a built DTO holding a JSON OBJECT as a PHP list.
@@ -132,39 +125,6 @@ final class DtoServiceSupport
         }
 
         return str_ends_with($message, '.') ? $message : $message . '.';
-    }
-
-    /**
-     * A document pattern as a delimited PCRE regex: {@see DtoSchemaKeywords::delimitPattern()}, the one
-     * translation the runtime services, the generator's native rules and the validation traits share.
-     */
-    public static function delimitPattern(string $pattern, bool $unicode = true): string
-    {
-        return DtoSchemaKeywords::delimitPattern($pattern, $unicode);
-    }
-
-    /**
-     * The PCRE spelling of an ECMA-262 Unicode property name: {@see DtoSchemaKeywords::unicodePropertyName()}.
-     */
-    public static function unicodePropertyName(string $name): string
-    {
-        return DtoSchemaKeywords::unicodePropertyName($name);
-    }
-
-    /**
-     * What a property's own constraints say about `null` — {@see DtoSchemaKeywords::constraintsAdmitNull()},
-     * the one null stance the runtime services and the generator share: the OpenAPI 3.0 `nullable` when it is there,
-     * `true` for a `null` type (3.1 `type: [string, "null"]`), a `oneOf` / `anyOf` member that admits
-     * null or an `allOf` every member of which lets it through (one of them saying so), and null when
-     * they say nothing — the caller then decides by whether the property is required and its PHP type
-     * admits null. The deserializer reads a property's null (and a list item's) by it, and the validator
-     * a raw object's property, so a null the one refuses is never one the other lets in.
-     *
-     * @param array<array-key, mixed> $constraints
-     */
-    public static function constraintsAdmitNull(array $constraints): ?bool
-    {
-        return DtoSchemaKeywords::constraintsAdmitNull($constraints);
     }
 
     /**

@@ -1320,7 +1320,7 @@ final class DtoValidator implements DtoValidatorInterface
             $typeAllowsNull = $phpAllowsNull[$propertyName] ?? $entry['nullable'];
             if (
                 ($metadata['readOnly'] ?? false) === true
-                || ($typeAllowsNull && (DtoServiceSupport::constraintsAdmitNull($properties[$wireName]) ?? (($metadata['required'] ?? true) !== false)))
+                || ($typeAllowsNull && (DtoSchemaKeywords::constraintsAdmitNull($properties[$wireName]) ?? (($metadata['required'] ?? true) !== false)))
             ) {
                 $nullable[] = $wireName;
             }

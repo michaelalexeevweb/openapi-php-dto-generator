@@ -26,7 +26,6 @@ use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
-use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 
 /**
  * yii3-mode emitter: one `yiisoft/input-http` input class per schema, decorated with
@@ -2918,7 +2917,7 @@ PHP;
 
     private function yii3RegexLiteral(string $pattern): string
     {
-        return $this->emission->phpStringLiteral(DtoServiceSupport::delimitPattern($pattern));
+        return $this->emission->phpStringLiteral(DtoSchemaKeywords::delimitPattern($pattern));
     }
 
     /**

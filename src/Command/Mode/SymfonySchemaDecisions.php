@@ -21,7 +21,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
-use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 
 /**
@@ -1535,7 +1535,7 @@ final class SymfonySchemaDecisions
             && $constraints['pattern'] !== ''
             && $this->interpreter->patternCompiles($constraints['pattern'])
         ) {
-            $delimited = DtoServiceSupport::delimitPattern($constraints['pattern']);
+            $delimited = DtoSchemaKeywords::delimitPattern($constraints['pattern']);
             $specs[] = ['name' => 'Regex', 'args' => $this->emission->phpStringLiteral($delimited)];
             $covered[] = 'pattern';
             // Symfony Regex skips empty strings; only forbid them when the pattern does.

@@ -17,7 +17,6 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Target\Emission\Syntax;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
-use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
 
 /**
@@ -2258,7 +2257,7 @@ PHP;
         }
 
         if ($hasPattern || $hasPatternProperties || in_array('regex', $usedFormats, true)) {
-            // `DtoServiceSupport::delimitPattern()` spells an ECMA-262 Unicode property name the way PCRE
+            // `DtoSchemaKeywords::delimitPattern()` spells an ECMA-262 Unicode property name the way PCRE
             // reads it (`\p{Letter}` → `\p{L}`), and so does this copy — but the name table is only
             // worth emitting where a document pattern names a property at all.
             $namesUnicodeProperties = $this->schemaPatternsNameUnicodeProperties($constraints);
@@ -2926,7 +2925,7 @@ PHP;
      */
     public function patternCompiles(string $pattern): bool
     {
-        $regex = DtoServiceSupport::delimitPattern($pattern);
+        $regex = DtoSchemaKeywords::delimitPattern($pattern);
 
         set_error_handler(static fn(): bool => true);
         try {

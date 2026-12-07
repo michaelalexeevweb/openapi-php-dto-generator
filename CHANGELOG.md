@@ -3,6 +3,18 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.2.1 — 2026-12-07
+
+- DtoServiceSupport forwarders removed
+- callers use DtoSchemaKeywords directly
+
+**Runtime mode: replace the copied services** (`--runtime-services-directory` does it): the copied
+`DtoDeserializer` and `DtoValidator` now call `DtoSchemaKeywords` for the pattern translation and the
+null stance, and `DtoServiceSupport` no longer has `delimitPattern()`, `unicodePropertyName()`,
+`constraintsAdmitNull()` or `UNICODE_GENERAL_CATEGORIES` — 3.2.0 left them there as forwarders to
+`DtoSchemaKeywords`, where the code moved. Both classes are `@internal`. Generated DTOs and the
+framework validation traits are unchanged: every DTO comes out byte for byte as with 3.2.0.
+
 ## 3.2.0 — 2026-12-06
 
 - DtoSchemaKeywords: shared keyword checks

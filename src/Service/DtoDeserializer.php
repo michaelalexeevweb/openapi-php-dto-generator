@@ -4338,7 +4338,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // that admits null — `{type: number, nullable: true}`, `{type: null}`. An OPTIONAL property was
         // read as "just optional" and its explicit null refused as `expects string, got null`, where the
         // same union on a required one took it.
-        $constraintsVerdict = is_array($fieldConstraints) ? DtoServiceSupport::constraintsAdmitNull($fieldConstraints) : null;
+        $constraintsVerdict = is_array($fieldConstraints) ? DtoSchemaKeywords::constraintsAdmitNull($fieldConstraints) : null;
         if ($constraintsVerdict !== null) {
             return $constraintsVerdict;
         }
@@ -4365,7 +4365,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         // Read as a property's null is read, through `allOf` / `oneOf` / `anyOf` members.
-        return DtoServiceSupport::constraintsAdmitNull($itemSchema) === true;
+        return DtoSchemaKeywords::constraintsAdmitNull($itemSchema) === true;
     }
 
     /**
@@ -5140,7 +5140,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $subject = (string)$key;
 
         foreach ($patterns as $pattern) {
-            $regex = DtoServiceSupport::delimitPattern($pattern);
+            $regex = DtoSchemaKeywords::delimitPattern($pattern);
             set_error_handler(static fn(): bool => true);
             try {
                 $matched = preg_match($regex, $subject) === 1;
