@@ -3,6 +3,16 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.2.3 — 2026-12-07
+
+- no warning for a text body
+
+A request body in a media type the generated code does not read — `application/x-ndjson`,
+`text/plain`, `application/octet-stream` — whose schema is a plain string (`type: string`, binary
+included) or absent is read whole by the application; no DTO would hold it. 3.2.0 warned that such a
+body "stays empty" all the same. The warning is now kept for a body that is an object or an array in
+such a media type, where fields the document describes are not read.
+
 ## 3.2.2 — 2026-12-07
 
 - parameters read beside a list body

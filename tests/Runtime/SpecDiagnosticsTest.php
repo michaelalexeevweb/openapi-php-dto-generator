@@ -227,6 +227,33 @@ final class SpecDiagnosticsTest extends TestCase
     }
 
     /**
+     * A body the document describes as plain text — a string, binary or no schema at all — is one the
+     * application reads whole; no DTO would hold it, so there is nothing to warn about. A structured
+     * body in a media type the generated code does not read still gets the warning.
+     */
+    public function testATextBodyInAnUnreadMediaTypeIsNoWarning(): void
+    {
+        $body = static fn(array $content): array => ['/logs' => ['post' => [
+            'requestBody' => ['content' => $content],
+            'responses' => ['204' => ['description' => 'ok']],
+        ]]];
+        $warning = 'Request body at #/paths/~1logs/post/requestBody/content has only %s; the generated code reads JSON and form bodies, so this body stays empty.';
+
+        $this->assertSame([], $this->generate(properties: [], paths: $body([
+            'application/x-ndjson' => ['schema' => ['type' => 'string']],
+            'text/plain' => ['schema' => ['type' => 'string', 'format' => 'binary']],
+            'application/octet-stream' => [],
+        ])));
+        $this->assertSame([sprintf($warning, 'application/x-ndjson, application/xml')], $this->generate(properties: [], paths: $body([
+            'application/x-ndjson' => ['schema' => ['type' => 'string']],
+            'application/xml' => ['schema' => ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]]],
+        ])));
+        $this->assertSame([sprintf($warning, 'text/csv')], $this->generate(properties: [], paths: $body([
+            'text/csv' => ['schema' => ['type' => 'array', 'items' => ['type' => 'string']]],
+        ])));
+    }
+
+    /**
      * What is read, converted or ignored while the document is still usable: once each, with its pointer.
      */
     public function testA30DocumentGetsItsWarningsOnceEach(): void

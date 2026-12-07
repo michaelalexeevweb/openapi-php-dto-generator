@@ -258,7 +258,7 @@ final class SpecDiagnostics
                 $read = true;
             }
         }
-        if ($content !== [] && !$read) {
+        if ($content !== [] && !$read && !self::allPlainText($content)) {
             $this->warn(sprintf(
                 'Request body at %s has only %s; the generated code reads JSON and form bodies, so this body stays empty.',
                 $this->at($pointer . '/content'),
@@ -268,6 +268,28 @@ final class SpecDiagnostics
         foreach ($content as $mediaType => $media) {
             $this->mediaType(node: $media, pointer: $pointer . '/content/' . self::escaped($mediaType));
         }
+    }
+
+    /**
+     * Whether every media type of a body describes plain text: a `type: string` schema (binary
+     * included) or none. Such a body is read whole by the application — there is nothing a DTO would
+     * hold, so nothing is lost by not reading it.
+     *
+     * @param array<array-key, mixed> $content
+     */
+    private static function allPlainText(array $content): bool
+    {
+        foreach ($content as $media) {
+            $schema = is_array($media) ? ($media['schema'] ?? null) : null;
+            if ($schema === null) {
+                continue;
+            }
+            if (!is_array($schema) || ($schema['type'] ?? null) !== 'string' || array_key_exists('$ref', $schema)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function response(mixed $node, string $pointer): void

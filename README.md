@@ -28,7 +28,7 @@ package, and no spec parsing at runtime.
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^3.2.2
+composer require michaelalexeevweb/openapi-php-dto-generator:^3.2.3
 ```
 
 ---
