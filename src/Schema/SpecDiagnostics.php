@@ -249,11 +249,13 @@ final class SpecDiagnostics
         }
         $content = $this->entries($node['content'] ?? null);
         $read = false;
-        foreach (array_keys($content) as $mediaType) {
+        foreach ($content as $mediaType => $media) {
             $normalized = strtolower(trim(explode(';', (string)$mediaType)[0]));
             if (
                 $normalized === 'application/json' || str_ends_with($normalized, '+json') || str_contains($normalized, '*')
                 || in_array($normalized, ['application/x-www-form-urlencoded', 'multipart/form-data'], true)
+                // A stream of JSON values, each described by `itemSchema`: read one value at a time.
+                || (MediaTypeNames::isJsonStream((string)$mediaType) && is_array($media) && is_array($media['itemSchema'] ?? null))
             ) {
                 $read = true;
             }

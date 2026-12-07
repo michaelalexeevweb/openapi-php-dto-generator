@@ -251,6 +251,10 @@ final class SpecDiagnosticsTest extends TestCase
         $this->assertSame([sprintf($warning, 'text/csv')], $this->generate(properties: [], paths: $body([
             'text/csv' => ['schema' => ['type' => 'array', 'items' => ['type' => 'string']]],
         ])));
+        // JSON lines described by `itemSchema` are read, one line at a time.
+        $this->assertSame([], $this->generate(properties: [], paths: $body([
+            'application/x-ndjson' => ['itemSchema' => ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]]],
+        ])));
     }
 
     /**

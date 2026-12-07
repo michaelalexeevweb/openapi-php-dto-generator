@@ -3,6 +3,30 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 4.0.0 — 2026-12-07
+
+- JSON streams read by itemSchema
+- deserializeStream(), one value at a time
+- NDJSON, JSON lines, json-seq
+- list items written in place: a class
+
+**Breaking: `DtoDeserializerInterface` has `deserializeStream()`.** A class of your own implementing it
+must add the method — see [UPGRADE-4.0.md](UPGRADE-4.0.md). **Runtime mode: replace the copied services.**
+
+**A body that is a stream of JSON values.** OpenAPI 3.2 describes one by a single value, with
+`itemSchema` in place of `schema`. Under `application/x-ndjson`, `application/jsonl` (and
+`application/x-jsonlines`) and `application/json-seq` (RFC 7464) the generator now reads it: the
+value's class is the component's, or for one written in place a class named after the operation,
+`…PostRequestLine` (`…PostRequestRecord` for a sequence), in every mode. `DtoDeserializer::
+deserializeStream()` and `DtoDeserializerPsr7::deserializeStreamPsr7()` read the body from its stream,
+one value at a time — never held whole — cast and validated as one element of `deserializeCollection()`
+is, keyed by line or record number; a bad value stops the read naming it (`Line 12: …`). Such a body is
+no longer warned about.
+
+**A list body whose items are written in place gets an item class.** `schema: {type: array, items:
+{type: object, …}}` generated nothing in 3.x, so `deserializeCollection()` had no class to read the items
+into. The item is now `…PostRequestItem`, in every mode. Nothing existing is renamed.
+
 ## 3.2.3 — 2026-12-07
 
 - no warning for a text body

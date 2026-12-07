@@ -356,6 +356,8 @@ validator: it is already the value it claims to be, and casting it would only re
 | Temporal container ITEMS as objects | ✅ | ✅ | ✅ | ➖ strings, declared as such | ➖ strings, declared as such |
 | Containers inside containers | ✅ declared, values checked | ✅ | ✅ | ✅ | ✅ |
 | Nested DTOs, lists of DTOs, maps | ✅ | ✅ | ✅ | ✅ | ✅ |
+| A list BODY whose items are written in place (`items: {type: object, …}`): a class for the item | ✅ | ✅ | ✅ | ✅ | ✅ |
+| A body that is a stream of JSON values (`itemSchema` under `application/x-ndjson`, `application/jsonl`, `application/json-seq`) | ✅ `deserializeStream()`, one value at a time | ➖ the value's class; the lines are yours to read | ➖ the value's class; the lines are yours to read | ➖ the value's class; the lines are yours to read | ➖ the value's class; the lines are yours to read |
 | Discriminated unions | ✅ interface + members | ✅ interface + members | ✅ interface + members | ✅ abstract `Data` + `morph()` | ➖ interface + members, held as the array |
 | PATCH / partial updates | ✅ `UnsetValue` | ✅ `isXxxProvided()` via the setter | ✅ `isXxxProvided()` from the validated keys | ✅ `Optional` — the property's own type | ✅ `isXxxProvided()` from `hasProperty()` |
 | `toArray()` / response shape | ✅ | serializer | ✅ | laravel-data's own | `getData()`, `jsonSerialize()` |

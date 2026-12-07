@@ -8,6 +8,7 @@ use BackedEnum;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
+use Generator;
 use JsonException;
 use JsonSerializable;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
@@ -652,6 +653,147 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         return $result;
+    }
+
+    /**
+     * Reads a body that is a stream of JSON values, one value at a time as it comes in: JSON lines
+     * (`application/x-ndjson`, `application/jsonl`) — a value per line — or a JSON text sequence
+     * (`application/json-seq`, RFC 7464) — a value after each record separator, `0x1E`. The body is
+     * read from its stream, never held whole, and each value is cast and validated as one element of
+     * {@see deserializeCollection()} is. The generator emits the value's class from the media type's
+     * OpenAPI 3.2 `itemSchema`.
+     *
+     * Yields each item keyed by its position, from 1: its line number for JSON lines — blank lines
+     * are skipped and still counted — and its record number for a sequence. A value that is not JSON,
+     * or does not fit `$itemType`, stops the read with a RuntimeException naming it (`Line 12: …`,
+     * `Record 3: …`); the items before it have been handed over already, so wrap the loop in a
+     * transaction where they must not count on their own. An empty body yields nothing.
+     *
+     * @template T of object
+     * @param class-string<T>|string $itemType
+     * @return ($itemType is class-string<T>
+     *     ? ($itemsNullable is true ? Generator<int, T|null, mixed, void> : Generator<int, T, mixed, void>)
+     *     : Generator<int, mixed, mixed, void>)
+     */
+    public function deserializeStream(
+        Request $request,
+        string $itemType,
+        bool $itemsNullable = false,
+        ?string $itemTemporalFormat = null,
+    ): Generator {
+        if (!$this->servingOneCall) {
+            yield from $this->forOneCall()->deserializeStream(
+                request: $request,
+                itemType: $itemType,
+                itemsNullable: $itemsNullable,
+                itemTemporalFormat: $itemTemporalFormat,
+            );
+
+            return;
+        }
+
+        $sequence = self::isJsonSequenceMediaType((string)$request->headers->get('Content-Type', ''));
+        $itemConstraints = $this->unionInterfaceConstraintsOf($itemType);
+        $position = 0;
+        $checked = false;
+        foreach (self::splitStream($request->getContent(true), $sequence ? "\x1E" : "\n") as $piece) {
+            // A sequence counts its records, and the text before its first separator is none;
+            // JSON lines count every line, blank ones too, so the number is the line in the file.
+            $text = trim($piece);
+            if (!$sequence) {
+                $position++;
+            }
+            if ($text === '') {
+                continue;
+            }
+            if ($sequence) {
+                $position++;
+            }
+            if (!$checked) {
+                if (!$sequence && !self::isJsonLinesMediaType((string)$request->headers->get('Content-Type', ''))) {
+                    throw new RuntimeException('A stream body must be application/x-ndjson, application/jsonl or application/json-seq.');
+                }
+                $checked = true;
+            }
+            $label = $sequence ? 'Record' : 'Line';
+
+            $decoded = json_decode($text, false);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                throw new RuntimeException(sprintf('%s %d is not valid JSON: %s.', $label, $position, json_last_error_msg()));
+            }
+
+            // Decoded here, so an empty array in it is `[]` — see `$jsonShapesKnown`.
+            $outerShapesKnown = $this->jsonShapesKnown;
+            $this->jsonShapesKnown = true;
+            try {
+                $item = $this->castArrayItemValue(
+                    itemValue: $decoded,
+                    arrayItemType: $itemType,
+                    itemPath: (string)$position,
+                    source: 'json',
+                    itemsNullable: $itemsNullable,
+                    arrayItemTemporalFormat: $itemTemporalFormat,
+                    itemConstraints: $itemConstraints,
+                );
+            } catch (RuntimeException $e) {
+                $errors = [];
+                foreach (explode("\n", $e->getMessage()) as $message) {
+                    $errors[] = sprintf('%s %d: %s', strtolower($label), $position, $message);
+                }
+
+                throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "'))), previous: $e);
+            } finally {
+                $this->jsonShapesKnown = $outerShapesKnown;
+            }
+
+            yield $position => $item;
+        }
+    }
+
+    /**
+     * The pieces of a stream between one delimiter and the next, read a block at a time: never more
+     * than a block and the piece in hand are held.
+     *
+     * @param resource $stream
+     * @return Generator<int, string, mixed, void>
+     */
+    private static function splitStream($stream, string $delimiter): Generator
+    {
+        $buffer = '';
+        while (!feof($stream)) {
+            $block = fread($stream, 65536);
+            if ($block === false || $block === '') {
+                break;
+            }
+            $buffer .= $block;
+            $offset = 0;
+            while (($at = strpos($buffer, $delimiter, $offset)) !== false) {
+                yield substr($buffer, $offset, $at - $offset);
+                $offset = $at + 1;
+            }
+            $buffer = substr($buffer, $offset);
+        }
+        if ($buffer !== '') {
+            yield $buffer;
+        }
+    }
+
+    /**
+     * Whether a Content-Type is JSON lines: a value per line.
+     */
+    private static function isJsonLinesMediaType(string $contentType): bool
+    {
+        $normalized = strtolower(trim(explode(';', $contentType)[0]));
+
+        return in_array($normalized, ['application/x-ndjson', 'application/jsonl', 'application/x-jsonlines'], true);
+    }
+
+    /**
+     * Whether a Content-Type is a JSON text sequence (RFC 7464): a value after each `0x1E`.
+     */
+    private static function isJsonSequenceMediaType(string $contentType): bool
+    {
+        return strtolower(trim(explode(';', $contentType)[0])) === 'application/json-seq';
     }
 
     /**

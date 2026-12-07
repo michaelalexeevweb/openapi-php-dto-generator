@@ -69,6 +69,10 @@ $dto = $deserializer->deserialize($request, UserPostRequest::class);
 $params = $deserializer->deserialize($request, ItemsBulkPostQueryParams::class);
 $items = $deserializer->deserializeCollection($request, Item::class);
 
+// a stream of JSON values — NDJSON, JSON lines, a JSON text sequence — one value at a time
+foreach ($deserializer->deserializeStream($request, TranscriptLine::class) as $lineNumber => $line) {
+}
+
 // one already-decoded JSON value, without a Request (batch endpoints, see below)
 $item = $deserializer->deserializeValue($decodedElement, Item::class, '3');
 
@@ -99,6 +103,31 @@ Errors are thrown as a `RuntimeException` whose message aggregates every violati
 OpenAPI rule that failed. The deserializer writes one per line — `param "tags".0 length must be at least
 3 characters.` — and `DtoNormalizer` prefixes `DTO validation failed: ` and separates them with commas,
 naming the subject `field "tags".0`.
+
+### Streams of JSON values: `itemSchema`
+
+OpenAPI 3.2 describes a body that is a stream of JSON values by ONE value, with `itemSchema` in place of
+`schema`:
+
+```yaml
+requestBody:
+  content:
+    application/x-ndjson:                 # also application/jsonl, application/json-seq
+      itemSchema: { $ref: "#/components/schemas/TranscriptLine" }
+```
+
+The generator emits the value's class — the component's own, or for one written in place a class named
+after the operation, `…PostRequestLine` (`…PostRequestRecord` for `json-seq`) — and
+`deserializeStream()` reads the body from its stream, one value at a time: a 20 MB upload is never held
+whole. Each value is cast and validated as one element of `deserializeCollection()` is, and comes keyed
+by its line number (blank lines skipped, still counted) or, for `application/json-seq` (RFC 7464), its
+record number. A value that is not JSON or does not fit stops the read — `Line 12: Required parameter
+"12.step" not found in request.` — after the values before it have been handed over, so wrap the loop in a transaction where
+they must not count on their own. The parameters beside it are read with `deserialize()` into their own
+class, which leaves the body alone.
+
+A list body whose items are written in place (`schema: {type: array, items: {type: object, …}}`) gets its
+item class the same way since 4.0, named `…PostRequestItem`.
 
 ### Batch endpoints: accepting the good elements, reporting the bad ones
 
@@ -337,6 +366,10 @@ $dto = $deserializer->deserializePsr7($request, UserPostRequest::class);
 
 // Top-level JSON array body (bulk endpoints):
 $items = $deserializer->deserializeCollectionPsr7($request, Item::class);
+
+// A stream of JSON values, read from the PSR-7 body stream one value at a time:
+foreach ($deserializer->deserializeStreamPsr7($request, TranscriptLine::class) as $line) {
+}
 
 // …carrying the two items-schema facts, exactly as on the Symfony path:
 $days = $deserializer->deserializeCollectionPsr7($request, DateTimeImmutable::class, false, 'Y-m-d');

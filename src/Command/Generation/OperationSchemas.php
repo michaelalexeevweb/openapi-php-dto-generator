@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Command\Generation;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
+use OpenapiPhpDtoGenerator\Schema\MediaTypeNames;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use RuntimeException;
 
@@ -1310,7 +1311,7 @@ final class OperationSchemas
                     }
                     $mediaTypeObject = $resolvedMediaType;
 
-                    $schema = $mediaTypeObject['schema'] ?? null;
+                    $schema = self::bodySchemaOf($mediaTypeObject, $mediaType);
                     if (!is_array($schema)) {
                         continue;
                     }
@@ -1362,6 +1363,29 @@ final class OperationSchemas
                         $this->run->valueRequestBodies[] = ['operation' => strtoupper($method) . ' ' . $path, 'schema' => $schema];
                     }
                     if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
+                        // A list of objects written in place — `items: {type: object, …}`, or the
+                        // `itemSchema` of a line-delimited body — names no class, and was given none:
+                        // nothing could read such a body item by item. Its items get one now, named
+                        // after the operation, the way an inline object body is.
+                        $items = !is_string($bodyRef) && !$isInlineUnion && ($schema['type'] ?? null) === 'array'
+                            ? ($schema['items'] ?? null)
+                            : null;
+                        if (is_array($items) && !array_key_exists('$ref', $items) && ($items['type'] ?? null) === 'object') {
+                            $ownerKey = strtoupper($method) . ' ' . $path;
+                            $itemName = $this->uniqueEndpointSchemaName(
+                                path: $this->pathItemNamingKey($path),
+                                tail: ucfirst(strtolower($method)) . 'Request'
+                                    . self::itemClassTail($mediaType),
+                                ownerKey: $ownerKey,
+                                owners: $inlineOwners,
+                            );
+                            if (array_key_exists($itemName, $inlineSchemas) && is_string($mediaType)) {
+                                $itemName .= $this->mediaTypeNameSuffix($mediaType);
+                            }
+                            $inlineSchemas[$itemName] = $this->markSchemaDeprecatedByOperation($items, $operation);
+                            $inlineOwners[$itemName] = $ownerKey;
+                            $this->run->endpointByClass[SchemaNames::schemaClassName($itemName)] = $ownerKey;
+                        }
                         if (is_string($mediaType) && $mediaType !== '') {
                             $this->run->referencedRequestBodies[] = [
                                 'schema' => $schema,
@@ -1400,6 +1424,47 @@ final class OperationSchemas
         }
 
         return $inlineSchemas;
+    }
+
+    /**
+     * The schema a request body's media type is read by. A stream of JSON values — JSON lines
+     * (`application/x-ndjson`, `application/jsonl`) or a JSON text sequence (`application/json-seq`) —
+     * describes ONE value with OpenAPI 3.2's `itemSchema`; the body as a whole is then a list of such
+     * values, and is generated as one: the same `{type: array, items: …}` a JSON list body is. A
+     * `schema` beside it, or one alone, wins.
+     *
+     * @param array<array-key, mixed> $mediaTypeObject
+     * @return array<array-key, mixed>|null
+     */
+    public static function bodySchemaOf(array $mediaTypeObject, mixed $mediaType): ?array
+    {
+        $schema = $mediaTypeObject['schema'] ?? null;
+        if (is_array($schema)) {
+            return $schema;
+        }
+        $itemSchema = $mediaTypeObject['itemSchema'] ?? null;
+        if (is_array($itemSchema) && is_string($mediaType) && MediaTypeNames::isJsonStream($mediaType)) {
+            return ['type' => 'array', 'items' => $itemSchema];
+        }
+
+        return null;
+    }
+
+    /**
+     * The end of the class name an item written in place gets: `Line` for JSON lines, `Record` for a
+     * JSON text sequence, `Item` for a JSON list.
+     */
+    private static function itemClassTail(mixed $mediaType): string
+    {
+        if (!is_string($mediaType)) {
+            return 'Item';
+        }
+
+        return match (true) {
+            MediaTypeNames::isJsonLines($mediaType) => 'Line',
+            MediaTypeNames::isJsonSequence($mediaType) => 'Record',
+            default => 'Item',
+        };
     }
 
     public function recordRequestBodyMediaType(string $className, mixed $mediaType): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Contract;
 
+use Generator;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -47,6 +48,27 @@ interface DtoDeserializerInterface
         bool $itemsNullable = false,
         ?string $itemTemporalFormat = null,
     ): array;
+
+    /**
+     * Reads a body that is a stream of JSON values — JSON lines (`application/x-ndjson`,
+     * `application/jsonl`) or a JSON text sequence (`application/json-seq`) — one value at a time,
+     * from the request's stream: each value is cast and validated as one element of
+     * {@see deserializeCollection()} is, and yielded keyed by its line or record number, from 1.
+     * Blank lines are skipped. A bad value stops the read with an exception naming it; the values
+     * before it have been yielded already. The parameters are those of {@see deserializeCollection()}.
+     *
+     * @template T of object
+     * @param class-string<T>|string $itemType
+     * @return ($itemType is class-string<T>
+     *     ? ($itemsNullable is true ? Generator<int, T|null, mixed, void> : Generator<int, T, mixed, void>)
+     *     : Generator<int, mixed, mixed, void>)
+     */
+    public function deserializeStream(
+        Request $request,
+        string $itemType,
+        bool $itemsNullable = false,
+        ?string $itemTemporalFormat = null,
+    ): Generator;
 
     /**
      * Deserializes a single already-decoded JSON value into $type, bypassing the Request.

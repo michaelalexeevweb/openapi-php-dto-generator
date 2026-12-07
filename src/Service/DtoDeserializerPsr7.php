@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Service;
 
+use Generator;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
@@ -83,6 +84,30 @@ final class DtoDeserializerPsr7
     ): array {
         return $this->deserializer->deserializeCollection(
             request: $this->httpFoundationFactory->createRequest($request),
+            itemType: $itemType,
+            itemsNullable: $itemsNullable,
+            itemTemporalFormat: $itemTemporalFormat,
+        );
+    }
+
+    /**
+     * Reads a PSR-7 ServerRequest body that is a stream of JSON values, one value at a time. See
+     * {@see DtoDeserializer::deserializeStream()}; the body is handed on as a stream, not read whole.
+     *
+     * @template T of object
+     * @param class-string<T>|string $itemType
+     * @return ($itemType is class-string<T>
+     *     ? ($itemsNullable is true ? Generator<int, T|null, mixed, void> : Generator<int, T, mixed, void>)
+     *     : Generator<int, mixed, mixed, void>)
+     */
+    public function deserializeStreamPsr7(
+        ServerRequestInterface $request,
+        string $itemType,
+        bool $itemsNullable = false,
+        ?string $itemTemporalFormat = null,
+    ): Generator {
+        return $this->deserializer->deserializeStream(
+            request: $this->httpFoundationFactory->createRequest($request, true),
             itemType: $itemType,
             itemsNullable: $itemsNullable,
             itemTemporalFormat: $itemTemporalFormat,

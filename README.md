@@ -22,13 +22,19 @@ package, and no spec parsing at runtime.
   body, parameters (path, query, header, cookie) and inline response bodies. An operation's parameters
   go to ONE class, `<Operation>QueryParams`, whatever their location — the name is historical, and its
   docblock lists the locations it holds (Symfony mode: the query alone).
+- **Request bodies it reads:** JSON (`application/json`, any `+json`), forms
+  (`application/x-www-form-urlencoded`, `multipart/form-data` with files), and since 4.0 streams of JSON
+  values described by OpenAPI 3.2's `itemSchema` (`application/x-ndjson`, `application/jsonl`,
+  `application/json-seq`). Plain text and binary bodies (`text/plain`, `application/octet-stream`, …) are
+  yours to read whole — there is nothing to build a DTO from. XML, YAML, CSV, Protobuf and MessagePack
+  are not read.
 - **Use it for:** server-side request DTOs, PATCH-safe presence, response normalization.
 - **Not for:** generating an API client or SDK — see [what it does not do](#what-it-does-not-do).
 - **Start with:** `runtime` mode, the default. Reach for a framework mode only when you want that
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^3.2.3
+composer require michaelalexeevweb/openapi-php-dto-generator:^4.0.0
 ```
 
 ---
@@ -294,6 +300,11 @@ It generates the **server** side: the classes an incoming request becomes, and t
 pass. It does not generate an HTTP client or an SDK for calling someone else's API — if that is what you
 need, JanePHP and OpenAPI Generator do it and this does not.
 
+It reads JSON and form bodies, and streams of JSON values — not XML, YAML, CSV, Protobuf or MessagePack.
+A schema under such a media type still gets its class, but nothing fills it from the request, and the
+generator warns about it; a plain-text or binary body (`type: string`) is read whole by your code, without
+a warning.
+
 Property names in any script survive: PHP identifiers accept non-ASCII letters, so `юникод` becomes
 `$юникод`, and the wire name is carried as written. Before 2.15.41 such a name collapsed to `$value`.
 
@@ -309,6 +320,9 @@ rename the property or use Laravel mode for that document. Other modes keep such
 
 `composer update`, then regenerate. Every release says what changed in the emitted code, what breaks and
 what to do about it: **[CHANGELOG.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/CHANGELOG.md)**.
+
+**From 3.x to 4.0:** one method more on `DtoDeserializerInterface` — see
+**[UPGRADE-4.0.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/UPGRADE-4.0.md)**.
 
 **From 2.x to 3.0:** regenerate every output directory, then follow
 **[UPGRADE-3.0.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/UPGRADE-3.0.md)** —
