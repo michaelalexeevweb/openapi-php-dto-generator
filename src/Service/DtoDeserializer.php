@@ -151,6 +151,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *   hasConstructor: bool,
      *   plainBodyOnly: bool,
      *   jsonOnlyBody: bool,
+     *   readsBody: bool,
      *   params: list<array{
      *     name: string,
      *     requestFieldName: string,
@@ -378,7 +379,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
             /** @var T $dto */
             $dto = $this->deserializeInternal(
                 dtoClass: $dtoClass,
-                bodyData: $this->getBodyData($request),
+                // A class that reads nothing from the body leaves it alone, whatever its shape.
+                bodyData: self::$dtoMetaCache[$dtoClass]['readsBody'] ? $this->getBodyData($request) : [],
                 queryData: $request->query->all(),
                 rawQueryProvider: $rawQueryProvider,
                 formData: $request->request->all(),
@@ -1384,6 +1386,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *   hasConstructor: bool,
      *   plainBodyOnly: bool,
      *   jsonOnlyBody: bool,
+     *   readsBody: bool,
      *   params: list<array{
      *     name: string,
      *     requestFieldName: string,
@@ -1425,6 +1428,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 'hasConstructor' => false,
                 'plainBodyOnly' => true,
                 'jsonOnlyBody' => false,
+                'readsBody' => true,
                 'params' => [],
                 'providedProperties' => [],
                 'requestFieldNames' => [],
@@ -1634,6 +1638,20 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
         }
 
+        // Whether anything of this class comes from the body: a property no OpenAPI parameter binds,
+        // or a request body the class declares. A class of path, query, header and cookie parameters
+        // only — the one the generator emits for an operation's parameters — reads none, and its
+        // request may carry a body of any shape: a JSON list beside them is read with
+        // `deserializeCollection()`, and refusing it here ("JSON body must be an object") stopped the
+        // parameters from being read at all.
+        $readsBody = $this->requestBodyMediaTypes($reflection) !== null;
+        foreach ($params as $param) {
+            if ($param['sourceConstraint'] === null) {
+                $readsBody = true;
+                break;
+            }
+        }
+
         $requestFieldNames = [];
         foreach ($params as $param) {
             $requestFieldNames[$param['requestFieldName']] = true;
@@ -1643,6 +1661,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             'hasConstructor' => true,
             'plainBodyOnly' => $plainBodyOnly,
             'jsonOnlyBody' => $jsonOnlyBody,
+            'readsBody' => $readsBody,
             'params' => $params,
             'providedProperties' => $providedProperties,
             'requestFieldNames' => $requestFieldNames,
@@ -1663,17 +1682,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     private function declaresJsonOnlyBody(ReflectionClass $reflection): bool
     {
-        if (!$reflection->hasMethod('getRequestBodyMediaTypes')) {
-            return false;
-        }
-
-        $method = $reflection->getMethod('getRequestBodyMediaTypes');
-        if (!$method->isStatic() || $method->getDeclaringClass()->getName() !== $reflection->getName()) {
-            return false;
-        }
-
-        $mediaTypes = $method->invoke(null);
-        if (!is_array($mediaTypes) || $mediaTypes === []) {
+        $mediaTypes = $this->requestBodyMediaTypes($reflection);
+        if ($mediaTypes === null) {
             return false;
         }
 
@@ -1684,6 +1694,29 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         return true;
+    }
+
+    /**
+     * The request-body media types the class itself declares (`getRequestBodyMediaTypes()`), or null
+     * when it declares none.
+     *
+     * @param ReflectionClass<object> $reflection
+     * @return non-empty-array<array-key, mixed>|null
+     */
+    private function requestBodyMediaTypes(ReflectionClass $reflection): ?array
+    {
+        if (!$reflection->hasMethod('getRequestBodyMediaTypes')) {
+            return null;
+        }
+
+        $method = $reflection->getMethod('getRequestBodyMediaTypes');
+        if (!$method->isStatic() || $method->getDeclaringClass()->getName() !== $reflection->getName()) {
+            return null;
+        }
+
+        $mediaTypes = $method->invoke(null);
+
+        return is_array($mediaTypes) && $mediaTypes !== [] ? $mediaTypes : null;
     }
 
     /**

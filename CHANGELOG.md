@@ -3,6 +3,21 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 3.2.2 — 2026-12-07
+
+- parameters read beside a list body
+
+**Runtime mode: replace the copied services** (`--runtime-services-directory` does it).
+
+An operation whose body is a JSON list (`type: array` at the root) is read in two calls: its path,
+query, header and cookie parameters with `deserialize()` into the parameters class the generator
+emits, the list with `deserializeCollection()`. The first call decoded the body before anything else
+and refused a list — "JSON body must be an object, got array" — so the parameters of such a request
+could not be read at all: a request without a body worked, the same request with its list returned
+400. `deserialize()` now leaves the body alone for a class that reads nothing from it: every property
+bound to a parameter, and no request body declared. A class built from the body still refuses a
+list, as before, and the list is still checked item by item by `deserializeCollection()`.
+
 ## 3.2.1 — 2026-12-07
 
 - DtoServiceSupport forwarders removed

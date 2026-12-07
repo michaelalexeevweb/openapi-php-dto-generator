@@ -64,7 +64,9 @@ $normalizer   = new DtoNormalizer();
 // request: deserialize + validate in one step (throws one exception listing every schema violation)
 $dto = $deserializer->deserialize($request, UserPostRequest::class);
 
-// a top-level JSON array body (bulk endpoints)
+// a top-level JSON array body (bulk endpoints) — and the operation's path or query parameters beside
+// it, into their own class: a class of parameters only does not read the body, so a list there is fine
+$params = $deserializer->deserialize($request, ItemsBulkPostQueryParams::class);
 $items = $deserializer->deserializeCollection($request, Item::class);
 
 // one already-decoded JSON value, without a Request (batch endpoints, see below)
