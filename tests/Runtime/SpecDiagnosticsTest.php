@@ -362,6 +362,25 @@ final class SpecDiagnosticsTest extends TestCase
         $this->assertSame(expected: ['nested', 'alternation', 'requiredTail', 'prefixed'], actual: $warned);
     }
 
+    /**
+     * `admin` beside `аdmin` (Cyrillic first letter) are two fields that look like one; `role` beside
+     * `rule` differ in a way a reader sees, and are not warned about.
+     */
+    public function testPropertiesWhoseNamesReadAlikeAreWarnedAbout(): void
+    {
+        $warnings = $this->generate(properties: [
+            'admin' => ['type' => 'boolean'],
+            "\u{0430}dmin" => ['type' => 'boolean'],
+            'role' => ['type' => 'string'],
+            'rule' => ['type' => 'string'],
+        ]);
+
+        $this->assertSame([
+            '"properties" at #/components/schemas/Widget/properties names "admin" and "' . "\u{0430}" . 'dmin", which read alike ("'
+            . "\u{0430}" . '" (U+0430) for "a"): two fields a reader cannot tell apart. Rename one.',
+        ], $warnings);
+    }
+
     public function testASoundDocumentGetsNoDiagnostic(): void
     {
         $warnings = $this->generate(properties: [

@@ -3,6 +3,26 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 4.0.3 — 2026-12-08
+
+- lookalike property names: warning
+- required lookalike: named in error
+- too-long class name: clear error
+- injection fuzzer in tests
+
+No regeneration needed: the generated code is unchanged.
+
+- generator: two properties whose names read alike (`admin` and `аdmin`, a Cyrillic first letter) are
+  warned about. With the intl extension the check is Spoofchecker (the Unicode confusables list),
+  without it a table of Cyrillic and Greek letters drawn as Latin ones.
+- generator: a `required` name that is not declared but reads like one that is says so:
+  `"аdmin" (reads like the declared "admin": "а" (U+0430) for "a")`.
+- generator: a class name too long for a file name (over 255 bytes) is refused with that cause, not a
+  failed write.
+- tests: `tests/Fuzz/InjectionFuzzTest.php` puts hostile payloads in every place of a document a name,
+  a description or a value is read from and checks the generated files in every mode
+  (`INJECTION_FUZZ_FULL=1` for the full sweep).
+
 ## 4.0.2 — 2026-12-08
 
 - formats refuse non-UTF-8 bytes

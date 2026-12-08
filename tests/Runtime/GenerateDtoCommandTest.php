@@ -667,6 +667,29 @@ final class GenerateDtoCommandTest extends TestCase
     }
 
     /**
+     * `required: [аdmin]` with a Cyrillic first letter beside a declared `admin` stops generation like any
+     * undeclared name, and the message says why two identical-looking words differ.
+     */
+    public function testARequiredNameSpelledWithALookalikeLetterIsNamedAsSuch(): void
+    {
+        try {
+            $this->generator->generateFromArray([
+                'openapi' => '3.1.0',
+                'info' => ['title' => 'T', 'version' => '1.0.0'],
+                'components' => ['schemas' => [
+                    'Probe' => ['type' => 'object', 'required' => ["\u{0430}dmin"], 'properties' => ['admin' => ['type' => 'boolean']]],
+                ]],
+            ], $this->outputDirectory, 'RequiredLookalike');
+            $this->fail('A class requiring a lookalike of its own property was generated.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString(
+                needle: "\"\u{0430}dmin\" (reads like the declared \"admin\": \"\u{0430}\" (U+0430) for \"a\")",
+                haystack: $exception->getMessage(),
+            );
+        }
+    }
+
+    /**
      * A relative `$ref` inside an `allOf` resolves against the file that WROTE it, in every mode.
      *
      * `sub/child.yaml` naming `../common/base.yaml#/…` means a sibling of `sub/`. yii3 mode resolved it

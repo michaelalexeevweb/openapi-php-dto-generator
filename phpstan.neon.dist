@@ -8,6 +8,9 @@ parameters:
     phpVersion: 80300
     paths:
         - src
+    excludePaths:
+        analyseAndScan:
+            - tests/*/output*
     strictRules:
         strictArrayFilter: false
     ergebnis:

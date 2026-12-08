@@ -494,6 +494,33 @@ final class HostileDocumentTest extends TestCase
     }
 
     /**
+     * A path long enough to make a class name past the 255-byte file-name limit is refused before
+     * anything is written, with the cause named — it used to fail at the write as "Cannot write
+     * generated file".
+     */
+    public function testAClassNameTooLongForAFileNameIsRefusedWithItsCause(): void
+    {
+        $directory = $this->root . '/long';
+        try {
+            $this->generate(
+                spec: self::document(
+                    schemas: ['Widget' => ['type' => 'object', 'properties' => ['a' => ['type' => 'string']]]],
+                    paths: ['/' . str_repeat('gadget', 50) => ['get' => [
+                        'parameters' => [['name' => 'q', 'in' => 'query', 'schema' => ['type' => 'string']]],
+                        'responses' => ['200' => ['description' => 'ok']],
+                    ]]],
+                ),
+                mode: GenerationMode::Runtime,
+            );
+            $this->fail('A class name past the file-name limit was generated.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString(needle: 'is too long for a file name', haystack: $exception->getMessage());
+            $this->assertStringContainsString(needle: 'operationId', haystack: $exception->getMessage());
+        }
+        $this->assertDirectoryDoesNotExist($directory);
+    }
+
+    /**
      * The last line of defence: whatever the document did, a run that would write more than the cap is
      * refused before a single file lands.
      */

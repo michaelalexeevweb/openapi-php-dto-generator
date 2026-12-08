@@ -345,6 +345,7 @@ final class SpecDiagnostics
         $this->numberKeywords(schema: $node, pointer: $pointer);
         $this->keywordKinds(schema: $node, pointer: $pointer);
         $this->enumMembers(schema: $node, pointer: $pointer);
+        $this->confusablePropertyNames(schema: $node, pointer: $pointer);
         // A value is judged by the keywords only when they are themselves sound, or the message would
         // be about them; its type is judged always.
         $soundKeywords = $this->errorCount() === $errorsBefore;
@@ -593,6 +594,26 @@ final class SpecDiagnostics
         }
         if (($schema['readOnly'] ?? null) === true && ($schema['writeOnly'] ?? null) === true) {
             $this->error(sprintf('"readOnly" and "writeOnly" at %s are both true; the property could be neither sent nor received.', $this->at($pointer)));
+        }
+    }
+
+    /**
+     * Two properties whose names read alike — `admin` and `аdmin`, a Cyrillic first letter — are two
+     * fields a reader takes for one: a review sees the check on one and the value in the other.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function confusablePropertyNames(array $schema, string $pointer): void
+    {
+        $names = array_map(strval(...), array_keys($this->entries($schema['properties'] ?? null)));
+        foreach (ConfusableNames::groups($names) as $group) {
+            $letters = implode('; ', array_filter(array_map(ConfusableNames::lookalikeLetters(...), $group)));
+            $this->warn(sprintf(
+                '"properties" at %s names %s, which read alike%s: two fields a reader cannot tell apart. Rename one.',
+                $this->at($pointer . '/properties'),
+                implode(' and ', array_map(static fn(string $name): string => '"' . $name . '"', $group)),
+                $letters === '' ? '' : ' (' . $letters . ')',
+            ));
         }
     }
 

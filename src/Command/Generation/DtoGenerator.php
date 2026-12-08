@@ -38,6 +38,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\Target\Capabilities;
 use OpenapiPhpDtoGenerator\Command\Target\Version;
+use OpenapiPhpDtoGenerator\Schema\ConfusableNames;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -80,6 +81,9 @@ final class DtoGenerator
      * @var list<string>
      */
     private const array RETIRED_SERVICE_FILES = ['EmptyJsonObjectFields.php', 'JsonShapeAwareValidatorInterface.php'];
+
+    /** The longest file name the common file systems take (ext4, APFS, NTFS). */
+    private const int MAX_FILE_NAME_BYTES = 255;
 
     /** Reads a schema node of the normalized document (`.local` 3.0 plan: one classifier for every spelling question). */
     private readonly SchemaClassifier $schemaClassifier;
@@ -1197,6 +1201,16 @@ final class DtoGenerator
         array &$files,
         array &$classes,
     ): void {
+        // A file name has 255 bytes on every common file system. A longer class name — a long path, schema
+        // or operationId — failed only when written, as "Cannot write generated file", naming no cause.
+        if (strlen(basename($filePath)) > self::MAX_FILE_NAME_BYTES) {
+            throw new RuntimeException(sprintf(
+                'Class name %s… (%d characters) is too long for a file name: the limit is %d bytes with ".php". It comes from a schema name, an operationId or a path of the document; shorten it, or give the operation a shorter operationId.',
+                substr($className, 0, 60),
+                strlen($className),
+                self::MAX_FILE_NAME_BYTES,
+            ));
+        }
         $fqcn = strtolower(trim($namespace, '\\') . '\\' . $className);
         if (array_key_exists($filePath, $files) || array_key_exists($fqcn, $classes)) {
             throw new RuntimeException(sprintf('Generated class/output collision for %s at %s.', $className, $filePath));
@@ -2304,7 +2318,8 @@ final class DtoGenerator
         foreach ($this->run->dtoSchemas as $className => $schema) {
             // An object that declares no property at all — `{type: object, required: [kind]}` — holds the
             // value whole, as a free-form object does, so the keys it requires are kept.
-            if ($this->parts->requiredAndDeclaredNamesOfClass(schema: $schema, sourceClass: $className, depth: 0)['declared'] === []) {
+            $declared = $this->parts->requiredAndDeclaredNamesOfClass(schema: $schema, sourceClass: $className, depth: 0)['declared'];
+            if ($declared === []) {
                 continue;
             }
             $names = array_values(array_diff(
@@ -2320,7 +2335,20 @@ final class DtoGenerator
                 $this->run->componentNames[$className] ?? $className,
                 $className,
                 $this->shapes->getSchemaSourceFile($className) ?? 'the in-memory document',
-                implode(', ', array_map(static fn(string $name): string => '"' . $name . '"', $names)),
+                implode(', ', array_map(
+                    // A name spelled with a lookalike letter of a declared one is said to be that: the
+                    // message alone shows two identical words.
+                    static function (string $name) use ($declared): string {
+                        $like = ConfusableNames::lookalikeOf($name, $declared);
+                        if ($like === null) {
+                            return '"' . $name . '"';
+                        }
+                        $letters = ConfusableNames::lookalikeLetters($name) !== '' ? ConfusableNames::lookalikeLetters($name) : ConfusableNames::lookalikeLetters($like);
+
+                        return sprintf('"%s" (reads like the declared "%s"%s)', $name, $like, $letters === '' ? '' : ': ' . $letters);
+                    },
+                    $names,
+                )),
             );
         }
         if ($problems === []) {
