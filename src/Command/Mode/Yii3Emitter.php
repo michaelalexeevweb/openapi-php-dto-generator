@@ -1197,6 +1197,7 @@ final class Yii3Emitter implements ModeEmitter
             'constructorMarkerType' => $constructorMarkerType,
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
             'writeOnly' => ($property['writeOnly'] ?? false) === true || ($property['readOnly'] ?? false) === true,
+            'readOnly' => ($property['readOnly'] ?? false) === true,
             'temporalFormat' => $this->yii3TemporalFormat($property, $propertyType),
             'wireShape' => $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []),
         ];

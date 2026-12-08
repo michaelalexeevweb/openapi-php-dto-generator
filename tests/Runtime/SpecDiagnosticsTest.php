@@ -333,6 +333,35 @@ final class SpecDiagnosticsTest extends TestCase
         ], $warnings);
     }
 
+    /**
+     * A pattern from a document runs on every request. Nested repetition makes PCRE try every split of
+     * the subject: PHP's backtrack limit stops it, but only after a few milliseconds per value — per list
+     * item in a framework that checks every item. Said once per pattern; a plain pattern stays silent.
+     */
+    public function testAPatternThatBacktracksCatastrophicallyIsWarnedAbout(): void
+    {
+        $patterns = [
+            'nested' => '^(a+)+$',
+            'alternation' => '^(a|aa)+$',
+            'requiredTail' => '^([a-zA-Z0-9]+[-_.]?)*@',
+            'prefixed' => '^ab(c+)+d$',
+            'uuid' => '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
+            'delimited' => '^(ab+)+$',
+            'date' => '^\d{4}-\d{2}-\d{2}$',
+        ];
+        $properties = [];
+        foreach ($patterns as $name => $pattern) {
+            $properties[$name] = ['type' => 'string', 'pattern' => $pattern];
+        }
+
+        $warned = array_map(
+            static fn(string $warning): string => (string)preg_replace('~^"pattern" at ' . preg_quote(self::AT, '~') . '(\w+)/pattern .*~s', '$1', $warning),
+            $this->generate(properties: $properties),
+        );
+
+        $this->assertSame(expected: ['nested', 'alternation', 'requiredTail', 'prefixed'], actual: $warned);
+    }
+
     public function testASoundDocumentGetsNoDiagnostic(): void
     {
         $warnings = $this->generate(properties: [

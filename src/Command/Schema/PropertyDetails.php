@@ -51,7 +51,6 @@ final class PropertyDetails
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
         private readonly DocumentLoader $documents,
-        private readonly PhpEmission $emission,
         private readonly EnumRegistry $enums,
         private readonly SchemaShapes $shapes,
         private readonly SchemaRegistry $registry,
@@ -1589,7 +1588,7 @@ final class PropertyDetails
         }
 
         if ($phpType === 'string') {
-            $escaped = $this->emission->escapeSingleQuoted((string)$defaultValue);
+            $escaped = PhpEmission::escapeSingleQuoted((string)$defaultValue);
             return " = '" . $escaped . "'";
         }
 
@@ -1670,6 +1669,6 @@ final class PropertyDetails
             return '';
         }
 
-        return " = new DateTimeImmutable('" . $this->emission->escapeSingleQuoted($defaultValue) . "')";
+        return " = new DateTimeImmutable('" . PhpEmission::escapeSingleQuoted($defaultValue) . "')";
     }
 }

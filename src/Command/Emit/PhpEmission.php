@@ -61,7 +61,7 @@ final class PhpEmission
      */
     public function phpStringLiteral(string $value): string
     {
-        return "'" . $this->escapeSingleQuoted($value) . "'";
+        return "'" . self::escapeSingleQuoted($value) . "'";
     }
 
     /**
@@ -71,7 +71,7 @@ final class PhpEmission
      * but php-cs-fixer's string_implicit_backslashes rule strips the redundant ones — producing
      * this minimal form up front keeps generated code a fixed point of that rule.
      */
-    public function escapeSingleQuoted(string $value): string
+    public static function escapeSingleQuoted(string $value): string
     {
         $result = '';
         $length = strlen($value);
@@ -191,7 +191,7 @@ final class PhpEmission
         // One filter is the only way the answer cannot differ between two templates.
         $this->twig->addFilter(new TwigFilter(
             name: 'php_string',
-            callable: fn(string $value): string => $this->escapeSingleQuoted($value),
+            callable: fn(string $value): string => self::escapeSingleQuoted($value),
         ));
 
         $this->twig->addFilter(new TwigFilter(

@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-Fixes are released on the latest `2.x` minor line only. Upgrade to the newest release before reporting —
+Fixes are released on the latest `4.x` minor line only. Upgrade to the newest release before reporting —
 the issue may already be fixed.
 
 | Version         | Supported |
 |-----------------|-----------|
-| latest `2.15.x` | ✅        |
+| latest `4.0.x`  | ✅        |
 | anything older  | ❌        |
 
 ## Reporting a vulnerability

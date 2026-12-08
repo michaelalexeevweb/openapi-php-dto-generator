@@ -69,6 +69,10 @@ A few behaviours worth knowing when validating against the schema:
   letters. The author almost certainly meant the PHP reading (`\h` = horizontal whitespace), so that is
   what is checked — and generation warns, because a JavaScript validator would refuse or read the same
   pattern differently. `\d`, `\w`, `\b` and `\v`, which BOTH define, are given their ECMA-262 meaning.
+- **A `pattern` with nested repetition (`(a+)+`) is warned about.** It runs on every request, and on
+  some input PCRE tries every split: PHP's `pcre.backtrack_limit` stops it and the value is refused, but
+  only after a few milliseconds — per list item where a framework checks every item. Generation tries
+  each pattern on short hostile strings and names the ones that blow up.
 - **`multipleOf` is decimal.** `0.3` is a multiple of `0.1` and `1e-12` is not: both numbers are read
   at their shortest decimal spelling and divided exactly. A float computed in PHP (`3 * 1e-8`, one ulp
   off) still passes when its ratio is a whole, non-zero number within `1e-9`.

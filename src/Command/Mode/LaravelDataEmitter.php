@@ -1450,7 +1450,7 @@ final class LaravelDataEmitter implements ModeEmitter
             $arms[] = sprintf(
                 'default => throw new %s(sprintf(\'Unknown %s "%%s".\', (string)(%s ?? \'\')))',
                 $this->emission->libraryClassRef('InvalidArgumentException', $namespace, $attributeImports),
-                str_replace('%', '%%', $this->emission->escapeSingleQuoted($inlineDiscriminator['propertyName'])),
+                str_replace('%', '%%', PhpEmission::escapeSingleQuoted($inlineDiscriminator['propertyName'])),
                 $tagAccess,
             );
             $enumCast = sprintf(
@@ -1505,6 +1505,7 @@ final class LaravelDataEmitter implements ModeEmitter
             'name' => $property['name'],
             'required' => $requiredOnInput,
             'openApiName' => $property['openApiName'],
+            'readOnly' => ($property['readOnly'] ?? false) === true,
             'docDescription' => $this->parts->resolveDocDescription($property),
             'attributes' => $attributes,
             'attributeImports' => $attributeImports,

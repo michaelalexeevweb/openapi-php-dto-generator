@@ -630,6 +630,52 @@ final class SpecDiagnostics
                 $pattern,
                 $reason ?? preg_last_error_msg(),
             ));
+
+            return;
+        }
+        if (self::backtracksCatastrophically($pattern)) {
+            $this->warn(sprintf(
+                '"%s" at %s is "%s", which backtracks catastrophically on some input (nested repetition such as (a+)+): every request can spend the whole PCRE backtrack limit on it before being refused. Rewrite it without nested repetition.',
+                $keyword,
+                $this->at($pointer),
+                $pattern,
+            ));
+        }
+    }
+
+    /**
+     * Whether a compiling pattern is a ReDoS: tried, not parsed. Each probe is one character repeated 64
+     * times and a byte the pattern cannot take — alone, after the literal text the pattern starts with,
+     * and followed by every literal the pattern names (PCRE refuses at once a subject missing a
+     * character the match requires, which hides the blow-up). A pattern that exhausts a tenth of PHP's
+     * default backtrack limit on so short a subject is exponential; a linear one needs a few hundred steps.
+     */
+    private static function backtracksCatastrophically(string $pattern): bool
+    {
+        $regex = DtoSchemaKeywords::delimitPattern($pattern);
+        $prefix = preg_match('~^\^((?:[A-Za-z0-9 _\-@:/]|\\\[.\-/])*)~', $pattern, $start) === 1 ? stripslashes($start[1]) : '';
+        preg_match_all('~[A-Za-z0-9 _\-.@:/]~', $pattern, $literals);
+        $named = array_values(array_unique($literals[0]));
+        $tail = implode('', $named);
+        $limit = (string)ini_get('pcre.backtrack_limit');
+        ini_set('pcre.backtrack_limit', '100000');
+        set_error_handler(static fn(): bool => true);
+        try {
+            foreach (array_unique(['a', 'A', '0', ' ', '-', '_', '.', '@', '/', ...$named]) as $character) {
+                foreach ([['', ''], [$prefix, ''], [$prefix, $tail]] as [$before, $after]) {
+                    if (
+                        preg_match($regex, $before . str_repeat($character, 64) . "\x01" . $after) === false
+                        && in_array(preg_last_error(), [PREG_BACKTRACK_LIMIT_ERROR, PREG_RECURSION_LIMIT_ERROR, PREG_JIT_STACKLIMIT_ERROR], true)
+                    ) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        } finally {
+            restore_error_handler();
+            ini_set('pcre.backtrack_limit', $limit);
         }
     }
 

@@ -140,6 +140,15 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endfor %}
     ];
 {% endif %}
+{% if params|filter(param => param.readOnly) is not empty %}
+
+    /** readOnly names: the hydrator still fills them from a request, so drop these keys first (README.yii3). */
+    public const array OPENAPI_READ_ONLY = [
+{% for param in params|filter(param => param.readOnly) %}
+        '{{ param.openApiName|php_string }}',
+{% endfor %}
+    ];
+{% endif %}
 
     /** OpenAPI name => the `format` its temporal value is written back as. */
 {% if temporalParams is empty %}

@@ -1119,11 +1119,21 @@ final class SchemaShapes
      * separator: a reader sees no boundary there either. Two names that meet afterwards are a collision
      * like any other. The wire name keeps them; it is data.
      *
+     * Every other character outside ASCII that is not a letter, a digit or a mark becomes a space — a
+     * word boundary, as an ASCII separator is. PHP takes any byte above 0x7F in an identifier, so U+2028
+     * made `$code<U+2028>Injected` a property that displays as two lines, U+00A0 one that reads as two
+     * words, and U+2212 MINUS SIGN `$total−discount` one that reads as a subtraction.
+     *
      * Text that is not UTF-8 cannot be read character by character, so every non-ASCII byte goes.
      */
     public function withoutFormatCharacters(string $name): string
     {
-        return preg_replace('/\p{Cf}+/u', '', $name) ?? (string)preg_replace('/[\x80-\xFF]+/', '', $name);
+        $withoutFormat = preg_replace('/\p{Cf}+/u', '', $name);
+        if ($withoutFormat === null) {
+            return (string)preg_replace('/[\x80-\xFF]+/', '', $name);
+        }
+
+        return (string)preg_replace('/[^\x00-\x7F\p{L}\p{N}\p{M}]+/u', ' ', $withoutFormat);
     }
 
     /**

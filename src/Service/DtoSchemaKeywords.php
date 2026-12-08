@@ -147,10 +147,16 @@ final class DtoSchemaKeywords
     /**
      * Whether `$value` is a valid string of `format`. A format with no check here — `password`,
      * `binary`, one this package does not know — accepts every value.
+     *
+     * A format this package checks is a format of TEXT, and bytes that are not UTF-8 are no value of
+     * any of them — a JSON body cannot even carry such a string, a query, header, cookie or form field
+     * can. They are refused here, once, because a check written for text fails OPEN on them: a `/u`
+     * pattern makes `preg_match()` answer false rather than 0, and `/a%FF%0D%0AX:%20y` from a query
+     * string passed as a uri-reference, line break and all.
      */
     public static function isValidStringFormat(string $value, string $format): bool
     {
-        return match ($format) {
+        $valid = match ($format) {
             'date' => self::isValidDateFormat($value),
             'date-time', 'datetime' => self::isValidDateTimeFormat($value),
             'time' => self::isValidTimeFormat($value),
@@ -167,13 +173,25 @@ final class DtoSchemaKeywords
             'json-pointer' => self::isValidJsonPointer($value),
             'relative-json-pointer' => self::isValidRelativeJsonPointer($value),
             'regex' => self::isValidRegexFormat($value),
-            'hostname' => filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false,
+            // ASCII first: the filter asks the C library's `isalnum()`, which under a UTF-8 locale (macOS,
+            // many container images) takes a Latin-1 byte such as `\xE9` for a letter — and under "C" does
+            // not. A hostname is ASCII by definition (RFC 1123); `idn-hostname` is the format for more.
+            'hostname' => preg_match('/^[\x21-\x7E]+$/D', $value) === 1
+                && filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false,
             'idn-hostname' => self::isValidIdnHostname($value),
             'ipv4' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false,
             'ipv6' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false,
             'byte' => self::isValidBase64($value),
-            default => true,
+            default => null,
         };
+
+        // `regex` is the exception: a byte-oriented PCRE pattern is a pattern, and its own check — does it
+        // compile — answers it without a text pattern that could fail open.
+        if ($valid === null || $format === 'regex') {
+            return $valid ?? true;
+        }
+
+        return $valid && preg_match('//u', $value) === 1;
     }
 
     public static function isValidDateFormat(string $value): bool
@@ -248,7 +266,9 @@ final class DtoSchemaKeywords
      */
     public static function isValidUriReference(string $value): bool
     {
-        return preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 1;
+        // `=== 0`, not `!== 1`: on bytes that are not UTF-8 the pattern cannot run and answers false,
+        // which must not read as "no whitespace found".
+        return preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 0;
     }
 
     public static function isValidUriTemplate(string $value): bool
@@ -276,7 +296,8 @@ final class DtoSchemaKeywords
     {
         // RFC 3987 ABSOLUTE IRI: a scheme is required, and a scheme alone ("a:") is not usable.
         // `FILTER_VALIDATE_URL` cannot stand in — it rejects non-ASCII.
-        if ($value === '' || preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 1) {
+        // `!== 0`: a pattern that cannot run (bytes that are not UTF-8) refuses, as a match would.
+        if ($value === '' || preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 0) {
             return false;
         }
 

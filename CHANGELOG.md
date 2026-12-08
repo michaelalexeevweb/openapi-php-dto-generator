@@ -3,6 +3,32 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 4.0.2 — 2026-12-08
+
+- formats refuse non-UTF-8 bytes
+- hostname ASCII on every locale
+- invisible characters escaped in output
+- identifiers drop separators, symbols
+- readOnly in a request: warning
+- catastrophic pattern: warning
+
+**Regenerate after upgrading** (every mode: the validation trait and the DTOs changed).
+
+- every mode: a checked string `format` refuses bytes that are not UTF-8. `uri-reference`,
+  `iri-reference`, `uri-template` and `iri` failed open on them — `?next=/a%FF%0D%0AX:%20y` passed as a
+  uri-reference, line break included. `regex` still takes a byte-oriented pattern.
+- every mode: `hostname` is ASCII. PHP's filter took a Latin-1 byte (`a\xE9.com`) under a UTF-8 locale and
+  refused it under `C`.
+- generator: a bidirectional control, NUL, CR, zero-width or line-separator character from the document is
+  written as an escape — `('a' . "\u{202E}")` in a literal, the escape text in a comment. The value is the
+  same; the file no longer displays other than it runs, nor turns "binary" for git.
+- generator: outside ASCII an identifier keeps letters, digits and marks only; U+2028, NBSP, U+2212 and the
+  like are a word boundary. laravel: a payload shape key with a line break is `array<string, mixed>`.
+- laravel-data, yii3: a `readOnly` property is still filled from a request. Such classes list the names in
+  `OPENAPI_READ_ONLY`, generation warns for every class a request reaches, and both READMEs drop the keys
+  before hydration.
+- generator: a `pattern` that backtracks catastrophically (`(a+)+`) is warned about.
+
 ## 4.0.1 — 2026-12-07
 
 - laravel(-data): `[]` object accepted again

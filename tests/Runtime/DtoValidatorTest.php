@@ -3360,6 +3360,58 @@ final class DtoValidatorTest extends TestCase
         }
     }
 
+    /**
+     * A query, header, cookie or form value can carry bytes that are not UTF-8, and a format check
+     * written for text failed OPEN on them: the `/u` pattern of uri-reference and iri made
+     * `preg_match()` answer false, read as "no whitespace found", so `/next%FF%0D%0ASet-Cookie:…` passed
+     * as a uri-reference, line break and all. Every checked text format refuses such bytes (`regex` takes a byte-oriented pattern, see above); an unchecked one
+     * (`binary`, `password`) still accepts them.
+     */
+    public function testEveryCheckedFormatRefusesBytesThatAreNotUtf8(): void
+    {
+        $formats = [
+            'date', 'date-time', 'time', 'email', 'idn-email', 'uuid', 'uri', 'iri', 'uri-reference', 'iri-reference',
+            'uri-template', 'duration', 'json-pointer', 'relative-json-pointer', 'hostname', 'idn-hostname',
+            'ipv4', 'ipv6', 'byte',
+        ];
+        $values = ["/next\xFF\r\nSet-Cookie: a=b", "http://a.example/\xFF\r\n", "\xFF", "a\xFF", "a@\xFF.example", "\xFFexample.com", "/\xFF\x00"];
+        foreach ($formats as $format) {
+            foreach ($values as $value) {
+                $this->assertNotEmpty(
+                    actual: $this->validator->validate('u', $value, ['type' => 'string', 'format' => $format]),
+                    message: sprintf('format %s accepted %s', $format, bin2hex($value)),
+                );
+            }
+        }
+        $this->assertSame(expected: [], actual: $this->validator->validate('u', "\xFF\x00", ['type' => 'string', 'format' => 'binary']));
+        $this->assertSame(expected: [], actual: $this->validator->validate('u', '/a?b#c', ['type' => 'string', 'format' => 'uri-reference']));
+        $this->assertSame(expected: [], actual: $this->validator->validate('u', 'http://пример.рф/', ['type' => 'string', 'format' => 'iri']));
+    }
+
+    /**
+     * `FILTER_VALIDATE_DOMAIN` asks the C library's `isalnum()`, which under a UTF-8 locale takes a
+     * Latin-1 byte for a letter: `a\xE9.com` was a hostname on macOS and in many container images, and
+     * not under the "C" locale. A hostname is ASCII; the answer no longer depends on the machine.
+     */
+    public function testFormatHostnameIsAsciiWhateverTheLocale(): void
+    {
+        $previous = setlocale(LC_CTYPE, '0');
+        try {
+            foreach (['C.UTF-8', 'en_US.UTF-8', 'C'] as $locale) {
+                setlocale(LC_CTYPE, $locale);
+                foreach (["a\xE9.com", "\xFF", 'ex ample.com'] as $value) {
+                    $this->assertNotEmpty(
+                        actual: $this->validator->validate('h', $value, ['type' => 'string', 'format' => 'hostname']),
+                        message: sprintf('%s: hostname accepted %s', $locale, bin2hex($value)),
+                    );
+                }
+                $this->assertSame(expected: [], actual: $this->validator->validate('h', 'ex-ample.com', ['type' => 'string', 'format' => 'hostname']));
+            }
+        } finally {
+            setlocale(LC_CTYPE, is_string($previous) ? $previous : 'C');
+        }
+    }
+
     public function testFormatUriReferenceRejectsWhitespaceAndControl(): void
     {
         $this->assertNotEmpty(

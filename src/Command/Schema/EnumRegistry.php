@@ -568,7 +568,7 @@ final class EnumRegistry
             return PhpEmission::numericLiteral($value);
         }
 
-        $escaped = $this->emission->escapeSingleQuoted((string)$value);
+        $escaped = PhpEmission::escapeSingleQuoted((string)$value);
         return "'" . $escaped . "'";
     }
 }

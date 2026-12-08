@@ -623,11 +623,25 @@ keyword asks for and was dropped.
 ## `readOnly` inside `required`
 
 A `readOnly` property is server-owned: it is already in `OPENAPI_WRITE_ONLY`, the list of names
-`getData()` does not write out. The hydrator still fills it from a request, so do not trust its getter on
-input. Listing it under `required` puts that requirement on the RESPONSE
+`getData()` does not write out. The hydrator still fills it from a request, so drop it first — see
+[readOnly fields in a request](#readonly-fields-in-a-request). Listing it under `required` puts that requirement on the RESPONSE
 alone — OpenAPI is explicit — so the property is typed nullable and its name is taken out of the
 interpreter's `required` list. Until 2.15.36 the emitted class contradicted itself: it refused to read
 the field from a request and then demanded the field be there.
+
+## readOnly fields in a request
+
+The hydrator fills every declared property, a `readOnly` one too, so a client can send `id`. The class is
+the response as well, so the generator keeps the property, warns, and lists the names in
+`OPENAPI_READ_ONLY`. Drop them from the data before hydration; a nested class has its own list:
+
+```php
+$data = array_diff_key((array)$request->getParsedBody(), array_flip(Widget::OPENAPI_READ_ONLY));
+if (is_array($data['part'] ?? null)) {
+    $data['part'] = array_diff_key($data['part'], array_flip(Part::OPENAPI_READ_ONLY));
+}
+$widget = $hydrator->create(Widget::class, $data);
+```
 
 ## Building a response
 

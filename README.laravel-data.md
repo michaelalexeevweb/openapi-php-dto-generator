@@ -533,8 +533,8 @@ All measured and pinned; the full table with reasons is in
   `cast_and_transform_iterables` on, as ATOM rather than the schema's `Y-m-d`. A backed enum encodes as
   its value either way, which is why the two are treated differently. The wire form is unaffected; see
   [Temporal container items](README.support-matrix.md#temporal-container-items);
-- echoes a `readOnly` property the client sent — `#[Hidden]` is an exact counterpart to `writeOnly` and
-  there is none for `readOnly`;
+- fills a `readOnly` property the client sent — `#[Hidden]` is an exact counterpart to `writeOnly` and
+  there is none for `readOnly`; drop such keys first, see [readOnly fields in a request](#readonly-fields-in-a-request);
 - writes `toArray()` in the schema's order, as the other modes do, by declaring the properties above
   the constructor in that order where it differs from the constructor's (required arguments first, as
   PHP needs) — laravel-data writes keys in declaration order. One shape keeps the constructor's order: a
@@ -575,6 +575,20 @@ Apart from the verdicts listed above, the validation vocabulary is identical to 
 including `additionalProperties: false` on a DTO-shaped schema, which the two hydrating modes cannot
 see at all.
 
+
+## readOnly fields in a request
+
+laravel-data fills every declared property from the request, a `readOnly` one too, so a client can send
+`id`. The class is the response as well, so the generator keeps the property, warns, and lists the names
+in `OPENAPI_READ_ONLY`. Drop them before `from()`; a nested class has its own list:
+
+```php
+$request->replace($request->except([
+    ...Widget::OPENAPI_READ_ONLY,
+    ...array_map(static fn(string $name): string => 'part.' . $name, Part::OPENAPI_READ_ONLY),
+]));
+$widget = Widget::from($request);
+```
 
 ## Testing generated classes without a Laravel application
 

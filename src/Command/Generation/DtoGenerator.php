@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Command\Generation;
 use FilesystemIterator;
 use LogicException;
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\EmittedTextSafety;
 use OpenapiPhpDtoGenerator\Command\Emit\LaravelPropertyRules;
 use OpenapiPhpDtoGenerator\Command\Emit\LaravelValidationRules;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
@@ -922,7 +923,7 @@ final class DtoGenerator
         $this->unions = new UnionModel(config: $this->config, run: $this->run, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier);
         $this->nested = new NestedContainerValidation(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, schemaClassifier: $this->schemaClassifier);
         $this->constraints = new ConstraintExtractor(config: $this->config, run: $this->run, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
-        $this->details = new PropertyDetails(config: $this->config, run: $this->run, documents: $this->documents, emission: $this->emission, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, schemaClassifier: $this->schemaClassifier);
+        $this->details = new PropertyDetails(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, schemaClassifier: $this->schemaClassifier);
         $this->types = new TypeResolver(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, constraints: $this->constraints, details: $this->details, schemaClassifier: $this->schemaClassifier);
         $this->interpreter = new SchemaInterpreterRenderer(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier);
         $this->parts = new DtoParts(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types);
@@ -1110,6 +1111,7 @@ final class DtoGenerator
             $this->warnAboutUnionBodyWithoutEntryPoint($className);
         }
         $this->warnAboutValueUnionBodies();
+        $this->warnAboutHydratedReadOnlyProperties();
 
         foreach ($this->run->enumSchemas as $enumName => $enumDefinition) {
             $namespace = $this->run->enumNamespaces[$enumName] ?? $this->run->baseNamespace;
@@ -1357,6 +1359,13 @@ final class DtoGenerator
     private function publishGeneratedFiles(array $files, array $ownedDirectories): void
     {
         $this->warnAboutReplacedModes($files);
+        // Document text in a literal or a comment keeps its value, never a character that changes
+        // what a reviewer of the file sees (a bidirectional control, a NUL that makes git call it binary).
+        foreach ($files as $path => $content) {
+            if (str_ends_with($path, '.php')) {
+                $files[$path] = EmittedTextSafety::apply($content);
+            }
+        }
         if (!$this->deferOutputPublication) {
             (new GeneratedFilePublisher())->publish(
                 files: $files,
@@ -1669,6 +1678,52 @@ final class DtoGenerator
         }
         if ($warning !== null) {
             $this->run->warnOnce($warning);
+        }
+    }
+
+    /**
+     * laravel-data and the yii3 hydrator fill every declared property from a request, a `readOnly` one
+     * included, so a client can set `id` or `role` there. The class stays one class — it is the response
+     * too — and the fix is the application's: drop `OPENAPI_READ_ONLY` before hydration (README recipe).
+     * Named for every class a request payload reaches, nested ones included.
+     */
+    private function warnAboutHydratedReadOnlyProperties(): void
+    {
+        $readme = match ($this->config->mode) {
+            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => 'README.laravel-data.md',
+            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => 'README.yii3.md',
+            default => null,
+        };
+        if ($readme === null) {
+            return;
+        }
+
+        $queue = array_keys($this->run->requestPayloadClasses);
+        $seen = array_fill_keys($queue, true);
+        while ($queue !== []) {
+            $className = array_pop($queue);
+            $readOnly = [];
+            foreach ($this->types->getSchemaProperties($className) as $property) {
+                if (($property['readOnly'] ?? false) === true) {
+                    $readOnly[] = $property['openApiName'];
+                }
+                foreach ($this->emission->generatedClassesNamedByType($property['type']) as $nested) {
+                    if (!array_key_exists($nested, $seen) && array_key_exists($nested, $this->run->dtoSchemas)) {
+                        $seen[$nested] = true;
+                        $queue[] = $nested;
+                    }
+                }
+            }
+            if ($readOnly !== []) {
+                $this->run->warnOnce(sprintf(
+                    '%s reaches a request, and its readOnly %s %s still filled from the client there; drop %s::OPENAPI_READ_ONLY before hydration (%s, "readOnly fields in a request").',
+                    $className,
+                    count($readOnly) === 1 ? 'property' : 'properties',
+                    implode(', ', array_map(static fn(string $name): string => '"' . $name . '"', $readOnly)) . (count($readOnly) === 1 ? ' is' : ' are'),
+                    $className,
+                    $readme,
+                ));
+            }
         }
     }
 

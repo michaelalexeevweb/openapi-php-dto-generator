@@ -1621,7 +1621,7 @@ final class RuntimeEmitter implements ModeEmitter
         }
 
         if (is_string($value)) {
-            $escaped = $this->emission->escapeSingleQuoted($value);
+            $escaped = PhpEmission::escapeSingleQuoted($value);
             return "'" . $escaped . "'";
         }
 
@@ -1631,7 +1631,7 @@ final class RuntimeEmitter implements ModeEmitter
             foreach ($value as $key => $item) {
                 $itemLiteral = $this->renderPhpLiteral($item);
                 if (is_string($key)) {
-                    $escapedKey = $this->emission->escapeSingleQuoted($key);
+                    $escapedKey = PhpEmission::escapeSingleQuoted($key);
                     $items[] = "'" . $escapedKey . "' => " . $itemLiteral;
                     continue;
                 }

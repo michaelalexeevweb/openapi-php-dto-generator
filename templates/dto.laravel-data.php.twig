@@ -250,6 +250,15 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
     public const array OPENAPI_UNION_MEMBERS = [];
 
 {% endif %}
+{% if params|filter(param => param.readOnly) is not empty %}
+    /** readOnly names: laravel-data still fills them from a request, so drop these keys first (README.laravel-data). */
+    public const array OPENAPI_READ_ONLY = [
+{% for param in params|filter(param => param.readOnly) %}
+        '{{ param.openApiName|php_string }}',
+{% endfor %}
+    ];
+
+{% endif %}
 {% if interpreterConstsBlock is not empty %}
 {{ interpreterConstsBlock|raw }}
 

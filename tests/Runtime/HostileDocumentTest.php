@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
+use BackedEnum;
 use FilesystemIterator;
 use OpenapiPhpDtoGenerator\Command\GeneratedFilePublisher;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
@@ -139,6 +140,96 @@ final class HostileDocumentTest extends TestCase
         }
         $this->assertArrayHasKey(key: '$isAdmin', array: $identifiers);
         $this->assertArrayHasKey(key: '$имя', array: $identifiers);
+    }
+
+    /**
+     * Document text in a string literal or a comment was written byte for byte. A bidirectional control
+     * reorders the rest of its line on screen (Trojan Source), so the generated code a pull request shows
+     * is not the code that runs; a NUL makes git call the whole file binary and hides its diff; U+2028 in
+     * a Laravel payload shape key started a docblock line of its own — `@var …` read as a tag. Every
+     * generated file is now free of such characters, and every value still holds them: the literal spells
+     * the character as an escape (`('a' . "\u{202E}")`), the comment writes the escape out.
+     */
+    #[DataProvider('modeProvider')]
+    public function testInvisibleCharactersKeepTheirValueAndNeverReachTheFile(GenerationMode $mode): void
+    {
+        $hidden = "\u{202E}\u{2066}\u{2028}\u{200B}\u{FEFF}\r\x00\x0B\u{0085}";
+        $directory = $this->generate(
+            spec: self::document(schemas: [
+                'Tone' => ['type' => 'string', 'enum' => ['plain', "dusk{$hidden}end", "it's\\{$hidden}"]],
+                'Widget' => [
+                    'type' => 'object',
+                    'description' => "about{$hidden}" . self::INJECTED_TAG,
+                    'properties' => [
+                        "code\u{2028}" . self::INJECTED_TAG . "\u{2029}" => ['type' => 'string'],
+                        "price\u{2212}tax" => ['type' => 'integer'],
+                        "wide\u{00A0}name" => ['type' => 'string'],
+                        'label' => [
+                            'type' => 'string',
+                            'pattern' => "^x(?:{$hidden})?y$",
+                            'default' => "x{$hidden}y",
+                            'description' => "label{$hidden}text",
+                        ],
+                        'tone' => ['$ref' => '#/components/schemas/Tone'],
+                    ],
+                ],
+            ]),
+            mode: $mode,
+        );
+
+        $identifiers = [];
+        foreach ($this->phpFiles($directory) as $file) {
+            $source = (string)file_get_contents($file);
+            $this->assertDoesNotMatchRegularExpression(
+                pattern: '/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]|\xE2\x80[\x8B-\x8F\xA8-\xAE]|\xE2\x81[\xA0-\xA9]|\xEF\xBB\xBF/',
+                string: $source,
+                message: sprintf('%s mode: %s carries an invisible or reordering character as it is', $mode->value, basename($file)),
+            );
+            foreach (token_get_all($source) as $token) {
+                if (is_array($token) && in_array($token[0], [T_VARIABLE, T_STRING], true)) {
+                    // Outside ASCII an identifier holds letters, digits and marks only: no separator,
+                    // space or symbol that makes one name read as two, or as an expression.
+                    $this->assertDoesNotMatchRegularExpression(
+                        pattern: '/[^\x00-\x7F\p{L}\p{N}\p{M}]/u',
+                        string: $token[1],
+                        message: sprintf('%s mode: %s declares the identifier %s', $mode->value, basename($file), json_encode($token[1])),
+                    );
+                    $identifiers[$token[1]] = true;
+                }
+            }
+        }
+        $this->assertArrayHasKey(key: '$priceTax', array: $identifiers);
+        foreach ($this->docCommentLines($directory) as $file => $line) {
+            $this->assertStringStartsNotWith(
+                prefix: self::INJECTED_TAG,
+                string: $line,
+                message: sprintf('%s mode: %s carries a docblock tag the document injected', $mode->value, $file),
+            );
+        }
+
+        require_once $directory . '/Tone.php';
+        /** @var class-string<BackedEnum> $tone */
+        $tone = $this->fqcn(directory: $directory, className: 'Tone');
+        $this->assertSame(
+            expected: ['plain', "dusk{$hidden}end", "it's\\{$hidden}"],
+            actual: array_map(static fn(BackedEnum $case): int|string => $case->value, $tone::cases()),
+        );
+
+        if ($mode === GenerationMode::Laravel) {
+            // Escaped, the key would no longer be the wire name it types: the shape is the wider one.
+            $this->assertStringContainsString(
+                needle: '@phpstan-type WidgetPayload array<string, mixed>',
+                haystack: (string)file_get_contents($directory . '/Widget.php'),
+            );
+        }
+        if ($mode === GenerationMode::Runtime) {
+            require_once $directory . '/Widget.php';
+            $widget = $this->fqcn(directory: $directory, className: 'Widget');
+            /** @var array<string, array<string, mixed>> $constraints */
+            $constraints = call_user_func([$widget, 'getConstraints']);
+            $this->assertSame(expected: "^x(?:{$hidden})?y$", actual: $constraints['label']['pattern'] ?? null);
+            $this->assertSame(expected: "x{$hidden}y", actual: (new $widget())->getLabel());
+        }
     }
 
     /**

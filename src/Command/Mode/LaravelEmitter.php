@@ -331,9 +331,15 @@ final class LaravelEmitter implements ModeEmitter
                 'params' => $params,
                 'toArrayParams' => $this->parts->inSchemaOrder($className, $params),
                 'payloadAlias' => $this->laravelPayloadAlias($className),
-                // A key holding `*/` would close the docblock the shape sits in; such a payload is the wider
+                // A key holding `*/` would close the docblock the shape sits in, and one holding a line
+                // break — U+2028 and NEL included, which a phpDoc parser splits on — would start a docblock
+                // line of its own, read as a tag when it begins with `@`; such a payload is the wider
                 // `array<string, mixed>`.
-                'payloadShape' => array_filter(array_column($properties, 'openApiName'), static fn(string $name): bool => str_contains($name, '*/')) !== []
+                'payloadShape' => array_filter(
+                    array: array_column($properties, 'openApiName'),
+                    callback: static fn(string $name): bool => str_contains($name, '*/')
+                        || preg_match('/[\n\v\f\r]|\xC2\x85|\xE2\x80[\xA8\xA9]/', $name) === 1,
+                ) !== []
                     ? 'array<string, mixed>'
                     : $this->laravelPayloadShape(
                         entries: $payloadEntries,
@@ -2014,7 +2020,7 @@ final class LaravelEmitter implements ModeEmitter
             implode(', ', $arms),
             // Inside the single-quoted sprintf format: quote-escaped, and `%` doubled so a name like
             // `rate%` stays text instead of becoming a conversion sprintf has no argument for.
-            str_replace('%', '%%', $this->emission->escapeSingleQuoted($propertyName)),
+            str_replace('%', '%%', PhpEmission::escapeSingleQuoted($propertyName)),
             $rawAccess,
             $this->emission->phpStringLiteral($propertyName),
         );

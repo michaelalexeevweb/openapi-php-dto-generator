@@ -115,6 +115,31 @@ final class InterpreterOracleTest extends TestCase
     }
 
     /**
+     * The traits copy the kernel's format checks, so they failed open with it: on bytes that are not
+     * UTF-8 the `/u` pattern of uri-reference and iri made `preg_match()` answer false, read as "no
+     * whitespace", and a form or query value `/a\xFF\r\nX: y` passed the trait as it passed runtime.
+     * Agreement with runtime would not catch that — both were wrong — so every trait is asked for the
+     * refusal itself, and for the plain value it still accepts.
+     */
+    public function testEveryTraitRefusesAFormatValueThatIsNotUtf8(): void
+    {
+        $refusals = [];
+        foreach (array_keys(self::TRAITS) as $mode) {
+            $walker = self::walker($mode);
+            foreach (['uri-reference' => '/a?b#c', 'iri-reference' => '/a?b#c', 'iri' => 'http://пример.рф/', 'hostname' => 'ex-ample.com'] as $format => $valid) {
+                $schema = ['type' => 'string', 'format' => $format];
+                $this->assertSame(expected: [], actual: $walker->walk($valid, $schema), message: "{$mode}: {$format} refuses {$valid}");
+                foreach (["/a\xFF\r\nX: y", "http://a.example/\xFF\r\n", "a\xE9.com"] as $value) {
+                    if ($walker->walk($value, $schema) === []) {
+                        $refusals[] = sprintf('%s: %s accepted %s', $mode, $format, bin2hex($value));
+                    }
+                }
+            }
+        }
+        $this->assertSame(expected: [], actual: $refusals, message: implode("\n", $refusals));
+    }
+
+    /**
      * `idn-hostname` converts through `idn_to_ascii()`, which ext-intl or symfony/polyfill-intl-idn
      * provides — and a consumer may have neither. Both interpreters must then read a hostname the same
      * way: runtime falls back to a per-label check, and the emitted trait refused every value. The suite

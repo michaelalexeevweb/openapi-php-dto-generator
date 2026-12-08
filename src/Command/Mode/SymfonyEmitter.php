@@ -1402,13 +1402,13 @@ PHP;
                 $this->emission->appendImportForClass($imports, $mappedClass, $namespace, $className);
                 $entries[] = sprintf(
                     "'%s' => %s::class",
-                    $this->emission->escapeSingleQuoted((string)$discriminatorValue),
+                    PhpEmission::escapeSingleQuoted((string)$discriminatorValue),
                     $this->emission->formatClassNameForNamespace($mappedClass, $namespace),
                 );
             }
             $discriminatorMap = sprintf(
                 "#[\\Symfony\\Component\\Serializer\\Attribute\\DiscriminatorMap(typeProperty: '%s', mapping: [%s])]",
-                $this->emission->escapeSingleQuoted($discriminator['propertyName']),
+                PhpEmission::escapeSingleQuoted($discriminator['propertyName']),
                 implode(', ', $entries),
             );
         }
