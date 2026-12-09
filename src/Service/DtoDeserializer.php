@@ -1526,15 +1526,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // anything is built. See {@see judgeRequestByWireSchema()}.
         $outerJudged = $this->judgedByWireSchema;
         $judgesTheRequest = $request !== null && is_callable([$dtoClass, 'getOpenApiRequestSchema']);
-        // A body-only class posted as a form: its fields arrive as text, as parameters do, and are judged
-        // the same way. Not with an upload among them: a file is no JSON value the schema could describe.
-        $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema'])
-            && $request->files->count() === 0
-            && in_array(
-                needle: strtolower(trim(explode(';', (string)$request->headers->get('Content-Type', ''))[0])),
-                haystack: ['application/x-www-form-urlencoded', 'multipart/form-data'],
-                strict: true,
-            );
+        // A body-only class the JSON judgement did not settle: posted as a form or multipart — its fields
+        // arrive as text, as parameters do, an upload as a file — or a JSON body some of whose properties
+        // the query string or the form fields supply. Judged the same way, over the values each source gave.
+        $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema']);
         if (!$this->judgedByWireSchema && ($judgesTheRequest || $judgesTheForm)) {
             $wireErrors = $this->judgeRequestByWireSchema(dtoClass: $dtoClass, params: $classMeta['params'], decodedParams: $decodedParams, keyedByPhpName: $judgesTheRequest);
             if ($wireErrors !== []) {

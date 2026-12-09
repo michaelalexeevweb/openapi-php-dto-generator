@@ -62,6 +62,26 @@ final class WireSchema
     }
 
     /**
+     * {@see judgesTheBodyOf()} for runtime mode, whose deserializer judges a multipart body too: a file is a
+     * value there (`format: binary`, the bytes of a part), read from the request's uploads.
+     */
+    public function judgesTheRuntimeBodyOf(string $className): bool
+    {
+        // A class written for an inline schema too: deserializeValue(), a list or a stream of it is judged by it.
+        if (!array_key_exists($className, $this->run->dtoSchemas) || array_key_exists($className, $this->run->parameterPayloadClasses)) {
+            return false;
+        }
+        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        foreach (is_array($properties) ? $properties : [] as $property) {
+            if (is_array($property) && array_key_exists('x-parameter-in', $property)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether a union component's interface carries its wire schema (`OPENAPI_UNION_WIRE_SCHEMA`): a value that
      * IS the union — a body, a list item, a stream record — is judged by it before a member is built. Not
      * with a file anywhere in it: that is a multipart part, which the wire schema does not describe.

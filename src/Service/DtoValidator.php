@@ -1809,7 +1809,8 @@ final class DtoValidator implements DtoValidatorInterface
             // A number past the float range decodes to INF, which no JSON encoder writes back: a
             // property's own check refuses it (DtoDeserializer), a branch or item of a union reaches only here.
             'number' => is_int($value) || (is_float($value) && is_finite($value)) || ($value instanceof BackedEnum && is_int($value->value)),
-            'string' => is_string($value) || ($value instanceof BackedEnum && is_string($value->value)),
+            // An uploaded file is the string of bytes a multipart part carries (`format: binary`).
+            'string' => is_string($value) || $value instanceof File || ($value instanceof BackedEnum && is_string($value->value)),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
             // A map (type: object + additionalProperties) is held as a PHP array. When its keys are

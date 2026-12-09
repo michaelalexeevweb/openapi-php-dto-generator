@@ -537,7 +537,7 @@ final class RuntimeEmitter implements ModeEmitter
             'fastHydrator' => $fastHydrator,
             // The schema the body is judged by before anything is built — see `WireSchema`. A component
             // only: an operation's request class also reads parameters, which this schema does not hold.
-            'wireSchema' => $this->wire->judgesTheBodyOf($className)
+            'wireSchema' => $this->wire->judgesTheRuntimeBodyOf($className)
                 ? $this->renderPhpLiteral($this->wire->of($className))
                 : null,
             // The same, for a class that reads parameters: judged over every source's values — see `WireSchema`.
