@@ -126,10 +126,45 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private static array $objectConstraintsCache = [];
 
+    /** The validator a response is judged with: the configured one, reading the JSON as it will be sent. */
+    private ?DtoValidatorInterface $responseValidator = null;
+
     public function __construct(
         ?DtoValidatorInterface $constraintValidator = null,
     ) {
         $this->constraintValidator = $constraintValidator ?? new DtoValidator();
+    }
+
+    /**
+     * The response as it will be sent — the JSON {@see toJson()} writes — judged by the class's wire schema
+     * (`getOpenApiSchema()`), the one schema a request of the class is judged by too. Null for a class without
+     * one, or a DTO that cannot be written (a cycle, a required field never set): those are judged as before,
+     * which names what stops them.
+     *
+     * @return list<string>|null
+     */
+    private function wireVerdictOf(GeneratedDtoInterface $dto): ?array
+    {
+        if (!is_callable([$dto::class, 'getOpenApiSchema'])) {
+            return null;
+        }
+        try {
+            $sent = json_decode($this->toJson($dto), false, 512, JSON_THROW_ON_ERROR);
+        } catch (Throwable) {
+            // Whatever stops the writing — a cycle, an unset required field — the judgement below names.
+            return null;
+        }
+        $this->responseValidator ??= $this->constraintValidator->judgingAResponse();
+        $errors = [];
+        foreach ($this->responseValidator->validate('body', $sent, ['x-php-schema-of' => $dto::class]) as $error) {
+            // Each field named as every other message of this class names one: `field "name"`.
+            $named = (string)preg_replace('/^body\.([^.\[\s]+)/', 'field "$1"', $error);
+            $errors[] = str_starts_with($named, 'field "')
+                ? DtoServiceSupport::finalizeMessage($named, 'field "')
+                : DtoServiceSupport::finalizeMessage($named);
+        }
+
+        return $errors;
     }
 
     private function fieldValidator(): DtoValidatorInterface
@@ -335,6 +370,10 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     public function validate(GeneratedDtoInterface $dto): array
     {
+        $verdict = $this->wireVerdictOf($dto);
+        if ($verdict !== null) {
+            return $verdict;
+        }
         $visited = [];
 
         // Finalised HERE, at the one exit, rather than at the dozen places that build a message.

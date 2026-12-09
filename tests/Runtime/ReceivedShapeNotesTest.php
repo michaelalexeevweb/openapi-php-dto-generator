@@ -70,9 +70,12 @@ final class ReceivedShapeNotesTest extends TestCase
         $dto = (new DtoDeserializer())->deserialize(request: self::jsonRequest('{"lid":{"tail":"a","ear":1}}'), dtoClass: $class);
         $normalizer = new DtoNormalizer();
 
-        $this->assertSame([], $normalizer->validate(dto: $dto));
-        // The box rebuilt around a copy of the lid it was sent.
-        $this->assertSame([], $normalizer->validate(dto: new $class(lid: clone $dto->getLid())));
+        // 5.0: a response is judged as it is sent, and the lid cannot hold `ear`: what it writes lacks it. The
+        // box read from the request passed its judgement there, and `validateAndNormalizeToJson()` takes it.
+        $this->assertSame(['field "lid".ear is required.'], $normalizer->validate(dto: $dto));
+        $this->assertSame('{"lid":{"tail":"a"}}', $normalizer->validateAndNormalizeToJson(dto: $dto));
+        // The box rebuilt around a copy of the lid it was sent is a response of its own.
+        $this->assertSame(['field "lid".ear is required.'], $normalizer->validate(dto: new $class(lid: clone $dto->getLid())));
         // A lid built by hand was never sent the key: refused as before.
         $lidClass = $namespace . '\Lid';
         $this->assertNotSame([], $normalizer->validate(dto: new $class(lid: new $lidClass(tail: 'a'))));

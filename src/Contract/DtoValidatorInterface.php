@@ -58,4 +58,10 @@ interface DtoValidatorInterface
      * what a query, path, header, cookie or form value is judged with: each arrives as text.
      */
     public function readingScalarsFromStrings(): self;
+
+    /**
+     * A copy that judges a response as it will be sent — the JSON `DtoNormalizer` writes — by the class's wire
+     * schema: as {@see judgingTheWire()} does, a `writeOnly` property not required.
+     */
+    public function judgingAResponse(): self;
 }

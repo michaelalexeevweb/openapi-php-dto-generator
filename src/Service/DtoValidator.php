@@ -139,6 +139,11 @@ final class DtoValidator implements DtoValidatorInterface
     private bool $judgesTheWire = false;
 
     /**
+     * Whether the value is a response on its way out — see {@see judgingAResponse()}.
+     */
+    private bool $judgesAResponse = false;
+
+    /**
      * Whether a string is read as the scalar the schema asks for — see {@see readingScalarsFromStrings()}.
      */
     private bool $scalarsFromStrings = false;
@@ -214,6 +219,19 @@ final class DtoValidator implements DtoValidatorInterface
     {
         $reading = clone $this;
         $reading->scalarsFromStrings = true;
+
+        return $reading;
+    }
+
+    /**
+     * This validator for a response as it will be sent — the JSON `DtoNormalizer` writes, judged by the
+     * class's wire schema: {@see judgingTheWire()}, and a `writeOnly` property is not required, since a
+     * response leaves it out.
+     */
+    public function judgingAResponse(): self
+    {
+        $reading = $this->judgingTheWire();
+        $reading->judgesAResponse = true;
 
         return $reading;
     }
@@ -2000,6 +2018,11 @@ final class DtoValidator implements DtoValidatorInterface
         if (is_array($constraints['required'] ?? null)) {
             foreach ($constraints['required'] as $requiredProp) {
                 if (!is_string($requiredProp)) {
+                    continue;
+                }
+                // A response leaves out what is `writeOnly` (OpenAPI: "SHOULD NOT be sent as part of the
+                // response"), so it is not required there.
+                if ($this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['writeOnly'] ?? false) === true) {
                     continue;
                 }
                 if (!array_key_exists($requiredProp, $value) && !array_key_exists($requiredProp, $undeclaredKeysSent)) {

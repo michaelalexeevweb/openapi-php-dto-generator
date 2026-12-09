@@ -1431,6 +1431,11 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             {
                 return $this;
             }
+
+            public function judgingAResponse(): DtoValidatorInterface
+            {
+                return $this;
+            }
         };
         $strict = new class implements DtoValidatorInterface {
             public function validate(string $subject, mixed $value, array $constraints): array
@@ -1459,6 +1464,11 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             }
 
             public function readingScalarsFromStrings(): DtoValidatorInterface
+            {
+                return $this;
+            }
+
+            public function judgingAResponse(): DtoValidatorInterface
             {
                 return $this;
             }
@@ -1549,6 +1559,13 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             public function readingScalarsFromStrings(): DtoValidatorInterface
             {
                 $this->calls[] = 'readingScalarsFromStrings';
+
+                return $this;
+            }
+
+            public function judgingAResponse(): DtoValidatorInterface
+            {
+                $this->calls[] = 'judgingAResponse';
 
                 return $this;
             }
@@ -6030,11 +6047,9 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             message: 'the list is reindexed, the map keeps its keys and their order',
         );
 
-        // The report is not silenced by the fix: it reads the property, which still has the gap.
-        $this->assertSame(
-            expected: ['field "tags" must be a JSON array (list with sequential keys), got an associative array.'],
-            actual: (new DtoNormalizer())->validate($dto),
-        );
+        // 5.0: a response is judged as it is sent (`DtoNormalizer::validate()` reads the JSON it writes), and
+        // it is sent as a list.
+        $this->assertSame(expected: [], actual: (new DtoNormalizer())->validate($dto));
     }
 
     /**
