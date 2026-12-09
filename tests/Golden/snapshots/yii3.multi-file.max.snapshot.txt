@@ -1,4 +1,4 @@
-# yii3 mode — 14 files, 6243 lines
+# yii3 mode — 14 files, 6255 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -2760,6 +2760,12 @@ trait OpenApiYii3Validation
         }
         foreach (['anyOf', 'oneOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
+                if (
+                    is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
+                    && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
+                ) {
+                    $branch = $branch['x-php-raw-object'];
+                }
                 if (is_array($branch) && $this->validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;
                 }
@@ -5418,6 +5424,12 @@ trait OpenApiYii3Validation
         }
         foreach (['anyOf', 'oneOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
+                if (
+                    is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
+                    && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
+                ) {
+                    $branch = $branch['x-php-raw-object'];
+                }
                 if (is_array($branch) && $this->validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;
                 }

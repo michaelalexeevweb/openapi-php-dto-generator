@@ -6690,4 +6690,54 @@ final class ValidationParityContinuedTest extends TestCase
             $this->assertSame(expected: $json, actual: $this->writtenBack($mode, $spec, 'bound map wrapped in allOf', $json));
         }
     }
+
+    /**
+     * A union of objects in a property's `allOf`, beside an object member: one class whose object is one
+     * of the branches. Runtime kept the union inside the `allOf` — the keys only its branches name were
+     * not declared, dropped on hydration — and checked its `$ref` branch as "is that class" on the object
+     * it had hydrated as another: the valid `{"a": 1, "x": 1}` refused, "must be Two".
+     *
+     * @param array<string, mixed> $property
+     */
+    #[DataProvider('unionBesideAnObjectInAnAllOf')]
+    public function testAUnionBesideAnObjectInAnAllOfJudgesThatObject(array $property): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => [
+                'One' => ['type' => 'object', 'properties' => ['a' => ['type' => 'integer']]],
+                'Two' => ['type' => 'object', 'required' => ['x'], 'properties' => ['x' => ['type' => 'integer']]],
+                'Probe' => ['type' => 'object', 'required' => ['f'], 'properties' => ['f' => $property]],
+            ]],
+        ];
+        $key = 'union beside object ' . md5((string)json_encode($property));
+        foreach (GenerationMode::cases() as $mode) {
+            foreach (
+                [
+                    ['{"f":{"a":1,"x":1}}', '{"f":{"a":1}}'],
+                    ['{"f":{"a":1,"b":1,"y":1}}', '{"f":{"a":1,"x":1,"y":1}}'],
+                ] as [$valid, $invalid]
+            ) {
+                $this->assertSame(
+                    expected: ['valid' => true, 'invalid' => false],
+                    actual: $this->verdict($mode, $spec, $key, $valid, $invalid),
+                    message: $mode->value . ': ' . $valid . ' / ' . $invalid,
+                );
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, mixed>}>
+     */
+    public static function unionBesideAnObjectInAnAllOf(): iterable
+    {
+        $union = ['oneOf' => [['$ref' => '#/components/schemas/Two'], ['required' => ['y'], 'properties' => ['y' => true]]]];
+        $open = ['allOf' => [['$ref' => '#/components/schemas/One'], ['properties' => ['b' => true]], $union]];
+        yield 'inside the allOf' => [$open];
+        yield 'inside the allOf, closed' => [[...$open, 'unevaluatedProperties' => false]];
+        yield 'beside the allOf' => [['allOf' => [['$ref' => '#/components/schemas/One'], ['properties' => ['b' => true]]], ...$union]];
+    }
 }

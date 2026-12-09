@@ -35,6 +35,26 @@ final class SchemaNormalizerTest extends TestCase
     {
         $teal = ['Teal' => ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']]]];
 
+        $branches = [['$ref' => self::REF . 'Teal'], ['required' => ['tag'], 'properties' => ['tag' => true]]];
+        yield 'rule 10: a union of objects beside an object member moves beside the allOf' => [
+            '3.1.0',
+            ['allOf' => [['$ref' => self::REF . 'Teal'], ['oneOf' => $branches, 'discriminator' => ['propertyName' => 'tag']]]],
+            ['allOf' => [['$ref' => self::REF . 'Teal']], 'oneOf' => $branches, 'discriminator' => ['propertyName' => 'tag']],
+            $teal,
+        ];
+        yield 'rule 10: a union of scalars stays inside the allOf' => [
+            '3.1.0',
+            ['allOf' => [['$ref' => self::REF . 'Teal'], ['oneOf' => [['type' => 'string'], ['type' => 'integer']]]]],
+            ['allOf' => [['$ref' => self::REF . 'Teal'], ['oneOf' => [['type' => 'string'], ['type' => 'integer']]]]],
+            $teal,
+        ];
+        yield 'rule 10: the keyword already beside the allOf, nothing moves' => [
+            '3.1.0',
+            ['allOf' => [['$ref' => self::REF . 'Teal'], ['oneOf' => $branches]], 'oneOf' => [['required' => ['a']], ['required' => ['b']]]],
+            ['allOf' => [['$ref' => self::REF . 'Teal'], ['oneOf' => $branches]], 'oneOf' => [['required' => ['a']], ['required' => ['b']]]],
+            $teal,
+        ];
+
         yield 'one-member allOf merged with its annotations' => [
             '3.1.0',
             ['description' => 'A shade.', 'allOf' => [['type' => 'string', 'maxLength' => 4]]],

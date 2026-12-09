@@ -1,4 +1,4 @@
-# laravel-data mode — 104 files, 23956 lines
+# laravel-data mode — 104 files, 23962 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -16499,6 +16499,12 @@ trait OpenApiLaravelValidation
         }
         foreach (['anyOf', 'oneOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
+                if (
+                    is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
+                    && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
+                ) {
+                    $branch = $branch['x-php-raw-object'];
+                }
                 if (is_array($branch) && self::validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;
                 }

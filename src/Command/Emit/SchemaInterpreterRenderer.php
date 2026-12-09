@@ -2360,7 +2360,22 @@ PHP;
 
 PHP
                 : '';
-            $sections[] = <<<'PHP'
+            // Symfony: a class branch carrying its schema written out (`x-php-raw-object`) is that schema for
+            // the decoded object the serializer left — as the `oneOf` / `anyOf` checks judge it. Read as the
+            // wrapper, the branch evaluated no key, and a closed object refused the keys its matching
+            // branch declares: `{oneOf: [{$ref: One}, …], unevaluatedProperties: false}` refused `{"b": 1}`.
+            $rawObjectArm = $this->schemaUsesKeyword($constraints, 'x-php-raw-object')
+                ? <<<'PHP'
+                if (
+                    is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
+                    && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof \stdClass)
+                ) {
+                    $branch = $branch['x-php-raw-object'];
+                }
+
+PHP
+                : '';
+            $sections[] = sprintf(<<<'PHP'
 
     /**
      * @param array<string, mixed> $schema
@@ -2376,7 +2391,7 @@ PHP
         }
         foreach (['anyOf', 'oneOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
-                if (is_array($branch) && $this->validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
+%s                if (is_array($branch) && $this->validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;
                 }
             }
@@ -2403,7 +2418,7 @@ PHP
 
         return $branches;
     }
-PHP;
+PHP, $rawObjectArm);
             if ($needsApplicatorItems) {
                 $sections[] = <<<'PHP'
 

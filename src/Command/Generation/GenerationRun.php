@@ -339,6 +339,9 @@ final class GenerationRun
      */
     public array $canonicalSourceFiles = [];
 
+    /** Set once the registered schemas went through `SchemaRegistry::hoistUnionMembersOfComponentAllOf()`. */
+    public bool $allOfUnionsHoisted = false;
+
     /** Set once the registered schemas went through `inlineNullSchemaReferences()`. */
     public bool $referencesNormalized = false;
 

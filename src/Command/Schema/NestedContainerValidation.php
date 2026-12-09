@@ -327,6 +327,13 @@ final class NestedContainerValidation
         }
         $evaluatesInPlace = $this->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
             || $this->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems');
+        // A union beside an `allOf` is no PHP union type: the property is ONE class (the `allOf`), and the
+        // union an assertion on that object (`SchemaNormalizer` rule 10 writes it there). A `$ref` branch
+        // left as "is that class" refused the very object the class hydrated — `{allOf: [{$ref: One}],
+        // oneOf: [{$ref: Two}, …]}` refused `{"a": 1, "x": 1}` as "must be Two".
+        // A discriminated union picks its branch by the tag, not by the branch's keys: spelled out, its
+        // members overlapped and "matched more than one branch".
+        $unionJudgesItsObject = is_array($schema['allOf'] ?? null) && $schema['allOf'] !== [] && !array_key_exists('discriminator', $schema);
         foreach (['oneOf', 'anyOf', 'allOf'] as $unionKey) {
             if (!is_array($schema[$unionKey] ?? null)) {
                 continue;
@@ -340,6 +347,7 @@ final class NestedContainerValidation
                         belowMaterialization: $belowMaterialization
                             || $depth >= 1
                             || $evaluatesInPlace
+                            || ($unionKey !== 'allOf' && $unionJudgesItsObject)
                             || ($unionKey !== 'allOf' && $this->isContainerBranch($branch))
                             || ($unionKey !== 'allOf' && $this->laravelValidatesInlineBranch($branch)),
                         refInlineBudget: $refInlineBudget,

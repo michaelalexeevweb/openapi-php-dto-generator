@@ -1043,6 +1043,9 @@ final class SchemaRegistry
         // Once the stored schemas are normalized (`inlineNullSchemaReferences()`), a schema registered
         // later — an inline object met again while rendering, or for the first time — is normalized
         // the same way, so the same schema compares equal and a new one is not left raw.
+        if ($this->run->allOfUnionsHoisted) {
+            $schemaDefinition = $this->withUnionMembersOfAllOfHoisted(schema: $schemaDefinition, sourceFile: $sourceFile);
+        }
         if ($this->run->referencesNormalized) {
             $schemaDefinition = $this->withNormalizedReferences($schemaDefinition, $sourceFile);
         }
@@ -1363,32 +1366,53 @@ final class SchemaRegistry
     public function hoistUnionMembersOfComponentAllOf(): void
     {
         foreach ($this->run->dtoSchemas as $className => $schema) {
-            $allOf = $schema['allOf'] ?? null;
-            if (!is_array($allOf) || !array_is_list($allOf)) {
-                continue;
-            }
-            $kept = [];
-            $hoisted = [];
-            foreach ($allOf as $member) {
-                $union = is_array($member) ? $this->allOfMemberUnion(member: $member, className: $className) : null;
-                if ($union === null || array_key_exists($union['keyword'], $schema) || array_key_exists($union['keyword'], $hoisted)) {
-                    $kept[] = $member;
-
-                    continue;
-                }
-                $hoisted[$union['keyword']] = $union['branches'];
-                if ($union['remainder'] !== []) {
-                    $kept[] = $union['remainder'];
-                }
-            }
-            if ($hoisted === []) {
-                continue;
-            }
-            // An `allOf` left with no member still makes the schema a class (`rendersAsUnion()`), and the
-            // union beside it judges an object.
-            $schema['allOf'] = $kept === [] ? [['type' => 'object']] : $kept;
-            $this->run->dtoSchemas[$className] = [...$schema, ...$hoisted];
+            $this->run->dtoSchemas[$className] = $this->withUnionMembersOfAllOfHoisted(
+                schema: $schema,
+                sourceFile: $this->shapes->getSchemaSourceFile($className),
+            );
         }
+        // From here on every registration is hoisted on the way in — see `registerSchema()`: an inline
+        // object expanded later (`{f: {allOf: [{$ref: One}, {oneOf: […]}]}}`) is the same class as the
+        // component written so, and kept its union inside the `allOf` — the keys only its branches
+        // name were never declared, dropped on hydration, and the class refused `{"a": 1, "x": 1}`.
+        $this->run->allOfUnionsHoisted = true;
+    }
+
+    /**
+     * One schema with its `allOf` union members written beside the `allOf` — see
+     * `hoistUnionMembersOfComponentAllOf()`; the schema itself when none can move.
+     *
+     * @param array<mixed> $schema
+     * @return array<mixed>
+     */
+    private function withUnionMembersOfAllOfHoisted(array $schema, ?string $sourceFile): array
+    {
+        $allOf = $schema['allOf'] ?? null;
+        if (!is_array($allOf) || !array_is_list($allOf)) {
+            return $schema;
+        }
+        $kept = [];
+        $hoisted = [];
+        foreach ($allOf as $member) {
+            $union = is_array($member) ? $this->allOfMemberUnion(member: $member, sourceFile: $sourceFile) : null;
+            if ($union === null || array_key_exists($union['keyword'], $schema) || array_key_exists($union['keyword'], $hoisted)) {
+                $kept[] = $member;
+
+                continue;
+            }
+            $hoisted[$union['keyword']] = $union['branches'];
+            if ($union['remainder'] !== []) {
+                $kept[] = $union['remainder'];
+            }
+        }
+        if ($hoisted === []) {
+            return $schema;
+        }
+        // An `allOf` left with no member still makes the schema a class (`rendersAsUnion()`), and the
+        // union beside it judges an object.
+        $schema['allOf'] = $kept === [] ? [['type' => 'object']] : $kept;
+
+        return [...$schema, ...$hoisted];
     }
 
     /**
@@ -1399,19 +1423,20 @@ final class SchemaRegistry
      * @param array<mixed> $member
      * @return array{keyword: string, branches: list<mixed>, remainder: array<mixed>}|null
      */
-    private function allOfMemberUnion(array $member, string $className): ?array
+    private function allOfMemberUnion(array $member, ?string $sourceFile): ?array
     {
         $ref = $member['$ref'] ?? null;
         if (is_string($ref)) {
             if (array_diff(array_keys($member), ['$ref', 'description', 'title']) !== []) {
                 return null;
             }
-            $targetClass = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+            $targetClass = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $sourceFile);
             $target = $this->run->dtoSchemas[$targetClass] ?? null;
             if (!is_array($target) || !$this->shapes->rendersAsUnion($target) || $this->isScalarAliasSchema($target)) {
                 return null;
             }
-            $union = $this->allOfMemberUnion(member: $target, className: $targetClass);
+            $targetSourceFile = $this->shapes->getSchemaSourceFile($targetClass);
+            $union = $this->allOfMemberUnion(member: $target, sourceFile: $targetSourceFile);
             // The component is the union and nothing else: keywords of its own would be lost on the move.
             if ($union === null) {
                 return null;
@@ -1421,7 +1446,7 @@ final class SchemaRegistry
                     return null;
                 }
             }
-            if ($this->shapes->getSchemaSourceFile($targetClass) === $this->shapes->getSchemaSourceFile($className)) {
+            if ($targetSourceFile === $sourceFile) {
                 return [...$union, 'remainder' => []];
             }
             $rebased = [];
@@ -1432,7 +1457,7 @@ final class SchemaRegistry
                 }
                 $rebased[] = ['$ref' => '#/components/schemas/' . $this->schemaRefToClassName(
                     ref: $branchRef,
-                    currentSourceFile: $this->shapes->getSchemaSourceFile($targetClass),
+                    currentSourceFile: $targetSourceFile,
                 )];
             }
 

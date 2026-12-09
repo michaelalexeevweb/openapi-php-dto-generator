@@ -1,4 +1,4 @@
-# laravel mode — 37 files, 11585 lines
+# laravel mode — 37 files, 11591 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -8980,6 +8980,12 @@ trait OpenApiLaravelValidation
         }
         foreach (['anyOf', 'oneOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
+                if (
+                    is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
+                    && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
+                ) {
+                    $branch = $branch['x-php-raw-object'];
+                }
                 if (is_array($branch) && self::validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;
                 }

@@ -1,4 +1,4 @@
-# symfony mode — 102 files, 12136 lines
+# symfony mode — 102 files, 12142 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -9127,6 +9127,12 @@ trait OpenApiSymfonyValidation
         }
         foreach (['anyOf', 'oneOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
+                if (
+                    is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
+                    && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
+                ) {
+                    $branch = $branch['x-php-raw-object'];
+                }
                 if (is_array($branch) && $this->validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;
                 }

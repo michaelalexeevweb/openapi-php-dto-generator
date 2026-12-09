@@ -3,6 +3,24 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 4.0.4 — 2026-12-09
+
+- union inside allOf: keys declared
+- union beside allOf: branches judge the object
+- symfony: nested union keys evaluated
+
+**Regenerate after upgrading** (runtime: classes of such properties change; symfony, laravel, laravel-data,
+yii3: the validation trait).
+
+- runtime: a union of objects in a property's `allOf`, beside an object member (`{allOf: [{$ref: One},
+  {oneOf: [{$ref: Two}, {required: [y]}]}]}`), declares the keys of its branches and judges the object
+  the class hydrated. The keys only a branch names were dropped on hydration, and a `$ref` branch was
+  checked as "is that class": the valid `{"a": 1, "x": 1}` refused. A component written so already
+  worked; the same schema below a property now reads the same (normalizer rule 10).
+- symfony: `unevaluatedProperties` sees the keys a `$ref` branch of a union evaluates, nested unions
+  too — `{oneOf: [{$ref: One}, …], unevaluatedProperties: false}` refused `{"b": 1}`.
+- JSON-Schema-Test-Suite: 26 entries fewer in the known divergences.
+
 ## 4.0.3 — 2026-12-08
 
 - lookalike property names: warning

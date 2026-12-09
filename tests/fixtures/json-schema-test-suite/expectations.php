@@ -513,59 +513,6 @@ return [
                 'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
             ],
         ],
-        'unevaluatedProperties + ref inside allOf / oneOf' => [
-            'Empty is invalid (no x or y)' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-            'a and b are invalid (no x or y)' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-            'x and y are invalid' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-            'a and x are valid' => [
-                'runtime' => ['diverges', 'runtime: the keys the oneOf branches require (x, y) are not declared by the class, so the property-level check of the hydrated value cannot see them'],
-            ],
-            'a and y are valid' => [
-                'runtime' => ['diverges', 'runtime: the keys the oneOf branches require (x, y) are not declared by the class, so the property-level check of the hydrated value cannot see them'],
-            ],
-            'a and b and x are valid' => [
-                'runtime' => ['diverges', 'runtime: the keys the oneOf branches require (x, y) are not declared by the class, so the property-level check of the hydrated value cannot see them'],
-            ],
-            'a and b and y are valid' => [
-                'runtime' => ['diverges', 'runtime: the keys the oneOf branches require (x, y) are not declared by the class, so the property-level check of the hydrated value cannot see them'],
-            ],
-            'a and b and x and y are invalid' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-        ],
-        'dynamic evaluation inside nested refs' => [
-            'b is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-            'c is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-            'd is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-            'xx is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-            'xx + foox is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-            'all is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-            'all + foo is valid' => [
-                'symfony' => ['diverges', 'symfony: the keys a $ref/$dynamicRef target evaluates are not declared by the hydrated class (untriaged)'],
-            ],
-        ],
     ],
     'vocabulary.json' => [
         'schema that uses custom metaschema with with no validation vocabulary' => [

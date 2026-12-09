@@ -74,7 +74,11 @@ use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
  *    list or a map and container bounds B is `{$ref: X, B}`;
  * 9. a 3.1 null pair of a reference, `anyOf|oneOf: [{$ref: X}, {type: null}]`, is the nullable reference
  *    `{$ref: X, nullable: true}` marked honoured — below a property; at a component's top, where X is
- *    a scalar, in 3.0 as well (there it is the nullable alias of X, which the generator always read so).
+ *    a scalar, in 3.0 as well (there it is the nullable alias of X, which the generator always read so);
+ * 10. `{allOf: [O…, {oneOf|anyOf: [B…]}], S}` — an object member O beside one union of objects — at a value
+ *    site is `{allOf: [O…], oneOf|anyOf: [B…], S}`: the object meets O and one of B either way, and a
+ *    union beside the `allOf` is where every step reads the keys of its branches. A component's top does
+ *    the same in `SchemaRegistry::hoistUnionMembersOfComponentAllOf()`, which also follows a `$ref` member.
  *
  * @internal
  */
@@ -183,6 +187,9 @@ final class SchemaNormalizer
      */
     public const string RULE_NULL_PAIRED_REFERENCE = 'nullPairedReference';
 
+    /** Rule 10: an inline union of objects inside a value site's `allOf`, beside an object member, written beside it. */
+    public const string RULE_OBJECT_UNION_MEMBER = 'objectUnionMember';
+
     public const array ALL_RULES = [
         self::RULE_SINGLE_MEMBER,
         self::RULE_SCALAR_FRAGMENTS,
@@ -195,6 +202,7 @@ final class SchemaNormalizer
         self::RULE_UNION_FRAGMENTS,
         self::RULE_VALUE_COMPONENT_TOPS,
         self::RULE_NULL_PAIRED_REFERENCE,
+        self::RULE_OBJECT_UNION_MEMBER,
     ];
 
     /**
@@ -213,6 +221,7 @@ final class SchemaNormalizer
         self::RULE_UNION_FRAGMENTS,
         self::RULE_VALUE_COMPONENT_TOPS,
         self::RULE_NULL_PAIRED_REFERENCE,
+        self::RULE_OBJECT_UNION_MEMBER,
     ];
 
     /** Rule 6: the order a `type` list is written in; a type not listed keeps its place after these. */
@@ -497,6 +506,7 @@ final class SchemaNormalizer
                 ?? ($this->applies(self::RULE_REFERENCE_SIBLINGS) ? $this->nullableBranchLifted(schema: $schema, position: $position) : null)
                 ?? ($this->applies(self::RULE_REFERENCE_SIBLINGS) ? $this->boundReferenceUnwrapped(schema: $schema, position: $position) : null)
                 ?? ($this->applies(self::RULE_UNION_FRAGMENTS) && $this->isValueSite(position: $position, path: $path) ? $this->foldedUnionFragments($schema) : null)
+                ?? ($this->applies(self::RULE_OBJECT_UNION_MEMBER) && $this->isValueSite(position: $position, path: $path) ? $this->hoistedObjectUnionMember($schema) : null)
                 ?? ($this->applies(self::RULE_VALUE_COMPONENT_TOPS) && $position === self::POSITION_COMPONENT ? $this->valueComponentTop(schema: $schema, path: $path) : null)
                 ?? ($this->applies(self::RULE_VALUE_COMPONENT_TOPS) && $this->isBareReferenceSite($position) ? $this->boundContainerReferenceBared($schema) : null)
                 ?? ($this->applies(self::RULE_NULL_PAIRED_REFERENCE) && !$this->openApi30 && $position === self::POSITION_OTHER ? $this->nullPairedReferenceBared($schema) : null)
@@ -953,6 +963,87 @@ final class SchemaNormalizer
         }
 
         return $this->merged(first: $folded, second: $siblings);
+    }
+
+    /**
+     * Rule 10: `{allOf: [O…, U], S}` — U an inline `oneOf` / `anyOf` whose every branch is an object (a
+     * `$ref`, or `properties`, `required` or `type: object`), at least one other member O naming an object
+     * (a `$ref` or `properties`) — as `{allOf: [O…], <U's keyword>: <U's branches>, S}`, U's discriminator
+     * beside it as well. What else U says stays a member. Refused when the keyword (or a discriminator) is
+     * already beside the `allOf`, or when two members are unions of the same keyword.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>|null
+     */
+    private function hoistedObjectUnionMember(array $schema): ?array
+    {
+        $members = $schema['allOf'] ?? null;
+        if (!is_array($members) || !array_is_list($members)) {
+            return null;
+        }
+        $union = null;
+        $kept = [];
+        $namesAnObject = false;
+        foreach ($members as $index => $member) {
+            if (!is_array($member)) {
+                $kept[] = $member;
+
+                continue;
+            }
+            $keywords = array_values(array_filter(['oneOf', 'anyOf'], static fn(string $keyword): bool => is_array($member[$keyword] ?? null)));
+            if (count($keywords) === 1 && !array_key_exists('$ref', $member) && $this->branchesAreObjects($member[$keywords[0]])) {
+                if ($union !== null) {
+                    return null;
+                }
+                $union = ['index' => $index, 'keyword' => $keywords[0], 'member' => $member];
+
+                continue;
+            }
+            $namesAnObject = $namesAnObject || is_string($member['$ref'] ?? null) || is_array($member['properties'] ?? null);
+            $kept[] = $member;
+        }
+        if ($union === null || !$namesAnObject || array_key_exists($union['keyword'], $schema)) {
+            return null;
+        }
+        $member = $union['member'];
+        $moved = [$union['keyword'] => $member[$union['keyword']]];
+        if (array_key_exists('discriminator', $member)) {
+            if (array_key_exists('discriminator', $schema)) {
+                return null;
+            }
+            $moved['discriminator'] = $member['discriminator'];
+        }
+        $remainder = array_diff_key($member, [$union['keyword'] => true, 'discriminator' => true, 'description' => true, 'title' => true]);
+        if ($remainder !== []) {
+            $kept[] = $remainder;
+        }
+
+        return [...$schema, 'allOf' => $kept, ...$moved];
+    }
+
+    /**
+     * Rule 10: whether every branch of a union is an object schema.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private function branchesAreObjects(array $branches): bool
+    {
+        if ($branches === [] || !array_is_list($branches)) {
+            return false;
+        }
+        foreach ($branches as $branch) {
+            $isObject = is_array($branch) && (
+                is_string($branch['$ref'] ?? null)
+                || is_array($branch['properties'] ?? null)
+                || is_array($branch['required'] ?? null)
+                || ($branch['type'] ?? null) === 'object'
+            );
+            if (!$isObject) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
