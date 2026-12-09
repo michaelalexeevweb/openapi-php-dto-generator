@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
@@ -60,6 +61,7 @@ final class RuntimeEmitter implements ModeEmitter
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
         private readonly DtoParts $parts,
+        private readonly WireSchema $wire,
     ) {
     }
 
@@ -145,7 +147,7 @@ final class RuntimeEmitter implements ModeEmitter
     {
         $memberList = $this->parts->undiscriminatedUnionMemberList($className, $unionTypes);
         if ($memberList === null) {
-            return null;
+            return $this->runtimeUnionInterfaceBuildableMembers(namespace: $namespace, className: $className, unionTypes: $unionTypes);
         }
         $branches = [];
         foreach ($memberList['members'] as $member) {
@@ -153,6 +155,49 @@ final class RuntimeEmitter implements ModeEmitter
         }
 
         return sprintf("['%s' => [%s]]", $memberList['keyword'], implode(', ', $branches));
+    }
+
+    /**
+     * Where `undiscriminatedUnionMemberList()` names no members — a union nested in this one, a member that
+     * is a union itself — the classes the value can be BUILT as, flattened: every concrete class that
+     * implements this interface or one nested in it, as an `anyOf` of "is that class". A body the class's
+     * wire schema judged (`getOpenApiSchema()`) only needs a class to hold it; without one, the property
+     * typed by this interface was "Unsupported type" for every value. Null for a discriminated union,
+     * which builds by its mapping, and where no class implements it.
+     *
+     * @param array<string> $unionTypes
+     */
+    private function runtimeUnionInterfaceBuildableMembers(string $namespace, string $className, array $unionTypes): ?string
+    {
+        if (array_key_exists($className, $this->run->discriminatorSchemas)) {
+            return null;
+        }
+        $interfaces = [$className];
+        $members = [];
+        for ($index = 0; $index < count($interfaces); $index++) {
+            foreach ($this->run->unionInterfacesByClass as $class => $implemented) {
+                if (!in_array($interfaces[$index], $implemented, true) || in_array($class, $members, true)) {
+                    continue;
+                }
+                $members[] = $class;
+            }
+            foreach ($unionTypes as $type) {
+                $short = PhpEmission::shortClassName($type);
+                if ($index === 0 && !in_array($short, $interfaces, true) && in_array($short, array_merge([], ...array_values($this->run->unionInterfacesByClass)), true)) {
+                    $interfaces[] = $short;
+                }
+            }
+        }
+        $members = array_values(array_diff($members, $interfaces));
+        if ($members === []) {
+            return null;
+        }
+        $branches = array_map(
+            fn(string $member): string => sprintf("['x-php-instanceof' => %s::class]", $this->emission->formatClassNameForNamespace($member, $namespace)),
+            $members,
+        );
+
+        return sprintf("['anyOf' => [%s]]", implode(', ', $branches));
     }
 
     /**
@@ -486,6 +531,11 @@ final class RuntimeEmitter implements ModeEmitter
                 ? $this->renderPhpLiteral($this->run->requestBodyMediaTypes[$className])
                 : null,
             'fastHydrator' => $fastHydrator,
+            // The schema the body is judged by before anything is built — see `WireSchema`. A component
+            // only: an operation's request class also reads parameters, which this schema does not hold.
+            'wireSchema' => $this->wire->judgesTheBodyOf($className)
+                ? $this->renderPhpLiteral($this->wire->of($className))
+                : null,
             'unsetValueRef' => $unsetValueRef,
             'closureRef' => $closureRef,
             'runtimeExceptionRef' => $runtimeExceptionRef,
@@ -498,6 +548,7 @@ final class RuntimeEmitter implements ModeEmitter
             'declaresJsonObjectNote' => $needsJsonObjectFields,
             'receivedJsonObjectsName' => DtoServiceSupport::RECEIVED_JSON_OBJECTS,
             'receivedUndeclaredKeysName' => DtoServiceSupport::RECEIVED_UNDECLARED_KEYS,
+            'judgedByWireSchemaName' => DtoServiceSupport::JUDGED_BY_WIRE_SCHEMA,
             'aliasAssignments' => $aliasAssignments,
             // A base keeps the three parameter methods even when its own maps are empty: its children
             // call `parent::getParameterStyles()`, and a parent that skipped the method turns that

@@ -1,0 +1,654 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenapiPhpDtoGenerator\Command\Schema;
+
+use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
+
+/**
+ * The schema a class's JSON is judged by, as the document wrote it: the registered (normalized) schema
+ * with every `$ref` resolved. A reference to a generated DTO class becomes `x-php-schema-of` — the class
+ * whose own wire schema the validator reads when it gets there, so a recursive schema needs no depth
+ * limit and the schema is written once; a reference to anything else (an alias, a list, an enum, a
+ * scalar) is inlined.
+ *
+ * Nothing here knows how the value will be BUILT: the wire schema is the check, the class only holds
+ * the result. Every spelling of one schema — a component, inline, one object deeper, in another
+ * document — resolves to the same tree, so the way it was written can no longer decide its verdict.
+ *
+ * @internal
+ */
+final class WireSchema
+{
+    /** Keywords whose value is a map of names to subschemas. */
+    private const array SCHEMA_MAPS = ['properties', 'patternProperties', 'dependentSchemas', '$defs'];
+
+    public function __construct(
+        private readonly GenerationRun $run,
+        private readonly SchemaShapes $shapes,
+        private readonly SchemaRegistry $registry,
+        private readonly NestedContainerValidation $nested,
+        private readonly SchemaClassifier $schemaClassifier,
+    ) {
+    }
+
+    /**
+     * Whether the class is read from the JSON body alone, so the body is judged by its wire schema: a
+     * component none of whose properties is a parameter. An operation's parameter class reads the path,
+     * the query, headers and cookies, which this schema does not describe.
+     */
+    public function judgesTheBodyOf(string $className): bool
+    {
+        if (!array_key_exists($className, $this->run->componentNames) || array_key_exists($className, $this->run->parameterPayloadClasses)) {
+            return false;
+        }
+        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        foreach (is_array($properties) ? $properties : [] as $property) {
+            if (is_array($property) && array_key_exists('x-parameter-in', $property)) {
+                return false;
+            }
+            // A file is a multipart part, not a JSON value: such a body is read as a form, which the wire
+            // schema does not describe.
+            if (is_array($property) && str_contains((string)json_encode($property), '"format":"binary"')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array<string, mixed>|bool
+     */
+    public function of(string $className): array|bool
+    {
+        $schema = $this->run->dtoSchemas[$className] ?? [];
+
+        $marked = $this->resolved(node: $schema, sourceFile: $this->shapes->getSchemaSourceFile($className), inlining: [], ownClass: $className);
+        /** @var array<string, mixed>|bool $resolved */
+        $resolved = self::withoutBuildingMarks($marked);
+        // A class holds an object: a schema with no `type` of its own, judged as the class it is, admits no
+        // other value (README.support-matrix: a schema with `properties` and no `type` is an object here).
+        // A component that admits null itself (a nullable alias, `allOf` of a nullable target) keeps its own
+        // answer: null is what it says, and an object only otherwise.
+        if (is_array($resolved) && !array_key_exists('type', $resolved) && !$this->schemaClassifier->componentAdmitsNull($schema) && !self::admitsNull($marked)) {
+            $resolved['type'] = 'object';
+        }
+
+        return $resolved;
+    }
+
+    /** The marks only the resolution reads (`x-php-nullable`, `x-php-admits-null`), dropped from the result. */
+    private const array BUILDING_MARKS = ['x-php-nullable', 'x-php-admits-null'];
+
+    /**
+     * The resolved tree without the marks the resolution leaves for itself: what null a subschema admits, and
+     * how, is said by its keywords; the marks only told `withNullMatchedOnce()` which of them came from
+     * `nullable`. Left in, a 3.0 `nullable` and the 3.1 type list it means were written differently.
+     */
+    private static function withoutBuildingMarks(mixed $node): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+        $clean = [];
+        foreach ($node as $keyword => $value) {
+            if (in_array($keyword, self::BUILDING_MARKS, true)) {
+                continue;
+            }
+            $clean[$keyword] = in_array($keyword, DocumentLoader::DATA_VALUED_KEYWORDS, true) ? $value : self::withoutBuildingMarks($value);
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @param list<string> $inlining the classes inlined on this path, to stop a cycle of non-classes
+     */
+    private function resolved(mixed $node, ?string $sourceFile, array $inlining, ?string $ownClass = null, ?string $parentOf = null): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+        // A subtype a base names by its class only (an implicit discriminator mapping, `withBaseDispatch()`).
+        if (is_string($node['x-php-wire-class'] ?? null)) {
+            return $this->classTarget(className: $node['x-php-wire-class'], sourceFile: $sourceFile, inlining: $inlining);
+        }
+        // A discriminated base named as a parent (an `allOf` member of its own subtype) is its own schema: the
+        // subtypes it lists (`oneOf`/`anyOf`) and the dispatch its tag makes lead straight back to the
+        // subtype being judged.
+        if ($parentOf !== null && is_array($node['discriminator'] ?? null) && $this->namesSubtype(schema: $node, sourceFile: $sourceFile, className: $parentOf)) {
+            $node = array_diff_key($node, ['discriminator' => true, 'oneOf' => true, 'anyOf' => true]);
+        }
+        // The generator's readings of OpenAPI, written as the JSON Schema they mean — see each rule.
+        if (is_array($node['discriminator'] ?? null)) {
+            $node = $this->nested->discriminatedUnionAsTagDispatch($node);
+        }
+        if (is_array($node['discriminator'] ?? null) && !array_key_exists('oneOf', $node) && !array_key_exists('anyOf', $node)) {
+            $node = $this->withBaseDispatch(schema: $node, sourceFile: $sourceFile, ownClass: $ownClass);
+        }
+        $node = $this->withNamesTheOtherMembersDeclare(schema: $node, sourceFile: $sourceFile);
+
+        $resolved = [];
+        foreach ($node as $keyword => $value) {
+            if ($keyword === '$ref' || $keyword === SchemaNormalizer::HONOURED_NULLABLE) {
+                continue;
+            }
+            if (in_array($keyword, DocumentLoader::DATA_VALUED_KEYWORDS, true) || (is_string($keyword) && str_starts_with($keyword, 'x-'))) {
+                $resolved[$keyword] = $value;
+            } elseif (in_array($keyword, self::SCHEMA_MAPS, true) && is_array($value)) {
+                $map = [];
+                foreach ($value as $name => $subschema) {
+                    $map[$name] = $this->resolved(node: $subschema, sourceFile: $sourceFile, inlining: $inlining);
+                }
+                $resolved[$keyword] = $map;
+            } elseif (in_array($keyword, ['oneOf', 'anyOf'], true) && is_array($value) && array_is_list($value)) {
+                $branches = [];
+                foreach ($value as $branch) {
+                    // The 3.0 null branch, `{nullable: true}` and nothing else, is the branch null takes.
+                    $branches[] = is_array($branch) && SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch)
+                        ? ['type' => 'null']
+                        : $this->resolved(node: $branch, sourceFile: $sourceFile, inlining: $inlining);
+                }
+                $resolved[$keyword] = self::withClassBranchesRefusingAList($branches);
+            } elseif ($keyword === 'allOf' && is_array($value) && array_is_list($value)) {
+                // A member of an `allOf` is a parent: a discriminated base it names is judged without the
+                // dispatch its own tag makes, which would lead straight back here.
+                $resolved[$keyword] = array_map(
+                    fn(mixed $member): mixed => $this->resolved(node: $member, sourceFile: $sourceFile, inlining: $inlining, parentOf: $ownClass),
+                    $value,
+                );
+            } else {
+                $resolved[$keyword] = $this->resolved(node: $value, sourceFile: $sourceFile, inlining: $inlining);
+            }
+        }
+
+        $resolved = self::withReadOnlyNotRequired($resolved);
+        $resolved = self::withNullMatchedOnce($resolved);
+        // `nullable: true` is the generator's own spelling of "admits null", in every version (the
+        // normalizer writes it for a 3.1 `type: [X, "null"]` too) — see `withNullAdmitted()`.
+        $nullable = ($node['nullable'] ?? null) === true && $this->schemaClassifier->honoursNullable($node);
+        // "This reference, or null" — `{$ref: X, nullable: true}`, `{nullable: true, allOf: [<one member>]}`, the
+        // 3.0 idiom (the normalizer may have inlined a scalar alias and lifted its siblings): null is admitted
+        // beside whatever the member says. Two members keep `nullable`'s 3.0 scope.
+        $nullableReference = $nullable
+            && (is_string($node['$ref'] ?? null) || self::isOneMemberAllOf($node));
+        if ($nullable && !$nullableReference) {
+            $resolved = self::withNullAdmitted($resolved);
+        }
+        if ($nullableReference) {
+            $resolved = array_diff_key($resolved, ['nullable' => true]);
+        }
+
+        $ref = $node['$ref'] ?? null;
+        if (is_string($ref)) {
+            $target = $this->target(ref: $ref, sourceFile: $sourceFile, inlining: $inlining, parentOf: $parentOf);
+            // A target that takes null by its own type decides about null itself: the normalizer marks a
+            // reference to such a component as "or null", but the component may still refuse it (a
+            // 3.1 `type: [object, "null"]` beside an `allOf` of objects does).
+            $targetDecidesNull = self::admitsNull($target) || (is_array($target) && ($target['x-php-nullable'] ?? false) === true);
+            $nullableReference = $nullableReference && !$targetDecidesNull;
+            if (($node[SchemaNormalizer::HONOURED_NULLABLE] ?? null) === true && !$targetDecidesNull) {
+                $target = ['anyOf' => [['type' => 'null'], $target]];
+            }
+            if ($resolved === []) {
+                $resolved = $target;
+            } else {
+                $resolved['allOf'] = [...(is_array($resolved['allOf'] ?? null) ? $resolved['allOf'] : []), $target];
+            }
+        }
+
+        return $nullableReference ? ['anyOf' => [['type' => 'null'], $resolved === [] ? true : $resolved]] : $resolved;
+    }
+
+    /**
+     * Null is "or null", never one more match: in a `oneOf` where branches take null through OpenAPI's
+     * `nullable`, null is taken once, however many branches take it — OpenAPI's `nullable` on a branch and on the property, or a
+     * reference to a component that admits null beside another, is one way to write one thing. Any other
+     * value is still judged by the `oneOf` as written.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private static function withNullMatchedOnce(array $schema): array
+    {
+        $branches = $schema['oneOf'] ?? null;
+        if (!is_array($branches) || !array_is_list($branches)) {
+            return $schema;
+        }
+        $takingNull = 0;
+        foreach ($branches as $branch) {
+            $takingNull += self::admitsNullAsNullable($branch) ? 1 : 0;
+        }
+        if ($takingNull < 2) {
+            return $schema;
+        }
+        $rest = array_diff_key($schema, ['oneOf' => true]);
+        $rest['anyOf'] = [['type' => 'null'], ['oneOf' => $branches]];
+
+        return array_key_exists('anyOf', $schema) ? [...$rest, 'allOf' => [...(is_array($rest['allOf'] ?? null) ? $rest['allOf'] : []), ['anyOf' => $schema['anyOf']]]] : $rest;
+    }
+
+    /**
+     * Whether a resolved subschema takes null through OpenAPI's `nullable` (marked `x-php-nullable`), at
+     * its top, through a union branch, or through every member of an `allOf`.
+     */
+    private static function admitsNullAsNullable(mixed $schema): bool
+    {
+        if (!is_array($schema)) {
+            return false;
+        }
+        if (($schema['x-php-nullable'] ?? false) === true) {
+            return true;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
+                if (self::admitsNullAsNullable($branch)) {
+                    return true;
+                }
+            }
+        }
+        $members = $schema['allOf'] ?? null;
+        if (is_array($members) && $members !== [] && !array_key_exists('type', $schema)) {
+            foreach ($members as $member) {
+                if (!self::admitsNullAsNullable($member)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<array-key, mixed> $schema
+     */
+    private static function isOneMemberAllOf(array $schema): bool
+    {
+        $members = $schema['allOf'] ?? null;
+
+        return is_array($members) && count($members) === 1 && is_array($members[0] ?? null);
+    }
+
+    /**
+     * Whether a resolved subschema takes null by itself: a `type` naming it, an `enum` listing it, a null
+     * branch of its union.
+     */
+    private static function admitsNull(mixed $schema): bool
+    {
+        if ($schema === true) {
+            return true;
+        }
+        if (!is_array($schema)) {
+            return false;
+        }
+        if (($schema['x-php-admits-null'] ?? false) === true) {
+            return true;
+        }
+        $types = $schema['type'] ?? null;
+        if (in_array('null', is_array($types) ? $types : [$types], true)) {
+            return true;
+        }
+        if (is_array($schema['enum'] ?? null) && in_array(null, $schema['enum'], true)) {
+            return true;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
+                if (self::admitsNull($branch)) {
+                    return true;
+                }
+            }
+        }
+        // An `allOf` takes null when every member does and nothing beside it pins a type: an annotated
+        // reference, `{description: …, allOf: [<the reference>]}`, is the reference.
+        $members = $schema['allOf'] ?? null;
+        if (is_array($members) && $members !== [] && !array_key_exists('type', $schema) && !array_key_exists('enum', $schema) && !array_key_exists('const', $schema)) {
+            foreach ($members as $member) {
+                if (!self::admitsNull($member)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * What `nullable: true` admits, as OpenAPI 3.0 reads it: null is one more value of what this schema
+     * object restricts the type with — its `type`, its `enum` or `const`, the branches of its union —
+     * and nothing more. The other keywords still judge null as JSON Schema has them do (`not` among
+     * them), and an `allOf` member keeps its own type: `{nullable: true, allOf: [{type: string}]}` admits
+     * no null, the scope `nullable` has in 3.0.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private static function withNullAdmitted(array $schema): array
+    {
+        $admitted = [];
+        foreach ($schema as $keyword => $value) {
+            if ($keyword === 'nullable') {
+                continue;
+            }
+            if ($keyword === 'type') {
+                $types = is_array($value) ? $value : [$value];
+                $value = in_array('null', $types, true) ? $value : [...$types, 'null'];
+            } elseif ($keyword === 'enum' && is_array($value) && !in_array(null, $value, true)) {
+                $value = [...$value, null];
+            } elseif ($keyword === 'const') {
+                $admitted['enum'] = [$value, null];
+
+                continue;
+            } elseif (in_array($keyword, ['oneOf', 'anyOf'], true) && is_array($value)) {
+                // Once: a branch that takes null already is where null goes (`nullable` on the property
+                // AND on a branch is one common way to write one thing).
+                $takesNull = false;
+                foreach ($value as $branch) {
+                    $takesNull = $takesNull || self::admitsNull($branch);
+                }
+                $value = $takesNull ? $value : [...$value, ['type' => 'null']];
+            }
+            $admitted[$keyword] = $value;
+        }
+        // Null here is OpenAPI's "or null" (`nullable`), which `withNullMatchedOnce()` counts once.
+        $admitted['x-php-nullable'] = true;
+
+        return $admitted;
+    }
+
+    /**
+     * Inherited properties are no extra ones: `additionalProperties` on an object built with `allOf` from a
+     * parent (a `$ref` member) does not refuse a property any member declares, and on one of its inline
+     * members not one any other member declares, a parent's or a sibling branch's. JSON Schema reads `additionalProperties`
+     * against its own `properties` alone; the names the other members declare are added there as `true`,
+     * which admits them and judges nothing — their own member judges them. A property declared beside the
+     * `allOf` stays unseen by a member, as it always was.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private function withNamesTheOtherMembersDeclare(array $schema, ?string $sourceFile): array
+    {
+        $members = $schema['allOf'] ?? null;
+        if (!is_array($members) || !array_is_list($members)) {
+            return $schema;
+        }
+        $namesByMember = [];
+        foreach ($members as $index => $member) {
+            $namesByMember[$index] = $this->declaredNames(schema: $member, sourceFile: $sourceFile, visited: []);
+        }
+        // On the object itself, where it extends a parent (a `$ref` member): the class is built from every
+        // member, so what any of them declares is its own. With no parent, JSON Schema's reading stands — the
+        // keys an inline member declares are additional to the object's own `properties`.
+        $extendsAParent = false;
+        foreach ($members as $member) {
+            $extendsAParent = $extendsAParent || (is_array($member) && is_string($member['$ref'] ?? null));
+        }
+        if ($extendsAParent && array_key_exists('additionalProperties', $schema) && $schema['additionalProperties'] !== true) {
+            $schema = self::withNamesAdmitted($schema, array_merge(...array_values($namesByMember)));
+        }
+        foreach ($members as $index => $member) {
+            if (!is_array($member) || array_key_exists('$ref', $member) || !array_key_exists('additionalProperties', $member) || $member['additionalProperties'] === true) {
+                continue;
+            }
+            $others = array_diff_key($namesByMember, [$index => true]);
+            $members[$index] = self::withNamesAdmitted($member, $others === [] ? [] : array_merge(...array_values($others)));
+        }
+        $schema['allOf'] = $members;
+
+        return $schema;
+    }
+
+    /**
+     * @param array<array-key, mixed> $schema
+     * @param list<string> $names
+     * @return array<array-key, mixed>
+     */
+    private static function withNamesAdmitted(array $schema, array $names): array
+    {
+        $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+        foreach ($names as $name) {
+            if (!array_key_exists($name, $properties)) {
+                $properties[$name] = true;
+            }
+        }
+        if ($properties !== []) {
+            $schema['properties'] = $properties;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * The property names a schema declares, through a `$ref` and the members of its `allOf`.
+     *
+     * @param list<string> $visited
+     * @return list<string>
+     */
+    private function declaredNames(mixed $schema, ?string $sourceFile, array $visited): array
+    {
+        if (!is_array($schema)) {
+            return [];
+        }
+        $names = is_array($schema['properties'] ?? null) ? array_map('strval', array_keys($schema['properties'])) : [];
+        $ref = $schema['$ref'] ?? null;
+        if (is_string($ref) && !in_array($ref, $visited, true)) {
+            $className = $this->registry->schemaRefToClassName($ref, $sourceFile);
+            $target = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+            $names = [...$names, ...$this->declaredNames(
+                schema: $target,
+                sourceFile: $this->run->schemaSourceFiles[$className] ?? $sourceFile,
+                visited: [...$visited, $ref],
+            )];
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            $names = [...$names, ...$this->declaredNames(schema: $member, sourceFile: $sourceFile, visited: $visited)];
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Whether a discriminated base names `$className` among its subtypes — in its mapping or its
+     * `oneOf`/`anyOf` — so that, as an `allOf` member of that class, it is the class's parent. A base
+     * without a mapping names them implicitly: `classTarget()` asks the registry's mapping too.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function namesSubtype(array $schema, ?string $sourceFile, string $className): bool
+    {
+        $refs = [];
+        $mapping = $schema['discriminator']['mapping'] ?? null;
+        foreach (is_array($mapping) ? $mapping : [] as $ref) {
+            $refs[] = $ref;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
+                $refs[] = is_array($branch) ? ($branch['$ref'] ?? null) : null;
+            }
+        }
+        foreach ($refs as $ref) {
+            if (is_string($ref) && $this->registry->schemaRefToClassName($ref, $sourceFile) === $className) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * In a union with a list member, a class branch is no answer for a JSON array: `[]` is the empty list
+     * the list member judges, and the deserializer builds no class of it (`anyOf: [{type: array,
+     * minItems: 1}, $ref Circle]` refuses `[]`). Said in the schema, so every judge reads it alike.
+     *
+     * @param list<mixed> $branches
+     * @return list<mixed>
+     */
+    private static function withClassBranchesRefusingAList(array $branches): array
+    {
+        $hasListMember = false;
+        foreach ($branches as $branch) {
+            $type = is_array($branch) ? ($branch['type'] ?? null) : null;
+            $hasListMember = $hasListMember || $type === 'array' || (is_array($type) && in_array('array', $type, true));
+        }
+        if (!$hasListMember) {
+            return $branches;
+        }
+
+        return array_map(
+            static fn(mixed $branch): mixed => is_array($branch) && is_string($branch['x-php-schema-of'] ?? null) && !array_key_exists('not', $branch)
+                ? [...$branch, 'not' => ['type' => 'array']]
+                : $branch,
+            $branches,
+        );
+    }
+
+    /**
+     * A base schema that names its subtypes by a discriminator (`{properties: {kind}, discriminator:
+     * {propertyName: kind, mapping: {warm: Warm, cold: Cold}}}`, each subtype an `allOf` of the base) is
+     * judged as the subtype its tag names: the tag is one of the mapped values, and the subtype it maps to
+     * holds — what the deserializer builds. A mapping entry naming the base itself adds nothing.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private function withBaseDispatch(array $schema, ?string $sourceFile, ?string $ownClass): array
+    {
+        $tag = $schema['discriminator']['propertyName'] ?? null;
+        $mapping = $schema['discriminator']['mapping'] ?? null;
+        $schema = array_diff_key($schema, ['discriminator' => true]);
+        if ((!is_array($mapping) || $mapping === []) && $ownClass !== null) {
+            // No mapping written: the subtypes are named by their schema names, as the registry read them.
+            $mapping = array_map(
+                static fn(string $memberClass): array => ['x-php-wire-class' => $memberClass],
+                $this->run->discriminatorSchemas[$ownClass]['mapping'] ?? [],
+            );
+        }
+        if (!is_string($tag) || !is_array($mapping) || $mapping === []) {
+            return $schema;
+        }
+        $dispatch = [[
+            'if' => ['type' => 'object'],
+            'then' => ['type' => 'object', 'required' => [$tag], 'properties' => [$tag => ['enum' => array_map('strval', array_keys($mapping))]]],
+        ]];
+        foreach ($mapping as $value => $ref) {
+            $memberClass = is_array($ref) ? $ref['x-php-wire-class'] : (is_string($ref) ? $this->registry->schemaRefToClassName($ref, $sourceFile) : null);
+            if ($memberClass === null || $memberClass === $ownClass) {
+                continue;
+            }
+            $dispatch[] = [
+                'if' => ['type' => 'object', 'required' => [$tag], 'properties' => [$tag => ['const' => (string)$value]]],
+                'then' => is_array($ref) ? $ref : ['$ref' => $ref],
+            ];
+        }
+        $schema['allOf'] = [...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []), ...$dispatch];
+
+        return $schema;
+    }
+
+    /**
+     * A request does not send a `readOnly` property (OpenAPI: "SHOULD NOT be sent as part of the
+     * request"), and a property with a `default` is given it when absent, so a `required` that names either
+     * is not asked of a request body.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private static function withReadOnlyNotRequired(array $schema): array
+    {
+        $required = $schema['required'] ?? null;
+        $properties = $schema['properties'] ?? null;
+        if (!is_array($required) || !is_array($properties)) {
+            return $schema;
+        }
+        // A `default` beside a required property is what the class takes when the key is absent: the body
+        // that leaves it out is the one the default is written for (`warnAboutRequiredPropertiesWithDefault()`).
+        $kept = array_values(array_filter(
+            array: $required,
+            callback: static fn(mixed $name): bool => !is_string($name) || !is_array($properties[$name] ?? null)
+                || (($properties[$name]['readOnly'] ?? false) !== true && !array_key_exists('default', $properties[$name])),
+        ));
+        if ($kept === []) {
+            return array_diff_key($schema, ['required' => true]);
+        }
+        $schema['required'] = $kept;
+
+        return $schema;
+    }
+
+    /**
+     * What a `$ref` names, as a subschema: the class it is, or its schema inlined.
+     *
+     * @param list<string> $inlining
+     */
+    private function target(string $ref, ?string $sourceFile, array $inlining, ?string $parentOf = null): mixed
+    {
+        return $this->classTarget(className: $this->registry->schemaRefToClassName($ref, $sourceFile), sourceFile: $sourceFile, inlining: $inlining, parentOf: $parentOf);
+    }
+
+    /**
+     * What a reference to the generated class `$className` judges — see `target()`.
+     *
+     * @param list<string> $inlining
+     */
+    private function classTarget(string $className, ?string $sourceFile, array $inlining, ?string $parentOf = null): mixed
+    {
+        $definition = $this->run->dtoSchemas[$className] ?? null;
+        // A discriminated base named as a parent is its schema without the dispatch — see `resolved()`.
+        $namedAsParent = $parentOf !== null && is_array($definition) && is_array($definition['discriminator'] ?? null)
+            && ($this->namesSubtype(schema: $definition, sourceFile: $this->run->schemaSourceFiles[$className] ?? $sourceFile, className: $parentOf)
+                || in_array($parentOf, $this->run->discriminatorSchemas[$className]['mapping'] ?? [], true));
+        if ($namedAsParent) {
+            $targetSource = $this->run->schemaSourceFiles[$className] ?? $sourceFile;
+
+            return in_array($className, $inlining, true)
+                ? true
+                : $this->resolved(node: $definition, sourceFile: $targetSource, inlining: [...$inlining, $className], parentOf: $parentOf);
+        }
+        if (
+            is_array($definition)
+            && !$this->registry->isAliasComponent($definition)
+            && !$this->registry->isArrayAliasComponent($definition)
+            && !$this->registry->isScalarAliasSchema($definition)
+            // A union component is written as an interface, which carries no method: inlined. So is a class
+            // that carries no wire schema of its own (`judgesTheBodyOf()`): named, it would check nothing.
+            && !$this->shapes->rendersAsUnion($definition)
+            && $this->judgesTheBodyOf($className)
+            // A discriminated base is written as an abstract class some modes give no schema of its own:
+            // inlined, with the dispatch its tag makes (`withBaseDispatch()`).
+            && !array_key_exists($className, $this->run->discriminatorSchemas)
+            && !is_array($definition['discriminator'] ?? null)
+        ) {
+            $namespace = $this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace;
+
+            $reference = ['x-php-schema-of' => ltrim($namespace . '\\' . $className, '\\')];
+
+            if ($this->schemaClassifier->componentAdmitsNull($definition)) {
+                $reference['x-php-admits-null'] = true;
+            }
+            if (($definition['nullable'] ?? null) === true && $this->schemaClassifier->honoursNullable($definition)) {
+                $reference['x-php-nullable'] = true;
+            }
+
+            return $reference;
+        }
+
+        $raw = $this->run->rawSchemasByClass[$className] ?? $definition;
+        if ($raw === null || in_array($className, $inlining, true)) {
+            // Nothing to judge by (or a cycle of schemas no class carries): the value is let through,
+            // as the document's unreadable part always was.
+            return true;
+        }
+        $targetSource = $this->run->schemaSourceFiles[$className] ?? $this->run->enumSourceFiles[$className] ?? $sourceFile;
+
+        return $this->resolved(node: $raw, sourceFile: $targetSource, inlining: [...$inlining, $className], ownClass: $className);
+    }
+}

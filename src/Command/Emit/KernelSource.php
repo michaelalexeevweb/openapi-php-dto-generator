@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Emit;
 
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use ReflectionClass;
 use ReflectionMethod;
@@ -142,7 +143,8 @@ final class KernelSource
 
         $copied = ($docComment === false ? '' : '    ' . $docComment . "\n") . $this->rewrite(source: rtrim($source, "\n"), method: $method);
 
-        return $this->rendered[$method] = $copied;
+        // A message template is written in as its text: the copy names no class of this package.
+        return $this->rendered[$method] = ValidationError::inline($copied);
     }
 
     private function rewrite(string $source, string $method): string
@@ -197,7 +199,9 @@ final class KernelSource
                 throw new RuntimeException(sprintf('DtoSchemaKeywords::%s() uses static::; use self::.', $method));
             }
             $globalImport = $id === T_STRING && array_key_exists($text, $imports) && !str_contains($imports[$text], '\\');
-            if (($id === T_STRING || $id === T_NAME_QUALIFIED) && is_array($next) && $next[0] === T_DOUBLE_COLON && $text !== 'self' && !$globalImport) {
+            // A message format is written in as its text when the trait file is (`ValidationError::inline()`).
+            $messageFormat = $id === T_STRING && $text === 'ValidationError';
+            if (($id === T_STRING || $id === T_NAME_QUALIFIED) && is_array($next) && $next[0] === T_DOUBLE_COLON && $text !== 'self' && !$globalImport && !$messageFormat) {
                 throw new RuntimeException(sprintf('DtoSchemaKeywords::%s() refers to %s, which the trait cannot see.', $method, $text));
             }
             if ($id === T_STRING && $text === 'self' && is_array($next) && $next[0] === T_DOUBLE_COLON) {
@@ -231,7 +235,7 @@ final class KernelSource
                 && !(is_array($previous) && in_array($previous[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION, T_CONST], true))
             ) {
                 $fullyQualified = $imports[$text];
-                if (str_contains($fullyQualified, '\\')) {
+                if (str_contains($fullyQualified, '\\') && $fullyQualified !== ValidationError::class) {
                     throw new RuntimeException(sprintf('DtoSchemaKeywords::%s() uses %s, which the trait cannot see.', $method, $fullyQualified));
                 }
                 $out .= '\\' . $fullyQualified;

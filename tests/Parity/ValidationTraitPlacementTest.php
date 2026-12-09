@@ -74,7 +74,8 @@ final class ValidationTraitPlacementTest extends TestCase
         // Mat, a required string, needs no interpreter — but yii3 judges an object's `type` and `required`
         // on the raw input through it. The wire-format trait: Symfony's Mat reads its payload view there,
         // laravel's rules go through its blank-string rule, yii3's data set lives there.
-        $matUsesIt = match ($trait) {
+        // laravel judges every component's body by its wire schema (5.0), through the interpreter.
+        $matUsesIt = in_array($mode, ['laravel', 'laravel-data'], true) && $trait === 'OpenApiLaravelValidation' || match ($trait) {
             'OpenApiYii3Validation', 'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat' => true,
             default => false,
         };

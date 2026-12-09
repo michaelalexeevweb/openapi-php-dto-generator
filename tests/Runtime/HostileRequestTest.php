@@ -66,7 +66,8 @@ final class HostileRequestTest extends TestCase
             $this->deserializeJson(class: $namespace . '\Tree', body: $body);
             $this->fail('A tree with a leaf of neither kind must be refused.');
         } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('zebra', $exception->getMessage());
+            // The leaf names the kinds it allows; the wire schema judges the whole tree before anything is built.
+            $this->assertStringContainsString('must be one of: "a"', $exception->getMessage());
         }
         $this->assertLessThan(self::TIME_BOUND_SECONDS, (hrtime(true) - $started) / 1e9);
     }
@@ -109,8 +110,8 @@ final class HostileRequestTest extends TestCase
                 $this->deserializeJson(class: $namespace . '\Tree', body: $this->nestedUnionBody(kinds: ['a'], leafKind: 'zebra'));
                 $this->fail(sprintf('%s: a wrong leaf must be refused.', $keyword));
             } catch (RuntimeException $exception) {
-                $this->assertStringContainsString('zebra', $exception->getMessage(), $keyword);
-                $this->assertStringContainsString('node.c.k', $exception->getMessage(), $keyword);
+                $this->assertStringContainsString('must be one of', $exception->getMessage(), $keyword);
+                $this->assertStringContainsString('param "node".c.k', $exception->getMessage(), $keyword);
             }
         }
     }
@@ -781,7 +782,7 @@ final class HostileRequestTest extends TestCase
             body: '{"f":[{"name":"a-b"},{"name":"ok"},{"name":"c-d","colors":[{"name":"e-f"},{"name":"ok"},{"name":"g-h"}]}]}',
         ));
 
-        foreach (['f.0.name', 'f.2.name', 'f.2.colors.0.name', 'f.2.colors.2.name'] as $path) {
+        foreach (['"f".0.name', '"f".2.name', '"f".2.colors.0.name', '"f".2.colors.2.name'] as $path) {
             $this->assertStringContainsString($path, $message);
         }
         $this->assertStringNotContainsString('f.1.name', $message);
@@ -842,8 +843,8 @@ final class HostileRequestTest extends TestCase
             body: '{"f":[{"tags":{"x the regex engine gave up on pattern y":"b"}},{"tags":{"ok":"amber"}},{"tags":{"z":"c"}}]}',
         ));
 
-        $this->assertStringContainsString('f.0.tags', $message);
-        $this->assertStringContainsString('f.2.tags', $message);
+        $this->assertStringContainsString('"f".0.tags', $message);
+        $this->assertStringContainsString('"f".2.tags', $message);
         $this->assertStringNotContainsString('f.1.tags', $message);
     }
 

@@ -116,7 +116,7 @@ cannot express. And when the document is not satisfied:
 
 | request body | error |
 |---|---|
-| `{"age":30}` | `Required parameter "email" not found in request.` |
+| `{"age":30}` | `param "email" is required.` |
 | `{"email":"nope","age":12}` | `param "email" must match format email.`<br>`param "age" must be greater than or equal to 18.` |
 
 `format: email` and `minimum: 18` are enforced by code the generator wrote, and both problems are

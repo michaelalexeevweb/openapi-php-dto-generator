@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use RuntimeException;
 
 /**
@@ -67,6 +68,7 @@ final class LaravelEmitter implements ModeEmitter
         private readonly DtoParts $parts,
         private readonly LaravelValidationRules $laravelRules,
         private readonly LaravelPropertyRules $propertyRules,
+        private readonly WireSchema $wire,
     ) {
     }
 
@@ -261,6 +263,12 @@ final class LaravelEmitter implements ModeEmitter
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
+        // The schema the body is judged by, whole, before anything is built (5.0): one judge for the
+        // payload. Beside the interpreter's constants, so the class uses the trait.
+        $wireSchema = $this->wire->judgesTheBodyOf($className) ? $this->wire->of($className) : null;
+        if ($wireSchema !== null) {
+            $interpreter['consts'] .= $this->laravelRules->renderLaravelWireSchemaMembers(wireSchema: $wireSchema, declaresShapesFlag: $interpreter['readsRawJsonShapes']);
+        }
         $hasWithValidator = $interpreter['consts'] !== '' || $checksPaths;
         $this->laravelClassesWithInterpreter[$className] = $hasWithValidator;
         // `withValidator()` is emitted for every class now (it keeps `validated()` containers whole). The
@@ -319,6 +327,13 @@ final class LaravelEmitter implements ModeEmitter
                 'ownDiscriminatorVariants' => $ownVariants,
                 'ownDiscriminatorUnions' => array_map(PhpEmission::shortClassName(...), $ownDiscriminator['unions'] ?? []),
                 'interpreterConstsBlock' => $interpreter['consts'],
+                'judgesWire' => $wireSchema !== null,
+                // One judge (5.0): where the wire schema decides, a rule only carries its key — and the whole
+                // value under it — to `validated()`; `sometimes` asserts nothing.
+                'wireRuleKeys' => array_values(array_unique(array_map(
+                    fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                    $properties,
+                ))),
                 // Emit the object-level pass only where the document actually states something about the
                 // object: otherwise every class with an interpreter would carry three inert lines.
                 'hasObjectConstraints' => $interpreterConstraints['object'] !== [],

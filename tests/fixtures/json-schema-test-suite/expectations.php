@@ -22,8 +22,6 @@ return [
         'contains keyword validation' => [
             'not array is valid' => [
                 'symfony' => ['diverges', 'documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
-                'laravel' => ['diverges', 'documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
-                'laravel-data' => ['diverges', 'documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
             ],
         ],
@@ -144,17 +142,11 @@ return [
     'dynamicRef.json' => [
         'after leaving a dynamic scope, it is not used by a $dynamicRef' => [
             'string matches /$defs/thingy, but the $dynamicRef does not stop here' => [
-                'runtime' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
                 'symfony' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
-                'laravel' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
-                'laravel-data' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
                 'yii3' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
             ],
             'first_scope is not in dynamic scope for the $dynamicRef' => [
-                'runtime' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
                 'symfony' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
-                'laravel' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
-                'laravel-data' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
                 'yii3' => ['diverges', 'generator: an untyped allOf/if becomes an object DTO or its branches are folded together'],
             ],
         ],
@@ -165,8 +157,6 @@ return [
             ],
             'instance with correct field' => [
                 'runtime' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
-                'laravel' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
-                'laravel-data' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
             ],
         ],
         'tests for implementation dynamic anchor and reference link' => [
@@ -367,8 +357,6 @@ return [
         'minProperties validation' => [
             'ignores arrays' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-                'laravel' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-                'laravel-data' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],
@@ -411,21 +399,24 @@ return [
                 'yii3' => ['diverges', 'generator: a $ref below an untyped schema, an escaped/encoded pointer or a root pointer is ignored or mis-resolved'],
             ],
         ],
+        'simple URN base URI with $ref via the URN' => [
+            'valid under the URN IDed schema' => [
+                'runtime' => ['diverges', 'documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
+                'laravel' => ['diverges', 'documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
+                'laravel-data' => ['diverges', 'documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
+            ],
+        ],
     ],
     'required.json' => [
         'required validation' => [
             'ignores arrays' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-                'laravel' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-                'laravel-data' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],
         'required properties whose names are Javascript object property names' => [
             'ignores arrays' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-                'laravel' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
-                'laravel-data' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],

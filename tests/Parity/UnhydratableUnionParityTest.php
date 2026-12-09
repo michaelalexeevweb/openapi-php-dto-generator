@@ -232,7 +232,7 @@ final class UnhydratableUnionParityTest extends TestCase
                 $deserialize('{"shape":{"x":1},"many":[],"ok":{"r":1}}');
                 self::fail('a payload no member accepts must be refused');
             } catch (RuntimeException $thrown) {
-                self::assertStringContainsString('"shape.r"', $thrown->getMessage());
+                self::assertStringContainsString('param "shape".r', $thrown->getMessage());
             }
         } finally {
             spl_autoload_unregister($loader);

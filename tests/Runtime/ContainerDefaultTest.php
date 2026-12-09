@@ -47,7 +47,8 @@ final class ContainerDefaultTest extends TestCase
         $this->assertStringContainsString("['alpha', 'beta']", $source);
         $this->assertStringContainsString("['k' => 2]", $source);
         $this->assertStringContainsString('[1.0, 2.5]', $source);
-        $this->assertStringNotContainsString("['side'", $source);
+        // The wire schema (`getOpenApiSchema()`) restates the document, defaults and all: the constraints only.
+        $this->assertStringNotContainsString("['side'", (string)preg_replace('/public static function getOpenApiSchema\(\).*?\n    }\n/s', '', $source));
     }
 
     /**

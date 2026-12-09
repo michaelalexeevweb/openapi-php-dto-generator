@@ -92,6 +92,13 @@ interface {{ className }}
      */
     {{ noteVisibility }} array ${{ receivedUndeclaredKeysName }} = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    {{ noteVisibility }} bool ${{ judgedByWireSchemaName }} = false;
+
 {% endif %}
 {% if declaresJsonObjectNote %}
     /**
@@ -677,6 +684,22 @@ interface {{ className }}
 {% endfor %}
 
         return $constraints;
+    }
+
+{% endif %}
+{% if wireSchema is defined and wireSchema is not null %}
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return {{ wireSchema|raw }};
     }
 
 {% endif %}

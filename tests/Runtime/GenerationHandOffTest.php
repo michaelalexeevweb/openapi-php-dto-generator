@@ -76,7 +76,7 @@ final class GenerationHandOffTest extends TestCase
      */
     public static function frameworkModeProvider(): array
     {
-        return ['symfony' => ['symfony', 1], 'laravel' => ['laravel', 1], 'laravel-data' => ['laravel-data', 1], 'yii3' => ['yii3', 2]];
+        return ['symfony' => ['symfony', 1], 'laravel' => ['laravel', 2], 'laravel-data' => ['laravel-data', 2], 'yii3' => ['yii3', 2]];
     }
 
     public function testWarningsAccumulateAndNoneIsReplaced(): void

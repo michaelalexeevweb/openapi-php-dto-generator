@@ -6,12 +6,13 @@ namespace OpenapiPhpDtoGenerator\Contract;
 
 /**
  * What the runtime deserializer and normalizer ask of a validator: the errors of a value against its
- * constraints, the same check telling whether the regex engine gave up, and a copy that reads an empty
- * PHP array as the JSON array it was decoded from.
+ * constraints, the same check telling whether the regex engine gave up and reporting each failure as data,
+ * and the copies that read a decoded body.
  *
- * A validator of your own that has no regex-engine or JSON-shape notion implements the last two
- * trivially: `validateReportingEngine()` returns `['errors' => $this->validate(...), 'engineGaveUp' => false]`
- * and `readingEmptyArraysAsJsonArrays()` returns `$this`.
+ * A validator of your own that has no regex-engine, JSON-shape or failure-code notion implements the rest
+ * trivially: `validateReportingEngine()` returns `['errors' => $this->validate(...), 'engineGaveUp' => false]`,
+ * `validateReportingViolations()` the same with `'violations' => []`, and `readingEmptyArraysAsJsonArrays()`
+ * and `judgingTheWire()` return `$this`.
  */
 interface DtoValidatorInterface
 {
@@ -35,4 +36,20 @@ interface DtoValidatorInterface
      * shapes are known.
      */
     public function readingEmptyArraysAsJsonArrays(): self;
+
+    /**
+     * The errors of a value against its constraints, whether the regex engine gave up on a check among them,
+     * and each failure as data ({@see Violation}) — one per error, in the same order, or none where the
+     * validator reports no codes. What `DtoDeserializer` hands on in a {@see ValidationFailedException}.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array{errors: array<string>, engineGaveUp: bool, violations: list<Violation>}
+     */
+    public function validateReportingViolations(string $subject, mixed $value, array $constraints): array;
+
+    /**
+     * A copy that judges a body as `json_decode()` made it, before anything is built from it — what a
+     * class's wire schema (`getOpenApiSchema()`) is checked with.
+     */
+    public function judgingTheWire(): self;
 }

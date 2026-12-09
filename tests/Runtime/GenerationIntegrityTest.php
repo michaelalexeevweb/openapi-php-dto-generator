@@ -436,6 +436,9 @@ final class GenerationIntegrityTest extends TestCase
         foreach ((array)glob($this->root . '/out/Root/B/*.php') as $file) {
             $source = (string)file_get_contents((string)$file);
             self::assertNotSame([], token_get_all($source, TOKEN_PARSE), basename((string)$file));
+            // The wire schema names a class as a fully-qualified STRING (`x-php-schema-of`), which needs no
+            // import: only code that names the class is checked.
+            $source = (string)preg_replace("/'x-php-schema-of' => '[^']*'/", '', $source);
             if (preg_match('/\bTile\b/', $source) === 1) {
                 self::assertStringContainsString(
                     needle: 'use ' . $namespace . '\Tiles\Tile;',

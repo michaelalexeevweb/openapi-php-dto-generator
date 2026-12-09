@@ -1,4 +1,4 @@
-# symfony mode — 13 files, 5607 lines
+# symfony mode — 13 files, 5791 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # Circle.php
@@ -626,6 +626,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function base64_decode;
@@ -720,7 +721,9 @@ trait OpenApiSymfonyValidation
     private function reportOpenApiViolations(ExecutionContextInterface $context, array $schema): void
     {
         foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
-            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
+            $failure = self::openApiViolation($error);
+            // The code is the failure's (`type`, `required`, …), for an application that maps its own words.
+            $violation = $context->buildViolation($failure['message'])->setCode($failure['code']);
             $path = self::openApiViolationPath($error);
             if ($path !== null) {
                 $violation->atPath($path);
@@ -978,9 +981,12 @@ trait OpenApiSymfonyValidation
             $typeConstraint = $schema['type'];
             if (is_string($typeConstraint)) {
                 if (!$this->matchesOpenApiCallbackType($normalizedValue, $typeConstraint)) {
-                    $errors[] = $typeConstraint === 'array' && is_array($normalizedValue)
-                        ? sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path)
-                        : sprintf('%s must be of type %s', $path, $typeConstraint);
+                    $errors[] = match (true) {
+                        $typeConstraint === 'array' && is_array($normalizedValue) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path),
+                        in_array($typeConstraint, ['number', 'integer'], true) && is_float($normalizedValue) && !is_finite($normalizedValue) => sprintf('%s must be a finite number', $path),
+                        $typeConstraint === 'integer' && is_float($normalizedValue) && is_finite($normalizedValue) && floor($normalizedValue) === $normalizedValue => sprintf('%s must be within integer range (%s to %s), got %s', $path, (string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $normalizedValue)),
+                        default => sprintf('%s must be of type %s', $path, $typeConstraint),
+                    };
                 }
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
@@ -1062,12 +1068,12 @@ trait OpenApiSymfonyValidation
             $isList = is_array($value) && array_is_list($value);
             $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
+                $errors[] = sprintf('%s must contain at least %s items', $path, $minItems);
             }
 
             $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
+                $errors[] = sprintf('%s must contain at most %s items', $path, $maxItems);
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -1077,12 +1083,12 @@ trait OpenApiSymfonyValidation
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
+                $errors[] = sprintf('%s must have at least %s %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
             $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+                $errors[] = sprintf('%s must have at most %s %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
@@ -1287,10 +1293,10 @@ trait OpenApiSymfonyValidation
                 ? (int)$schema['maxContains']
                 : null;
             if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf('%s must contain at most %d item(s) matching the \'contains\' schema', $path, $maxContains);
+                $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $path, $maxContains);
             }
             if ($matchCount < $minContains) {
-                $errors[] = sprintf('%s must contain at least %d item(s) matching the \'contains\' schema', $path, $minContains);
+                $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $path, $minContains);
             }
         }
 
@@ -2048,12 +2054,12 @@ trait OpenApiSymfonyValidation
         $minLength = $schema['minLength'] ?? null;
         $minLength = is_int($minLength) ? $minLength : $this->openApiIntConstraint($minLength);
         if ($minLength !== null && $length < $minLength) {
-            $errors[] = "{$subject} length must be at least {$minLength} characters";
+            $errors[] = sprintf('%s length must be at least %s characters', $subject, (string)$minLength);
         }
         $maxLength = $schema['maxLength'] ?? null;
         $maxLength = is_int($maxLength) ? $maxLength : $this->openApiIntConstraint($maxLength);
         if ($maxLength !== null && $length > $maxLength) {
-            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+            $errors[] = sprintf('%s length must be at most %s characters', $subject, (string)$maxLength);
         }
 
         return $errors;
@@ -2075,27 +2081,27 @@ trait OpenApiSymfonyValidation
 
         $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
         if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
-            $errors[] = "{$subject} must be greater than " . $this->stringifyOpenApiNumber($exclusiveMinimum);
+            $errors[] = sprintf('%s must be greater than %s', $subject, $this->stringifyOpenApiNumber($exclusiveMinimum));
         }
         $minimum = $schema['minimum'] ?? null;
         if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
-            $errors[] = "{$subject} must be greater than or equal to " . $this->stringifyOpenApiNumber($minimum);
+            $errors[] = sprintf('%s must be greater than or equal to %s', $subject, $this->stringifyOpenApiNumber($minimum));
         }
 
         $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
         if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
-            $errors[] = "{$subject} must be less than " . $this->stringifyOpenApiNumber($exclusiveMaximum);
+            $errors[] = sprintf('%s must be less than %s', $subject, $this->stringifyOpenApiNumber($exclusiveMaximum));
         }
         $maximum = $schema['maximum'] ?? null;
         if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
-            $errors[] = "{$subject} must be less than or equal to " . $this->stringifyOpenApiNumber($maximum);
+            $errors[] = sprintf('%s must be less than or equal to %s', $subject, $this->stringifyOpenApiNumber($maximum));
         }
 
         $multipleOf = $schema['multipleOf'] ?? null;
         if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
             // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
             if ($value % $multipleOf !== 0) {
-                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+                $errors[] = sprintf('%s must be a multiple of %s', $subject, (string)$multipleOf);
             }
         } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !$this->isDecimalOpenApiMultiple($value, $multipleOf)) {
             // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
@@ -2110,7 +2116,7 @@ trait OpenApiSymfonyValidation
                 || abs($ratio) >= 2 ** 53
                 || $this->openApiSignificantDigits((float)$value) < 16
             ) {
-                $errors[] = "{$subject} must be a multiple of " . $this->stringifyOpenApiNumber($multipleOf);
+                $errors[] = sprintf('%s must be a multiple of %s', $subject, $this->stringifyOpenApiNumber($multipleOf));
             }
         }
 
@@ -2484,7 +2490,7 @@ trait OpenApiSymfonyValidation
         $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
 
         if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return ["{$subject} must be an integer ({$format})"];
+            return [sprintf('%s must be an integer (%s)', $subject, $format)];
         }
 
         // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
@@ -2492,11 +2498,11 @@ trait OpenApiSymfonyValidation
         // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
         // and refusing the documented maximum costs more than accepting one impossible value.
         if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf('%s must be within %s range (%s to %s)', $subject, $format, (string)$min, $maxLabel)];
         }
 
         if ($value < $min || $value > $max) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf('%s must be within %s range (%s to %s)', $subject, $format, (string)$min, $maxLabel)];
         }
 
         return [];
@@ -2652,7 +2658,7 @@ trait OpenApiSymfonyValidation
         $type = $schema['type'] ?? null;
         $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
         if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
+            return [sprintf('%s must be of type %s', $subject, implode('|', array_filter($types, 'is_string')))];
         }
 
         $errors = [];
@@ -2713,6 +2719,92 @@ trait OpenApiSymfonyValidation
         $normalized = strtolower(trim(explode(';', $mediaType)[0]));
 
         return $normalized === 'application/json' || str_ends_with($normalized, '+json');
+    }
+
+    /**
+     * Every failure the interpreter reports, by code: the pattern that reads its sentence back, and the
+     * sentence it leaves the trait with — `sprintf()` formats, the subject first.
+     *
+     * @var array<string, array{0: string, 1: string}>
+     */
+    private const array OPENAPI_MESSAGE_TEMPLATES = [
+        'associative_array' => ['/^(.+?) must be a JSON array \\(list with sequential keys\\), got an associative array$/s', '%s must be a JSON array (list with sequential keys), got an associative array'],
+        'min_contains' => ['/^(.+?) must contain at least (.+?) item\\(s\\) matching the \'contains\' schema$/s', '%s must contain at least %s item(s) matching the \'contains\' schema'],
+        'max_contains' => ['/^(.+?) must contain at most (.+?) item\\(s\\) matching the \'contains\' schema$/s', '%s must contain at most %s item(s) matching the \'contains\' schema'],
+        'unevaluated_item' => ['/^(.+?) has an unevaluated item at index (.+?) which is not allowed$/s', '%s has an unevaluated item at index %s which is not allowed'],
+        'no_branch_expected' => ['/^(.+?) does not match any (.+?) branch \\(expected (.+?), got (.+?)\\)$/s', '%s does not match any %s branch (expected %s, got %s)'],
+        'unevaluated_property' => ['/^(.+?) has unevaluated property "(.+?)" which is not allowed$/s', '%s has unevaluated property "%s" which is not allowed'],
+        'additional_property' => ['/^(.+?) has additional property "(.+?)" which is not allowed$/s', '%s has additional property "%s" which is not allowed'],
+        'integer_range' => ['/^(.+?) must be within integer range \\((.+?) to (.+?)\\), got (.+?)$/s', '%s must be within integer range (%s to %s), got %s'],
+        'equality_limit' => ['/^(.+?)\\: JSON equality traversal exceeds its limits$/s', '%s: JSON equality traversal exceeds its limits'],
+        'several_one_of_branches' => ['/^(.+?) matches more than one allowed oneOf branch$/s', '%s matches more than one allowed oneOf branch'],
+        'discriminator_class' => ['/^(.+?) discriminator (.+?) must match concrete class$/s', '%s discriminator %s must match concrete class'],
+        'invalid_pattern' => ['/^(.+?) has invalid regex pattern in schema\\: (.+?)$/s', '%s has invalid regex pattern in schema: %s'],
+        'min_length' => ['/^(.+?) length must be at least (.+?) characters$/s', '%s length must be at least %s characters'],
+        'max_length' => ['/^(.+?) length must be at most (.+?) characters$/s', '%s length must be at most %s characters'],
+        'key_not_checked' => ['/^(.+?) key "(.+?)" could not be checked\\: (.+?) (.+?)$/s', '%s key "%s" could not be checked: %s %s'],
+        'minimum' => ['/^(.+?) must be greater than or equal to (.+?)$/s', '%s must be greater than or equal to %s'],
+        'discriminator_value' => ['/^(.+?) discriminator (.+?) must be one of\\: (.+?)$/s', '%s discriminator %s must be one of: %s'],
+        'format_range' => ['/^(.+?) must be within (.+?) range \\((.+?) to (.+?)\\)$/s', '%s must be within %s range (%s to %s)'],
+        'invalid_utf8' => ['/^(.+?) contains invalid UTF\\-8 characters$/s', '%s contains invalid UTF-8 characters'],
+        'maximum' => ['/^(.+?) must be less than or equal to (.+?)$/s', '%s must be less than or equal to %s'],
+        'matches_not' => ['/^(.+?) must not match the \'not\' schema$/s', '%s must not match the \'not\' schema'],
+        'content_encoding' => ['/^(.+?) is not valid (.+?)\\-encoded content$/s', '%s is not valid %s-encoded content'],
+        'dependent_required' => ['/^(.+?) is required when (.+?) is present$/s', '%s is required when %s is present'],
+        'min_items' => ['/^(.+?) must contain at least (.+?) items$/s', '%s must contain at least %s items'],
+        'max_items' => ['/^(.+?) must contain at most (.+?) items$/s', '%s must contain at most %s items'],
+        'not_allowed' => ['/^(.+?) is not allowed by the schema$/s', '%s is not allowed by the schema'],
+        'no_branch' => ['/^(.+?) does not match any (.+?) branch$/s', '%s does not match any %s branch'],
+        'binary' => ['/^(.+?) expects binary data, got (.+?)$/s', '%s expects binary data, got %s'],
+        'not_checked' => ['/^(.+?) could not be checked\\: (.+?) (.+?)$/s', '%s could not be checked: %s %s'],
+        'unique_items' => ['/^(.+?) must contain unique items$/s', '%s must contain unique items'],
+        'multiple_of' => ['/^(.+?) must be a multiple of (.+?)$/s', '%s must be a multiple of %s'],
+        'min_properties' => ['/^(.+?) must have at least (.+?) (.+?)$/s', '%s must have at least %s %s'],
+        'finite_number' => ['/^(.+?) must be a finite number$/s', '%s must be a finite number'],
+        'format_integer' => ['/^(.+?) must be an integer \\((.+?)\\)$/s', '%s must be an integer (%s)'],
+        'exclusive_minimum' => ['/^(.+?) must be greater than (.+?)$/s', '%s must be greater than %s'],
+        'content_media_type' => ['/^(.+?) is not valid (.+?) content$/s', '%s is not valid %s content'],
+        'max_properties' => ['/^(.+?) must have at most (.+?) (.+?)$/s', '%s must have at most %s %s'],
+        'pattern' => ['/^(.+?) must match pattern (.+?)$/s', '%s must match pattern %s'],
+        'exclusive_maximum' => ['/^(.+?) must be less than (.+?)$/s', '%s must be less than %s'],
+        'format' => ['/^(.+?) must match format (.+?)$/s', '%s must match format %s'],
+        'false_schema' => ['/^(.+?) must not be present$/s', '%s must not be present'],
+        'type' => ['/^(.+?) must be of type (.+?)$/s', '%s must be of type %s'],
+        'not_in_enum' => ['/^(.+?) must be one of\\: (.+?)$/s', '%s must be one of: %s'],
+        'not_an_object' => ['/^(.+?) must be an object$/s', '%s must be an object'],
+        'not_null' => ['/^(.+?) must not be null$/s', '%s must not be null'],
+        'not_const' => ['/^(.+?) must equal (.+?)$/s', '%s must equal %s'],
+        'required' => ['/^(.+?) is required$/s', '%s is required'],
+        'class_branch' => ['/^(.+?) must be (.+?)$/s', '%s must be %s'],
+    ];
+
+    /**
+     * A failure the interpreter reported, as data: its code (`type`, `required`, …), its subject
+     * (`field "f".radius`, `payload`), the values its sentence names, and the sentence in the words this
+     * trait was generated with. A sentence no pattern reads keeps its words, under the code `not_allowed`.
+     *
+     * @return array{code: string, subject: string, params: list<string>, message: string}
+     */
+    private static function openApiViolation(string $error): array
+    {
+        foreach (self::OPENAPI_MESSAGE_TEMPLATES as $code => [$pattern, $template]) {
+            if (preg_match($pattern, $error, $match) === 1) {
+                $params = array_values(array_slice($match, 2));
+                $message = sprintf($template, $match[1], ...$params);
+
+                return ['code' => (string)$code, 'subject' => $match[1], 'params' => $params, 'message' => str_ends_with($message, '.') ? $message : $message . '.'];
+            }
+        }
+
+        return ['code' => 'not_allowed', 'subject' => $error, 'params' => [], 'message' => str_ends_with($error, '.') ? $error : $error . '.'];
+    }
+
+    /**
+     * The sentence a failure leaves the trait with — see `openApiViolation()`.
+     */
+    private static function openApiMessage(string $error): string
+    {
+        return self::openApiViolation($error)['message'];
     }
 
     /**
@@ -3112,6 +3204,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function base64_decode;
@@ -3206,7 +3299,9 @@ trait OpenApiSymfonyValidation
     private function reportOpenApiViolations(ExecutionContextInterface $context, array $schema): void
     {
         foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
-            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
+            $failure = self::openApiViolation($error);
+            // The code is the failure's (`type`, `required`, …), for an application that maps its own words.
+            $violation = $context->buildViolation($failure['message'])->setCode($failure['code']);
             $path = self::openApiViolationPath($error);
             if ($path !== null) {
                 $violation->atPath($path);
@@ -3464,9 +3559,12 @@ trait OpenApiSymfonyValidation
             $typeConstraint = $schema['type'];
             if (is_string($typeConstraint)) {
                 if (!$this->matchesOpenApiCallbackType($normalizedValue, $typeConstraint)) {
-                    $errors[] = $typeConstraint === 'array' && is_array($normalizedValue)
-                        ? sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path)
-                        : sprintf('%s must be of type %s', $path, $typeConstraint);
+                    $errors[] = match (true) {
+                        $typeConstraint === 'array' && is_array($normalizedValue) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path),
+                        in_array($typeConstraint, ['number', 'integer'], true) && is_float($normalizedValue) && !is_finite($normalizedValue) => sprintf('%s must be a finite number', $path),
+                        $typeConstraint === 'integer' && is_float($normalizedValue) && is_finite($normalizedValue) && floor($normalizedValue) === $normalizedValue => sprintf('%s must be within integer range (%s to %s), got %s', $path, (string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $normalizedValue)),
+                        default => sprintf('%s must be of type %s', $path, $typeConstraint),
+                    };
                 }
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
@@ -3548,12 +3646,12 @@ trait OpenApiSymfonyValidation
             $isList = is_array($value) && array_is_list($value);
             $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
+                $errors[] = sprintf('%s must contain at least %s items', $path, $minItems);
             }
 
             $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
+                $errors[] = sprintf('%s must contain at most %s items', $path, $maxItems);
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -3563,12 +3661,12 @@ trait OpenApiSymfonyValidation
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
             $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
+                $errors[] = sprintf('%s must have at least %s %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
             $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+                $errors[] = sprintf('%s must have at most %s %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
@@ -3773,10 +3871,10 @@ trait OpenApiSymfonyValidation
                 ? (int)$schema['maxContains']
                 : null;
             if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf('%s must contain at most %d item(s) matching the \'contains\' schema', $path, $maxContains);
+                $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $path, $maxContains);
             }
             if ($matchCount < $minContains) {
-                $errors[] = sprintf('%s must contain at least %d item(s) matching the \'contains\' schema', $path, $minContains);
+                $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $path, $minContains);
             }
         }
 
@@ -4534,12 +4632,12 @@ trait OpenApiSymfonyValidation
         $minLength = $schema['minLength'] ?? null;
         $minLength = is_int($minLength) ? $minLength : $this->openApiIntConstraint($minLength);
         if ($minLength !== null && $length < $minLength) {
-            $errors[] = "{$subject} length must be at least {$minLength} characters";
+            $errors[] = sprintf('%s length must be at least %s characters', $subject, (string)$minLength);
         }
         $maxLength = $schema['maxLength'] ?? null;
         $maxLength = is_int($maxLength) ? $maxLength : $this->openApiIntConstraint($maxLength);
         if ($maxLength !== null && $length > $maxLength) {
-            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+            $errors[] = sprintf('%s length must be at most %s characters', $subject, (string)$maxLength);
         }
 
         return $errors;
@@ -4561,27 +4659,27 @@ trait OpenApiSymfonyValidation
 
         $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
         if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
-            $errors[] = "{$subject} must be greater than " . $this->stringifyOpenApiNumber($exclusiveMinimum);
+            $errors[] = sprintf('%s must be greater than %s', $subject, $this->stringifyOpenApiNumber($exclusiveMinimum));
         }
         $minimum = $schema['minimum'] ?? null;
         if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
-            $errors[] = "{$subject} must be greater than or equal to " . $this->stringifyOpenApiNumber($minimum);
+            $errors[] = sprintf('%s must be greater than or equal to %s', $subject, $this->stringifyOpenApiNumber($minimum));
         }
 
         $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
         if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
-            $errors[] = "{$subject} must be less than " . $this->stringifyOpenApiNumber($exclusiveMaximum);
+            $errors[] = sprintf('%s must be less than %s', $subject, $this->stringifyOpenApiNumber($exclusiveMaximum));
         }
         $maximum = $schema['maximum'] ?? null;
         if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
-            $errors[] = "{$subject} must be less than or equal to " . $this->stringifyOpenApiNumber($maximum);
+            $errors[] = sprintf('%s must be less than or equal to %s', $subject, $this->stringifyOpenApiNumber($maximum));
         }
 
         $multipleOf = $schema['multipleOf'] ?? null;
         if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
             // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
             if ($value % $multipleOf !== 0) {
-                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+                $errors[] = sprintf('%s must be a multiple of %s', $subject, (string)$multipleOf);
             }
         } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !$this->isDecimalOpenApiMultiple($value, $multipleOf)) {
             // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
@@ -4596,7 +4694,7 @@ trait OpenApiSymfonyValidation
                 || abs($ratio) >= 2 ** 53
                 || $this->openApiSignificantDigits((float)$value) < 16
             ) {
-                $errors[] = "{$subject} must be a multiple of " . $this->stringifyOpenApiNumber($multipleOf);
+                $errors[] = sprintf('%s must be a multiple of %s', $subject, $this->stringifyOpenApiNumber($multipleOf));
             }
         }
 
@@ -4970,7 +5068,7 @@ trait OpenApiSymfonyValidation
         $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
 
         if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return ["{$subject} must be an integer ({$format})"];
+            return [sprintf('%s must be an integer (%s)', $subject, $format)];
         }
 
         // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
@@ -4978,11 +5076,11 @@ trait OpenApiSymfonyValidation
         // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
         // and refusing the documented maximum costs more than accepting one impossible value.
         if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf('%s must be within %s range (%s to %s)', $subject, $format, (string)$min, $maxLabel)];
         }
 
         if ($value < $min || $value > $max) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf('%s must be within %s range (%s to %s)', $subject, $format, (string)$min, $maxLabel)];
         }
 
         return [];
@@ -5138,7 +5236,7 @@ trait OpenApiSymfonyValidation
         $type = $schema['type'] ?? null;
         $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
         if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
+            return [sprintf('%s must be of type %s', $subject, implode('|', array_filter($types, 'is_string')))];
         }
 
         $errors = [];
@@ -5199,6 +5297,92 @@ trait OpenApiSymfonyValidation
         $normalized = strtolower(trim(explode(';', $mediaType)[0]));
 
         return $normalized === 'application/json' || str_ends_with($normalized, '+json');
+    }
+
+    /**
+     * Every failure the interpreter reports, by code: the pattern that reads its sentence back, and the
+     * sentence it leaves the trait with — `sprintf()` formats, the subject first.
+     *
+     * @var array<string, array{0: string, 1: string}>
+     */
+    private const array OPENAPI_MESSAGE_TEMPLATES = [
+        'associative_array' => ['/^(.+?) must be a JSON array \\(list with sequential keys\\), got an associative array$/s', '%s must be a JSON array (list with sequential keys), got an associative array'],
+        'min_contains' => ['/^(.+?) must contain at least (.+?) item\\(s\\) matching the \'contains\' schema$/s', '%s must contain at least %s item(s) matching the \'contains\' schema'],
+        'max_contains' => ['/^(.+?) must contain at most (.+?) item\\(s\\) matching the \'contains\' schema$/s', '%s must contain at most %s item(s) matching the \'contains\' schema'],
+        'unevaluated_item' => ['/^(.+?) has an unevaluated item at index (.+?) which is not allowed$/s', '%s has an unevaluated item at index %s which is not allowed'],
+        'no_branch_expected' => ['/^(.+?) does not match any (.+?) branch \\(expected (.+?), got (.+?)\\)$/s', '%s does not match any %s branch (expected %s, got %s)'],
+        'unevaluated_property' => ['/^(.+?) has unevaluated property "(.+?)" which is not allowed$/s', '%s has unevaluated property "%s" which is not allowed'],
+        'additional_property' => ['/^(.+?) has additional property "(.+?)" which is not allowed$/s', '%s has additional property "%s" which is not allowed'],
+        'integer_range' => ['/^(.+?) must be within integer range \\((.+?) to (.+?)\\), got (.+?)$/s', '%s must be within integer range (%s to %s), got %s'],
+        'equality_limit' => ['/^(.+?)\\: JSON equality traversal exceeds its limits$/s', '%s: JSON equality traversal exceeds its limits'],
+        'several_one_of_branches' => ['/^(.+?) matches more than one allowed oneOf branch$/s', '%s matches more than one allowed oneOf branch'],
+        'discriminator_class' => ['/^(.+?) discriminator (.+?) must match concrete class$/s', '%s discriminator %s must match concrete class'],
+        'invalid_pattern' => ['/^(.+?) has invalid regex pattern in schema\\: (.+?)$/s', '%s has invalid regex pattern in schema: %s'],
+        'min_length' => ['/^(.+?) length must be at least (.+?) characters$/s', '%s length must be at least %s characters'],
+        'max_length' => ['/^(.+?) length must be at most (.+?) characters$/s', '%s length must be at most %s characters'],
+        'key_not_checked' => ['/^(.+?) key "(.+?)" could not be checked\\: (.+?) (.+?)$/s', '%s key "%s" could not be checked: %s %s'],
+        'minimum' => ['/^(.+?) must be greater than or equal to (.+?)$/s', '%s must be greater than or equal to %s'],
+        'discriminator_value' => ['/^(.+?) discriminator (.+?) must be one of\\: (.+?)$/s', '%s discriminator %s must be one of: %s'],
+        'format_range' => ['/^(.+?) must be within (.+?) range \\((.+?) to (.+?)\\)$/s', '%s must be within %s range (%s to %s)'],
+        'invalid_utf8' => ['/^(.+?) contains invalid UTF\\-8 characters$/s', '%s contains invalid UTF-8 characters'],
+        'maximum' => ['/^(.+?) must be less than or equal to (.+?)$/s', '%s must be less than or equal to %s'],
+        'matches_not' => ['/^(.+?) must not match the \'not\' schema$/s', '%s must not match the \'not\' schema'],
+        'content_encoding' => ['/^(.+?) is not valid (.+?)\\-encoded content$/s', '%s is not valid %s-encoded content'],
+        'dependent_required' => ['/^(.+?) is required when (.+?) is present$/s', '%s is required when %s is present'],
+        'min_items' => ['/^(.+?) must contain at least (.+?) items$/s', '%s must contain at least %s items'],
+        'max_items' => ['/^(.+?) must contain at most (.+?) items$/s', '%s must contain at most %s items'],
+        'not_allowed' => ['/^(.+?) is not allowed by the schema$/s', '%s is not allowed by the schema'],
+        'no_branch' => ['/^(.+?) does not match any (.+?) branch$/s', '%s does not match any %s branch'],
+        'binary' => ['/^(.+?) expects binary data, got (.+?)$/s', '%s expects binary data, got %s'],
+        'not_checked' => ['/^(.+?) could not be checked\\: (.+?) (.+?)$/s', '%s could not be checked: %s %s'],
+        'unique_items' => ['/^(.+?) must contain unique items$/s', '%s must contain unique items'],
+        'multiple_of' => ['/^(.+?) must be a multiple of (.+?)$/s', '%s must be a multiple of %s'],
+        'min_properties' => ['/^(.+?) must have at least (.+?) (.+?)$/s', '%s must have at least %s %s'],
+        'finite_number' => ['/^(.+?) must be a finite number$/s', '%s must be a finite number'],
+        'format_integer' => ['/^(.+?) must be an integer \\((.+?)\\)$/s', '%s must be an integer (%s)'],
+        'exclusive_minimum' => ['/^(.+?) must be greater than (.+?)$/s', '%s must be greater than %s'],
+        'content_media_type' => ['/^(.+?) is not valid (.+?) content$/s', '%s is not valid %s content'],
+        'max_properties' => ['/^(.+?) must have at most (.+?) (.+?)$/s', '%s must have at most %s %s'],
+        'pattern' => ['/^(.+?) must match pattern (.+?)$/s', '%s must match pattern %s'],
+        'exclusive_maximum' => ['/^(.+?) must be less than (.+?)$/s', '%s must be less than %s'],
+        'format' => ['/^(.+?) must match format (.+?)$/s', '%s must match format %s'],
+        'false_schema' => ['/^(.+?) must not be present$/s', '%s must not be present'],
+        'type' => ['/^(.+?) must be of type (.+?)$/s', '%s must be of type %s'],
+        'not_in_enum' => ['/^(.+?) must be one of\\: (.+?)$/s', '%s must be one of: %s'],
+        'not_an_object' => ['/^(.+?) must be an object$/s', '%s must be an object'],
+        'not_null' => ['/^(.+?) must not be null$/s', '%s must not be null'],
+        'not_const' => ['/^(.+?) must equal (.+?)$/s', '%s must equal %s'],
+        'required' => ['/^(.+?) is required$/s', '%s is required'],
+        'class_branch' => ['/^(.+?) must be (.+?)$/s', '%s must be %s'],
+    ];
+
+    /**
+     * A failure the interpreter reported, as data: its code (`type`, `required`, …), its subject
+     * (`field "f".radius`, `payload`), the values its sentence names, and the sentence in the words this
+     * trait was generated with. A sentence no pattern reads keeps its words, under the code `not_allowed`.
+     *
+     * @return array{code: string, subject: string, params: list<string>, message: string}
+     */
+    private static function openApiViolation(string $error): array
+    {
+        foreach (self::OPENAPI_MESSAGE_TEMPLATES as $code => [$pattern, $template]) {
+            if (preg_match($pattern, $error, $match) === 1) {
+                $params = array_values(array_slice($match, 2));
+                $message = sprintf($template, $match[1], ...$params);
+
+                return ['code' => (string)$code, 'subject' => $match[1], 'params' => $params, 'message' => str_ends_with($message, '.') ? $message : $message . '.'];
+            }
+        }
+
+        return ['code' => 'not_allowed', 'subject' => $error, 'params' => [], 'message' => str_ends_with($error, '.') ? $error : $error . '.'];
+    }
+
+    /**
+     * The sentence a failure leaves the trait with — see `openApiViolation()`.
+     */
+    private static function openApiMessage(string $error): string
+    {
+        return self::openApiViolation($error)['message'];
     }
 
     /**

@@ -532,6 +532,11 @@ final class ConstraintExtractor
                 if (!is_array($variant)) {
                     continue;
                 }
+                $variant = $this->branchWithAllOfReferencesSpelledOut($variant);
+                if ($variant === null) {
+                    $hasUnvalidatableBranch = true;
+                    break;
+                }
 
                 // A branch's own `enum` is the branch: the generated PHP enum it also becomes types
                 // the property, not the branch, so dropped as a property-level enum is, the branch
@@ -782,6 +787,50 @@ final class ConstraintExtractor
         $schema['properties'] = $properties;
 
         return $schema;
+    }
+
+    /**
+     * A union branch whose `allOf` names more than one `$ref`, each reference spelled out as the schema
+     * it names; null when one cannot be. `splitBranchReference()` takes one reference apart from what
+     * stands beside it; with two, the branch went to the plain `allOf` extraction, which reads a bare
+     * reference as no constraint and dropped both — `oneOf: [{type: object}, {allOf: [{$ref: Two},
+     * {$ref: One}]}]` one object deeper read the second branch as `{}`, so `{}` matched both and was
+     * refused, where the same union on a property was judged by the class it builds. A reference that
+     * cannot be spelled out makes the branch unjudgeable, as a branch that extracts to nothing does: a
+     * weaker branch over-counts `oneOf`.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>|null
+     */
+    private function branchWithAllOfReferencesSpelledOut(array $branch): ?array
+    {
+        $allOf = $branch['allOf'] ?? null;
+        if (!is_array($allOf) || !array_is_list($allOf)) {
+            return $branch;
+        }
+        $references = array_filter(
+            array: $allOf,
+            callback: fn(mixed $fragment): bool => SchemaBranches::isAnnotatedReference($this->schemaClassifier, $fragment),
+        );
+        if (count($references) < 2) {
+            return $branch;
+        }
+        $fragments = [];
+        foreach ($allOf as $index => $fragment) {
+            if (!array_key_exists($index, $references) || !is_array($fragment)) {
+                $fragments[] = $fragment;
+
+                continue;
+            }
+            $spelled = $this->nested->inlineNestedContainerValidation(schema: $fragment, belowMaterialization: true);
+            if (array_key_exists('$ref', $spelled)) {
+                return null;
+            }
+            $fragments[] = $spelled;
+        }
+        $branch['allOf'] = $fragments;
+
+        return $branch;
     }
 
     /**

@@ -719,7 +719,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'NsEnumCollide');
     }
 
-    public function testPropertyOverrideConflictThrows(): void
+    public function testPropertyOverrideConflictIsGeneratedInRuntimeAndRefusedElsewhere(): void
     {
         $openApi = [
             'openapi' => '3.0.0',
@@ -745,10 +745,17 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             ],
         ];
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Property override conflict');
-
+        // Since 5.0 runtime generates it: the child keeps the parent's slot, and the wire schema, which holds
+        // both declarations, refuses every body that sends the field. A mode still judging the built object
+        // refuses the document.
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'NsOverride');
+        $this->assertFileExists($this->outputDirectory . '/OverrideChild.php');
+
+        $this->expectException(RuntimeException::class);
+        // Laravel merges the restatement into the class and says so in its own words.
+        $this->expectExceptionMessageMatches('/Property (override|merge) conflict/');
+
+        (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/laravel', 'NsOverrideLaravel', 'laravel');
     }
 
     /**

@@ -338,7 +338,10 @@ final class EmissionEdgeCasesTest extends TestCase
                 // `use function array_shift;` names a function, not a class: taking the segment after
                 // the last backslash would look for the literal "function array_shift" in the body.
                 $import = (string)preg_replace('/^function /', '', $import);
-                $shortName = substr((string)strrchr('\\' . $import, '\\'), 1);
+                // `use A\B as C;` is used as `C`.
+                $shortName = str_contains($import, ' as ')
+                    ? substr($import, (int)strrpos($import, ' as ') + 4)
+                    : substr((string)strrchr('\\' . $import, '\\'), 1);
                 $this->assertStringContainsString(
                     needle: $shortName,
                     haystack: $body,
@@ -448,16 +451,16 @@ final class EmissionEdgeCasesTest extends TestCase
         return [
             'a dotted key fails its pattern' => [
                 '{"m":{"a.b":"ok","x.y":"BAD"}}',
-                ['m' => ['m.x.y must match pattern ^[a-z]+$.']],
+                ['m.x.y' => ['field "m".x.y must match pattern ^[a-z]+$.']],
             ],
             'a plain key fails its pattern' => [
                 '{"m":{"a.b":"ok","xy":"BAD"}}',
-                ['m.xy' => ['m.xy must match pattern ^[a-z]+$.']],
+                ['m.xy' => ['field "m".xy must match pattern ^[a-z]+$.']],
             ],
             'a dotted key passes' => ['{"m":{"a.b":"ok","x.y":"good"}}', null],
             'a dotted key of a $ref map fails a property pattern' => [
                 '{"w":{"r.s":{"name":"BAD"}}}',
-                ['w' => ['w.r.s.name must match pattern ^[a-z]+$.']],
+                ['w.r.s.name' => ['field "w".r.s.name must match pattern ^[a-z]+$.']],
             ],
         ];
     }

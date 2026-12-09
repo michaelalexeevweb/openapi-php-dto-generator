@@ -105,48 +105,35 @@ final class GenerateLaravelDtoTest extends TestCase
         return $target;
     }
 
-    public function testRulesUseTheOpenApiNamesAndTheArrayForm(): void
+    /**
+     * A component's rules carry its keys to `validated()` and hold ONE judge (5.0): the body against the
+     * class's wire schema, by the interpreter — keyed by the OpenAPI names, the first key the implicit rule
+     * that runs for a validator built from these rules alone. Nothing else in the rule map decides.
+     */
+    public function testAComponentsRulesCarryItsKeysAndOneJudge(): void
     {
         $target = $this->generateArticle('LvRules');
         $article = (string)file_get_contents($target . '/Article.php');
 
-        // Keyed by the OpenAPI names — that is what the payload carries.
-        // `present`, not `required`: Laravel's `required` rejects `""`, `[]`, `{}` and null, which are
-        // all legal values for a required property. See the parity suite.
-        $this->assertStringContainsString("'id' => self::withOpenApiBlankStrings(['present', 'integer', 'min:1'])", $article);
-        $this->assertStringContainsString("'title' => self::withOpenApiBlankStrings(['present', 'string', 'min:3', 'max:80'])", $article);
-        // Optional: `sometimes` is what makes PATCH work. NO `nullable` — the schema never said so,
-        // and optionality is about the key being absent, not about null being a legal value.
-        $this->assertStringContainsString("'slug' => self::withOpenApiBlankStrings(['sometimes', 'string', 'regex:#^[a-z|0-9-]+\$#uD'])", $article);
-        // One rule per enum, pinning backing type and members together.
-        $this->assertStringContainsString("'status' => self::withOpenApiBlankStrings(['present', Rule::enum(Status::class)])", $article);
-        $this->assertStringContainsString('use Illuminate\Validation\Rule;', $article);
-        // `array` alone accepts an associative array, so a JSON array needs `list` too.
-        $this->assertStringContainsString("'tags' => self::withOpenApiBlankStrings(['sometimes', 'list'])", $article);
-        // A date-time is judged by the interpreter's own reader (the RFC 3339 shape, then the four shared
-        // patterns), not by a `date_format` round-trip, which refused `z`, `-00:00` and `.5Z`.
-        $this->assertStringContainsString("\$fail('validation.date_format')->translate(['format' => 'Y-m-d\\TH:i:sP'])", $article);
-        $this->assertStringNotContainsString("'date_format:Y-m-d\\TH", $article);
+        $this->assertMatchesRegularExpression("/'id' => \\[self::openApiWireJudgeRule\\('id'\\)\\]/", $article);
+        $this->assertStringContainsString("'title' => ['sometimes']", $article);
+        $this->assertStringContainsString("'slug' => ['sometimes']", $article);
+        $this->assertStringContainsString('public const array|bool OPENAPI_WIRE_SCHEMA = [', $article);
 
         $this->assertNull($this->lintError($target . '/Article.php'));
     }
 
     /**
-     * Laravel has no `#[Assert\Valid]` cascade — the rule set is one flat map, so a nested DTO has to
-     * be expanded into dotted paths or its payload is typed but never validated.
+     * Laravel has no `#[Assert\Valid]` cascade — the rule set is one flat map — so a class a parent holds
+     * still writes its value rules below whatever path the parent holds it at: what a parent without a
+     * wire schema of its own (an operation's request class) expands into dotted paths.
      */
-    public function testNestedAndItemRulesAreExpandedIntoDottedPaths(): void
+    public function testANestedClassStillWritesItsValueRulesForAParentThatAsksForThem(): void
     {
         $target = $this->generateArticle('LvNested');
-        $article = (string)file_get_contents($target . '/Article.php');
         $tag = (string)file_get_contents($target . '/Tag.php');
 
-        // A nested property's presence belongs to the interpreter — no rule expresses "required only
-        // if the parent has a value" — so only the value rules are emitted for the dotted path. The
-        // nested class writes them once, below whatever path a parent holds it at.
-        $this->assertStringContainsString("Tag::openApiNestedValidation('tags.*', [self::class])", $article);
         $this->assertStringContainsString("\$prefix . '.name' => self::withOpenApiBlankStrings(['string', 'min:2'])", $tag);
-        $this->assertStringContainsString("'scores.*' => self::withOpenApiBlankStrings(['integer', 'min:0'])", $article);
     }
 
     public function testFromValidatedHydratesEnumsDatesAndNestedDtos(): void
@@ -597,7 +584,7 @@ final class GenerateLaravelDtoTest extends TestCase
         $this->assertSame([], $verdict('{"flags":{"a":1}}'));
         // A JSON object whose keys are 0..n-1 is still an object — the check must not overreach.
         $this->assertSame([], $verdict('{"flags":{"0":1,"1":2}}'));
-        $this->assertSame(['flags expects object, got array.'], $verdict('{"flags":[1,2]}'));
+        $this->assertSame(['field "flags" must be of type object.'], $verdict('{"flags":[1,2]}'));
         // `[]` is how PHP encodes an empty array — `json_encode([])` — so it is what a PHP client sends
         // for `{}`: the empty object. A non-empty list stays refused (above).
         $this->assertSame([], $verdict('{"flags":[]}'));
@@ -704,9 +691,9 @@ final class GenerateLaravelDtoTest extends TestCase
         $this->assertNotSame([], $verdict('{"either":[1]}'));
         $this->assertSame([], $verdict('[]'));
         $this->assertSame([], $verdict('{"filters":{"colour":"red","size":2}}'));
-        $this->assertSame(['filters expects object, got array.'], $verdict('{"filters":["red"]}'));
-        $this->assertSame(['outer.inner expects object, got array.'], $verdict('{"outer":{"inner":[1]}}'));
-        $this->assertSame(['JSON body must be an object, got array.'], $verdict('[1]'));
+        $this->assertSame(['field "filters" must be of type object.'], $verdict('{"filters":["red"]}'));
+        $this->assertSame(['field "outer".inner must be of type object.'], $verdict('{"outer":{"inner":[1]}}'));
+        $this->assertSame(['payload must be of type object.'], $verdict('[1]'));
 
         // Written back, the `[]` taken for an object is the `{}` it stood for, so a client that resends
         // what it read keeps sending an object.

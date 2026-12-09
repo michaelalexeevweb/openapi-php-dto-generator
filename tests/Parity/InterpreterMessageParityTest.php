@@ -352,7 +352,7 @@ final class InterpreterMessageParityTest extends TestCase
         // first, and a bool is refused by the property type before any constraint runs.
         $laravel = $this->messages(GenerationMode::Laravel, $spec, 'union mismatch', '{"f":true}');
         $this->assertContains(
-            needle: 'f does not match any oneOf branch (expected object or integer, got boolean).',
+            needle: 'field "f" does not match any oneOf branch (expected object or integer, got boolean).',
             haystack: $laravel,
         );
 
@@ -714,9 +714,10 @@ final class InterpreterMessageParityTest extends TestCase
         $prefix = match ($mode) {
             GenerationMode::Runtime => 'param "f" ',
             GenerationMode::Symfony => 'field "f" ',
-            GenerationMode::Laravel => 'f ',
-            // Same as Laravel mode: the error bag is keyed by path, so the sentence carries a bare path.
-            GenerationMode::LaravelData => 'f ',
+            // The body is judged whole against its wire schema (5.0), so the first level is named as the
+            // runtime validator's caller and Symfony name it; the error bag stays keyed by the dotted path.
+            GenerationMode::Laravel => 'field "f" ',
+            GenerationMode::LaravelData => 'field "f" ',
             // The interpreter is entered from a class-level #[Callback] with the OBJECT payload — the
             // same view Symfony mode feeds it — so the sentence names the field the same way.
             GenerationMode::Yii3 => 'field "f" ',
@@ -808,14 +809,6 @@ final class InterpreterMessageParityTest extends TestCase
      */
     public static function bracedMessageProvider(): array
     {
-        // Laravel's validator owns an enum in both Laravel modes, so the sentence there is the
-        // framework's `validation.enum` and quotes no member — the interpreter never speaks for it.
-        $frameworkSpeaks = 'Laravel\'s validator enforces this enum itself, and its message quotes no member.';
-        $nativeEnum = [
-            'enum with an object member' => self::diverges(GenerationMode::Laravel, false, $frameworkSpeaks)
-                + self::diverges(GenerationMode::LaravelData, false, $frameworkSpeaks),
-        ];
-
         $cases = [
             'const object' => [
                 ['type' => 'object', 'const' => ['tint' => 'red']],
@@ -845,7 +838,7 @@ final class InterpreterMessageParityTest extends TestCase
 
         $withKey = [];
         foreach ($cases as $key => [$schema, $json, $literal]) {
-            $withKey[$key] = [$key, $schema, $json, $literal, $nativeEnum[$key] ?? []];
+            $withKey[$key] = [$key, $schema, $json, $literal, []];
         }
 
         return $withKey;

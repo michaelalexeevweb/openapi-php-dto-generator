@@ -1267,10 +1267,9 @@ trait ValidationParityCases
         $shape = static fn(array $keywords): array => ['type' => 'object', 'properties' => ['a' => ['type' => 'integer']]] + $keywords;
         // Symfony and yii3 build the class from the payload and drop every undeclared key before a
         // rule runs: README.support-matrix lists it beside `additionalProperties: false`.
-        // The runtime deserializer counts the body (`GeneratedConstraintsIntegrationTest`), but the
-        // write-back keeps the declared keys only, and `{"a":1}` is short of `minProperties: 2`.
+        // Runtime judges the body by its wire schema and the object built from it is not judged again,
+        // so the write-back no longer counts the declared keys alone.
         $declaredOnly = [
-            'runtime' => ['valid' => false, 'invalid' => false],
             'symfony' => ['valid' => false, 'invalid' => false],
             'yii3' => ['valid' => false, 'invalid' => false],
         ];

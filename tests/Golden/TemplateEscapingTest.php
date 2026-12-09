@@ -52,6 +52,7 @@ final class TemplateEscapingTest extends TestCase
             'requestBodyMediaTypes|raw' => 'the media-type list as a PHP array literal from renderPhpLiteral()',
             'subject|raw' => '`$value` or `$this->` plus a sanitized PHP property name',
             'unionConstraints|raw' => 'oneOf/anyOf of generated member class names, built by runtimeUnionInterfaceConstraints()',
+            'wireSchema|raw' => 'the wire schema as a PHP literal, rendered by renderPhpLiteral() from WireSchema::of()',
         ],
         'dto.symfony.php.twig' => [
             'payloadConstBlock|raw' => 'the OPENAPI_PAYLOAD constant: names via phpStringLiteral()',

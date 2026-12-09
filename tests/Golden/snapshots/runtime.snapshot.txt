@@ -1,4 +1,4 @@
-# runtime mode — 102 files, 23434 lines
+# runtime mode — 102 files, 24884 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -176,6 +176,13 @@ final class Animal2AnyOf4 implements Animal2, GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $test2Provided = false;
 
@@ -363,6 +370,13 @@ final class AnimalOneOf3 implements Animal, GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $testProvided = false;
 
     public function __construct(
@@ -545,6 +559,13 @@ final class ApiTest2403 implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $messageProvided = false;
 
     public function __construct(
@@ -652,6 +673,20 @@ final class ApiTest2403 implements GeneratedDtoInterface, Stringable
 
         return $constraints;
     }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['message' => ['type' => 'string', 'default' => 'Access Denied.']]];
+    }
 }
 
 ===== ApiTest2PatchRequest.php =====
@@ -690,6 +725,13 @@ final class ApiTest2PatchRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idPatchTest2Provided = false;
     private bool $namePatchTest2Provided = false;
@@ -830,6 +872,20 @@ final class ApiTest2PatchRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['idPatchTest2', 'namePatchTest2'], 'properties' => ['idPatchTest2' => ['type' => 'integer'], 'namePatchTest2' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -930,6 +986,13 @@ final class ApiTest2PostRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idPostTest2Provided = false;
     private bool $namePostTest2Provided = false;
@@ -1100,6 +1163,20 @@ final class ApiTest2PostRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['idPostTest2', 'namePostTest2', 'surnamePostTest2'], 'properties' => ['idPostTest2' => ['type' => 'integer'], 'namePostTest2' => ['type' => 'string'], 'surnamePostTest2' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -1201,6 +1278,13 @@ final class ApiTest403 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $messageProvided = false;
 
@@ -1309,6 +1393,20 @@ final class ApiTest403 implements GeneratedDtoInterface, Stringable
 
         return $constraints;
     }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['message' => ['type' => 'string', 'default' => 'Access Denied.']]];
+    }
 }
 
 ===== ApiTestCatsActionsGetQueryParams.php =====
@@ -1343,6 +1441,13 @@ final class ApiTestCatsActionsGetQueryParams implements GeneratedDtoInterface, S
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
     private bool $actionIdProvided = false;
@@ -1602,6 +1707,13 @@ final class ApiTestCatsActionsPostQueryParams implements GeneratedDtoInterface, 
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $idProvided = false;
     private bool $actionIdProvided = false;
     private bool $pageProvided = false;
@@ -1859,6 +1971,13 @@ final class ApiTestDogsTagsGetQueryParams implements GeneratedDtoInterface, Stri
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
     private bool $tagIdProvided = false;
@@ -2118,6 +2237,13 @@ final class ApiTestDogsTagsPatchQueryParams implements GeneratedDtoInterface, St
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $idProvided = false;
     private bool $tagIdProvided = false;
     private bool $pageProvided = false;
@@ -2375,6 +2501,13 @@ final class ApiTestFileDeleteQueryParams implements GeneratedDtoInterface, Strin
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $idProvided = false;
 
     /**
@@ -2535,6 +2668,13 @@ final class ApiTestFilePatchQueryParams implements GeneratedDtoInterface, String
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
 
@@ -2702,6 +2842,13 @@ final class ApiTestFilePostRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $fileProvided = false;
 
@@ -2903,6 +3050,13 @@ final class ApiTestJobs200 implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $acceptedProvided = false;
 
     public function __construct(
@@ -3012,6 +3166,20 @@ final class ApiTestJobs200 implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['accepted'], 'properties' => ['accepted' => ['type' => 'boolean']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -3090,6 +3258,13 @@ final class ApiTestJobs404 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $reasonProvided = false;
 
@@ -3200,6 +3375,20 @@ final class ApiTestJobs404 implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['reason'], 'properties' => ['reason' => ['type' => 'string']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -3278,6 +3467,13 @@ final class ApiTestJobsDefault implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $messageProvided = false;
 
@@ -3388,6 +3584,20 @@ final class ApiTestJobsDefault implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -3466,6 +3676,13 @@ final class ApiTestJobsPostRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $callbackUrlProvided = false;
 
@@ -3576,6 +3793,20 @@ final class ApiTestJobsPostRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['callbackUrl'], 'properties' => ['callbackUrl' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -3671,6 +3902,13 @@ final class ApiTestLegacy200 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $okProvided = false;
 
@@ -3781,6 +4019,20 @@ final class ApiTestLegacy200 implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['ok'], 'properties' => ['ok' => ['type' => 'boolean']], 'deprecated' => true];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -3857,6 +4109,13 @@ final class ApiTestLegacyPostQueryParams implements GeneratedDtoInterface, Strin
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $legacyFlagProvided = false;
 
@@ -4020,6 +4279,13 @@ final class ApiTestLegacyPostRequest implements GeneratedDtoInterface, Stringabl
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $payloadProvided = false;
 
     public function __construct(
@@ -4129,6 +4395,20 @@ final class ApiTestLegacyPostRequest implements GeneratedDtoInterface, Stringabl
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['payload'], 'properties' => ['payload' => ['type' => 'string']], 'deprecated' => true];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -4223,6 +4503,13 @@ final class ApiTestNotesPostRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $titleProvided = false;
     private bool $pinnedProvided = false;
@@ -4402,6 +4689,20 @@ final class ApiTestNotesPostRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['title' => ['type' => 'string'], 'pinned' => ['type' => 'boolean'], 'rating' => ['type' => 'number']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -4497,6 +4798,13 @@ final class ApiTestRepresentations200 implements GeneratedDtoInterface, Stringab
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $okProvided = false;
 
@@ -4607,6 +4915,20 @@ final class ApiTestRepresentations200 implements GeneratedDtoInterface, Stringab
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['ok'], 'properties' => ['ok' => ['type' => 'boolean']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -4685,6 +5007,13 @@ final class ApiTestRepresentations200Csv implements GeneratedDtoInterface, Strin
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $rowProvided = false;
 
@@ -4795,6 +5124,20 @@ final class ApiTestRepresentations200Csv implements GeneratedDtoInterface, Strin
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['row'], 'properties' => ['row' => ['type' => 'string']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -4873,6 +5216,13 @@ final class ApiTestRepresentationsPostRequest implements GeneratedDtoInterface, 
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $payloadProvided = false;
 
@@ -4983,6 +5333,20 @@ final class ApiTestRepresentationsPostRequest implements GeneratedDtoInterface, 
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['payload'], 'properties' => ['payload' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -5076,6 +5440,13 @@ final class ApiTestRepresentationsPostRequestForm implements GeneratedDtoInterfa
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $fieldProvided = false;
 
@@ -5186,6 +5557,20 @@ final class ApiTestRepresentationsPostRequestForm implements GeneratedDtoInterfa
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['field'], 'properties' => ['field' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -5279,6 +5664,13 @@ final class ApiTestRepresentationsPostRequestXml implements GeneratedDtoInterfac
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $elementProvided = false;
 
@@ -5389,6 +5781,20 @@ final class ApiTestRepresentationsPostRequestXml implements GeneratedDtoInterfac
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['element'], 'properties' => ['element' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -5477,6 +5883,13 @@ final class ApiTestSerializationByMatrixIdsLabelIdsGetQueryParams implements Gen
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<int>
@@ -5692,6 +6105,13 @@ final class ApiTestSerializationGetQueryParams implements GeneratedDtoInterface,
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var ?array<int>
@@ -6429,6 +6849,13 @@ final class ApiTestSerializationGetQueryParamsFilter implements GeneratedDtoInte
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $sinceProvided = false;
 
     /**
@@ -6632,6 +7059,13 @@ final class ApiTestSharedPathGetQueryParams implements GeneratedDtoInterface, St
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $cursorProvided = false;
 
     public function __construct(
@@ -6787,6 +7221,13 @@ final class ApiTestTenantsDeleteQueryParams implements GeneratedDtoInterface, St
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $tenantProvided = false;
     private bool $regionProvided = false;
@@ -7017,6 +7458,13 @@ final class ApiTestTenantsGetQueryParams implements GeneratedDtoInterface, Strin
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $tenantProvided = false;
     private bool $regionProvided = false;
@@ -7283,6 +7731,13 @@ final class ApplicatorRefs implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * Constraints: contains={"type":"object","required":["label"],"properties":{"label":{"type":"string","minLength":2}}}
@@ -7899,6 +8354,20 @@ final class ApplicatorRefs implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['mustContain'], 'properties' => ['mustContain' => ['type' => 'array', 'items' => ['type' => 'object'], 'contains' => ['x-php-schema-of' => 'GoldenCorpus\ChainTag']], 'positions' => ['type' => 'array', 'prefixItems' => [['x-php-schema-of' => 'GoldenCorpus\ChainTag']]], 'rest' => ['type' => 'array', 'prefixItems' => [['type' => 'string']], 'unevaluatedItems' => ['x-php-schema-of' => 'GoldenCorpus\ChainTag']], 'closedPair' => ['type' => 'array', 'prefixItems' => [['type' => 'string'], ['type' => 'integer']], 'items' => false], 'impossible' => ['allOf' => [false]], 'vacuous' => ['allOf' => [true, ['type' => 'string', 'minLength' => 3]]], 'имя' => ['type' => 'string'], '名前' => ['type' => 'string'], 'forbiddenKey' => false, 'neverMatches' => ['not' => true], 'closedFirstSlot' => ['type' => 'array', 'prefixItems' => [false, ['type' => 'integer']]], 'poisonedKey' => ['type' => 'object', 'properties' => ['trigger' => ['type' => 'string']], 'dependentSchemas' => ['trigger' => false]], 'conditional' => ['type' => 'object', 'properties' => ['label' => ['type' => 'string']], 'if' => ['x-php-schema-of' => 'GoldenCorpus\ChainTag'], 'then' => ['required' => ['label']]], 'keyed' => ['type' => 'object', 'properties' => ['trigger' => ['type' => 'string']], 'dependentSchemas' => ['trigger' => ['x-php-schema-of' => 'GoldenCorpus\ChainTag']]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -8017,6 +8486,13 @@ final class ApplicatorRefsConditional implements GeneratedDtoInterface, Stringab
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $labelProvided = false;
 
@@ -8223,6 +8699,13 @@ final class ApplicatorRefsKeyed implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $triggerProvided = false;
 
     public function __construct(
@@ -8426,6 +8909,13 @@ final class ApplicatorRefsPoisonedKey implements GeneratedDtoInterface, Stringab
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $triggerProvided = false;
 
@@ -8725,6 +9215,13 @@ final class AwkwardNames implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $plainProvided = false;
     private bool $itSProvided = false;
     private bool $backSlashProvided = false;
@@ -8941,6 +9438,20 @@ final class AwkwardNames implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['plain', 'it\'s'], 'properties' => ['plain' => ['type' => 'string'], 'it\'s' => ['type' => 'string', 'minLength' => 2], 'back\slash' => ['type' => 'string'], 'both\\\'s' => ['type' => 'integer', 'minimum' => 1]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -9032,6 +9543,13 @@ final class CallbackJobDonePostRequest implements GeneratedDtoInterface, Stringa
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $stateProvided = false;
 
@@ -9142,6 +9660,20 @@ final class CallbackJobDonePostRequest implements GeneratedDtoInterface, Stringa
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['state'], 'properties' => ['state' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -9235,6 +9767,13 @@ final class CallbackJobFailedPostRequest implements GeneratedDtoInterface, Strin
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $failureProvided = false;
 
@@ -9342,6 +9881,20 @@ final class CallbackJobFailedPostRequest implements GeneratedDtoInterface, Strin
         $constraints['failure'] = ['type' => 'string'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['failure'], 'properties' => ['failure' => ['type' => 'string']]];
     }
 
     /**
@@ -9537,6 +10090,20 @@ class Cat extends Pet implements Animal, Animal2, GeneratedDtoInterface, Stringa
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Pet'], ['type' => 'object', 'required' => ['meow'], 'properties' => ['meow' => ['type' => 'string']]]], 'type' => 'object'];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -9607,6 +10174,13 @@ final class ChainLink implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $codeProvided = false;
     /**
@@ -9775,6 +10349,20 @@ final class ChainLink implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['code'], 'properties' => ['code' => ['type' => 'string', 'minLength' => 3], 'tags' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\ChainTag']]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -9855,6 +10443,13 @@ final class ChainMiddle implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<ChainLink>
@@ -9981,6 +10576,20 @@ final class ChainMiddle implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['links'], 'properties' => ['links' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\ChainLink']]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -10057,6 +10666,13 @@ final class ChainTag implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $labelProvided = false;
 
@@ -10168,6 +10784,20 @@ final class ChainTag implements GeneratedDtoInterface, Stringable
         $constraints['label'] = ['type' => 'string', 'minLength' => 2];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['label'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 2]]];
     }
 
     /**
@@ -10373,6 +11003,20 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['kind', 'radius'], 'properties' => ['kind' => ['type' => 'string'], 'radius' => ['type' => 'integer']]];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -10444,6 +11088,13 @@ final class ContainerAliases implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<array<string>>
@@ -10732,6 +11383,20 @@ final class ContainerAliases implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['listOfLists'], 'properties' => ['listOfLists' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'string', 'minLength' => 2]]], 'listOfMaps' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\CountMap']], 'mapOfLists' => ['type' => 'object', 'additionalProperties' => ['type' => 'array', 'items' => ['type' => 'string', 'minLength' => 2]]], 'plain' => ['type' => 'array', 'items' => ['type' => 'string', 'minLength' => 2]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -10821,6 +11486,13 @@ final class Containers implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<DateTimeImmutable>
@@ -11203,6 +11875,20 @@ final class Containers implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['dates', 'shapes'], 'properties' => ['dates' => ['type' => 'array', 'items' => ['type' => 'string', 'format' => 'date']], 'datesByDay' => ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'format' => 'date']], 'timestamps' => ['type' => 'array', 'items' => ['type' => 'string', 'format' => 'date-time']], 'shapes' => ['type' => 'array', 'items' => ['type' => 'object', 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['circle', 'square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]]], 'tagsByKey' => ['type' => 'object', 'additionalProperties' => ['x-php-schema-of' => 'GoldenCorpus\Tag']]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -11289,6 +11975,13 @@ final class CountMap implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     public function __construct()
     {
@@ -11401,6 +12094,20 @@ final class CountMap implements GeneratedDtoInterface, Stringable
 
         return $constraints;
     }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'additionalProperties' => ['type' => 'integer', 'minimum' => 0]];
+    }
 }
 
 ===== Discriminator.php =====
@@ -11431,6 +12138,13 @@ class Discriminator implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     protected array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    protected bool $judgedByWireSchema = false;
 
     private bool $typeProvided = false;
     private bool $nameProvided = false;
@@ -11584,6 +12298,20 @@ class Discriminator implements GeneratedDtoInterface, Stringable
         $constraints['name'] = ['type' => 'string', 'nullable' => true];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['type', 'name'], 'properties' => ['type' => ['type' => 'string', 'enum' => ['discriminator1', 'discriminator2']], 'name' => ['type' => ['string', 'null']]], 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['type'], 'properties' => ['type' => ['enum' => ['discriminator1', 'discriminator2']]]]], ['if' => ['type' => 'object', 'required' => ['type'], 'properties' => ['type' => ['const' => 'discriminator1']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Discriminator1']], ['if' => ['type' => 'object', 'required' => ['type'], 'properties' => ['type' => ['const' => 'discriminator2']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Discriminator2']]]];
     }
 
     /**
@@ -11754,6 +12482,20 @@ final class Discriminator1 extends Discriminator implements GeneratedDtoInterfac
         $constraints['id'] = ['type' => 'integer'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['allOf' => [['type' => 'object', 'required' => ['type', 'name'], 'properties' => ['type' => ['type' => 'string', 'enum' => ['discriminator1', 'discriminator2']], 'name' => ['type' => ['string', 'null']]]], ['type' => 'object', 'required' => ['id'], 'properties' => ['id' => ['type' => 'integer']]]], 'type' => 'object'];
     }
 
     /**
@@ -11957,6 +12699,20 @@ final class Discriminator2 extends Discriminator implements GeneratedDtoInterfac
         $constraints['nAme2'] = ['type' => 'string'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['allOf' => [['type' => 'object', 'required' => ['type', 'name'], 'properties' => ['type' => ['type' => 'string', 'enum' => ['discriminator1', 'discriminator2']], 'name' => ['type' => ['string', 'null']]]], ['type' => 'object', 'required' => ['id', 'NAme'], 'properties' => ['id' => ['type' => 'integer'], 'NAme' => ['type' => 'string']]]], 'type' => 'object'];
     }
 
     /**
@@ -12227,6 +12983,20 @@ class Dog extends Pet implements Animal, Animal2, GeneratedDtoInterface, Stringa
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Pet'], ['type' => 'object', 'required' => ['bark'], 'properties' => ['bark' => ['type' => 'string']]]], 'type' => 'object'];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -12396,6 +13166,20 @@ final class Dog2 extends Pet implements Animal2, GeneratedDtoInterface, Stringab
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Pet'], ['type' => 'object', 'required' => ['bark'], 'properties' => ['bark' => ['type' => 'string']]]], 'type' => 'object'];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -12464,6 +13248,13 @@ final class Easel implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $frameProvided = false;
     private bool $marginProvided = false;
@@ -12632,6 +13423,20 @@ final class Easel implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['frame', 'margin', 'backdrop'], 'properties' => ['frame' => ['x-php-schema-of' => 'GoldenCorpus\Swatch'], 'margin' => ['x-php-schema-of' => 'GoldenCorpus\EaselMargin'], 'backdrop' => ['anyOf' => [['type' => 'null'], ['anyOf' => [['type' => 'null'], ['x-php-schema-of' => 'GoldenCorpus\Swatch']]]]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -12723,6 +13528,13 @@ final class EaselMargin implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $widthProvided = false;
 
@@ -12836,6 +13648,20 @@ final class EaselMargin implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['width' => ['type' => 'integer']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -12909,6 +13735,13 @@ final class FileRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $fileProvided = false;
     private bool $nameProvided = false;
@@ -13078,6 +13911,20 @@ final class FileRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['file', 'name', 'surname'], 'properties' => ['file' => ['type' => 'string', 'format' => 'binary'], 'name' => ['type' => 'string'], 'surname' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -13185,6 +14032,13 @@ final class ItemBounds implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<int>
@@ -13419,6 +14273,20 @@ final class ItemBounds implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['scores'], 'properties' => ['scores' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 5]], 'scoresByKey' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer', 'minimum' => 5]], 'codes' => ['type' => 'array', 'items' => ['type' => 'string', 'minLength' => 2, 'pattern' => '^[a-z]+$']]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -13507,6 +14375,13 @@ final class Keepsake implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * The fields that arrived as a JSON object and hold it as a PHP list (`{}` as `[]`, `{"0": 1}` as
@@ -14006,6 +14881,20 @@ final class Keepsake implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['stamp' => ['type' => 'string', 'format' => 'date-time'], 'maybeStamp' => ['type' => ['string', 'null'], 'format' => 'date-time'], 'dayOrTone' => ['anyOf' => [['type' => 'string', 'format' => 'date'], ['type' => 'string', 'enum' => ['crimson', 'azure']]]], 'bagOrLabel' => ['anyOf' => [['type' => 'object'], ['type' => 'string']]], 'bagsOrCounts' => ['type' => 'array', 'items' => ['anyOf' => [['type' => 'object'], ['type' => 'integer']]]], 'loose' => [], 'maybeLoose' => [], 'freeBag' => ['type' => 'object'], 'countsOrTally' => ['anyOf' => [['type' => 'array', 'items' => ['type' => 'integer']], ['type' => 'object', 'additionalProperties' => ['type' => 'integer']]]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -14195,6 +15084,13 @@ final class MedleyTally implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     public function __construct()
     {
     }
@@ -14306,6 +15202,20 @@ final class MedleyTally implements GeneratedDtoInterface, Stringable
 
         return $constraints;
     }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'additionalProperties' => ['type' => 'integer']];
+    }
 }
 
 ===== Mount.php =====
@@ -14344,6 +15254,13 @@ final class Mount implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $shapeProvided = false;
     private ?array $pets;
@@ -14644,6 +15561,20 @@ final class Mount implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['shape' => ['type' => ['object', 'null'], 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['Circle', 'Square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'Circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'Square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]], 'pets' => ['type' => 'array', 'items' => ['anyOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['type' => 'null']]]], 'marks' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['type' => 'object', 'required' => ['width'], 'properties' => ['width' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['depth'], 'properties' => ['depth' => ['type' => 'integer']]], ['type' => 'null']]]], 'tile' => ['oneOf' => [['type' => 'object', 'required' => ['width'], 'properties' => ['width' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['depth'], 'properties' => ['depth' => ['type' => 'integer']]], ['type' => 'null']], 'minProperties' => 2], 'slabs' => ['type' => 'array', 'items' => ['anyOf' => [['x-php-schema-of' => 'GoldenCorpus\Circle'], ['x-php-schema-of' => 'GoldenCorpus\Square'], ['type' => 'null']], 'maxProperties' => 2]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -14730,6 +15661,13 @@ final class MountMarksValueOneOf1 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $widthProvided = false;
 
@@ -14919,6 +15857,13 @@ final class MountMarksValueOneOf2 implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $depthProvided = false;
 
     public function __construct(
@@ -15106,6 +16051,13 @@ final class MountTileOneOf1 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $widthProvided = false;
 
@@ -15295,6 +16247,13 @@ final class MountTileOneOf2 implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $depthProvided = false;
 
     public function __construct(
@@ -15483,6 +16442,13 @@ final class NestedContainers implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<array<int>>
@@ -16085,6 +17051,20 @@ final class NestedContainers implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['matrix', 'rowsOfMaps'], 'properties' => ['matrix' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 0]]], 'rowsOfMaps' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']]], 'listsByKey' => ['type' => 'object', 'additionalProperties' => ['type' => 'array', 'items' => ['type' => 'string']]], 'mapsByKey' => ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']]], 'dateRows' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'string', 'format' => 'date']]], 'numRows' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'number']]], 'enumRows' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['catType', 'dogType']]]], 'tagRows' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\Tag']]], 'shapeRows' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['circle', 'square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]]]], 'shapeListsByKey' => ['type' => 'object', 'additionalProperties' => ['type' => 'array', 'items' => ['type' => 'object', 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['circle', 'square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]]]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -16194,6 +17174,13 @@ final class NullableContainerValues implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * @var array<?string>
@@ -16494,6 +17481,20 @@ final class NullableContainerValues implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['listOfNullable'], 'properties' => ['listOfNullable' => ['type' => 'array', 'items' => ['type' => ['string', 'null'], 'minLength' => 2]], 'mapOfNullable' => ['type' => 'object', 'additionalProperties' => ['type' => ['integer', 'null'], 'minimum' => 5]], 'listOfNullable31' => ['type' => 'array', 'items' => ['type' => ['string', 'null']]], 'mapOfNullable31' => ['type' => 'object', 'additionalProperties' => ['type' => ['integer', 'null']]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -16642,6 +17643,20 @@ final class NullableTag extends Tag implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['anyOf' => [['type' => 'null'], ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Tag']]]]];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -16711,6 +17726,13 @@ final class ObjectWideRules implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $kindProvided = false;
     private bool $codeProvided = false;
@@ -16907,6 +17929,20 @@ final class ObjectWideRules implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['type' => 'string'], 'code' => ['type' => 'string'], 'extra' => ['type' => 'string']], 'minProperties' => 2, 'dependentRequired' => ['code' => ['extra']], 'not' => ['required' => ['forbidden']], 'if' => ['required' => ['kind']], 'then' => ['properties' => ['code' => ['type' => 'string', 'minLength' => 3]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -16989,6 +18025,13 @@ class Pet implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     protected array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    protected bool $judgedByWireSchema = false;
 
     private bool $nameProvided = false;
 
@@ -17099,6 +18142,20 @@ class Pet implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -17205,6 +18262,13 @@ final class ReadOnlyFields implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $serverIdProvided = false;
     private bool $titleProvided = false;
@@ -17429,6 +18493,20 @@ final class ReadOnlyFields implements GeneratedDtoInterface, Stringable
 
         return $constraints;
     }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['title'], 'properties' => ['serverId' => ['type' => 'integer', 'readOnly' => true], 'title' => ['type' => 'string'], 'writtenAt' => ['type' => 'string', 'format' => 'date-time', 'readOnly' => true], 'secret' => ['type' => 'string', 'writeOnly' => true]]];
+    }
 }
 
 ===== RetiredShape.php =====
@@ -17467,6 +18545,13 @@ final class RetiredShape implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $legacyIdProvided = false;
 
@@ -17577,6 +18662,20 @@ final class RetiredShape implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'deprecated' => true, 'required' => ['legacyId'], 'properties' => ['legacyId' => ['type' => 'integer']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -17647,6 +18746,13 @@ abstract class Shape implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     protected array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    protected bool $judgedByWireSchema = false;
 
     public function __construct()
     {
@@ -17734,6 +18840,20 @@ abstract class Shape implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['circle', 'square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -17803,6 +18923,13 @@ final class ShelfBin implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $value1Provided = false;
     private bool $value2Provided = false;
@@ -17950,6 +19077,20 @@ final class ShelfBin implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['1'], 'properties' => [1 => ['type' => 'integer'], 2 => ['type' => 'object', 'properties' => [3 => ['type' => 'boolean']]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -18032,6 +19173,13 @@ final class ShelfBinValue2 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $value3Provided = false;
 
@@ -18222,6 +19370,13 @@ final class ShelfSlots implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $value7Provided = false;
     private bool $value8Provided = false;
@@ -18539,6 +19694,20 @@ final class ShelfSlots implements GeneratedDtoInterface, Stringable
         $constraints['additionalProperties'] = false;
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'additionalProperties' => false, 'required' => ['7'], 'properties' => [7 => ['type' => 'string', 'enum' => ['north', 'east']], 8 => ['type' => 'string', 'writeOnly' => true], 9 => ['type' => 'string', 'maxLength' => 3], 10 => ['type' => ['integer', 'null']], 12 => ['x-php-schema-of' => 'GoldenCorpus\ShelfBin'], 13 => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\ShelfBin']]], 'example' => [7 => 'north', 9 => 'abc', 12 => [1 => 2, 2 => [3 => true]]]];
     }
 
     /**
@@ -18872,6 +20041,20 @@ final class Square extends Shape implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['kind', 'side'], 'properties' => ['kind' => ['type' => 'string'], 'side' => ['type' => 'integer']]];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -18942,6 +20125,13 @@ final class Swatch implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $colorProvided = false;
     private bool $hueProvided = false;
@@ -19231,6 +20421,20 @@ final class Swatch implements GeneratedDtoInterface, Stringable
         $constraints['marks'] = ['type' => 'object', 'additionalProperties' => ['type' => 'string', 'nullable' => true, 'enum' => ['dot', 'dash', null]]];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['color'], 'properties' => ['color' => ['type' => ['string', 'null'], 'enum' => ['red', 'green', null]], 'hue' => ['type' => ['string', 'null'], 'enum' => ['cyan', 'plum', null]], 'tint' => ['type' => ['string', 'null'], 'enum' => ['warm', 'cool', null]], 'sizes' => ['type' => 'array', 'items' => ['type' => ['string', 'null'], 'enum' => ['small', 'large', null]]], 'marks' => ['type' => 'object', 'additionalProperties' => ['type' => ['string', 'null'], 'enum' => ['dot', 'dash', null]]]]];
     }
 
     /**
@@ -19715,6 +20919,13 @@ class Tag implements GeneratedDtoInterface, Stringable
      */
     protected array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    protected bool $judgedByWireSchema = false;
+
     private bool $idProvided = false;
     private bool $nameProvided = false;
 
@@ -19854,6 +21065,20 @@ class Tag implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -19972,6 +21197,13 @@ final class Test implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $idProvided = false;
 
     public function __construct(
@@ -20081,6 +21313,20 @@ final class Test implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['id'], 'properties' => ['id' => ['type' => 'integer']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -20153,6 +21399,13 @@ final class Test2 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
     private bool $nameProvided = false;
@@ -20440,6 +21693,21 @@ final class Test2 implements GeneratedDtoInterface, Stringable
 
         return $constraints;
     }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['name', 'tags', 'types'], 'properties' => ['id' => ['description' => 'this is id', 'type' => 'integer', 'default' => 1], 'name' => ['description' => 'this  is  name
+', 'type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\Tag']], 'user' => ['x-php-schema-of' => 'GoldenCorpus\User'], 'userType' => ['type' => 'object', 'properties' => ['region' => ['type' => 'string']]], 'types' => ['type' => 'string', 'enum' => ['cat', 'dog']]]];
+    }
 }
 
 ===== Test2Types.php =====
@@ -20577,6 +21845,13 @@ final class Test2UserType implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $regionProvided = false;
 
@@ -20763,6 +22038,13 @@ final class TestPatchRequest implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $idProvided = false;
     private bool $nameProvided = false;
     private bool $surnameProvided = false;
@@ -20932,6 +22214,20 @@ final class TestPatchRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['id', 'name', 'surname'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string'], 'surname' => ['type' => 'string']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -21038,6 +22334,13 @@ final class TestPostRequest implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
     private bool $nameProvided = false;
@@ -21282,6 +22585,20 @@ final class TestPostRequest implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['id', 'name', 'code'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string'], 'code' => ['oneOf' => [['type' => 'integer', 'minimum' => 10, 'maximum' => 100], ['type' => 'string', 'format' => 'uuid']]], 'homepage' => ['type' => 'string', 'format' => 'uri'], 'endpoint' => ['type' => 'string', 'format' => 'uri-template']]];
+    }
+
+    /**
      * The media types an operation accepts this class as a request body under.
      *
      * `DtoDeserializer` reads it to keep a JSON-only body inside the JSON body: without it a body
@@ -21490,6 +22807,13 @@ final class TreeNode implements GeneratedDtoInterface, Stringable
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $labelProvided = false;
     /**
      * @var array<string, mixed>
@@ -21644,6 +22968,20 @@ final class TreeNode implements GeneratedDtoInterface, Stringable
         $constraints['children'] = ['type' => 'object', 'additionalProperties' => ['oneOf' => [['type' => 'object', 'required' => ['label', 'children'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 1], 'children' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['type' => 'object', 'required' => ['label', 'children'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 1], 'children' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['x-php-instanceof' => 'GoldenCorpus\TreeNode'], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]]]], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]]]], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['label', 'children'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 1], 'children' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['x-php-schema-of' => 'GoldenCorpus\TreeNode'], ['type' => 'object', 'additionalProperties' => ['x-php-schema-of' => 'GoldenCorpus\Tag']]]]]]];
     }
 
     /**
@@ -21830,6 +23168,13 @@ final class UnionUnderContainer implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * The fields that arrived as a JSON object and hold it as a PHP list (`{}` as `[]`, `{"0": 1}` as
@@ -22344,6 +23689,20 @@ final class UnionUnderContainer implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['tree'], 'properties' => ['chain' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\ChainMiddle']], 'chainAllOf' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\ChainMiddle']], 'tree' => ['x-php-schema-of' => 'GoldenCorpus\TreeNode'], 'listOfUnions' => ['type' => 'array', 'items' => ['anyOf' => [['x-php-schema-of' => 'GoldenCorpus\Tag'], ['type' => 'string', 'minLength' => 2]]]], 'boundedUnion' => ['anyOf' => [['type' => 'string', 'minLength' => 2], ['type' => 'integer']], 'maxLength' => 5], 'boundedUnionItems' => ['type' => 'array', 'items' => ['oneOf' => [['x-php-schema-of' => 'GoldenCorpus\Tag'], ['type' => 'integer']], 'minimum' => 1]], 'nullableTagGrid' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['anyOf' => [['type' => 'null'], ['anyOf' => [['type' => 'null'], ['x-php-schema-of' => 'GoldenCorpus\Tag']]]]]]], 'nullableTagAliasGrid' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\NullableTag']]], 'maybeMedley' => ['anyOf' => [['type' => 'null'], ['anyOf' => [['type' => 'null'], ['oneOf' => [['type' => 'array', 'items' => ['type' => 'integer']], ['type' => 'string', 'maxLength' => 2], ['x-php-schema-of' => 'GoldenCorpus\MedleyTally', 'not' => ['type' => 'array']]]]]]]]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -22445,6 +23804,13 @@ final class UniqueScalars implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     /**
      * Constraints: uniqueItems=true
@@ -22574,6 +23940,20 @@ final class UniqueScalars implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['tags'], 'properties' => ['tags' => ['type' => 'array', 'uniqueItems' => true, 'items' => ['type' => 'string']]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -22651,6 +24031,13 @@ final class User implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
     private bool $nameProvided = false;
@@ -22867,6 +24254,20 @@ final class User implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['id', 'name', 'pet', 'createdAt'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string'], 'pet' => ['anyOf' => [['type' => 'null'], ['anyOf' => [['type' => 'null'], ['anyOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['x-php-schema-of' => 'GoldenCorpus\Dog2'], ['type' => 'object', 'required' => ['test2'], 'properties' => ['test2' => ['type' => 'string']]]]]]]]], 'createdAt' => ['type' => 'string', 'format' => 'date-time']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -22965,6 +24366,13 @@ final class User2 implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $idProvided = false;
     private bool $nameProvided = false;
@@ -23177,6 +24585,20 @@ final class User2 implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['id', 'name', 'pet', 'createdAt'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string'], 'pet' => ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]]]], 'createdAt' => ['type' => 'string', 'format' => 'date']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -23276,6 +24698,13 @@ final class User2Pet implements GeneratedDtoInterface, Stringable
      * @var array<array-key, mixed>
      */
     private array $receivedUndeclaredKeys = [];
+
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
 
     private bool $nameProvided = false;
     private bool $meowProvided = false;
@@ -23576,6 +25005,13 @@ final class WebhookOrderPlacedPostRequest implements GeneratedDtoInterface, Stri
      */
     private array $receivedUndeclaredKeys = [];
 
+    /**
+     * Whether this object was built from a body its class's wire schema accepted. Written by the
+     * deserializer, read by the normalizer, which then does not judge the built object again; false for an
+     * object built by hand.
+     */
+    private bool $judgedByWireSchema = false;
+
     private bool $orderIdProvided = false;
 
     public function __construct(
@@ -23682,6 +25118,20 @@ final class WebhookOrderPlacedPostRequest implements GeneratedDtoInterface, Stri
         $constraints['orderId'] = ['type' => 'string'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['orderId'], 'properties' => ['orderId' => ['type' => 'string']]];
     }
 
     /**

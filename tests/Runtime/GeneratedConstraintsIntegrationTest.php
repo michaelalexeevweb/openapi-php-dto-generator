@@ -269,11 +269,11 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
     public static function unknownPropertyPaths(): iterable
     {
-        yield 'root' => ['{"stray":1}', 'Unknown property "stray" is not allowed by the schema.'];
-        yield 'nested ref' => ['{"closed":{"x":"y"}}', 'Unknown property "closed.x" is not allowed by the schema.'];
-        yield 'two levels' => ['{"closed":{"deeper":{"x":"y"}}}', 'Unknown property "closed.deeper.x" is not allowed by the schema.'];
-        yield 'list item' => ['{"shuts":[{"colour":"a"},{"x":"y"}]}', 'Unknown property "shuts.1.x" is not allowed by the schema.'];
-        yield 'inline' => ['{"inline":{"x":"y"}}', 'Unknown property "inline.x" is not allowed by the schema.'];
+        yield 'root' => ['{"stray":1}', 'Body has additional property "stray" which is not allowed.'];
+        yield 'nested ref' => ['{"closed":{"x":"y"}}', 'param "closed" has additional property "x" which is not allowed.'];
+        yield 'two levels' => ['{"closed":{"deeper":{"x":"y"}}}', 'param "closed".deeper has additional property "x" which is not allowed.'];
+        yield 'list item' => ['{"shuts":[{"colour":"a"},{"x":"y"}]}', 'param "shuts".1 has additional property "x" which is not allowed.'];
+        yield 'inline' => ['{"inline":{"x":"y"}}', 'param "inline" has additional property "x" which is not allowed.'];
     }
 
     /**
@@ -297,7 +297,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             $this->fail($sent . ' is outside int64 and must be refused');
         } catch (RuntimeException $e) {
             $this->assertSame(
-                expected: 'param "n" must be within integer range (-9223372036854775808 to 9223372036854775807), got ' . $reported,
+                expected: 'param "n" must be within integer range (-9223372036854775808 to 9223372036854775807), got ' . $reported . '.',
                 actual: $e->getMessage(),
             );
         }
@@ -498,7 +498,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         }
 
         $this->assertNotNull($thrown, 'the payload is refused');
-        $this->assertStringContainsString('body.b is required', $thrown->getMessage());
+        $this->assertStringContainsString('param "b" is required when a is present', $thrown->getMessage());
         $this->assertStringNotContainsString(' .b is required', $thrown->getMessage());
     }
 
@@ -702,7 +702,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         self::assertSame('a', $accepted->getKnown());
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Unknown property "extra" is not allowed by the schema.');
+        $this->expectExceptionMessageMatches('/Body has (additional|unevaluated) property "extra" which is not allowed\./');
         (new DtoDeserializer())->deserialize(
             request: $this->jsonPostRequest('{"known":"a","extra":"b"}'),
             dtoClass: $fqcn,
@@ -760,7 +760,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $fqcn = $this->generateFromInlineSpec($spec, 'SealedObjNs', 'Sealed');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Unknown property "extra" is not allowed by the schema.');
+        $this->expectExceptionMessageMatches('/Body has (additional|unevaluated) property "extra" which is not allowed\./');
         (new DtoDeserializer())->deserialize(
             request: $this->jsonPostRequest('{"known":"a","extra":"b"}'),
             dtoClass: $fqcn,
@@ -1416,6 +1416,16 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             {
                 return $this;
             }
+
+            public function validateReportingViolations(string $subject, mixed $value, array $constraints): array
+            {
+                return [...$this->validateReportingEngine(subject: $subject, value: $value, constraints: $constraints), 'violations' => []];
+            }
+
+            public function judgingTheWire(): DtoValidatorInterface
+            {
+                return $this;
+            }
         };
         $strict = new class implements DtoValidatorInterface {
             public function validate(string $subject, mixed $value, array $constraints): array
@@ -1432,6 +1442,16 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             {
                 return $this;
             }
+
+            public function validateReportingViolations(string $subject, mixed $value, array $constraints): array
+            {
+                return [...$this->validateReportingEngine(subject: $subject, value: $value, constraints: $constraints), 'violations' => []];
+            }
+
+            public function judgingTheWire(): DtoValidatorInterface
+            {
+                return $this;
+            }
         };
 
         /** @var class-string<GeneratedDtoInterface> $cls */
@@ -1445,7 +1465,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             (new DtoDeserializer($strict))->deserialize($this->jsonPostRequest('{"name":"a"}'), $cls);
         } catch (Throwable $e) {
             $refused = true;
-            $this->assertStringContainsString('refused by the strict validator', $e->getMessage());
+            $this->assertStringContainsStringIgnoringCase('refused by the strict validator', $e->getMessage());
         }
 
         $this->assertTrue($refused, 'the second deserializer used the first one\'s validator');
@@ -1501,14 +1521,29 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
                 return $this;
             }
+
+            public function validateReportingViolations(string $subject, mixed $value, array $constraints): array
+            {
+                $this->calls[] = 'validateReportingViolations';
+
+                return ['errors' => [], 'engineGaveUp' => false, 'violations' => []];
+            }
+
+            public function judgingTheWire(): DtoValidatorInterface
+            {
+                $this->calls[] = 'judgingTheWire';
+
+                return $this;
+            }
         };
 
         /** @var class-string<GeneratedDtoInterface> $cls */
         $cls = '\GenOneValidatorInterface\Holder';
         (new DtoDeserializer($recording))->deserialize($this->jsonPostRequest('{"name":"a"}'), $cls);
 
-        $this->assertContains('readingEmptyArraysAsJsonArrays', $recording->calls);
-        $this->assertContains('validateReportingEngine', $recording->calls);
+        // A body judged by its wire schema is asked of the decoded-body reading, failures reported as data.
+        $this->assertContains('judgingTheWire', $recording->calls);
+        $this->assertContains('validateReportingViolations', $recording->calls);
     }
 
     public function testTemporalFieldGetterReturnsTheObjectAndToArrayTheWireString(): void
@@ -1714,7 +1749,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $cls = $this->generateEventModel('GapArrDtBad');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('dates.0" expects date string');
+        $this->expectExceptionMessage('param "dates".0 must be of type string');
         (new DtoDeserializer())->deserialize($this->jsonPostRequest('{"dates":[123]}'), $cls);
     }
 
@@ -1776,7 +1811,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $cls = $this->generateBoxModel('GapBoxBad');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('colors.0');
+        $this->expectExceptionMessage('param "colors".0 must be one of');
         (new DtoDeserializer())->deserialize(
             request: $this->jsonPostRequest('{"colors":["magenta"],"tags":[]}'),
             dtoClass: $cls,
@@ -2678,7 +2713,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $fqcn = $this->generateFromInlineSpec($spec, 'IntFractional', 'Counter');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "n" expects int, got float');
+        $this->expectExceptionMessage('param "n" must be of type integer');
         (new DtoDeserializer())->deserialize($this->jsonPostRequest('{"n":42.5}'), $fqcn);
     }
 
@@ -2759,7 +2794,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
                 $this->fail("Expected {$invalid} to be refused.");
             } catch (RuntimeException $e) {
                 $this->assertStringContainsString(
-                    needle: 'param "f" expects a date in Y-m-d format or a valid date-time',
+                    needle: 'param "f" must match format date',
                     haystack: $e->getMessage(),
                 );
             }
@@ -4966,10 +5001,10 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
         $cases = [
             // missing key, wrong type, failed constraint, non-object where a DTO is expected
-            '{"b":{"cs":[{"d":{}}]}}' => 'Required parameter "b.cs.0.d.n" not found in request.',
-            '{"b":{"cs":[{"d":{"n":"x"}}]}}' => 'param "b.cs.0.d.n" expects int, got string',
-            '{"b":{"cs":[{"d":{"n":3}}]}}' => 'param "b.cs.0.d.n" must be greater than or equal to 10',
-            '{"b":{"cs":[{"d":"nope"}]}}' => 'param "b.cs.0.d": Cannot deserialize nested DTO',
+            '{"b":{"cs":[{"d":{}}]}}' => 'param "b".cs.0.d.n is required.',
+            '{"b":{"cs":[{"d":{"n":"x"}}]}}' => 'param "b".cs.0.d.n must be of type integer.',
+            '{"b":{"cs":[{"d":{"n":3}}]}}' => 'param "b".cs.0.d.n must be greater than or equal to 10.',
+            '{"b":{"cs":[{"d":"nope"}]}}' => 'param "b".cs.0.d must be of type object.',
         ];
 
         foreach ($cases as $json => $expected) {
@@ -5128,7 +5163,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
                 (new DtoDeserializer())->deserialize($this->jsonPostRequest($bad), $fqcn);
                 self::fail('a non-null value of the wrong type must still be refused: ' . $bad);
             } catch (RuntimeException $e) {
-                $this->assertStringContainsString('expects string', $e->getMessage());
+                $this->assertStringContainsString('must be of type string|null', $e->getMessage());
             }
         }
     }
@@ -5291,7 +5326,9 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         ];
         $fqcn = $this->generateFromInlineSpec($spec, 'UnionUnderContainerNs', 'Root');
 
+        // The per-property constraints only: the wire schema (`getOpenApiSchema()`) names `Node` once, by reference.
         $source = (string)file_get_contents($this->outputDirectory . '/Node.php');
+        $source = substr($source, 0, strpos($source, 'function getOpenApiSchema') ?: strlen($source));
         // The branch schemas are there — and the recursive one TERMINATES, which is what keeps a
         // self-referential component from inlining until memory runs out.
         $this->assertStringContainsString("'required' => ['value']", $source);
@@ -6215,16 +6252,16 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
         return [
             // Already finalised before this change — the control.
-            'wrong scalar type' => [['count' => 'x'] + $valid, 'param "count" expects int, got string.', 'Scalar'],
-            'unparsable date' => [['day' => 'nonsense'] + $valid, 'expects a date in Y-m-d format', 'Date'],
-            'empty date' => [['day' => ''] + $valid, 'expects a valid date', 'EmptyDate'],
-            'unparsable date-time' => [['moment' => 'nonsense'] + $valid, 'expects a valid date-time', 'DateTime'],
-            'nested DTO given a scalar' => [['leaf' => 'oops'] + $valid, 'Cannot deserialize nested DTO', 'Nested'],
-            'array item given a scalar' => [['rows' => ['oops']] + $valid, 'param "rows.0" expects object', 'Item'],
+            'wrong scalar type' => [['count' => 'x'] + $valid, 'param "count" must be of type integer.', 'Scalar'],
+            'unparsable date' => [['day' => 'nonsense'] + $valid, 'param "day" must match format date.', 'Date'],
+            'empty date' => [['day' => ''] + $valid, 'param "day" must match format date.', 'EmptyDate'],
+            'unparsable date-time' => [['moment' => 'nonsense'] + $valid, 'param "moment" must match format date-time.', 'DateTime'],
+            'nested DTO given a scalar' => [['leaf' => 'oops'] + $valid, 'param "leaf" must be of type object.', 'Nested'],
+            'array item given a scalar' => [['rows' => ['oops']] + $valid, 'param "rows".0 must be of type object.', 'Item'],
             // Two failures at once: the list is where a missing full stop showed.
             'two failures in one list' => [
                 ['count' => 'x', 'day' => 'nonsense'] + $valid,
-                'param "count" expects int, got string.',
+                'param "count" must be of type integer.',
                 'TwoFailures',
             ],
         ];
@@ -6466,22 +6503,20 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
                 => 'byKey".a.0 must be of type string',
             // And the wire shape of the container itself, which the item cast owns.
             '{"matrix":[1],"byKey":{"a":["x"]},"kindRows":[["a"]],"tagRows":[[{"id":9}]]}'
-                => 'param "matrix.0" expects array, got int',
-            // A `$ref`ed OBJECT two containers deep. Its path is quoted whole — `param "a.0.0.id"` —
-            // because the report comes from the same cast that reports a DTO one level up, where it
-            // has always read that way. While the value was a bare `stdClass` the container
-            // interpreter reported it instead and quoted only the property, `a".0.0.id`.
+                => 'param "matrix".0 must be of type array',
+            // A `$ref`ed OBJECT two containers deep, reported by the wire schema: the property is quoted,
+            // what lies below it follows — `param "a".0.0.id`, as every level is named since 5.0.
             // All three used to pass in silence: the emitted
             // constraint stopped at `items => ['type' => 'array']` because `$ref` is not a constraint
             // keyword, and even once it did not, `DtoValidator` skipped every object keyword for a
             // value that was not a generated DTO. 2.15.5 closed the checking; 2.15.7 made the value
             // the DTO the declaration names.
             '{"matrix":[[1]],"byKey":{"a":["x"]},"kindRows":[["a"]],"tagRows":[[{"id":1}]]}'
-                => 'param "tagRows.0.0.id" must be greater than or equal to 5',
+                => 'param "tagRows".0.0.id must be greater than or equal to 5',
             '{"matrix":[[1]],"byKey":{"a":["x"]},"kindRows":[["a"]],"tagRows":[[{}]]}'
-                => 'Required parameter "tagRows.0.0.id" not found in request.',
+                => 'param "tagRows".0.0.id is required',
             '{"matrix":[[1]],"byKey":{"a":["x"]},"kindRows":[["a"]],"tagRows":[["zzz"]]}'
-                => 'param "tagRows.0.0" expects object',
+                => 'param "tagRows".0.0 must be of type object',
         ];
 
         foreach ($cases as $json => $expected) {

@@ -13,6 +13,9 @@ use JsonException;
 use JsonSerializable;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
+use OpenapiPhpDtoGenerator\Contract\ValidationFailedException;
+use OpenapiPhpDtoGenerator\Contract\Violation;
 use PhpToken;
 use ReflectionClass;
 use ReflectionMethod;
@@ -301,6 +304,15 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private bool $jsonShapesKnown = false;
 
     /**
+     * Set while a body the class's wire schema accepted is being built: the verdict is in, so no
+     * constraint is asked of a built value again — see {@see judgeByWireSchema()}.
+     */
+    private bool $judgedByWireSchema = false;
+
+    /** The validator a wire schema judges the decoded body with: the decoded-body reading of the configured one. */
+    private ?DtoValidatorInterface $wireValidator = null;
+
+    /**
      * {@see $constraintValidator} reading an empty array as `[]`, built on first use.
      */
     private ?DtoValidatorInterface $jsonShapesValidator = null;
@@ -375,24 +387,109 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // The body is decoded here, its JSON objects kept as `stdClass`: an empty array in it can only
         // be `[]` — see `$jsonShapesKnown`.
         $outerShapesKnown = $this->jsonShapesKnown;
+        $outerJudged = $this->judgedByWireSchema;
         $this->jsonShapesKnown = true;
         try {
+            // A class that reads nothing from the body leaves it alone, whatever its shape.
+            $bodyData = self::$dtoMetaCache[$dtoClass]['readsBody'] ? $this->getBodyData($request) : [];
+            // Only a JSON body: a form or multipart body arrives as strings the building walk reads by
+            // each field's encoding, which the wire schema does not describe.
+            $this->judgedByWireSchema = $this->isJsonMediaType((string)$request->headers->get('Content-Type', ''))
+                && $this->judgeByWireSchema(dtoClass: $dtoClass, bodyData: $bodyData, otherSources: [...$request->query->all(), ...$request->request->all()]);
             /** @var T $dto */
             $dto = $this->deserializeInternal(
                 dtoClass: $dtoClass,
-                // A class that reads nothing from the body leaves it alone, whatever its shape.
-                bodyData: self::$dtoMetaCache[$dtoClass]['readsBody'] ? $this->getBodyData($request) : [],
+                bodyData: $bodyData,
                 queryData: $request->query->all(),
                 rawQueryProvider: $rawQueryProvider,
                 formData: $request->request->all(),
                 request: $request,
                 bodySource: 'json',
             );
+            if ($this->judgedByWireSchema) {
+                DtoServiceSupport::rememberJudgedByWireSchema($dto);
+            }
         } finally {
             $this->jsonShapesKnown = $outerShapesKnown;
+            $this->judgedByWireSchema = $outerJudged;
         }
 
         return $dto;
+    }
+
+    /**
+     * A wire schema's refusal, its subject named as every other message names a field: a property is
+     * `param "name"`, what lies below it follows the name; the body as a whole stays `body`. The words are
+     * the validator's own — the one source of messages, whichever spelling of the schema refused.
+     */
+    private function namedAsAField(string $error): string
+    {
+        return (string)preg_replace('/^body\.([^.\[\s]+)/', 'param "$1"', $error);
+    }
+
+    /**
+     * Judges the body by the class's wire schema (`getOpenApiSchema()`) before anything is built, and
+     * refuses it there. True when the class has one and the body passed: the building that follows only
+     * holds the value. False for a class without one, which is judged as it is built, as before.
+     *
+     * A property the JSON body leaves out may still be read from the query string or the form fields — the
+     * source precedence a class without `getRequestBodyMediaTypes()` keeps — and the wire schema describes
+     * the JSON body alone: such a request is judged as it is built, as before.
+     *
+     * @param array<string, mixed> $bodyData
+     * @param array<array-key, mixed> $otherSources the query and form values of the request
+     */
+    private function judgeByWireSchema(string $dtoClass, array $bodyData, array $otherSources = []): bool
+    {
+        if (!is_callable([$dtoClass, 'getOpenApiSchema'])) {
+            return false;
+        }
+        /** @var array<string, mixed>|bool $wire */
+        $wire = $dtoClass::getOpenApiSchema();
+        if ($otherSources !== [] && is_array($wire) && is_array($wire['properties'] ?? null) && !is_callable([$dtoClass, 'getRequestBodyMediaTypes'])) {
+            foreach (array_keys($wire['properties']) as $name) {
+                if (!array_key_exists($name, $bodyData) && array_key_exists($name, $otherSources)) {
+                    return false;
+                }
+            }
+        }
+        // The body as the object it was sent as: keyed by names, an empty one `{}`.
+        $body = (object)$bodyData;
+        // The reading of a body decoded here and not built yet.
+        $wireValidator = $this->wireValidator ??= $this->constraintValidator->judgingTheWire();
+        $errors = [];
+        $violations = [];
+        if ($wire === false) {
+            $violations = [new Violation(error: ValidationError::FalseSchema, subject: 'body')];
+            $errors = [(string)$violations[0]];
+        } elseif ($wire !== true) {
+            // The engine's verdict counts here as everywhere: a pattern it gave up on is a refusal.
+            $verdict = $wireValidator->validateReportingViolations(subject: 'body', value: $body, constraints: $wire);
+            $violations = $verdict['violations'];
+            $errors = $verdict['errors'];
+            if ($verdict['engineGaveUp']) {
+                $this->engineGaveUpCount++;
+            }
+        }
+        if ($errors !== []) {
+            $worded = array_map(
+                fn(string $error): string => $this->namedAsAField(error: $error),
+                $errors,
+            );
+            throw new ValidationFailedException(
+                message: implode("\n", array_unique(DtoServiceSupport::finalizeMessages($worded, 'param "'))),
+                violations: array_map(
+                    fn(Violation $violation): Violation => new Violation(
+                        error: $violation->error,
+                        subject: $this->namedAsAField(error: $violation->subject),
+                        params: $violation->params,
+                    ),
+                    $violations,
+                ),
+            );
+        }
+
+        return true;
     }
 
     /**
@@ -3103,6 +3200,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 continue;
             }
             $cast = $built['cast'];
+            // The wire schema judged the body already: which members match is its question, answered.
+            // Building only needs a member that holds the value — the first one that builds.
+            if ($this->judgedByWireSchema) {
+                return $cast;
+            }
             if ($matched) {
                 throw new RuntimeException(
                     message: $this->finalizeParamMessage("param \"{$paramName}\" matches more than one allowed oneOf branch"),
@@ -3953,6 +4055,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         $union = $this->unionMembersFromConstraints(typeName: $typeName, constraints: $constraints);
+        // A property whose constraints were spelled out names no member class; the interface names the
+        // classes the value can be built as. Only once the wire schema judged the body: building then
+        // needs a class that holds the value, not a verdict.
+        if ($union === null && $this->judgedByWireSchema && $this->unionInterfaceConstraintsOf($typeName) !== []) {
+            $union = $this->unionMembersFromConstraints(typeName: $typeName, constraints: $this->unionInterfaceConstraintsOf($typeName));
+        }
         if ($union !== null) {
             return $this->castUnionValue(
                 paramName: $paramPath,
@@ -4193,6 +4301,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         $union = $this->unionMembersFromConstraints(typeName: $arrayItemType, constraints: $itemConstraints);
+        // As for a property (see `castValue()`): an item whose constraints were spelled out names no member
+        // class, and the interface names the classes the item can be built as, once the body was judged.
+        if ($union === null && $this->judgedByWireSchema && $this->unionInterfaceConstraintsOf($arrayItemType) !== []) {
+            $union = $this->unionMembersFromConstraints(typeName: $arrayItemType, constraints: $this->unionInterfaceConstraintsOf($arrayItemType));
+        }
         if ($union !== null) {
             return $this->castUnionValue(
                 paramName: $itemPath,
@@ -5237,6 +5350,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     private function validateValue(string $subject, mixed $value, array $constraints): array
     {
+        if ($this->judgedByWireSchema) {
+            return [];
+        }
         $validator = $this->constraintValidator;
         if ($this->jsonShapesKnown) {
             $validator = $this->jsonShapesValidator ??= $validator->readingEmptyArraysAsJsonArrays();

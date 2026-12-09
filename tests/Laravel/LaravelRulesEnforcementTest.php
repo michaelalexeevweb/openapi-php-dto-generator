@@ -482,8 +482,8 @@ final class LaravelRulesEnforcementTest extends TestCase
         $errors = static fn(array $data): array => $factory->make($data, $rules, [], ['endDate' => 'last day'])->errors()->toArray();
 
         $expected = [
-            'startDate' => ['The start date field must match the format Y-m-d.'],
-            'endDate' => ['The last day field must match the format Y-m-d.'],
+            'startDate' => ['field "startDate" must match format date.'],
+            'endDate' => ['field "endDate" must match format date.'],
         ];
         $this->assertSame($expected, $errors(['startDate' => 'tomorrow', 'endDate' => 'tomorrow']));
         $this->assertSame($expected, $errors(['startDate' => '', 'endDate' => ' ']));
@@ -601,7 +601,7 @@ final class LaravelRulesEnforcementTest extends TestCase
             return $validator->errors()->toArray();
         };
 
-        $this->assertSame(['payload' => ['JSON body must be an object, got array.']], $errors('["a"]'));
+        $this->assertSame(['payload' => ['payload must be of type object.']], $errors('["a"]'));
         // At the ROOT `[]` is the empty object: `postJson()` with no data sends it. Nested it is refused.
         $this->assertSame([], $errors('[]'));
         $this->assertSame([], $errors(' [ ] '));
@@ -1106,21 +1106,22 @@ final class LaravelRulesEnforcementTest extends TestCase
     }
 
     /**
-     * A schema whose every keyword IS expressible gets no interpreter at all — the emitted class stays
-     * a plain DTO with a rules() array.
+     * Every component is judged by its wire schema (5.0), a plain one too: one judge, the same for a
+     * schema Laravel's rules could have expressed and one they could not.
      */
-    public function testASchemaWithoutCompositionEmitsNoInterpreter(): void
+    public function testEvenAPlainSchemaIsJudgedByItsWireSchema(): void
     {
         $fqcn = $this->generateProbe('plain', ['type' => 'string', 'minLength' => 2]);
         $file = (new ReflectionClass($fqcn))->getFileName();
         $this->assertIsString($file);
         $source = (string)file_get_contents($file);
 
-        // `withValidator()` itself is always there (it keeps `validated()` containers whole); the
-        // interpreter hook inside it is not.
-        $this->assertStringNotContainsString('$validator->after(', $source);
-        $this->assertStringNotContainsString('validateOpenApiNode', $source);
-        $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $source);
+        $this->assertStringContainsString('OPENAPI_WIRE_SCHEMA', $source);
+        /** @var array<string, mixed> $rules */
+        $rules = call_user_func([$fqcn, 'rules']);
+        $validator = $this->validatorFactory()->make(['f' => 'a'], $rules);
+        call_user_func([$fqcn, 'withValidator'], $validator);
+        $this->assertSame(['f' => ['field "f" length must be at least 2 characters.']], $validator->errors()->toArray());
     }
 
     /**
@@ -1336,8 +1337,8 @@ final class LaravelRulesEnforcementTest extends TestCase
         $rejected = $this->validatorFactory()->make(['f' => 'zz'], $rules);
         call_user_func([$fqcn, 'withValidator'], $rejected);
         $this->assertTrue($rejected->fails(), 'an unknown enum member must be rejected');
-        // Reported as the rule Laravel has for it, so the application's translation applies.
-        $this->assertContains('validation.enum', $rejected->errors()->get('f'));
+        // In the validator's own words (5.0: one source of messages), under the field's key.
+        $this->assertNotSame([], $rejected->errors()->get('f'));
     }
 
     /**
@@ -1480,24 +1481,25 @@ final class LaravelRulesEnforcementTest extends TestCase
         );
 
         $this->assertSame(
-            expected: ['invoice.note' => ['validation.present']],
+            expected: ['invoice.note' => ['field "invoice.note" is required.']],
             actual: $errors('{"invoice":{"note":"abc"},"line.items":[]}'),
             message: 'a nested object is not the dotted key',
         );
-        $this->assertSame(['invoice.note' => ['validation.max.string']], $errors('{"invoice.note":"abcd","currency":"EUR","line.items":[]}'));
+        $this->assertSame(['invoice.note' => ['field "invoice.note" length must be at most 3 characters.']], $errors('{"invoice.note":"abcd","currency":"EUR","line.items":[]}'));
         $this->assertSame(
             expected: ['currency' => ['field "currency" is required when invoice.note is present.']],
             actual: $errors('{"invoice.note":"abc","line.items":[]}'),
         );
         $this->assertSame(
-            expected: ['line.items' => ['line.items[0].unit.price is required.']],
+            expected: ['line.items.0.unit.price' => ['field "line.items"[0].unit.price is required.']],
             actual: $errors('{"invoice.note":"abc","currency":"EUR","line.items":[{}]}'),
         );
         $this->assertSame(
-            expected: ['line.items.0.unit.price' => ['validation.integer']],
+            expected: ['line.items.0.unit.price' => ['field "line.items"[0].unit.price must be of type integer.']],
             actual: $errors('{"invoice.note":"abc","currency":"EUR","line.items":[{"unit.price":"x"}]}'),
         );
-        $this->assertArrayHasKey('main.line', $errors('{"invoice.note":"abc","currency":"EUR","line.items":[],"main.line":[]}'));
+        // `[]` is the empty object here (a PHP client's `json_encode([])`), so what fails is the key it lacks.
+        $this->assertArrayHasKey('main.line.unit.price', $errors('{"invoice.note":"abc","currency":"EUR","line.items":[],"main.line":[]}'));
     }
 
     /**
@@ -1550,11 +1552,11 @@ final class LaravelRulesEnforcementTest extends TestCase
         $json = static fn(string $raw): array => [json_decode($raw, true), $raw];
 
         $this->assertSame([], $errors('ScoresPutRequest', ...$json('{"score":42.0,"ratio":1,"flag":false,"scores":[1]}')));
-        $this->assertSame(['score' => ['validation.integer']], $errors('ScoresPutRequest', ...$json('{"score":"5"}')));
-        $this->assertSame(['score' => ['validation.integer']], $errors('ScoresPutRequest', ...$json('{"score":"x"}')), 'one message, not two');
-        $this->assertSame(['ratio' => ['validation.numeric']], $errors('ScoresPutRequest', ...$json('{"ratio":"1.5"}')));
-        $this->assertSame(['flag' => ['validation.boolean']], $errors('ScoresPutRequest', ...$json('{"flag":1}')));
-        $this->assertSame(['scores.1' => ['validation.integer']], $errors('ScoresPutRequest', ...$json('{"scores":[1,"2"]}')));
+        $this->assertSame(['score' => ['field "score" must be of type integer.']], $errors('ScoresPutRequest', ...$json('{"score":"5"}')));
+        $this->assertSame(['score' => ['field "score" must be of type integer.']], $errors('ScoresPutRequest', ...$json('{"score":"x"}')), 'one message, not two');
+        $this->assertSame(['ratio' => ['field "ratio" must be of type number.']], $errors('ScoresPutRequest', ...$json('{"ratio":"1.5"}')));
+        $this->assertSame(['flag' => ['field "flag" must be of type boolean.']], $errors('ScoresPutRequest', ...$json('{"flag":1}')));
+        $this->assertSame(['scores.1' => ['field "scores"[1] must be of type integer.']], $errors('ScoresPutRequest', ...$json('{"scores":[1,"2"]}')));
 
         $this->assertSame([], $errors('ScoresPutRequest', ['score' => '5'], 'score=5'), 'a form body has no JSON types');
         $this->assertSame([], $errors('ScoresPutQueryParams', ['id' => '7'], '{"id":"7"}'), 'the body is not the parameters');
@@ -1660,7 +1662,7 @@ final class LaravelRulesEnforcementTest extends TestCase
 
         $this->assertSame(
             // `roles.*` carries `Rule::enum()`, as a scalar enum property does.
-            expected: ['roles.0' => ['The selected roles.0 is invalid.']],
+            expected: ['roles.0' => ['field "roles"[0] must be one of: "Owner", "Guest".']],
             actual: $validate(['roles' => ['bad']])->errors()->toArray(),
         );
 
@@ -2155,10 +2157,10 @@ final class LaravelRulesEnforcementTest extends TestCase
             return $validator->errors()->toArray();
         };
 
-        $this->assertSame(['f.score' => ['validation.present']], $errors(['f' => ['kind' => 'warm']]));
-        $this->assertSame(['f.score' => ['validation.integer']], $errors(['f' => ['kind' => 'warm', 'score' => 'x']]));
-        // `f.kind` carries `Rule::enum()` of its own: one mistake, one message.
-        $this->assertSame(['f.kind' => ['The selected f.kind is invalid.']], $errors(['f' => ['kind' => 'red']]));
+        $this->assertSame(['f.score' => ['field "f".score is required.']], $errors(['f' => ['kind' => 'warm']]));
+        $this->assertSame(['f.score' => ['field "f".score must be of type integer.']], $errors(['f' => ['kind' => 'warm', 'score' => 'x']]));
+        // One mistake, one message.
+        $this->assertSame(['f.kind' => ['field "f".kind must be one of: "warm", "cold".']], $errors(['f' => ['kind' => 'red']]));
         $this->assertSame([], $errors(['f' => ['kind' => 'cold', 'depth' => 2]]));
     }
 
@@ -2189,7 +2191,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         // A JSON body has types of its own: there `"2"` is a string, refused as for a plain integer.
         $stringInBody = $this->validatorFactory()->make(['f' => ['2']], $rules);
         call_user_func([$fqcn, 'withValidator'], $stringInBody, '{"f":["2"]}');
-        $this->assertSame(['f.0' => ['validation.integer']], $stringInBody->errors()->toArray());
+        $this->assertSame(['f.0' => ['field "f"[0] must be one of: 1, 2, 3.', 'field "f"[0] must be of type integer.']], $stringInBody->errors()->toArray());
     }
 
     /**
@@ -2227,8 +2229,8 @@ final class LaravelRulesEnforcementTest extends TestCase
             return $validator;
         };
 
-        $this->assertSame(['f.radius' => ['validation.present']], $validate(['f' => ['kind' => 'circle']])->errors()->toArray());
-        $this->assertSame(['f.kind' => ['validation.enum']], $validate(['f' => ['kind' => 'oval']])->errors()->toArray());
+        $this->assertSame(['f.radius' => ['field "f".radius is required.']], $validate(['f' => ['kind' => 'circle']])->errors()->toArray());
+        $this->assertSame(['f.kind' => ['field "f".kind must be one of: "circle", "square".']], $validate(['f' => ['kind' => 'oval']])->errors()->toArray());
         $this->assertTrue($validate(['f' => 'x'])->fails());
 
         $validator = $validate(['f' => ['kind' => 'square', 'side' => 2]]);

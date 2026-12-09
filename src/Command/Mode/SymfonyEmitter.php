@@ -914,7 +914,9 @@ final class SymfonyEmitter implements ModeEmitter
     private function reportOpenApiViolations(\Symfony\Component\Validator\Context\ExecutionContextInterface $context, array $schema): void
     {
         foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
-            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
+            $failure = self::openApiViolation($error);
+            // The code is the failure's (`type`, `required`, …), for an application that maps its own words.
+            $violation = $context->buildViolation($failure['message'])->setCode($failure['code']);
             $path = self::openApiViolationPath($error);
             if ($path !== null) {
                 $violation->atPath($path);

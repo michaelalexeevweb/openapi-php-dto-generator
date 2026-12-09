@@ -631,7 +631,10 @@ final class InheritanceModel
                     continue;
                 }
 
-                $className = SchemaNames::schemaClassName($schemaName);
+                // The registry is keyed by class name already: normalized again, `PitemFItem` (an item class,
+                // `Item` appended to a one-letter property's name) became `PitemFitem`, which its members then
+                // implemented — a name no interface carries, and generation stopped.
+                $className = $schemaName;
 
                 foreach (
                     $this->collectUnionTypes(

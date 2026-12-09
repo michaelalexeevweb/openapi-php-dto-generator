@@ -228,6 +228,9 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private function validateOrThrow(GeneratedDtoInterface $dto): void
     {
+        if (DtoServiceSupport::wasJudgedByWireSchema($dto)) {
+            return;
+        }
         $errors = $this->validate($dto);
         if ($errors !== []) {
             throw new RuntimeException('DTO validation failed: ' . implode(', ', $errors));

@@ -21,6 +21,28 @@ use ReflectionProperty;
 final class DtoServiceSupport
 {
     /**
+     * The generated member that notes a DTO was built from a body its class's wire schema
+     * (`getOpenApiSchema()`) accepted — see {@see rememberJudgedByWireSchema()}.
+     */
+    public const string JUDGED_BY_WIRE_SCHEMA = 'judgedByWireSchema';
+
+    /**
+     * Notes that `$dto` was built from a body the wire schema accepted: the verdict is in, and judging the
+     * built object again — which no longer holds the keys it dropped, nor knows which branch the body
+     * matched — can only disagree with it. A member of the DTO, as the other notes are: it travels with the
+     * object, and an object built by hand has it unset.
+     */
+    public static function rememberJudgedByWireSchema(object $dto): void
+    {
+        self::noteProperty(dto: $dto, member: self::JUDGED_BY_WIRE_SCHEMA)?->setValue($dto, true);
+    }
+
+    public static function wasJudgedByWireSchema(object $dto): bool
+    {
+        return self::noteProperty(dto: $dto, member: self::JUDGED_BY_WIRE_SCHEMA)?->getValue($dto) === true;
+    }
+
+    /**
      * How many `anyOf`/`oneOf`/`allOf` levels {@see admitsObjectContainerOnly()} reads through.
      */
     private const int MAX_NESTED_UNION_DEPTH = 16;

@@ -2363,7 +2363,8 @@ final class ValidationParityContinuedTest extends TestCase
                 }
                 $onTheRoot = [];
                 foreach ($this->laravelModeErrors(GenerationMode::LaravelData, $rootSpec, $rootKey, '{"walrus":' . $member . '}') as $path => $messages) {
-                    $onTheRoot['hyena.' . $path] = $messages;
+                    // The sentence names the path from the body's root (5.0), one level deeper below it.
+                    $onTheRoot['hyena.' . $path] = array_map(static fn(string $message): string => str_replace('field "walrus"', 'field "hyena".walrus', $message), $messages);
                 }
                 $this->assertSame(expected: $onTheRoot, actual: $belowRoot, message: $member);
             }
@@ -6739,5 +6740,98 @@ final class ValidationParityContinuedTest extends TestCase
         yield 'inside the allOf' => [$open];
         yield 'inside the allOf, closed' => [[...$open, 'unevaluatedProperties' => false]];
         yield 'beside the allOf' => [['allOf' => [['$ref' => '#/components/schemas/One'], ['properties' => ['b' => true]]], ...$union]];
+    }
+
+    /**
+     * Shapes `SpellingEquivalenceTest` found answering by how they were written, each judged as the schema
+     * says in every mode that can see the body (`modes`):
+     *
+     *   a closed union component — runtime checked the keys of the BUILT member, so the `z` it dropped
+     *   passed `additionalProperties: false` and the `a` it kept was refused (symfony and yii3 cannot
+     *   see an undeclared key at all, the closed DTO-shaped row);
+     *   two references in an `allOf` branch one object deeper — both dropped, the branch read `{}`;
+     *   a union inside an `allOf` member — "is One" asked of the class the `allOf` builds;
+     *   a component `enum` no PHP enum can hold — written as an empty class;
+     *   a nullable property restated as `true` in an `allOf` — merged as a plain integer, null failed to build.
+     *
+     * @param array<string, mixed> $property
+     * @param list<string> $modes
+     */
+    #[DataProvider('shapesWhoseSpellingDecided')]
+    public function testAShapeIsJudgedAsItsSchemaSaysHoweverSpelled(array $property, string $valid, string $invalid, array $modes): void
+    {
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => [
+                'One' => ['type' => 'object', 'properties' => ['a' => ['type' => 'integer']]],
+                'Two' => ['type' => 'object', 'required' => ['x'], 'properties' => ['x' => ['type' => 'integer']]],
+                'Closed' => [
+                    'anyOf' => [['$ref' => '#/components/schemas/One'], ['required' => ['y'], 'properties' => ['y' => true]]],
+                    'additionalProperties' => false,
+                ],
+                'Mixed' => ['enum' => [6, 'foo', [], true, ['foo' => 12]]],
+                'Probe' => ['type' => 'object', 'required' => ['f'], 'properties' => ['f' => $property]],
+            ]],
+        ];
+        $key = 'spelling decided ' . md5((string)json_encode($property));
+        foreach (GenerationMode::cases() as $mode) {
+            if (!in_array($mode->value, $modes, true)) {
+                continue;
+            }
+            $this->assertSame(
+                expected: ['valid' => true, 'invalid' => false],
+                actual: $this->verdict($mode, $spec, $key, $valid, $invalid),
+                message: $mode->value . ': ' . $valid . ' / ' . $invalid,
+            );
+        }
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, mixed>, 1: string, 2: string, 3: list<string>}>
+     */
+    public static function shapesWhoseSpellingDecided(): iterable
+    {
+        $everyMode = array_map(static fn(GenerationMode $mode): string => $mode->value, GenerationMode::cases());
+        yield 'a closed union component' => [
+            ['$ref' => '#/components/schemas/Closed'],
+            '{"f":{}}',
+            '{"f":{"z":1}}',
+            ['runtime', 'laravel', 'laravel-data'],
+        ];
+        yield 'two references in an allOf branch, one object deeper' => [
+            ['type' => 'object', 'required' => ['g'], 'properties' => ['g' => ['oneOf' => [
+                ['type' => 'object'],
+                ['allOf' => [['$ref' => '#/components/schemas/Two'], ['$ref' => '#/components/schemas/One']]],
+            ]]]],
+            '{"f":{"g":{}}}',
+            '{"f":{"g":{"x":1}}}',
+            $everyMode,
+        ];
+        yield 'a union inside an allOf member' => [
+            ['allOf' => [
+                ['oneOf' => [['$ref' => '#/components/schemas/One'], ['type' => 'object', 'properties' => ['b' => ['type' => 'integer']]], ['$ref' => '#/components/schemas/Two']]],
+                ['anyOf' => [['$ref' => '#/components/schemas/One'], ['required' => ['y'], 'properties' => ['y' => true]]]],
+            ]],
+            '{"f":{"b":"s"}}',
+            '{"f":{"b":1,"x":1}}',
+            $everyMode,
+        ];
+        yield 'a nullable property restated as any value in an allOf' => [
+            ['allOf' => [
+                ['type' => 'object', 'required' => ['z'], 'properties' => ['z' => ['type' => ['integer', 'null']]]],
+                ['type' => 'object', 'properties' => ['z' => true]],
+            ]],
+            '{"f":{"z":null}}',
+            '{"f":{"z":"s"}}',
+            $everyMode,
+        ];
+        yield 'a component enum no PHP enum can hold' => [
+            ['$ref' => '#/components/schemas/Mixed'],
+            '{"f":6}',
+            '{"f":{"foo":false}}',
+            $everyMode,
+        ];
     }
 }

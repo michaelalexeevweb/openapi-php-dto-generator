@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command;
 
+use ArgumentCountError;
 use Closure;
 use InvalidArgumentException;
 use OpenapiPhpDtoGenerator\Command\Generation\DtoGenerator;
@@ -14,6 +15,7 @@ use OpenapiPhpDtoGenerator\Command\Target\Emission\EmitterProfile;
 use OpenapiPhpDtoGenerator\Command\Target\Emission\EmitterProfileFactory;
 use OpenapiPhpDtoGenerator\Command\Target\Target;
 use OpenapiPhpDtoGenerator\Command\Target\TargetResolver;
+use OpenapiPhpDtoGenerator\Contract\ValidationMessageTemplatesInterface;
 use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -285,6 +287,13 @@ final class GenerateDtoCommand extends Command
      */
     public bool $laravelFormRequest = true;
 
+    /**
+     * The framework modes: the words their validation trait reports failures with (`--messages-class`),
+     * written into the trait at generation time. Runtime mode takes an instance at run time instead —
+     * `new DtoValidator($templates)`.
+     */
+    public ?ValidationMessageTemplatesInterface $messageTemplates = null;
+
     public string $generatedDtoInterfaceImportFqcn = 'OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface';
     public string $unsetValueImportFqcn = 'OpenapiPhpDtoGenerator\Contract\UnsetValue';
 
@@ -389,6 +398,11 @@ final class GenerateDtoCommand extends Command
             name: 'laravel-form-request',
             mode: InputOption::VALUE_NEGATABLE,
             description: 'With --mode=laravel: generate a <Dto>FormRequest next to every request payload DTO (default). --no-laravel-form-request generates the DTOs only, for a project without laravel/framework (see README.laravel.md).',
+        );
+        $this->addOption(
+            name: 'messages-class',
+            mode: InputOption::VALUE_REQUIRED,
+            description: 'Framework modes: a class implementing OpenapiPhpDtoGenerator\Contract\ValidationMessageTemplatesInterface, autoloadable and constructible without arguments; its sentences are written into the validation trait (see UPGRADE-5.0.md).',
         );
         $this->addOption(
             name: 'ref',
@@ -520,6 +534,17 @@ final class GenerateDtoCommand extends Command
         $this->laravelFormRequest = $formRequestOption !== false;
 
         try {
+            $messagesClass = $input->getOption('messages-class');
+            if (is_string($messagesClass)) {
+                $this->messageTemplates = self::messageTemplatesOf($messagesClass);
+            }
+        } catch (RuntimeException $exception) {
+            $io->error($exception->getMessage());
+
+            return Command::FAILURE;
+        }
+
+        try {
             $this->setExternalRefMappings($refPairs, $refNamespacePairs);
             ['count' => $count, 'warnings' => $warnings] = DtoGenerator::generateDocuments(
                 config: $this->generationConfig(mode: $mode),
@@ -552,6 +577,9 @@ final class GenerateDtoCommand extends Command
                 $formRequestOption === false ? 'no-' : '',
                 $mode,
             );
+        }
+        if ($this->messageTemplates !== null && $mode === self::ATTRIBUTE_MODE_RUNTIME) {
+            $warnings[] = 'Option --messages-class is ignored with --mode=runtime: pass the templates to the runtime services instead (new DtoValidator($templates)).';
         }
         if (($dtoGeneratorDirectory !== null || $input->getOption('runtime-services-namespace') !== null) && $mode !== self::ATTRIBUTE_MODE_RUNTIME) {
             $warnings[] = sprintf(
@@ -701,7 +729,32 @@ final class GenerateDtoCommand extends Command
             generatedDtoInterfaceImportFqcn: $this->generatedDtoInterfaceImportFqcn,
             unsetValueImportFqcn: $this->unsetValueImportFqcn,
             classExists: $this->classExists,
+            messageTemplates: $this->messageTemplates,
         );
+    }
+
+    /**
+     * The instance `--messages-class` names: an autoloadable class implementing the templates interface,
+     * built without arguments.
+     */
+    private static function messageTemplatesOf(string $class): ValidationMessageTemplatesInterface
+    {
+        $class = ltrim(trim($class), '\\');
+        if ($class === '' || !class_exists($class)) {
+            throw new RuntimeException(sprintf('Option --messages-class: class "%s" cannot be autoloaded.', $class));
+        }
+        if (!is_subclass_of($class, ValidationMessageTemplatesInterface::class)) {
+            throw new RuntimeException(sprintf('Option --messages-class: %s does not implement %s.', $class, ValidationMessageTemplatesInterface::class));
+        }
+
+        try {
+            return new $class();
+        } catch (ArgumentCountError $exception) {
+            throw new RuntimeException(
+                message: sprintf('Option --messages-class: %s must be constructible without arguments.', $class),
+                previous: $exception,
+            );
+        }
     }
 
     /**

@@ -67,9 +67,9 @@ final class EmptyJsonArrayForObjectTest extends TestCase
     {
         $fqcn = $this->generate() . '\WidgetsPostRequest';
 
-        $this->assertSame(['filters' => ['filters expects object, got array.']], $this->errorsFor($fqcn, '{"filters":["red"]}'));
-        $this->assertSame(['outer.inner' => ['outer.inner expects object, got array.']], $this->errorsFor($fqcn, '{"outer":{"inner":[1]}}'));
-        $this->assertSame(['payload' => ['JSON body must be an object, got array.']], $this->errorsFor($fqcn, '[1]'));
+        $this->assertSame(['filters' => ['field "filters" must be of type object.']], $this->errorsFor($fqcn, '{"filters":["red"]}'));
+        $this->assertSame(['outer.inner' => ['field "outer".inner must be of type object.']], $this->errorsFor($fqcn, '{"outer":{"inner":[1]}}'));
+        $this->assertSame(['payload' => ['payload must be of type object.']], $this->errorsFor($fqcn, '[1]'));
         $this->assertNotNull($this->errorsFor($fqcn, '{"keyed":[1]}'));
         $this->assertNotNull($this->errorsFor($fqcn, '{"deep":[[1]]}'));
         $this->assertNotNull($this->errorsFor($fqcn, '{"nested":[1]}'));

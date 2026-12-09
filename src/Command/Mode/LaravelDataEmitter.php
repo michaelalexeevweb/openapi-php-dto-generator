@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use RuntimeException;
 
 /**
@@ -77,6 +78,7 @@ final class LaravelDataEmitter implements ModeEmitter
         private readonly DtoParts $parts,
         private readonly LaravelValidationRules $laravelRules,
         private readonly LaravelPropertyRules $propertyRules,
+        private readonly WireSchema $wire,
     ) {
     }
 
@@ -539,6 +541,12 @@ final class LaravelDataEmitter implements ModeEmitter
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
+        // The schema the body is judged by, whole, before anything is built (5.0): one judge for the
+        // payload, the interpreter trait's `openApiJudgeWire()`, as in Laravel mode.
+        $wireSchema = $this->wire->judgesTheBodyOf($className) ? $this->wire->of($className) : null;
+        if ($wireSchema !== null) {
+            $interpreter['consts'] .= $this->laravelRules->renderLaravelWireSchemaMembers(wireSchema: $wireSchema, declaresShapesFlag: $interpreter['readsRawJsonShapes']);
+        }
         // A request body is an object, and only the raw body still says whether `[]` was sent for it.
         $rootIsObject = array_key_exists($className, $this->run->requestPayloadClasses)
             && !array_key_exists($className, $this->run->parameterPayloadClasses);
@@ -608,6 +616,13 @@ final class LaravelDataEmitter implements ModeEmitter
                 'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
                 'inputAliasesLiteral' => $inputAliases === [] ? null : $this->interpreter->renderPhpArrayLiteral($inputAliases, 3),
                 'usesInterpreter' => $interpreter['consts'] !== '',
+                'judgesWire' => $wireSchema !== null,
+                // One judge (5.0): a rule only carries its key to the payload laravel-data builds from, and
+                // takes the key away from laravel-data's rule inferrers.
+                'wireRuleKeys' => array_values(array_unique(array_map(
+                    fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                    $properties,
+                ))),
                 'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
                 'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
                 'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,

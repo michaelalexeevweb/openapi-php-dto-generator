@@ -991,7 +991,15 @@ final class SchemaNormalizer
                 continue;
             }
             $keywords = array_values(array_filter(['oneOf', 'anyOf'], static fn(string $keyword): bool => is_array($member[$keyword] ?? null)));
-            if (count($keywords) === 1 && !array_key_exists('$ref', $member) && $this->branchesAreObjects($member[$keywords[0]])) {
+            // Not with an `unevaluated*` beside the union: it reads what the union evaluated, and left behind
+            // as a member of its own it would evaluate nothing.
+            if (
+                count($keywords) === 1
+                && !array_key_exists('$ref', $member)
+                && !array_key_exists('unevaluatedProperties', $member)
+                && !array_key_exists('unevaluatedItems', $member)
+                && $this->branchesAreObjects($member[$keywords[0]])
+            ) {
                 if ($union !== null) {
                     return null;
                 }

@@ -39,6 +39,7 @@ final class StaticStateGuardTest extends TestCase
         'src/Service/DtoValidator.php::$schemaRegexCache' => 'document-pattern-keyed delimited regex, never a validated value, no request data',
         'src/Service/DtoServiceSupport.php::$noteProperties' => 'class-and-member-keyed ReflectionProperty of the note slot, no request data',
         'generated::$openApiJsonShapesKnown' => 'laravel(-data) flag, up only inside one pure-CPU block of withValidator() and lowered in a finally',
+        'generated::$openApiScalarsFromStrings' => 'laravel(-data) flag beside it, raised and lowered by openApiJudgeWire() around the same pure-CPU judging, in a finally',
     ];
 
     /**

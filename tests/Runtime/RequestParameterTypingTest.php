@@ -135,8 +135,8 @@ final class RequestParameterTypingTest extends TestCase
 
         // The same field written as a JSON string is a different value, not a different spelling:
         // JSON carries types, so the conversion a URL needs must not leak into a JSON body.
-        $this->assertJsonRejected(class: $class, body: '{"s":{"lo":"1"}}', message: 'param "s.lo" expects int, got string');
-        $this->assertJsonRejected(class: $class, body: '{"sl":[{"lo":"4"}]}', message: 'expects int, got string');
+        $this->assertJsonRejected(class: $class, body: '{"s":{"lo":"1"}}', message: 'param "s".lo must be of type integer');
+        $this->assertJsonRejected(class: $class, body: '{"sl":[{"lo":"4"}]}', message: 'param "sl".0.lo must be of type integer');
         $dto = $this->deserializeJson(class: $class, body: '{"s":{"lo":1,"on":true},"sl":[{"lo":4}]}');
         $this->assertSame(['s' => ['lo' => 1, 'on' => true], 'sl' => [['lo' => 4]]], (new DtoNormalizer())->toArray($dto));
     }

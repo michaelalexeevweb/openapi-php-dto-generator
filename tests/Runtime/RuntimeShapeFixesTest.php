@@ -52,7 +52,7 @@ final class RuntimeShapeFixesTest extends TestCase
         $this->assertSame('dark', $dto->getShade()?->value);
         $this->assertSame(2, $dto->getSize()?->value);
         $this->assertNull($this->deserialize(class: $class, body: '{"tone":null}')->getTone());
-        $this->assertRejected(class: $class, body: '{"tone":"blue"}', message: 'Allowed: red, green');
+        $this->assertRejected(class: $class, body: '{"tone":"blue"}', message: 'must be one of: "red", "green"');
     }
 
     /**
@@ -182,7 +182,7 @@ final class RuntimeShapeFixesTest extends TestCase
         $this->assertSame(['color' => 'red'], $dto->getExtra()->undeclaredProperties());
         $this->assertSame($body, $dto->toJson());
         $this->assertSame($body, (new DtoNormalizer())->toJson($dto));
-        $this->assertRejected(class: $class, body: '{"extra":{"count":1,"color":2}}', message: 'extra.color');
+        $this->assertRejected(class: $class, body: '{"extra":{"count":1,"color":2}}', message: '"extra".color');
     }
 
     public function testUnionMemberTypedDirectlyIgnoresItsParentsDiscriminator(): void

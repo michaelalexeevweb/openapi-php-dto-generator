@@ -304,7 +304,16 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      */
     public static function rules(): array
     {
-{% if nestedChildren is not empty and selfReachable %}
+{% if judgesWire|default(false) %}
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
+        return [
+{% for key in wireRuleKeys %}
+            '{{ key|php_string }}' => {% if loop.first %}[self::openApiWireJudgeRule('{{ key|php_string }}')]{% else %}['sometimes']{% endif %},
+{% endfor %}
+        ];
+{% elseif nestedChildren is not empty and selfReachable %}
         return self::openApiMergedRules(
             [
 {% for rule in rules %}
@@ -435,12 +444,30 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+{% if judgesWire|default(false) %}
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
+{% endif %}
 {% set readsEmptyContainers = readsEmptyContainers|default(false) %}
 {% set restoresFreeForm = freeFormPaths|default([]) is not empty or recursiveFreeForm|default(false) %}
 {% set restoresListOrMap = listOrMapPaths|default([]) is not empty %}
 {% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm or restoresListOrMap %}
 
         $validator->after(static function (\Illuminate\Validation\Validator $validator) use ($rawJson): void {
+{% if judgesWire|default(false) %}
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
+            }
+{% else %}
 {% if usesInterpreter|default(false) %}
             // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
             // literally, so `required: [a.b]` failed against the very key it asks for.
@@ -497,7 +524,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
 {% if hasObjectConstraints %}
             foreach ($objectErrors as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+                $validator->errors()->add(self::openApiObjectErrorKey($error), self::openApiMessage($error));
             }
 {% endif %}
 {% else %}
@@ -519,7 +546,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             // `required` are not in this schema — the rule map owns them — so
             // nothing here is reported twice.
             foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+                $validator->errors()->add(self::openApiObjectErrorKey($error), self::openApiMessage($error));
             }
 {% endif %}
 {% endif %}
@@ -553,6 +580,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
                     $validator->errors()->add('payload', 'JSON body must be an object, got array.');
                 }
             }
+{% endif %}
 {% endif %}
 {% if restoresFreeForm %}
 {% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or readsEmptyContainers or rootIsObject|default(false) %}
@@ -932,7 +960,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -949,7 +977,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -990,7 +1018,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
 {% endif %}

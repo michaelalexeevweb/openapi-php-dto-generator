@@ -4241,7 +4241,8 @@ final class GenerateDtoCommandTest extends TestCase
             // The scalar property of an external schema is inlined as the primitive type...
             $this->assertStringContainsString('int $reusedId', $content);
             // ...and no bogus class is referenced for the deep pointer.
-            $this->assertStringNotContainsString('properties', $content);
+            // The wire schema (`getOpenApiSchema()`) restates the class's own `properties`: the code only.
+            $this->assertStringNotContainsString('properties', (string)preg_replace('/public static function getOpenApiSchema\(\).*?\n    }\n/s', '', (string)$content));
             $this->assertStringNotContainsString('Id $reusedId', $content);
         } finally {
             if (is_dir($baseDir)) {
@@ -4941,7 +4942,13 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringNotContainsString('private readonly int $value', $content);
     }
 
-    public function testMultiRefAllOfMergeRejectsConflictingPropertyTypes(): void
+    /**
+     * Two `allOf` members declaring one property with types no value satisfies at once: the key can only be
+     * absent. Since 5.0 runtime generates the document — the body is judged by its wire schema, where both
+     * declarations hold, so a body that sends the key is refused and one that leaves it out passes; the
+     * class holds the property as `mixed`. A mode still judging the built object refuses the document.
+     */
+    public function testMultiRefAllOfMergeOfConflictingPropertyTypesAdmitsOnlyTheAbsentKey(): void
     {
         $openApi = [
             'openapi' => '3.0.3',
@@ -4957,9 +4964,30 @@ final class GenerateDtoCommandTest extends TestCase
             ]],
         ];
 
+        $this->generator->generateFromArray($openApi, $this->outputDirectory, 'MergeConflictNs');
+        foreach (glob($this->outputDirectory . '/*.php') ?: [] as $file) {
+            require_once $file;
+        }
+        $accepts = static function (string $json): bool {
+            try {
+                (new DtoDeserializer())->deserialize(
+                    Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: $json),
+                    'MergeConflictNs\Merged',
+                );
+            } catch (RuntimeException) {
+                return false;
+            }
+
+            return true;
+        };
+        $this->assertSame(
+            expected: ['{}' => true, '{"id":1}' => false, '{"id":"a"}' => false],
+            actual: ['{}' => $accepts('{}'), '{"id":1}' => $accepts('{"id":1}'), '{"id":"a"}' => $accepts('{"id":"a"}')],
+        );
+
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Property merge conflict in Merged for $id');
-        $this->generator->generateFromArray($openApi, $this->outputDirectory, 'TestNamespace');
+        (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/symfony', 'MergeConflictSf', 'symfony');
     }
 
     public function testQueryParametersWithDefaults(): void
@@ -5717,6 +5745,7 @@ final class GenerateDtoCommandTest extends TestCase
             'DtoDeserializerInterface.php',
             'DtoServiceSupport.php',
             'DtoSchemaKeywords.php',
+            'ValidationError.php',
         ];
 
         foreach ($expectedFiles as $file) {
@@ -6269,8 +6298,9 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('?int', $content);
         // Constraints must contain nullable: true (normalized from array type)
         $this->assertStringContainsString("'nullable' => true", $content);
-        // Constraints must not contain raw PHP array type representation
-        $this->assertStringNotContainsString("'null'", $content);
+        // Constraints must not contain raw PHP array type representation; the wire schema (`getOpenApiSchema()`)
+        // keeps the document's 3.1 type list, as it judges the body by it.
+        $this->assertStringNotContainsString("'null'", (string)preg_replace('/public static function getOpenApiSchema\(\).*?\n    }\n/s', '', $content));
     }
 
     public function testContainsConstraintGeneratedFromSpec(): void
@@ -6795,7 +6825,7 @@ final class GenerateDtoCommandTest extends TestCase
             'format' => [['id' => 'nope'], 'must match format uuid'],
             'item format' => [['ids' => ['nope']], 'must match format uuid'],
             'minimum' => [['n' => 0], 'must be greater than or equal to 1'],
-            'string enum' => [['choice' => 'zz'], 'expects enum ScalarAlias\NullableChoice'],
+            'string enum' => [['choice' => 'zz'], 'must be one of: "a", "b"'],
             'number enum' => [['num' => 9.9], 'must be one of'],
         ];
         foreach ($rejections as $label => [$override, $expected]) {

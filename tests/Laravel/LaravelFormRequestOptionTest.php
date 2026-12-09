@@ -121,8 +121,9 @@ final class LaravelFormRequestOptionTest extends TestCase
         $tester = $this->generate(directory: 'off', options: ['--namespace' => 'LvFormRequestOptionOff', '--no-laravel-form-request' => true]);
 
         $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
-        // The DTO and the trait it uses, where the blank-string rule and `jsonSerialize()` live.
-        $this->assertSame(['.', '..', 'ApiCatalogWidgetsPostRequest.php', 'OpenApiLaravelWireFormat.php'], scandir($this->outputDirectory . '/off'));
+        // The DTO and the traits it uses: the interpreter that judges its body, and the wire format where
+        // the blank-string rule and `jsonSerialize()` live.
+        $this->assertSame(['.', '..', 'ApiCatalogWidgetsPostRequest.php', 'OpenApiLaravelValidation.php', 'OpenApiLaravelWireFormat.php'], scandir($this->outputDirectory . '/off'));
         $dto = (string)file_get_contents($this->outputDirectory . '/off/ApiCatalogWidgetsPostRequest.php');
         $this->assertStringNotContainsString('ApiCatalogWidgetsPostRequestFormRequest', $dto);
         $this->assertStringContainsString('ApiCatalogWidgetsPostRequest::fromValidated($validator->validate());', $dto);

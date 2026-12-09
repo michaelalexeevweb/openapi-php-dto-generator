@@ -227,6 +227,14 @@ final class SchemaRegistry
             return false;
         }
         foreach ($branches as $branch) {
+            // A `true` branch admits every value: the union is a loose value, whatever else it lists. A
+            // `false` branch admits none and adds nothing.
+            if ($branch === true) {
+                return true;
+            }
+        }
+        $branches = array_values(array_filter($branches, static fn(mixed $branch): bool => $branch !== false));
+        foreach ($branches as $branch) {
             if (!is_array($branch)) {
                 return false;
             }
@@ -520,14 +528,16 @@ final class SchemaRegistry
      * `{}` is `mixed`. It used to keep an empty final class, which held no scalar and lost every key of
      * an object (symfony wrote `3` back as `[]`, yii3 died calling a method the class did not have).
      *
-     * Kept a class: a union, an enum, and anything `shapesAnObject()` recognises.
+     * Kept a class: a union, an enum that becomes a PHP enum, and anything `shapesAnObject()` recognises.
+     * An `enum` no PHP enum can hold — `[6, "foo", [], true, {"foo": 12}]` — is a value like any other:
+     * kept a class, it was written as an EMPTY one, which refused the `6` it lists and took any object.
      *
      * @param array<string, mixed> $schema
      */
     public function isUntypedValueSchema(array $schema): bool
     {
         return !array_key_exists('type', $schema)
-            && !array_key_exists('enum', $schema)
+            && (!array_key_exists('enum', $schema) || !$this->enums->isEnumSchema($schema))
             && !$this->shapes->rendersAsUnion($schema)
             && !$this->shapesAnObject($schema);
     }
@@ -570,13 +580,34 @@ final class SchemaRegistry
             return false;
         }
 
+        // A scalar `type` is what the value is, whatever a composition beside it adds: `{type: string,
+        // anyOf: [{maxLength: 2}, {minLength: 4}]}` is a string, judged by the whole schema. Written as a
+        // class, the string it admits could not be built. Only an applicator that could name an object
+        // (`$ref`, a branch with `properties` or `type: object`) keeps the old reading.
         foreach (SchemaShapes::OBJECT_SHAPING_KEYWORDS as $keyword) {
-            if (array_key_exists($keyword, $schema)) {
+            if (array_key_exists($keyword, $schema) && !$this->composesOnlyScalarConstraints(keyword: $keyword, value: $schema[$keyword])) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * Whether a composition keyword beside a scalar `type` only constrains that scalar further: its
+     * subschemas carry no `$ref`, no `properties` and no object `type` anywhere.
+     */
+    private function composesOnlyScalarConstraints(string $keyword, mixed $value): bool
+    {
+        if (!in_array($keyword, ['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'], true)) {
+            return false;
+        }
+        $encoded = (string)json_encode($value);
+
+        return !str_contains($encoded, '"$ref"')
+            && !str_contains($encoded, '"properties"')
+            && !str_contains($encoded, '"discriminator"')
+            && preg_match('/"type":(?:"(?:object|array)"|\[[^\]]*"(?:object|array)")/', $encoded) !== 1;
     }
 
     /**
@@ -1473,6 +1504,11 @@ final class SchemaRegistry
             callback: static fn(string $keyword): bool => is_array($member[$keyword] ?? null),
         ));
         if (count($keywords) !== 1 || !array_is_list($member[$keywords[0]]) || $member[$keywords[0]] === []) {
+            return null;
+        }
+        // An `unevaluated*` beside the union reads what the union evaluated: moved apart, it was left a
+        // member of its own that evaluates nothing and refused every key.
+        if (array_key_exists('unevaluatedProperties', $member) || array_key_exists('unevaluatedItems', $member)) {
             return null;
         }
         foreach ($member[$keywords[0]] as $branch) {

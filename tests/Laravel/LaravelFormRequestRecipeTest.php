@@ -58,7 +58,7 @@ final class LaravelFormRequestRecipeTest extends TestCase
         $this->assertSame(['title'], array_keys(FormRequestRecipe::validator(FormRequestRecipe::request(dtoClass: $dtoClass, json: '{"title":"a"}'))->errors()->toArray()));
         // The raw body reaches `withValidator()`: a JSON array where the schema says object is refused.
         $this->assertSame(
-            expected: ['flags expects object, got array.'],
+            expected: ['field "flags" must be of type object.'],
             actual: FormRequestRecipe::validator(FormRequestRecipe::request(dtoClass: $dtoClass, json: '{"title":"abc","flags":[1]}'))->errors()->all(),
         );
     }

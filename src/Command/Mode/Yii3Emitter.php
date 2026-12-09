@@ -2791,8 +2791,11 @@ final class Yii3Emitter implements ModeEmitter
             // The sentence is final text: it quotes the schema (`must equal {"a":1}`, a `^a{2}$`) and
             // the payload's own keys, and the validator's formatters read every `{…}` as a placeholder
             // — the one picked without ext-intl threw on it, mid-validation.
+            $failure = self::openApiViolation($error);
+            // `code` is the failure's (`type`, `required`, …), for an application that maps its own words.
             $result->addErrorWithoutPostProcessing(
-                message: str_ends_with($error, '.') ? $error : $error . '.',
+                message: $failure['message'],
+                parameters: ['code' => $failure['code']],
                 valuePath: $path === null ? [] : array_map(
                     callback: static fn (string $key): int|string => ctype_digit($key) ? (int)$key : $key,
                     array: preg_split('/[.\[\]]+/', $path, -1, \PREG_SPLIT_NO_EMPTY) ?: [],

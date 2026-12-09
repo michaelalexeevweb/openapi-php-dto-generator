@@ -1623,7 +1623,15 @@ final class TypeResolver
             // emit such an override says so in its own words ("Property override conflict").
             if ($parentProperty !== null) {
                 $restated[$property['name']] = true;
-                if ($this->details->narrowerRestatedType($parentProperty['type'], $property['type']) !== null) {
+                $narrower = $this->details->narrowerRestatedType($parentProperty['type'], $property['type']);
+                // Runtime judges the body by the wire schema, which checks both declarations: where the
+                // child's type is another — none satisfies both, or it narrows the parent's, which PHP's
+                // invariant property types refuse in a subclass — the parent's slot holds every body that
+                // passes, and the child declares nothing of its own.
+                if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME && $narrower !== $parentProperty['type']) {
+                    continue;
+                }
+                if ($narrower !== null) {
                     $property = $this->details->mergePropertyRestatement($parentProperty, $property, $className);
                 }
             }

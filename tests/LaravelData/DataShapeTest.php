@@ -358,7 +358,7 @@ final class DataShapeTest extends TestCase
             return [];
         };
 
-        $this->assertSame(['payload' => ['JSON body must be an object, got array.']], $errors('["a"]'));
+        $this->assertSame(['payload' => ['payload must be of type object.']], $errors('["a"]'));
         // At the ROOT `[]` is the empty object: `postJson()` with no data sends it. Nested it is refused.
         $this->assertSame([], $errors('[]'));
         $this->assertSame([], $errors(' [ ] '));

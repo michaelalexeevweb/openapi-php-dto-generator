@@ -1947,12 +1947,13 @@ final class ValidationParityTest extends TestCase
     #[DataProvider('laravelModes')]
     public function testASelfReferringLevelReportsEachErrorOnceAtItsPath(GenerationMode $mode): void
     {
+        // Both Laravel modes judge the body whole by its wire schema (5.0), in the validator's words.
         $cases = [
-            '{"value":"x"}' => ['value' => ['validation.integer']],
-            '{"value":1,"child":{"value":"x"}}' => ['child.value' => ['validation.integer']],
-            '{"value":1,"child":{"value":2,"child":{"value":3,"child":"str"}}}' => ['child.child.child' => ['validation.array']],
-            '{"value":1,"kids":[{"value":1,"kids":[{"value":1},{"value":"x"}]}]}' => ['kids.0.kids.1.value' => ['validation.integer']],
-            '{"value":1,"child":{"value":1,"child":{"value":1,"shape":[1]}}}' => ['child.child.shape' => ['child.child.shape expects object, got array.']],
+            '{"value":"x"}' => ['value' => ['field "value" must be of type integer.']],
+            '{"value":1,"child":{"value":"x"}}' => ['child.value' => ['field "child".value must be of type integer.']],
+            '{"value":1,"child":{"value":2,"child":{"value":3,"child":"str"}}}' => ['child.child.child' => ['field "child".child.child must be of type object.']],
+            '{"value":1,"kids":[{"value":1,"kids":[{"value":1},{"value":"x"}]}]}' => ['kids.0.kids.1.value' => ['field "kids"[0].kids[1].value must be of type integer.']],
+            '{"value":1,"child":{"value":1,"child":{"value":1,"shape":[1]}}}' => ['child.child.shape' => ['field "child".child.shape must be of type object.']],
             '{"value":1,"child":{"value":1,"child":{"value":1}}}' => [],
         ];
         foreach ($cases as $json => $expected) {
@@ -3835,7 +3836,8 @@ final class ValidationParityTest extends TestCase
     }
 
     /**
-     * Runtime refuses a value no member accepts as a member mismatch, not as a type it cannot build.
+     * Runtime refuses a value no member accepts as a mismatch of the schema, not as a type it cannot
+     * build: the body is judged by its wire schema before anything is built.
      */
     public function testRuntimeRefusesAScalarForANestedUnionInterfaceAsAMemberMismatch(): void
     {
@@ -3848,7 +3850,7 @@ final class ValidationParityTest extends TestCase
             $outcome = $this->payloadOutcome(GenerationMode::Runtime, $fqcn, $json);
             $this->assertSame(PayloadVerdict::Refused, $outcome->verdict, $json . ': ' . $outcome->detail);
             $this->assertStringNotContainsString('Unsupported type', $outcome->detail, $json);
-            $this->assertStringContainsString('Circle', $outcome->detail, $json);
+            $this->assertStringContainsString('must', $outcome->detail, $json);
         }
     }
 
@@ -6512,17 +6514,20 @@ final class ValidationParityTest extends TestCase
                     : '',
             );
             $expected = [
-                sprintf(
+                $valueUnion('POST /paint (Colour)'),
+                $valueUnion('POST /pen'),
+            ];
+            // Runtime has an entry point since 5.0: the interface names the classes the body can be built as.
+            if ($mode !== 'runtime') {
+                $expected[] = sprintf(
                     'The request body Probe is an undiscriminated union whose members are not all plain classes: %s mode '
                     . 'generates no entry point for it (no %s), so nothing validates or builds the payload%s. '
                     . 'Add a discriminator, or make every member an object schema.',
                     $mode,
                     $probeEntryPoint,
                     $recipe === null ? '' : ' — the recipe (' . $recipe . ') has no members to try',
-                ),
-                $valueUnion('POST /paint (Colour)'),
-                $valueUnion('POST /pen'),
-            ];
+                );
+            }
             if ($mode === 'symfony') {
                 $expected[] = 'The request body Plain is an undiscriminated union: the Symfony serializer cannot build the '
                     . 'interface, so #[MapRequestPayload] answers every payload with a 500. Try the members in '
@@ -6539,9 +6544,9 @@ final class ValidationParityTest extends TestCase
             $this->assertSame(expected: $expected, actual: $actual, message: $mode);
         }
 
-        // What the warning says of runtime holds: the deserializer has no member list to build Probe from.
+        // Runtime builds Probe from the classes its interface names: a circle is one of its members.
         $prefix = substr($this->generate($spec, 'UnionBodyWarningProbe' . $this->namespaceSuffix('union body warning probe'), GenerationMode::Runtime->value), 0, -strlen('Probe'));
-        $this->assertNotSame(expected: PayloadVerdict::Accepted, actual: $this->runtimeOutcome($prefix . 'Probe', '{"radius":1}')->verdict);
+        $this->assertSame(expected: PayloadVerdict::Accepted, actual: $this->runtimeOutcome($prefix . 'Probe', '{"radius":1}')->verdict);
         $this->assertSame(expected: PayloadVerdict::Accepted, actual: $this->runtimeOutcome($prefix . 'Plain', '{"radius":1}')->verdict);
     }
 

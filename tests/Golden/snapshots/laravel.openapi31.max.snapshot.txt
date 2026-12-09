@@ -1,4 +1,4 @@
-# laravel mode — 37 files, 11591 lines
+# laravel mode — 37 files, 13351 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -50,16 +50,26 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use stdClass;
 
+use function array_key_exists;
+use function array_map;
 use function array_shift;
+use function array_slice;
 use function explode;
 use function get_object_vars;
+use function implode;
 use function is_array;
 use function is_bool;
 use function is_finite;
 use function is_float;
+use function is_object;
 use function is_string;
 use function json_decode;
+use function preg_match;
+use function preg_match_all;
 use function property_exists;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -78,7 +88,38 @@ use function property_exists;
  */
 final class Badge implements JsonSerializable
 {
+    use OpenApiLaravelValidation;
     use OpenApiLaravelWireFormat;
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'allOf' => [
+            [
+                'x-php-schema-of' => 'GoldenCorpus\\Plate',
+            ],
+            [
+                'type' => 'object',
+                'required' => [
+                    'label',
+                ],
+                'properties' => [
+                    'label' => [
+                        'type' => 'string',
+                    ],
+                ],
+            ],
+        ],
+        'type' => 'object',
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     public function __construct(
         private readonly int $size,
@@ -94,9 +135,12 @@ final class Badge implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'size' => self::withOpenApiBlankStrings(['present', 'integer']),
-            'label' => self::withOpenApiBlankStrings(['present', 'string']),
+            'size' => [self::openApiWireJudgeRule('size')],
+            'label' => ['sometimes'],
         ];
     }
 
@@ -138,8 +182,9 @@ final class Badge implements JsonSerializable
     ];
 
     /**
-     * The one type Laravel's rules cannot check: a JSON string or 0/1 where the schema says integer,
-     * number or boolean.
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
      *
      * Call it on the validator before it runs:
      *
@@ -155,10 +200,21 @@ final class Badge implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -260,6 +316,73 @@ final class Badge implements JsonSerializable
     }
 
     /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, self::openApiMessage($error));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -342,7 +465,6 @@ use function json_decode;
 use function preg_match;
 use function preg_match_all;
 use function property_exists;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -384,6 +506,39 @@ final class Brush implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'width' => [
+                'type' => 'integer',
+            ],
+            'unit' => [
+                'type' => 'string',
+                'enum' => [
+                    'mm',
+                    'px',
+                ],
+            ],
+        ],
+        'dependentSchemas' => [
+            'width' => [
+                'required' => [
+                    'unit',
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -416,9 +571,12 @@ final class Brush implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'width' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
-            'unit' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(BrushUnit::class)]),
+            'width' => [self::openApiWireJudgeRule('width')],
+            'unit' => ['sometimes'],
         ];
     }
 
@@ -478,34 +636,21 @@ final class Brush implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            // What the document states about the OBJECT rather than about one property:
-            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
-            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
-            // `required` are not in this schema — the rule map owns them — so
-            // nothing here is reported twice.
-            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -644,7 +789,7 @@ final class Brush implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -661,7 +806,7 @@ final class Brush implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -691,7 +836,7 @@ final class Brush implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -765,7 +910,6 @@ use function preg_match;
 use function preg_match_all;
 use function property_exists;
 use function sprintf;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -807,6 +951,33 @@ final class Crate implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'hood' => [
+                'allOf' => [
+                    [
+                        'x-php-schema-of' => 'GoldenCorpus\\Hood',
+                    ],
+                ],
+                'required' => [
+                    'fin',
+                    'tail-tip',
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -835,14 +1006,12 @@ final class Crate implements JsonSerializable
      */
     public static function rules(): array
     {
-        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
-        // int key, which a spread or `array_merge()` would renumber.
-        return array_replace(
-            [
-                'hood' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            ],
-            self::openApiNestedParts()['rules'],
-        );
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
+        return [
+            'hood' => [self::openApiWireJudgeRule('hood')],
+        ];
     }
 
     /**
@@ -931,25 +1100,21 @@ final class Crate implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -1071,7 +1236,7 @@ final class Crate implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -1088,7 +1253,7 @@ final class Crate implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -1118,7 +1283,7 @@ final class Crate implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -1149,20 +1314,30 @@ use JsonSerializable;
 use NoDiscard;
 use stdClass;
 
+use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function explode;
 use function get_object_vars;
+use function implode;
 use function in_array;
 use function is_array;
 use function is_bool;
 use function is_finite;
 use function is_float;
+use function is_object;
 use function is_string;
 use function json_decode;
+use function preg_match;
+use function preg_match_all;
 use function property_exists;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1184,7 +1359,36 @@ use function property_exists;
  */
 final class Cube implements Figure, JsonSerializable
 {
+    use OpenApiLaravelValidation;
     use OpenApiLaravelWireFormat;
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'kind',
+        ],
+        'properties' => [
+            'kind' => [
+                'type' => 'string',
+                'enum' => [
+                    'Cube',
+                ],
+            ],
+            'edge' => [
+                'type' => 'integer',
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -1216,9 +1420,12 @@ final class Cube implements Figure, JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'kind' => self::withOpenApiBlankStrings(['present', Rule::enum(CubeKind::class)]),
-            'edge' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
+            'kind' => [self::openApiWireJudgeRule('kind')],
+            'edge' => ['sometimes'],
         ];
     }
 
@@ -1260,8 +1467,9 @@ final class Cube implements Figure, JsonSerializable
     ];
 
     /**
-     * The one type Laravel's rules cannot check: a JSON string or 0/1 where the schema says integer,
-     * number or boolean.
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
      *
      * Call it on the validator before it runs:
      *
@@ -1277,10 +1485,21 @@ final class Cube implements Figure, JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -1398,6 +1617,73 @@ final class Cube implements Figure, JsonSerializable
     }
 
     /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, self::openApiMessage($error));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -1444,20 +1730,30 @@ use JsonSerializable;
 use NoDiscard;
 use stdClass;
 
+use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function explode;
 use function get_object_vars;
+use function implode;
 use function in_array;
 use function is_array;
 use function is_bool;
 use function is_finite;
 use function is_float;
+use function is_object;
 use function is_string;
 use function json_decode;
+use function preg_match;
+use function preg_match_all;
 use function property_exists;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1479,7 +1775,36 @@ use function property_exists;
  */
 final class Disc implements Figure, JsonSerializable
 {
+    use OpenApiLaravelValidation;
     use OpenApiLaravelWireFormat;
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'kind',
+        ],
+        'properties' => [
+            'kind' => [
+                'type' => 'string',
+                'enum' => [
+                    'Disc',
+                ],
+            ],
+            'radius' => [
+                'type' => 'integer',
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -1511,9 +1836,12 @@ final class Disc implements Figure, JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'kind' => self::withOpenApiBlankStrings(['present', Rule::enum(DiscKind::class)]),
-            'radius' => self::withOpenApiBlankStrings(['sometimes', 'integer']),
+            'kind' => [self::openApiWireJudgeRule('kind')],
+            'radius' => ['sometimes'],
         ];
     }
 
@@ -1555,8 +1883,9 @@ final class Disc implements Figure, JsonSerializable
     ];
 
     /**
-     * The one type Laravel's rules cannot check: a JSON string or 0/1 where the schema says integer,
-     * number or boolean.
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
      *
      * Call it on the validator before it runs:
      *
@@ -1572,10 +1901,21 @@ final class Disc implements Figure, JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -1693,6 +2033,73 @@ final class Disc implements Figure, JsonSerializable
     }
 
     /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, self::openApiMessage($error));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -1748,9 +2155,9 @@ use function implode;
 use function in_array;
 use function is_array;
 use function is_object;
+use function json_decode;
 use function preg_match;
 use function preg_match_all;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -1800,6 +2207,43 @@ final class Easel implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'description' => 'A class whose undeclared keys are each a swatch or null.',
+        'type' => 'object',
+        'properties' => [
+            'label' => [
+                'type' => 'string',
+            ],
+        ],
+        'additionalProperties' => [
+            'anyOf' => [
+                [
+                    'type' => 'null',
+                ],
+                [
+                    'anyOf' => [
+                        [
+                            'type' => 'null',
+                        ],
+                        [
+                            'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -1828,8 +2272,11 @@ final class Easel implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'label' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+            'label' => [self::openApiWireJudgeRule('label')],
         ];
     }
 
@@ -1874,30 +2321,21 @@ final class Easel implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            // What the document states about the OBJECT rather than about one property:
-            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
-            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
-            // `required` are not in this schema — the rule map owns them — so
-            // nothing here is reported twice.
-            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -1955,7 +2393,7 @@ final class Easel implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -1972,7 +2410,7 @@ final class Easel implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -2002,7 +2440,7 @@ final class Easel implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -2093,7 +2531,6 @@ use function preg_match;
 use function preg_match_all;
 use function property_exists;
 use function sprintf;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -2364,6 +2801,170 @@ final class Frame implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'tally' => [
+                'x-php-schema-of' => 'GoldenCorpus\\ShortTally',
+            ],
+            'badge' => [
+                'anyOf' => [
+                    [
+                        'x-php-schema-of' => 'GoldenCorpus\\Badge',
+                    ],
+                    [
+                        'type' => 'boolean',
+                    ],
+                ],
+            ],
+            'figureOrNothing' => [
+                'anyOf' => [
+                    [
+                        'type' => 'null',
+                    ],
+                    [
+                        'anyOf' => [
+                            [
+                                'type' => 'null',
+                            ],
+                            [
+                                'type' => 'object',
+                                'allOf' => [
+                                    [
+                                        'if' => [
+                                            'type' => 'object',
+                                        ],
+                                        'then' => [
+                                            'type' => 'object',
+                                            'required' => [
+                                                'kind',
+                                            ],
+                                            'properties' => [
+                                                'kind' => [
+                                                    'enum' => [
+                                                        'Disc',
+                                                        'Cube',
+                                                    ],
+                                                    'x-php-inline-enum' => true,
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                    [
+                                        'if' => [
+                                            'type' => 'object',
+                                            'required' => [
+                                                'kind',
+                                            ],
+                                            'properties' => [
+                                                'kind' => [
+                                                    'const' => 'Disc',
+                                                ],
+                                            ],
+                                        ],
+                                        'then' => [
+                                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                                        ],
+                                    ],
+                                    [
+                                        'if' => [
+                                            'type' => 'object',
+                                            'required' => [
+                                                'kind',
+                                            ],
+                                            'properties' => [
+                                                'kind' => [
+                                                    'const' => 'Cube',
+                                                ],
+                                            ],
+                                        ],
+                                        'then' => [
+                                            'x-php-schema-of' => 'GoldenCorpus\\Cube',
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'figureOrPlate' => [
+                'anyOf' => [
+                    [
+                        'type' => 'object',
+                        'allOf' => [
+                            [
+                                'if' => [
+                                    'type' => 'object',
+                                ],
+                                'then' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'kind',
+                                    ],
+                                    'properties' => [
+                                        'kind' => [
+                                            'enum' => [
+                                                'Disc',
+                                                'Cube',
+                                            ],
+                                            'x-php-inline-enum' => true,
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            [
+                                'if' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'kind',
+                                    ],
+                                    'properties' => [
+                                        'kind' => [
+                                            'const' => 'Disc',
+                                        ],
+                                    ],
+                                ],
+                                'then' => [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                                ],
+                            ],
+                            [
+                                'if' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'kind',
+                                    ],
+                                    'properties' => [
+                                        'kind' => [
+                                            'const' => 'Cube',
+                                        ],
+                                    ],
+                                ],
+                                'then' => [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Cube',
+                                ],
+                            ],
+                        ],
+                    ],
+                    [
+                        'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                    ],
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -2424,12 +3025,14 @@ final class Frame implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'tally' => self::withOpenApiBlankStrings(['sometimes', 'array', 'max:2']),
-            'tally.*' => self::withOpenApiBlankStrings(['integer', 'min:0']),
-            'badge' => self::withOpenApiBlankStrings(['sometimes']),
-            'figureOrNothing' => self::withOpenApiBlankStrings(['sometimes', 'nullable']),
-            'figureOrPlate' => self::withOpenApiBlankStrings(['sometimes']),
+            'tally' => [self::openApiWireJudgeRule('tally')],
+            'badge' => ['sometimes'],
+            'figureOrNothing' => ['sometimes'],
+            'figureOrPlate' => ['sometimes'],
         ];
     }
 
@@ -2505,25 +3108,21 @@ final class Frame implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -2699,7 +3298,7 @@ final class Frame implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -2716,7 +3315,7 @@ final class Frame implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -2746,7 +3345,7 @@ final class Frame implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -2809,7 +3408,6 @@ use function preg_match_all;
 use function preg_split;
 use function property_exists;
 use function sprintf;
-use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
@@ -3065,6 +3663,131 @@ final class Gauge implements JsonSerializable
     private static bool $openApiJsonShapesKnown = false;
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'reading' => [
+                'anyOf' => [
+                    [
+                        'type' => 'number',
+                    ],
+                    [
+                        'type' => 'string',
+                    ],
+                ],
+            ],
+            'readings' => [
+                'type' => 'array',
+                'items' => [
+                    'anyOf' => [
+                        [
+                            'type' => 'number',
+                        ],
+                        [
+                            'type' => 'string',
+                        ],
+                    ],
+                ],
+            ],
+            'dial' => [
+                'anyOf' => [
+                    [
+                        'oneOf' => [
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'size' => [
+                                        'type' => 'integer',
+                                    ],
+                                ],
+                            ],
+                            [
+                                'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                            ],
+                        ],
+                    ],
+                    [
+                        'type' => 'null',
+                    ],
+                    [
+                        'type' => 'boolean',
+                    ],
+                ],
+            ],
+            'vane' => [
+                'oneOf' => [
+                    [
+                        'anyOf' => [
+                            [
+                                'type' => 'object',
+                                'required' => [
+                                    'lit',
+                                    'notch',
+                                ],
+                                'additionalProperties' => false,
+                                'properties' => [
+                                    'lit' => [
+                                        'type' => 'boolean',
+                                    ],
+                                    'notch' => [
+                                        'anyOf' => [
+                                            [
+                                                'multipleOf' => 2,
+                                                'allOf' => [
+                                                    [
+                                                        'type' => 'integer',
+                                                        'enum' => [
+                                                            -10,
+                                                            4,
+                                                        ],
+                                                    ],
+                                                ],
+                                            ],
+                                            [
+                                                'type' => 'string',
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                            [
+                                'x-php-schema-of' => 'GoldenCorpus\\Lantern',
+                            ],
+                        ],
+                    ],
+                    [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'boolean',
+                        ],
+                    ],
+                ],
+            ],
+            'beacon' => [
+                'anyOf' => [
+                    [
+                        'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                    ],
+                    [
+                        'description' => 'The outer word.',
+                        'allOf' => [
+                            [
+                                'x-php-schema-of' => 'GoldenCorpus\\Lantern',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -3136,12 +3859,15 @@ final class Gauge implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'reading' => self::withOpenApiBlankStrings(['sometimes']),
-            'readings' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'dial' => self::withOpenApiBlankStrings(['sometimes', 'nullable']),
-            'vane' => self::withOpenApiBlankStrings(['sometimes']),
-            'beacon' => self::withOpenApiBlankStrings(['sometimes']),
+            'reading' => [self::openApiWireJudgeRule('reading')],
+            'readings' => ['sometimes'],
+            'dial' => ['sometimes'],
+            'vane' => ['sometimes'],
+            'beacon' => ['sometimes'],
         ];
     }
 
@@ -3213,49 +3939,21 @@ final class Gauge implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
-            }
-            // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
-            self::$openApiJsonShapesKnown = $rawJson !== null && $rawJson !== '';
-
-            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
-            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
-            // again even when a check throws. The errors are reported after: reporting one reaches the
-            // translator.
-            $fieldErrors = [];
-            try {
-                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                    if (!array_key_exists($property, $payload)) {
-                        continue;
-                    }
-
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
-                    }
-                }
-            } finally {
-                // Hydration asks the interpreter too (which class a union value builds), over the decoded
-                // arrays: there a PHP array is an object again.
-                self::$openApiJsonShapesKnown = false;
-            }
-
-            foreach ($fieldErrors as [$property, $value, $error]) {
-                self::addOpenApiFieldError($validator, $property, $value, $error);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
 
             // Last, once nothing failed: a list-or-map value the body sent as a JSON object reaches
@@ -3480,7 +4178,7 @@ final class Gauge implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -3497,7 +4195,7 @@ final class Gauge implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -3536,7 +4234,7 @@ final class Gauge implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -3866,7 +4564,6 @@ use function json_decode;
 use function preg_match;
 use function preg_match_all;
 use function property_exists;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -4023,7 +4720,7 @@ final class GaugeVane implements JsonSerializable
             // `required` are not in this schema — the rule map owns them — so
             // nothing here is reported twice.
             foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+                $validator->errors()->add(self::openApiObjectErrorKey($error), self::openApiMessage($error));
             }
 
             if ($rawJson !== null && $rawJson !== '') {
@@ -4145,7 +4842,7 @@ final class GaugeVane implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -4162,7 +4859,7 @@ final class GaugeVane implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -4192,7 +4889,7 @@ final class GaugeVane implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -4243,7 +4940,6 @@ use function preg_match;
 use function preg_match_all;
 use function property_exists;
 use function sprintf;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -4323,6 +5019,63 @@ final class Gradient implements JsonSerializable
     private static bool $openApiJsonShapesKnown = false;
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'start',
+        ],
+        'properties' => [
+            'start' => [
+                'description' => 'The first stop of the gradient.',
+                'allOf' => [
+                    [
+                        'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                    ],
+                ],
+            ],
+            'shade' => [
+                'description' => 'How dark the gradient runs.',
+                'deprecated' => true,
+                'allOf' => [
+                    [
+                        'type' => 'string',
+                        'enum' => [
+                            'light',
+                            'dark',
+                        ],
+                    ],
+                ],
+            ],
+            'tint' => [
+                'type' => 'string',
+                'description' => 'Deprecated, use shade instead.',
+                'deprecated' => true,
+            ],
+            'stops' => [
+                'type' => 'array',
+                'prefixItems' => [
+                    [
+                        'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                    ],
+                    [
+                        'type' => [
+                            'number',
+                            'null',
+                        ],
+                    ],
+                ],
+                'items' => false,
+            ],
+        ],
+    ];
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -4365,17 +5118,15 @@ final class Gradient implements JsonSerializable
      */
     public static function rules(): array
     {
-        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
-        // int key, which a spread or `array_merge()` would renumber.
-        return array_replace(
-            [
-                'start' => self::withOpenApiBlankStrings(['present', 'array']),
-                'shade' => self::withOpenApiBlankStrings(['sometimes', Rule::enum(Shade::class)]),
-                'tint' => self::withOpenApiBlankStrings(['sometimes', 'string']),
-                'stops' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            ],
-            self::openApiNestedParts()['rules'],
-        );
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
+        return [
+            'start' => [self::openApiWireJudgeRule('start')],
+            'shade' => ['sometimes'],
+            'tint' => ['sometimes'],
+            'stops' => ['sometimes'],
+        ];
     }
 
     /**
@@ -4467,49 +5218,21 @@ final class Gradient implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
-            }
-            // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
-            self::$openApiJsonShapesKnown = $rawJson !== null && $rawJson !== '';
-
-            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
-            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
-            // again even when a check throws. The errors are reported after: reporting one reaches the
-            // translator.
-            $fieldErrors = [];
-            try {
-                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                    if (!array_key_exists($property, $payload)) {
-                        continue;
-                    }
-
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
-                    }
-                }
-            } finally {
-                // Hydration asks the interpreter too (which class a union value builds), over the decoded
-                // arrays: there a PHP array is an object again.
-                self::$openApiJsonShapesKnown = false;
-            }
-
-            foreach ($fieldErrors as [$property, $value, $error]) {
-                self::addOpenApiFieldError($validator, $property, $value, $error);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -4659,7 +5382,7 @@ final class Gradient implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -4676,7 +5399,7 @@ final class Gradient implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -4715,7 +5438,7 @@ final class Gradient implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -4753,10 +5476,23 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_key_exists;
 use function array_keys;
+use function array_map;
+use function array_slice;
 use function array_unique;
 use function array_values;
+use function get_object_vars;
+use function implode;
 use function in_array;
+use function is_array;
+use function is_object;
+use function json_decode;
+use function preg_match;
+use function preg_match_all;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -4778,7 +5514,27 @@ use function in_array;
  */
 final class Hood implements JsonSerializable
 {
+    use OpenApiLaravelValidation;
     use OpenApiLaravelWireFormat;
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'hue' => [
+                'type' => 'string',
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -4809,8 +5565,11 @@ final class Hood implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'hue' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+            'hue' => [self::openApiWireJudgeRule('hue')],
         ];
     }
 
@@ -4839,7 +5598,9 @@ final class Hood implements JsonSerializable
     }
 
     /**
-     * Keeps every container `validated()` returns whole, in the order it was sent.
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
      *
      * Call it on the validator before it runs:
      *
@@ -4853,6 +5614,23 @@ final class Hood implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
+
+        $validator->after(static function (Validator $validator) use ($rawJson): void {
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
+            }
+        });
     }
 
     /**
@@ -4889,6 +5667,73 @@ final class Hood implements JsonSerializable
     public function withProvided(string ...$openApiNames): static
     {
         return clone($this, ['providedOpenApiKeys' => array_values(array_unique([...$this->providedOpenApiKeys, ...$openApiNames]))]);
+    }
+
+    /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -4934,7 +5779,6 @@ use function json_decode;
 use function preg_match;
 use function preg_match_all;
 use function property_exists;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -4969,6 +5813,29 @@ final class Lantern implements Beacon, JsonSerializable
         ],
     ];
 
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'lit',
+        ],
+        'additionalProperties' => false,
+        'properties' => [
+            'lit' => [
+                'type' => 'boolean',
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
     public function __construct(
         private readonly bool $lit,
     ) {
@@ -4982,8 +5849,11 @@ final class Lantern implements Beacon, JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'lit' => self::withOpenApiBlankStrings(['present', 'boolean']),
+            'lit' => [self::openApiWireJudgeRule('lit')],
         ];
     }
 
@@ -5042,34 +5912,21 @@ final class Lantern implements Beacon, JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            // What the document states about the OBJECT rather than about one property:
-            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
-            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
-            // `required` are not in this schema — the rule map owns them — so
-            // nothing here is reported twice.
-            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -5181,7 +6038,7 @@ final class Lantern implements Beacon, JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -5198,7 +6055,7 @@ final class Lantern implements Beacon, JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -5228,7 +6085,7 @@ final class Lantern implements Beacon, JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -5265,9 +6122,9 @@ use function implode;
 use function in_array;
 use function is_array;
 use function is_object;
+use function json_decode;
 use function preg_match;
 use function preg_match_all;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -5319,6 +6176,31 @@ final class Mosaic implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'title' => [
+                'type' => 'string',
+            ],
+        ],
+        'patternProperties' => [
+            '^tile[0-9]+$' => [
+                'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+            ],
+        ],
+        'unevaluatedProperties' => false,
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -5347,8 +6229,11 @@ final class Mosaic implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'title' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+            'title' => [self::openApiWireJudgeRule('title')],
         ];
     }
 
@@ -5393,30 +6278,21 @@ final class Mosaic implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            // What the document states about the OBJECT rather than about one property:
-            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
-            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
-            // `required` are not in this schema — the rule map owns them — so
-            // nothing here is reported twice.
-            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -5474,7 +6350,7 @@ final class Mosaic implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -5491,7 +6367,7 @@ final class Mosaic implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -5521,7 +6397,7 @@ final class Mosaic implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -5571,7 +6447,6 @@ use function preg_match;
 use function preg_match_all;
 use function property_exists;
 use function sprintf;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -5867,6 +6742,174 @@ final class Mount implements JsonSerializable
     private static bool $openApiJsonShapesKnown = false;
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'figure' => [
+                'type' => [
+                    'object',
+                    'null',
+                ],
+                'allOf' => [
+                    [
+                        'if' => [
+                            'type' => 'object',
+                        ],
+                        'then' => [
+                            'type' => 'object',
+                            'required' => [
+                                'kind',
+                            ],
+                            'properties' => [
+                                'kind' => [
+                                    'enum' => [
+                                        'Disc',
+                                        'Cube',
+                                    ],
+                                    'x-php-inline-enum' => true,
+                                ],
+                            ],
+                        ],
+                    ],
+                    [
+                        'if' => [
+                            'type' => 'object',
+                            'required' => [
+                                'kind',
+                            ],
+                            'properties' => [
+                                'kind' => [
+                                    'const' => 'Disc',
+                                ],
+                            ],
+                        ],
+                        'then' => [
+                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                        ],
+                    ],
+                    [
+                        'if' => [
+                            'type' => 'object',
+                            'required' => [
+                                'kind',
+                            ],
+                            'properties' => [
+                                'kind' => [
+                                    'const' => 'Cube',
+                                ],
+                            ],
+                        ],
+                        'then' => [
+                            'x-php-schema-of' => 'GoldenCorpus\\Cube',
+                        ],
+                    ],
+                ],
+            ],
+            'pieces' => [
+                'type' => 'array',
+                'items' => [
+                    'anyOf' => [
+                        [
+                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                        ],
+                        [
+                            'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                        ],
+                        [
+                            'type' => 'null',
+                        ],
+                    ],
+                ],
+            ],
+            'marks' => [
+                'type' => 'object',
+                'additionalProperties' => [
+                    'oneOf' => [
+                        [
+                            'type' => 'object',
+                            'required' => [
+                                'width',
+                            ],
+                            'properties' => [
+                                'width' => [
+                                    'type' => 'integer',
+                                ],
+                            ],
+                        ],
+                        [
+                            'type' => 'object',
+                            'required' => [
+                                'depth',
+                            ],
+                            'properties' => [
+                                'depth' => [
+                                    'type' => 'integer',
+                                ],
+                            ],
+                        ],
+                        [
+                            'type' => 'null',
+                        ],
+                    ],
+                ],
+            ],
+            'tile' => [
+                'oneOf' => [
+                    [
+                        'type' => 'object',
+                        'required' => [
+                            'width',
+                        ],
+                        'properties' => [
+                            'width' => [
+                                'type' => 'integer',
+                            ],
+                        ],
+                    ],
+                    [
+                        'type' => 'object',
+                        'required' => [
+                            'depth',
+                        ],
+                        'properties' => [
+                            'depth' => [
+                                'type' => 'integer',
+                            ],
+                        ],
+                    ],
+                    [
+                        'type' => 'null',
+                    ],
+                ],
+                'minProperties' => 2,
+            ],
+            'slabs' => [
+                'type' => 'array',
+                'items' => [
+                    'anyOf' => [
+                        [
+                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                        ],
+                        [
+                            'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                        ],
+                        [
+                            'type' => 'null',
+                        ],
+                    ],
+                    'maxProperties' => 2,
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -5931,12 +6974,15 @@ final class Mount implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'figure' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'array']),
-            'pieces' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-            'marks' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-            'tile' => self::withOpenApiBlankStrings(['sometimes', 'nullable']),
-            'slabs' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+            'figure' => [self::openApiWireJudgeRule('figure')],
+            'pieces' => ['sometimes'],
+            'marks' => ['sometimes'],
+            'tile' => ['sometimes'],
+            'slabs' => ['sometimes'],
         ];
     }
 
@@ -6008,49 +7054,21 @@ final class Mount implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
-            }
-            // Every JSON object is a `\stdClass` now: a PHP array left in the payload is a JSON array.
-            self::$openApiJsonShapesKnown = $rawJson !== null && $rawJson !== '';
-
-            // The flag is the class's, not the request's: it is up only while the interpreter runs — no
-            // I/O, no callback, so no other request of a worker or a coroutine can see it — and down
-            // again even when a check throws. The errors are reported after: reporting one reaches the
-            // translator.
-            $fieldErrors = [];
-            try {
-                foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                    if (!array_key_exists($property, $payload)) {
-                        continue;
-                    }
-
-                    foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                        $fieldErrors[] = [(string)$property, $payload[$property], $error];
-                    }
-                }
-            } finally {
-                // Hydration asks the interpreter too (which class a union value builds), over the decoded
-                // arrays: there a PHP array is an object again.
-                self::$openApiJsonShapesKnown = false;
-            }
-
-            foreach ($fieldErrors as [$property, $value, $error]) {
-                self::addOpenApiFieldError($validator, $property, $value, $error);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -6219,7 +7237,7 @@ final class Mount implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -6236,7 +7254,7 @@ final class Mount implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -6275,7 +7293,7 @@ final class Mount implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -7213,8 +8231,14 @@ declare(strict_types=1);
 namespace GoldenCorpus;
 
 use BackedEnum;
+use Closure;
 use DateTimeImmutable;
 use DateTimeInterface;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Contracts\Validation\Validator as ValidationValidator;
+use Illuminate\Contracts\Validation\ValidatorAwareRule;
+use Illuminate\Validation\Validator;
+use LogicException;
 use OverflowException;
 use stdClass;
 
@@ -7228,13 +8252,16 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function base64_decode;
 use function base64_encode;
 use function bin2hex;
+use function constant;
 use function count;
 use function ctype_xdigit;
+use function defined;
 use function enum_exists;
 use function explode;
 use function filter_var;
@@ -7253,6 +8280,7 @@ use function is_float;
 use function is_infinite;
 use function is_int;
 use function is_nan;
+use function is_numeric;
 use function is_object;
 use function is_scalar;
 use function is_string;
@@ -7265,6 +8293,7 @@ use function mb_strlen;
 use function pack;
 use function preg_last_error;
 use function preg_match;
+use function preg_match_all;
 use function preg_replace;
 use function property_exists;
 use function quoted_printable_decode;
@@ -7279,6 +8308,8 @@ use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function str_split;
+use function str_starts_with;
+use function stripslashes;
 use function strlen;
 use function strpos;
 use function strrpos;
@@ -7301,6 +8332,168 @@ use function var_export;
 trait OpenApiLaravelValidation
 {
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
+
+    /**
+     * The body's failures against the class's wire schema, each with the validator key it is reported under —
+     * the one judge of a payload of this class (5.0).
+     *
+     * @internal called by `rules()` and `withValidator()`
+     * @param array<array-key, mixed>|object $body the raw body decoded with its objects as `\stdClass`, or the
+     *                                              validator's data where the raw body is not at hand
+     * @return list<array{0: string, 1: string, 2: string}> the key, the sentence, and the failure's code (`type`,
+     *                                                     `required`, … — `ValidationError` of the generator)
+     */
+    public static function openApiJudgeWire(array|object $body, bool $shapesKnown): array
+    {
+        self::$openApiJsonShapesKnown = $shapesKnown;
+        self::$openApiScalarsFromStrings = !$shapesKnown;
+        try {
+            $errors = match (true) {
+                is_array(self::OPENAPI_WIRE_SCHEMA) => self::validateOpenApiNode($body, self::OPENAPI_WIRE_SCHEMA, 'payload', 0),
+                self::OPENAPI_WIRE_SCHEMA => [],
+                default => ['payload must not be present'],
+            };
+        } finally {
+            self::$openApiJsonShapesKnown = false;
+            self::$openApiScalarsFromStrings = false;
+        }
+
+        return array_map(
+            static function (string $error): array {
+                $violation = self::openApiViolation($error);
+
+                return [self::openApiWireErrorKey($error), $violation['message'], $violation['code']];
+            },
+            array_values($errors),
+        );
+    }
+
+    /**
+     * The validator key a failure is reported under: the dotted path it names, as Laravel keys a rule's
+     * failure — `field "roles"[0] …` under `roles.0`, `field "f".radius …` under `f.radius`; a key the body
+     * should not have sent under its own name; the body as a whole under `payload`.
+     */
+    private static function openApiWireErrorKey(string $error): string
+    {
+        if (preg_match('/^(?:payload|field "(?:[^"\\\\]|\\\\.)*"(?:\.[^ .\[]+|\[\d+\])*) has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1
+            && str_starts_with($error, 'payload ')) {
+            return $match[1];
+        }
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"((?:\.[^ .\[]+|\[\d+\])*)/s', $error, $match) !== 1) {
+            return 'payload';
+        }
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[2], $segments, PREG_SET_ORDER);
+
+        $key = implode('.', [stripslashes($match[1]), ...array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $segments)]);
+        // A key the object below should not have sent is reported under its own path, as at the top.
+        if (preg_match('/ has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $extra) === 1) {
+            $key .= '.' . $extra[1];
+        }
+
+        return $key;
+    }
+
+    /**
+     * The judge of a validator built from `rules()` alone: an implicit rule — it runs with its key absent too —
+     * that asks `openApiJudgeWire()` of the whole payload, unless `withValidator()` judges it over the raw body.
+     */
+    public static function openApiWireJudgeRule(string $key): ValidationRule
+    {
+        return new class (self::class, $key) implements ValidationRule, ValidatorAwareRule {
+            public bool $implicit = true;
+
+            private ?Validator $validator = null;
+
+            /**
+             * @param class-string $owner the DTO whose body this rule judges
+             * @param string $key the payload key it is written under in the owner's `rules()`
+             */
+            public function __construct(private readonly string $owner, private readonly string $key)
+            {
+            }
+
+            // `$self`, not the arrow on `$this`: the Laravel modes write this trait in static form, which turns
+            // every such arrow into `self::` (`laravelStaticizeEmittedInterpreter()`).
+            public function setValidator(ValidationValidator $validator): static
+            {
+                $self = $this;
+                $self->validator = $validator instanceof Validator ? $validator : null;
+
+                return $self;
+            }
+
+            public function validate(string $attribute, mixed $value, Closure $fail): void
+            {
+                $self = $this;
+                $validator = $self->validator;
+                $owner = $self->owner;
+                // laravel-data merges a nested class's rules into its parent's under the parent's path
+                // (`logs.*.author`): the parent's own judge covers that value, so the copy steps aside.
+                if ($attribute !== $self->key || $validator === null || ($validator->customValues[$owner::openApiJudgedByHookKey()] ?? false) === true) {
+                    return;
+                }
+                /** @var array<string, mixed> $payload */
+                $payload = (static function (Validator $bound): array {
+                    return (function (): array {
+                        $validator = $this;
+
+                        return $validator->replacePlaceholders($validator->getData());
+                    })->call($bound);
+                })($validator);
+                foreach ($owner::openApiJudgeWire($payload, false) as [$key, $message]) {
+                    $validator->errors()->add($key, $message);
+                }
+            }
+        };
+    }
+
+    /** @internal the custom value `withValidator()` marks a validator with */
+    public static function openApiJudgedByHookKey(): string
+    {
+        return "\0openapi-wire-judged-by-hook";
+    }
+
+    /**
+     * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
+     * `allOf` member, to what stands beside it — for the validation walk and for the walk that collects
+     * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function openApiWithWireSchemaOf(array $schema): array
+    {
+        $wireClass = $schema['x-php-schema-of'] ?? null;
+        if (!is_string($wireClass)) {
+            return $schema;
+        }
+        /** @var array<string, mixed>|bool $wire */
+        $wire = constant(self::openApiClassName($wireClass) . '::OPENAPI_WIRE_SCHEMA');
+        $beside = array_diff_key($schema, ['x-php-schema-of' => true]);
+
+        return [...$beside, 'allOf' => [...(is_array($beside['allOf'] ?? null) ? $beside['allOf'] : []), is_array($wire) ? $wire : ($wire ? [] : ['not' => []])]];
+    }
+
+    /**
+     * A scalar sent as a string — a form field, a query value — as the number or boolean the schema's type
+     * reads it as: `"5"` an integer, `"1.5"` a number, `"0"`/`"1"` (and `0`/`1`) a boolean. Anything else
+     * stays as it was, so it fails the type it does not spell.
+     */
+    private static function openApiScalarFromString(mixed $value, mixed $type): mixed
+    {
+        $types = is_array($type) ? $type : [$type];
+        if (is_string($value) && in_array('integer', $types, true) && preg_match('/^-?\d+$/D', $value) === 1) {
+            return (int)$value;
+        }
+        if (is_string($value) && in_array('number', $types, true) && is_numeric($value)) {
+            return $value + 0;
+        }
+        if (in_array('boolean', $types, true) && !in_array('integer', $types, true) && !in_array('number', $types, true) && in_array($value, [0, 1, '0', '1'], true)) {
+            return (bool)(int)$value;
+        }
+
+        return $value;
+    }
 
     /**
      * @param array<string, mixed> $schema
@@ -7335,6 +8528,18 @@ trait OpenApiLaravelValidation
             $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
             $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
         }
+        // A payload read off a form or a query string holds every scalar as the string it was sent as, which
+        // Laravel's own rules read as the number or the boolean it spells: judged so where no raw JSON says
+        // otherwise (`openApiJudgeWire()` raises the flag).
+        if (property_exists(self::class, 'openApiScalarsFromStrings') && self::$openApiScalarsFromStrings) {
+            $value = self::openApiScalarFromString($value, $schema['type'] ?? null);
+        }
+        $wireClass = $schema['x-php-schema-of'] ?? null;
+        if (is_string($wireClass) && !defined(self::openApiClassName($wireClass) . '::OPENAPI_WIRE_SCHEMA')) {
+            // Named and not there: a class generated by another run, or a generator defect. Never a silent pass.
+            throw new LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
+        }
+        $schema = self::openApiWithWireSchemaOf($schema);
         $errors = [];
         $normalizedValue = $value;
         $structuredValue = self::normalizeOpenApiStructuralValue($value);
@@ -7553,9 +8758,12 @@ trait OpenApiLaravelValidation
             $typeConstraint = $schema['type'];
             if (is_string($typeConstraint)) {
                 if (!self::matchesOpenApiCallbackType($normalizedValue, $typeConstraint)) {
-                    $errors[] = $typeConstraint === 'array' && is_array($normalizedValue)
-                        ? sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path)
-                        : sprintf('%s must be of type %s', $path, $typeConstraint);
+                    $errors[] = match (true) {
+                        $typeConstraint === 'array' && is_array($normalizedValue) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path),
+                        in_array($typeConstraint, ['number', 'integer'], true) && is_float($normalizedValue) && !is_finite($normalizedValue) => sprintf('%s must be a finite number', $path),
+                        $typeConstraint === 'integer' && is_float($normalizedValue) && is_finite($normalizedValue) && floor($normalizedValue) === $normalizedValue => sprintf('%s must be within integer range (%s to %s), got %s', $path, (string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $normalizedValue)),
+                        default => sprintf('%s must be of type %s', $path, $typeConstraint),
+                    };
                 }
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && self::matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
@@ -7637,12 +8845,12 @@ trait OpenApiLaravelValidation
             $isList = is_array($value) && array_is_list($value);
             $minItems = self::openApiIntConstraint($schema['minItems'] ?? null);
             if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
+                $errors[] = sprintf('%s must contain at least %s items', $path, $minItems);
             }
 
             $maxItems = self::openApiIntConstraint($schema['maxItems'] ?? null);
             if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
+                $errors[] = sprintf('%s must contain at most %s items', $path, $maxItems);
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -7656,12 +8864,12 @@ trait OpenApiLaravelValidation
             }
             $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
             if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
+                $errors[] = sprintf('%s must have at least %s %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
             }
 
             $maxProperties = self::openApiIntConstraint($schema['maxProperties'] ?? null);
             if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+                $errors[] = sprintf('%s must have at most %s %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
@@ -7854,10 +9062,10 @@ trait OpenApiLaravelValidation
                 ? (int)$schema['maxContains']
                 : null;
             if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf('%s must contain at most %d item(s) matching the \'contains\' schema', $path, $maxContains);
+                $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $path, $maxContains);
             }
             if ($matchCount < $minContains) {
-                $errors[] = sprintf('%s must contain at least %d item(s) matching the \'contains\' schema', $path, $minContains);
+                $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $path, $minContains);
             }
         }
 
@@ -8506,12 +9714,12 @@ trait OpenApiLaravelValidation
         $minLength = $schema['minLength'] ?? null;
         $minLength = is_int($minLength) ? $minLength : self::openApiIntConstraint($minLength);
         if ($minLength !== null && $length < $minLength) {
-            $errors[] = "{$subject} length must be at least {$minLength} characters";
+            $errors[] = sprintf('%s length must be at least %s characters', $subject, (string)$minLength);
         }
         $maxLength = $schema['maxLength'] ?? null;
         $maxLength = is_int($maxLength) ? $maxLength : self::openApiIntConstraint($maxLength);
         if ($maxLength !== null && $length > $maxLength) {
-            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+            $errors[] = sprintf('%s length must be at most %s characters', $subject, (string)$maxLength);
         }
 
         return $errors;
@@ -8533,27 +9741,27 @@ trait OpenApiLaravelValidation
 
         $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
         if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
-            $errors[] = "{$subject} must be greater than " . self::stringifyOpenApiNumber($exclusiveMinimum);
+            $errors[] = sprintf('%s must be greater than %s', $subject, self::stringifyOpenApiNumber($exclusiveMinimum));
         }
         $minimum = $schema['minimum'] ?? null;
         if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
-            $errors[] = "{$subject} must be greater than or equal to " . self::stringifyOpenApiNumber($minimum);
+            $errors[] = sprintf('%s must be greater than or equal to %s', $subject, self::stringifyOpenApiNumber($minimum));
         }
 
         $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
         if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
-            $errors[] = "{$subject} must be less than " . self::stringifyOpenApiNumber($exclusiveMaximum);
+            $errors[] = sprintf('%s must be less than %s', $subject, self::stringifyOpenApiNumber($exclusiveMaximum));
         }
         $maximum = $schema['maximum'] ?? null;
         if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
-            $errors[] = "{$subject} must be less than or equal to " . self::stringifyOpenApiNumber($maximum);
+            $errors[] = sprintf('%s must be less than or equal to %s', $subject, self::stringifyOpenApiNumber($maximum));
         }
 
         $multipleOf = $schema['multipleOf'] ?? null;
         if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
             // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
             if ($value % $multipleOf !== 0) {
-                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+                $errors[] = sprintf('%s must be a multiple of %s', $subject, (string)$multipleOf);
             }
         } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !self::isDecimalOpenApiMultiple($value, $multipleOf)) {
             // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
@@ -8568,7 +9776,7 @@ trait OpenApiLaravelValidation
                 || abs($ratio) >= 2 ** 53
                 || self::openApiSignificantDigits((float)$value) < 16
             ) {
-                $errors[] = "{$subject} must be a multiple of " . self::stringifyOpenApiNumber($multipleOf);
+                $errors[] = sprintf('%s must be a multiple of %s', $subject, self::stringifyOpenApiNumber($multipleOf));
             }
         }
 
@@ -8948,7 +10156,7 @@ trait OpenApiLaravelValidation
         $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
 
         if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return ["{$subject} must be an integer ({$format})"];
+            return [sprintf('%s must be an integer (%s)', $subject, $format)];
         }
 
         // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
@@ -8956,11 +10164,11 @@ trait OpenApiLaravelValidation
         // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
         // and refusing the documented maximum costs more than accepting one impossible value.
         if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf('%s must be within %s range (%s to %s)', $subject, $format, (string)$min, $maxLabel)];
         }
 
         if ($value < $min || $value > $max) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf('%s must be within %s range (%s to %s)', $subject, $format, (string)$min, $maxLabel)];
         }
 
         return [];
@@ -9011,7 +10219,7 @@ trait OpenApiLaravelValidation
             }
         }
 
-        return $branches;
+        return array_map(self::openApiWithWireSchemaOf(...), $branches);
     }
 
     /**
@@ -9116,7 +10324,7 @@ trait OpenApiLaravelValidation
         $type = $schema['type'] ?? null;
         $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
         if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
+            return [sprintf('%s must be of type %s', $subject, implode('|', array_filter($types, 'is_string')))];
         }
 
         $errors = [];
@@ -9177,6 +10385,92 @@ trait OpenApiLaravelValidation
         $normalized = strtolower(trim(explode(';', $mediaType)[0]));
 
         return $normalized === 'application/json' || str_ends_with($normalized, '+json');
+    }
+
+    /**
+     * Every failure the interpreter reports, by code: the pattern that reads its sentence back, and the
+     * sentence it leaves the trait with — `sprintf()` formats, the subject first.
+     *
+     * @var array<string, array{0: string, 1: string}>
+     */
+    private const array OPENAPI_MESSAGE_TEMPLATES = [
+        'associative_array' => ['/^(.+?) must be a JSON array \\(list with sequential keys\\), got an associative array$/s', '%s must be a JSON array (list with sequential keys), got an associative array'],
+        'min_contains' => ['/^(.+?) must contain at least (.+?) item\\(s\\) matching the \'contains\' schema$/s', '%s must contain at least %s item(s) matching the \'contains\' schema'],
+        'max_contains' => ['/^(.+?) must contain at most (.+?) item\\(s\\) matching the \'contains\' schema$/s', '%s must contain at most %s item(s) matching the \'contains\' schema'],
+        'unevaluated_item' => ['/^(.+?) has an unevaluated item at index (.+?) which is not allowed$/s', '%s has an unevaluated item at index %s which is not allowed'],
+        'no_branch_expected' => ['/^(.+?) does not match any (.+?) branch \\(expected (.+?), got (.+?)\\)$/s', '%s does not match any %s branch (expected %s, got %s)'],
+        'unevaluated_property' => ['/^(.+?) has unevaluated property "(.+?)" which is not allowed$/s', '%s has unevaluated property "%s" which is not allowed'],
+        'additional_property' => ['/^(.+?) has additional property "(.+?)" which is not allowed$/s', '%s has additional property "%s" which is not allowed'],
+        'integer_range' => ['/^(.+?) must be within integer range \\((.+?) to (.+?)\\), got (.+?)$/s', '%s must be within integer range (%s to %s), got %s'],
+        'equality_limit' => ['/^(.+?)\\: JSON equality traversal exceeds its limits$/s', '%s: JSON equality traversal exceeds its limits'],
+        'several_one_of_branches' => ['/^(.+?) matches more than one allowed oneOf branch$/s', '%s matches more than one allowed oneOf branch'],
+        'discriminator_class' => ['/^(.+?) discriminator (.+?) must match concrete class$/s', '%s discriminator %s must match concrete class'],
+        'invalid_pattern' => ['/^(.+?) has invalid regex pattern in schema\\: (.+?)$/s', '%s has invalid regex pattern in schema: %s'],
+        'min_length' => ['/^(.+?) length must be at least (.+?) characters$/s', '%s length must be at least %s characters'],
+        'max_length' => ['/^(.+?) length must be at most (.+?) characters$/s', '%s length must be at most %s characters'],
+        'key_not_checked' => ['/^(.+?) key "(.+?)" could not be checked\\: (.+?) (.+?)$/s', '%s key "%s" could not be checked: %s %s'],
+        'minimum' => ['/^(.+?) must be greater than or equal to (.+?)$/s', '%s must be greater than or equal to %s'],
+        'discriminator_value' => ['/^(.+?) discriminator (.+?) must be one of\\: (.+?)$/s', '%s discriminator %s must be one of: %s'],
+        'format_range' => ['/^(.+?) must be within (.+?) range \\((.+?) to (.+?)\\)$/s', '%s must be within %s range (%s to %s)'],
+        'invalid_utf8' => ['/^(.+?) contains invalid UTF\\-8 characters$/s', '%s contains invalid UTF-8 characters'],
+        'maximum' => ['/^(.+?) must be less than or equal to (.+?)$/s', '%s must be less than or equal to %s'],
+        'matches_not' => ['/^(.+?) must not match the \'not\' schema$/s', '%s must not match the \'not\' schema'],
+        'content_encoding' => ['/^(.+?) is not valid (.+?)\\-encoded content$/s', '%s is not valid %s-encoded content'],
+        'dependent_required' => ['/^(.+?) is required when (.+?) is present$/s', '%s is required when %s is present'],
+        'min_items' => ['/^(.+?) must contain at least (.+?) items$/s', '%s must contain at least %s items'],
+        'max_items' => ['/^(.+?) must contain at most (.+?) items$/s', '%s must contain at most %s items'],
+        'not_allowed' => ['/^(.+?) is not allowed by the schema$/s', '%s is not allowed by the schema'],
+        'no_branch' => ['/^(.+?) does not match any (.+?) branch$/s', '%s does not match any %s branch'],
+        'binary' => ['/^(.+?) expects binary data, got (.+?)$/s', '%s expects binary data, got %s'],
+        'not_checked' => ['/^(.+?) could not be checked\\: (.+?) (.+?)$/s', '%s could not be checked: %s %s'],
+        'unique_items' => ['/^(.+?) must contain unique items$/s', '%s must contain unique items'],
+        'multiple_of' => ['/^(.+?) must be a multiple of (.+?)$/s', '%s must be a multiple of %s'],
+        'min_properties' => ['/^(.+?) must have at least (.+?) (.+?)$/s', '%s must have at least %s %s'],
+        'finite_number' => ['/^(.+?) must be a finite number$/s', '%s must be a finite number'],
+        'format_integer' => ['/^(.+?) must be an integer \\((.+?)\\)$/s', '%s must be an integer (%s)'],
+        'exclusive_minimum' => ['/^(.+?) must be greater than (.+?)$/s', '%s must be greater than %s'],
+        'content_media_type' => ['/^(.+?) is not valid (.+?) content$/s', '%s is not valid %s content'],
+        'max_properties' => ['/^(.+?) must have at most (.+?) (.+?)$/s', '%s must have at most %s %s'],
+        'pattern' => ['/^(.+?) must match pattern (.+?)$/s', '%s must match pattern %s'],
+        'exclusive_maximum' => ['/^(.+?) must be less than (.+?)$/s', '%s must be less than %s'],
+        'format' => ['/^(.+?) must match format (.+?)$/s', '%s must match format %s'],
+        'false_schema' => ['/^(.+?) must not be present$/s', '%s must not be present'],
+        'type' => ['/^(.+?) must be of type (.+?)$/s', '%s must be of type %s'],
+        'not_in_enum' => ['/^(.+?) must be one of\\: (.+?)$/s', '%s must be one of: %s'],
+        'not_an_object' => ['/^(.+?) must be an object$/s', '%s must be an object'],
+        'not_null' => ['/^(.+?) must not be null$/s', '%s must not be null'],
+        'not_const' => ['/^(.+?) must equal (.+?)$/s', '%s must equal %s'],
+        'required' => ['/^(.+?) is required$/s', '%s is required'],
+        'class_branch' => ['/^(.+?) must be (.+?)$/s', '%s must be %s'],
+    ];
+
+    /**
+     * A failure the interpreter reported, as data: its code (`type`, `required`, …), its subject
+     * (`field "f".radius`, `payload`), the values its sentence names, and the sentence in the words this
+     * trait was generated with. A sentence no pattern reads keeps its words, under the code `not_allowed`.
+     *
+     * @return array{code: string, subject: string, params: list<string>, message: string}
+     */
+    private static function openApiViolation(string $error): array
+    {
+        foreach (self::OPENAPI_MESSAGE_TEMPLATES as $code => [$pattern, $template]) {
+            if (preg_match($pattern, $error, $match) === 1) {
+                $params = array_values(array_slice($match, 2));
+                $message = sprintf($template, $match[1], ...$params);
+
+                return ['code' => (string)$code, 'subject' => $match[1], 'params' => $params, 'message' => str_ends_with($message, '.') ? $message : $message . '.'];
+            }
+        }
+
+        return ['code' => 'not_allowed', 'subject' => $error, 'params' => [], 'message' => str_ends_with($error, '.') ? $error : $error . '.'];
+    }
+
+    /**
+     * The sentence a failure leaves the trait with — see `openApiViolation()`.
+     */
+    private static function openApiMessage(string $error): string
+    {
+        return self::openApiViolation($error)['message'];
     }
 
     /**
@@ -9517,7 +10811,6 @@ use function preg_match;
 use function preg_match_all;
 use function property_exists;
 use function sprintf;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -9588,6 +10881,125 @@ final class Palette implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'primary',
+        ],
+        'properties' => [
+            'primary' => [
+                'anyOf' => [
+                    [
+                        'type' => 'null',
+                    ],
+                    [
+                        'anyOf' => [
+                            [
+                                'type' => 'null',
+                            ],
+                            [
+                                'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'accent' => [
+                'anyOf' => [
+                    [
+                        'type' => 'null',
+                    ],
+                    [
+                        'description' => 'An accent, or none.',
+                        'allOf' => [
+                            [
+                                'anyOf' => [
+                                    [
+                                        'type' => 'null',
+                                    ],
+                                    [
+                                        'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'shade' => [
+                'anyOf' => [
+                    [
+                        'type' => 'null',
+                    ],
+                    [
+                        'anyOf' => [
+                            [
+                                'type' => 'null',
+                            ],
+                            [
+                                'type' => 'string',
+                                'enum' => [
+                                    'light',
+                                    'dark',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'swatches' => [
+                'type' => 'array',
+                'items' => [
+                    'anyOf' => [
+                        [
+                            'type' => 'null',
+                        ],
+                        [
+                            'anyOf' => [
+                                [
+                                    'type' => 'null',
+                                ],
+                                [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'byName' => [
+                'type' => 'object',
+                'additionalProperties' => [
+                    'anyOf' => [
+                        [
+                            'type' => 'null',
+                        ],
+                        [
+                            'anyOf' => [
+                                [
+                                    'type' => 'null',
+                                ],
+                                [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Swatch',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -9653,20 +11065,16 @@ final class Palette implements JsonSerializable
      */
     public static function rules(): array
     {
-        // `array_replace()`, not a spread: a rule path that reads as an integer (a property named `7`) is an
-        // int key, which a spread or `array_merge()` would renumber.
-        return array_replace(
-            [
-                'primary' => self::withOpenApiBlankStrings(['present', 'nullable', 'array']),
-                'accent' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'array']),
-                'shade' => self::withOpenApiBlankStrings(['sometimes', 'nullable', Rule::enum(Shade::class)]),
-                'swatches' => self::withOpenApiBlankStrings(['sometimes', 'list']),
-                'swatches.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-                'byName' => self::withOpenApiBlankStrings(['sometimes', 'array']),
-                'byName.*' => self::withOpenApiBlankStrings(['nullable', 'array']),
-            ],
-            self::openApiNestedParts()['rules'],
-        );
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
+        return [
+            'primary' => [self::openApiWireJudgeRule('primary')],
+            'accent' => ['sometimes'],
+            'shade' => ['sometimes'],
+            'swatches' => ['sometimes'],
+            'byName' => ['sometimes'],
+        ];
     }
 
     /**
@@ -9775,32 +11183,21 @@ final class Palette implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
-            }
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -9967,7 +11364,7 @@ final class Palette implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -9984,7 +11381,7 @@ final class Palette implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -10014,7 +11411,7 @@ final class Palette implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -10056,16 +11453,26 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use stdClass;
 
+use function array_key_exists;
+use function array_map;
 use function array_shift;
+use function array_slice;
 use function explode;
 use function get_object_vars;
+use function implode;
 use function is_array;
 use function is_bool;
 use function is_finite;
 use function is_float;
+use function is_object;
 use function is_string;
 use function json_decode;
+use function preg_match;
+use function preg_match_all;
 use function property_exists;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -10084,7 +11491,30 @@ use function property_exists;
  */
 final class Plate implements Beacon, JsonSerializable
 {
+    use OpenApiLaravelValidation;
     use OpenApiLaravelWireFormat;
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'size',
+        ],
+        'properties' => [
+            'size' => [
+                'type' => 'integer',
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     public function __construct(
         private readonly int $size,
@@ -10099,8 +11529,11 @@ final class Plate implements Beacon, JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'size' => self::withOpenApiBlankStrings(['present', 'integer']),
+            'size' => [self::openApiWireJudgeRule('size')],
         ];
     }
 
@@ -10141,8 +11574,9 @@ final class Plate implements Beacon, JsonSerializable
     ];
 
     /**
-     * The one type Laravel's rules cannot check: a JSON string or 0/1 where the schema says integer,
-     * number or boolean.
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
      *
      * Call it on the validator before it runs:
      *
@@ -10158,10 +11592,21 @@ final class Plate implements Beacon, JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -10257,6 +11702,73 @@ final class Plate implements Beacon, JsonSerializable
     }
 
     /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, self::openApiMessage($error));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -10293,7 +11805,6 @@ use function is_object;
 use function json_decode;
 use function preg_match;
 use function preg_match_all;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -10344,6 +11855,42 @@ final class Podium implements JsonSerializable
     ];
 
     /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'description' => 'A tuple whose first slot names a nullable enum, which admits null where it is inlined.',
+        'type' => 'object',
+        'properties' => [
+            'places' => [
+                'type' => 'array',
+                'prefixItems' => [
+                    [
+                        'type' => [
+                            'integer',
+                            'null',
+                        ],
+                        'enum' => [
+                            1,
+                            2,
+                            NULL,
+                        ],
+                    ],
+                ],
+                'items' => [
+                    'type' => 'string',
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
+    /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
      * output and a key sent as null is written as null. A hand-built instance gets every optional
@@ -10372,8 +11919,11 @@ final class Podium implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'places' => self::withOpenApiBlankStrings(['sometimes', 'list']),
+            'places' => [self::openApiWireJudgeRule('places')],
         ];
     }
 
@@ -10418,28 +11968,21 @@ final class Podium implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            if ($rawJson !== null && $rawJson !== '') {
-                $payload = self::withOpenApiRawJsonObjects($payload, json_decode($rawJson, false));
-            }
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertOpenApiRawEmptyLists($validator, json_decode($rawJson, false), '');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -10497,7 +12040,7 @@ final class Podium implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -10514,7 +12057,7 @@ final class Podium implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -10544,7 +12087,7 @@ final class Podium implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -10613,9 +12156,9 @@ use function get_object_vars;
 use function implode;
 use function is_array;
 use function is_object;
+use function json_decode;
 use function preg_match;
 use function preg_match_all;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -10652,6 +12195,25 @@ final class ShortTally implements JsonSerializable
         ],
     ];
 
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'maxProperties' => 2,
+        'type' => 'object',
+        'additionalProperties' => [
+            'type' => 'integer',
+            'minimum' => 0,
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
     public function __construct()
     {
     }
@@ -10664,6 +12226,9 @@ final class ShortTally implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
         ];
     }
@@ -10708,30 +12273,21 @@ final class ShortTally implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            // What the document states about the OBJECT rather than about one property:
-            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
-            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
-            // `required` are not in this schema — the rule map owns them — so
-            // nothing here is reported twice.
-            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -10767,7 +12323,7 @@ final class ShortTally implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -10784,7 +12340,7 @@ final class ShortTally implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -10814,7 +12370,7 @@ final class ShortTally implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -10838,6 +12394,20 @@ namespace GoldenCorpus;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
 
+use function array_key_exists;
+use function array_map;
+use function array_slice;
+use function get_object_vars;
+use function implode;
+use function is_array;
+use function is_object;
+use function json_decode;
+use function preg_match;
+use function preg_match_all;
+use function str_starts_with;
+use function strlen;
+use function substr;
+
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
  * Do not edit this file manually.
@@ -10855,7 +12425,30 @@ use JsonSerializable;
  */
 final class Swatch implements JsonSerializable
 {
+    use OpenApiLaravelValidation;
     use OpenApiLaravelWireFormat;
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'hue',
+        ],
+        'properties' => [
+            'hue' => [
+                'type' => 'string',
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     public function __construct(
         private readonly string $hue,
@@ -10870,8 +12463,11 @@ final class Swatch implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'hue' => self::withOpenApiBlankStrings(['present', 'string']),
+            'hue' => [self::openApiWireJudgeRule('hue')],
         ];
     }
 
@@ -10900,7 +12496,9 @@ final class Swatch implements JsonSerializable
     }
 
     /**
-     * Keeps every container `validated()` returns whole, in the order it was sent.
+     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
+     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
+     * raw payload the validator already holds.
      *
      * Call it on the validator before it runs:
      *
@@ -10914,6 +12512,23 @@ final class Swatch implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
+
+        $validator->after(static function (Validator $validator) use ($rawJson): void {
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
+            }
+        });
     }
 
     /**
@@ -10934,6 +12549,73 @@ final class Swatch implements JsonSerializable
     public function getHue(): string
     {
         return $this->hue;
+    }
+
+    /**
+     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
+     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
+     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     *
+     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
+     * reported AS that rule, so it reads like the rest of the error bag and the application's
+     * translations apply. Anything else keeps the interpreter's sentence.
+     *
+     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
+     * a field of the request, so that message stays on the property with its own sentence.
+     */
+    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
+    {
+        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
+        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
+        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
+        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
+        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
+        $node = is_object($value) ? get_object_vars($value) : $value;
+        foreach (array_slice($segments, 0, -1) as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                $node = null;
+                break;
+            }
+            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
+        }
+        if ($segments !== [] && !is_array($node)) {
+            $validator->errors()->add($property, self::openApiMessage($error));
+
+            return;
+        }
+
+        $path = implode('.', [$property, ...$segments]);
+        $claim = $match[2];
+        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
+        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
+        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
+            return;
+        }
+
+        $rule = match ($claim) {
+            'is required' => 'present',
+            'must be of type integer' => 'integer',
+            'must be of type number' => 'numeric',
+            'must be of type string' => 'string',
+            'must be of type boolean' => 'boolean',
+            'must be of type array' => 'list',
+            'must be of type object' => 'array',
+            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
+        };
+
+        if ($rule !== null) {
+            $validator->addFailure($path, $rule);
+
+            return;
+        }
+
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -10965,9 +12647,9 @@ use function get_object_vars;
 use function implode;
 use function is_array;
 use function is_object;
+use function json_decode;
 use function preg_match;
 use function preg_match_all;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -11003,6 +12685,24 @@ final class Tally implements JsonSerializable
         ],
     ];
 
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'additionalProperties' => [
+            'type' => 'integer',
+            'minimum' => 0,
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
+
     public function __construct()
     {
     }
@@ -11015,6 +12715,9 @@ final class Tally implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
         ];
     }
@@ -11059,30 +12762,21 @@ final class Tally implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            // What the document states about the OBJECT rather than about one property:
-            // `minProperties`, `dependentRequired`, `not`, a top-level conditional. It is asked of the
-            // whole payload, so it is keyed `payload` — or by the property it names. `properties` and
-            // `required` are not in this schema — the rule map owns them — so
-            // nothing here is reported twice.
-            foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -11118,7 +12812,7 @@ final class Tally implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -11135,7 +12829,7 @@ final class Tally implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -11165,7 +12859,7 @@ final class Tally implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**
@@ -11229,7 +12923,6 @@ use function json_decode;
 use function preg_match;
 use function preg_match_all;
 use function property_exists;
-use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -11278,6 +12971,74 @@ final class Tint implements JsonSerializable
         ],
         'object' => [],
     ];
+
+    /**
+     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
+     * another generated class is `x-php-schema-of` that class, read off its own constant.
+     */
+    public const array|bool OPENAPI_WIRE_SCHEMA = [
+        'type' => 'object',
+        'required' => [
+            'kind',
+            'label',
+        ],
+        'properties' => [
+            'kind' => [
+                'const' => 'tint',
+            ],
+            'label' => [
+                'type' => [
+                    'string',
+                    'null',
+                ],
+                'minLength' => 2,
+                'examples' => [
+                    'crimson',
+                    NULL,
+                ],
+            ],
+            'opacity' => [
+                'type' => 'number',
+                'exclusiveMinimum' => 0,
+                'exclusiveMaximum' => 1,
+                'examples' => [
+                    0.5,
+                    0.25,
+                ],
+            ],
+            'layers' => [
+                'type' => [
+                    'integer',
+                    'null',
+                ],
+                'minimum' => 1,
+            ],
+            'finish' => [
+                'description' => 'A nullable enum written inline, the type list beside an enum that lists null.',
+                'type' => [
+                    'string',
+                    'null',
+                ],
+                'enum' => [
+                    'matte',
+                    'gloss',
+                    NULL,
+                ],
+            ],
+            'depth' => [
+                'type' => [
+                    'integer',
+                    'null',
+                ],
+            ],
+        ],
+    ];
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `openApiJudgeWire()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
+    private static bool $openApiScalarsFromStrings = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -11342,13 +13103,16 @@ final class Tint implements JsonSerializable
      */
     public static function rules(): array
     {
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
-            'kind' => self::withOpenApiBlankStrings(['present']),
-            'label' => self::withOpenApiBlankStrings(['present', 'nullable', 'string', 'min:2']),
-            'opacity' => self::withOpenApiBlankStrings(['sometimes', 'numeric']),
-            'layers' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'integer', 'min:1']),
-            'finish' => self::withOpenApiBlankStrings(['sometimes', 'nullable']),
-            'depth' => self::withOpenApiBlankStrings(['sometimes', 'nullable', 'integer']),
+            'kind' => [self::openApiWireJudgeRule('kind')],
+            'label' => ['sometimes'],
+            'opacity' => ['sometimes'],
+            'layers' => ['sometimes'],
+            'finish' => ['sometimes'],
+            'depth' => ['sometimes'],
         ];
     }
 
@@ -11415,25 +13179,21 @@ final class Tint implements JsonSerializable
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 
         $validator->after(static function (Validator $validator) use ($rawJson): void {
-            // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the schema names them
-            // literally, so `required: [a.b]` failed against the very key it asks for.
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules above only
+            // carry the keys to `validated()`.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-            foreach (self::OPENAPI_VALIDATION_CONSTRAINTS['fields'] as $property => $schema) {
-                if (!array_key_exists($property, $payload)) {
-                    continue;
-                }
-
-                foreach (self::validateOpenApiNode($payload[$property], $schema, (string)$property, 0) as $error) {
-                    self::addOpenApiFieldError($validator, (string)$property, $payload[$property], $error);
-                }
-            }
-
-            if ($rawJson !== null && $rawJson !== '') {
-                self::assertRawJsonShapes($validator, $rawJson);
+            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
+            // its scalars read as the strings they arrived as.
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
             }
         });
     }
@@ -11606,7 +13366,7 @@ final class Tint implements JsonSerializable
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -11623,7 +13383,7 @@ final class Tint implements JsonSerializable
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -11653,7 +13413,7 @@ final class Tint implements JsonSerializable
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
     /**

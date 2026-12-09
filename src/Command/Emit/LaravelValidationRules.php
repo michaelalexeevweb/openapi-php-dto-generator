@@ -348,6 +348,25 @@ final class LaravelValidationRules
     }
 
     /**
+     * The members a class judged by its wire schema carries for the interpreter trait's
+     * `openApiJudgeWire()` (5.0): the schema as a constant and the two flags the judge raises while it runs.
+     *
+     * @param array<array-key, mixed>|bool $wireSchema
+     */
+    public function renderLaravelWireSchemaMembers(array|bool $wireSchema, bool $declaresShapesFlag): string
+    {
+        $wireLiteral = is_array($wireSchema)
+            ? $this->interpreter->renderPhpArrayLiteral($this->interpreter->expandBooleanSubschemasForInterpreter($wireSchema), 1)
+            : ($wireSchema ? 'true' : 'false');
+
+        return "\n\n    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
+            . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
+            . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ';'
+            . ($declaresShapesFlag ? '' : "\n\n    /** Whether the JSON objects of the body being judged are `\\stdClass`. Set by `openApiJudgeWire()`. */\n    private static bool \$openApiJsonShapesKnown = false;")
+            . "\n\n    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */\n    private static bool \$openApiScalarsFromStrings = false;";
+    }
+
+    /**
      * The emitted OpenAPI interpreter, packaged for this mode: everything no rule vocabulary can express
      * — `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `contains`, `prefixItems`, `unevaluated*`,
      * `content*`, `propertyNames`, `patternProperties`, `dependentSchemas`, `discriminator`.

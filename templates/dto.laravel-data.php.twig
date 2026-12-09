@@ -835,7 +835,16 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      */
     public static function rules(): array
     {
-{% if nestedChildren is not empty and selfReachable %}
+{% if judgesWire|default(false) %}
+        // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
+        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
+        return [
+{% for key in wireRuleKeys %}
+            '{{ key|php_string }}' => {% if loop.first %}[self::openApiWireJudgeRule('{{ key|php_string }}')]{% else %}['sometimes']{% endif %},
+{% endfor %}
+        ];
+{% elseif nestedChildren is not empty and selfReachable %}
         return self::openApiMergedRules(
             [
 {% for rule in rules %}
@@ -928,7 +937,24 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      */
     public static function withValidator({{ validatorRef }} $validator): void
     {
+{% if judgesWire|default(false) %}
+        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
+{% endif %}
         $validator->after(static function ({{ validatorRef }} $validator): void {
+{% if judgesWire|default(false) %}
+            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
+            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
+            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            /** @var array<string, mixed> $payload */
+            $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+            $rawJson = self::openApiRawRequestBody($validator);
+            $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
+            $rawKnown = is_array($raw) || is_object($raw);
+            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+                $validator->errors()->add($key, $message);
+            }
+{% else %}
 {% if readsEmptyContainers %}
             $rawJson = self::openApiRawRequestBody($validator);
             $rawBody = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
@@ -1004,7 +1030,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             }
 {% if hasObjectConstraints %}
             foreach ($objectErrors as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+                $validator->errors()->add(self::openApiObjectErrorKey($error), self::openApiMessage($error));
             }
 {% endif %}
 {% else %}
@@ -1038,7 +1064,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 
 {% endif %}
             foreach (self::validateOpenApiNode($payload, self::OPENAPI_VALIDATION_CONSTRAINTS['object'], 'payload', 0) as $error) {
-                $validator->errors()->add(self::openApiObjectErrorKey($error), str_ends_with($error, '.') ? $error : $error . '.');
+                $validator->errors()->add(self::openApiObjectErrorKey($error), self::openApiMessage($error));
             }
 {% endif %}
 {% endif %}
@@ -1085,6 +1111,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                     $validator->errors()->add('payload', 'JSON body must be an object, got array.');
                 }
             }
+{% endif %}
 {% endif %}
 {% endif %}
         });
@@ -1248,7 +1275,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
         $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
         if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -1265,7 +1292,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
         }
         if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, str_ends_with($error, '.') ? $error : $error . '.');
+            $validator->errors()->add($property, self::openApiMessage($error));
 
             return;
         }
@@ -1311,7 +1338,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             return;
         }
 
-        $validator->errors()->add($path, str_ends_with($error, '.') ? $error : $error . '.');
+        $validator->errors()->add($path, self::openApiMessage($error));
     }
 
 {% endif %}

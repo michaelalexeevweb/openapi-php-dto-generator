@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use LogicException;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use stdClass;
 
 use function abs;
@@ -419,7 +420,7 @@ final class DtoSchemaKeywords
         $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
 
         if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return ["{$subject} must be an integer ({$format})"];
+            return [sprintf(ValidationError::FormatInteger->template(), $subject, $format)];
         }
 
         // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
@@ -427,11 +428,11 @@ final class DtoSchemaKeywords
         // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
         // and refusing the documented maximum costs more than accepting one impossible value.
         if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf(ValidationError::FormatRange->template(), $subject, $format, (string)$min, $maxLabel)];
         }
 
         if ($value < $min || $value > $max) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf(ValidationError::FormatRange->template(), $subject, $format, (string)$min, $maxLabel)];
         }
 
         return [];
@@ -614,27 +615,27 @@ final class DtoSchemaKeywords
 
         $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
         if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
-            $errors[] = "{$subject} must be greater than " . self::stringifyNumber($exclusiveMinimum);
+            $errors[] = sprintf(ValidationError::ExclusiveMinimum->template(), $subject, self::stringifyNumber($exclusiveMinimum));
         }
         $minimum = $schema['minimum'] ?? null;
         if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
-            $errors[] = "{$subject} must be greater than or equal to " . self::stringifyNumber($minimum);
+            $errors[] = sprintf(ValidationError::Minimum->template(), $subject, self::stringifyNumber($minimum));
         }
 
         $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
         if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
-            $errors[] = "{$subject} must be less than " . self::stringifyNumber($exclusiveMaximum);
+            $errors[] = sprintf(ValidationError::ExclusiveMaximum->template(), $subject, self::stringifyNumber($exclusiveMaximum));
         }
         $maximum = $schema['maximum'] ?? null;
         if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
-            $errors[] = "{$subject} must be less than or equal to " . self::stringifyNumber($maximum);
+            $errors[] = sprintf(ValidationError::Maximum->template(), $subject, self::stringifyNumber($maximum));
         }
 
         $multipleOf = $schema['multipleOf'] ?? null;
         if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
             // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
             if ($value % $multipleOf !== 0) {
-                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+                $errors[] = sprintf(ValidationError::MultipleOf->template(), $subject, (string)$multipleOf);
             }
         } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !self::isDecimalMultiple($value, $multipleOf)) {
             // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
@@ -649,7 +650,7 @@ final class DtoSchemaKeywords
                 || abs($ratio) >= 2 ** 53
                 || self::significantDigits((float)$value) < 16
             ) {
-                $errors[] = "{$subject} must be a multiple of " . self::stringifyNumber($multipleOf);
+                $errors[] = sprintf(ValidationError::MultipleOf->template(), $subject, self::stringifyNumber($multipleOf));
             }
         }
 
@@ -678,12 +679,12 @@ final class DtoSchemaKeywords
         $minLength = $schema['minLength'] ?? null;
         $minLength = is_int($minLength) ? $minLength : self::intConstraint($minLength);
         if ($minLength !== null && $length < $minLength) {
-            $errors[] = "{$subject} length must be at least {$minLength} characters";
+            $errors[] = sprintf(ValidationError::MinLength->template(), $subject, (string)$minLength);
         }
         $maxLength = $schema['maxLength'] ?? null;
         $maxLength = is_int($maxLength) ? $maxLength : self::intConstraint($maxLength);
         if ($maxLength !== null && $length > $maxLength) {
-            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+            $errors[] = sprintf(ValidationError::MaxLength->template(), $subject, (string)$maxLength);
         }
 
         return $errors;
@@ -944,7 +945,7 @@ final class DtoSchemaKeywords
         $type = $schema['type'] ?? null;
         $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
         if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
+            return [sprintf(ValidationError::Type->template(), $subject, implode('|', array_filter($types, 'is_string')))];
         }
 
         $errors = [];

@@ -1502,8 +1502,8 @@ final class UnionModel
     /**
      * The member classes of a union component of classes with no discriminator (`Shade: {anyOf: [$ref
      * Olive, $ref Teal]}`, or with members written inline — see `laravelUnionComponentLeaves()`), in
-     * document order; `[]` for anything else — a member that names no class, a discriminated one, or
-     * fewer than two classes, which leaves the class to the "no discriminator" throw.
+     * document order; `[]` for anything else — a member that names no class, or a discriminated one,
+     * which leaves the class to the "no discriminator" throw.
      *
      * A branch that is itself a union — written inline (`{anyOf: [$ref Olive, $ref Teal]}`, the
      * one-member wrapper `{anyOf: [$ref Olive]}` too) or a `$ref` to another such component — counts with
@@ -1521,7 +1521,9 @@ final class UnionModel
         }
         $members = $this->laravelUnionComponentLeaves(schema: $this->run->dtoSchemas[$className] ?? [], ownerClassName: $className, seen: [$className]);
 
-        return $members !== null && count($members) >= 2 ? $members : [];
+        // One class is enough: the union of one object branch (`{properties, anyOf: [{properties}]}`) is
+        // that class, which the validator has already judged the value against.
+        return $members !== null && $members !== [] ? $members : [];
     }
 
     /**
