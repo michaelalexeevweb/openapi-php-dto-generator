@@ -62,6 +62,73 @@ final class WireSchema
     }
 
     /**
+     * Whether `$className` is judged by its wire schema over the values of the WHOLE request — a class that
+     * reads parameters (path, query, headers, cookies), its body fields beside them if any: each value as
+     * its source carries it, after its serialization style is undone and before anything is built
+     * (`getOpenApiRequestSchema()`). A body-only class is {@see judgesTheBodyOf()}.
+     */
+    public function judgesTheRequestOf(string $className): bool
+    {
+        if (!array_key_exists($className, $this->run->dtoSchemas) || $this->judgesTheBodyOf($className)) {
+            return false;
+        }
+        $readsParameters = array_key_exists($className, $this->run->parameterPayloadClasses);
+        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        foreach (is_array($properties) ? $properties : [] as $property) {
+            if (is_array($property) && str_contains((string)json_encode($property), '"format":"binary"')) {
+                return false;
+            }
+            $readsParameters = $readsParameters || (is_array($property) && array_key_exists('x-parameter-in', $property));
+        }
+
+        return $readsParameters;
+    }
+
+    /**
+     * {@see of()} for a class {@see judgesTheRequestOf()}, each property under its PHP name: a name the
+     * request carries in two locations (`id` in the path and in a cookie) is two properties, and the PHP
+     * name is the one key both the generator and the deserializer hold for each. The deserializer names a
+     * refused value by its wire name again. How a parameter is carried (`x-parameter-in`, its style) is the
+     * deserializer's to undo before the values are judged, and is no part of the schema.
+     *
+     * @param array<string, string> $phpNames PHP name by location and wire name, `query\0id` (`\0name` in the body)
+     * @return array<string, mixed>|bool
+     */
+    public function ofRequest(string $className, array $phpNames): array|bool
+    {
+        $schema = $this->of($className);
+        if (!is_array($schema) || !is_array($schema['properties'] ?? null)) {
+            return $schema;
+        }
+        $properties = [];
+        $renamed = [];
+        foreach ($schema['properties'] as $key => $property) {
+            $key = (string)$key;
+            $location = is_array($property) && is_string($property['x-parameter-in'] ?? null) ? $property['x-parameter-in'] : '';
+            $wireName = is_array($property) && is_string($property['x-parameter-name'] ?? null) ? $property['x-parameter-name'] : $key;
+            $phpName = $phpNames[$location . "\0" . $wireName] ?? $key;
+            $renamed[$key] = $phpName;
+            if (is_array($property)) {
+                $property = array_filter(
+                    array: $property,
+                    callback: static fn(int|string $keyword): bool => !str_starts_with((string)$keyword, 'x-parameter-'),
+                    mode: ARRAY_FILTER_USE_KEY,
+                );
+            }
+            $properties[$phpName] = $property;
+        }
+        $schema['properties'] = $properties;
+        if (is_array($schema['required'] ?? null)) {
+            $schema['required'] = array_values(array_map(
+                callback: static fn(mixed $name): mixed => is_string($name) ? ($renamed[$name] ?? $name) : $name,
+                array: $schema['required'],
+            ));
+        }
+
+        return $schema;
+    }
+
+    /**
      * @return array<string, mixed>|bool
      */
     public function of(string $className): array|bool
@@ -159,8 +226,8 @@ final class WireSchema
                 // A member of an `allOf` is a parent: a discriminated base it names is judged without the
                 // dispatch its own tag makes, which would lead straight back here.
                 $resolved[$keyword] = array_map(
-                    fn(mixed $member): mixed => $this->resolved(node: $member, sourceFile: $sourceFile, inlining: $inlining, parentOf: $ownClass),
-                    $value,
+                    callback: fn(mixed $member): mixed => $this->resolved(node: $member, sourceFile: $sourceFile, inlining: $inlining, parentOf: $ownClass),
+                    array: $value,
                 );
             } else {
                 $resolved[$keyword] = $this->resolved(node: $value, sourceFile: $sourceFile, inlining: $inlining);
@@ -504,10 +571,10 @@ final class WireSchema
         }
 
         return array_map(
-            static fn(mixed $branch): mixed => is_array($branch) && is_string($branch['x-php-schema-of'] ?? null) && !array_key_exists('not', $branch)
+            callback: static fn(mixed $branch): mixed => is_array($branch) && is_string($branch['x-php-schema-of'] ?? null) && !array_key_exists('not', $branch)
                 ? [...$branch, 'not' => ['type' => 'array']]
                 : $branch,
-            $branches,
+            array: $branches,
         );
     }
 
@@ -528,8 +595,8 @@ final class WireSchema
         if ((!is_array($mapping) || $mapping === []) && $ownClass !== null) {
             // No mapping written: the subtypes are named by their schema names, as the registry read them.
             $mapping = array_map(
-                static fn(string $memberClass): array => ['x-php-wire-class' => $memberClass],
-                $this->run->discriminatorSchemas[$ownClass]['mapping'] ?? [],
+                callback: static fn(string $memberClass): array => ['x-php-wire-class' => $memberClass],
+                array: $this->run->discriminatorSchemas[$ownClass]['mapping'] ?? [],
             );
         }
         if (!is_string($tag) || !is_array($mapping) || $mapping === []) {

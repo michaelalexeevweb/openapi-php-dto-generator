@@ -309,6 +309,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     private bool $judgedByWireSchema = false;
 
+    /** The validator a request's values are judged with: the configured one, reading parameter text as scalars. */
+    private ?DtoValidatorInterface $requestValidator = null;
+
     /** The validator a wire schema judges the decoded body with: the decoded-body reading of the configured one. */
     private ?DtoValidatorInterface $wireValidator = null;
 
@@ -473,18 +476,18 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
         if ($errors !== []) {
             $worded = array_map(
-                fn(string $error): string => $this->namedAsAField(error: $error),
-                $errors,
+                callback: fn(string $error): string => $this->namedAsAField(error: $error),
+                array: $errors,
             );
             throw new ValidationFailedException(
                 message: implode("\n", array_unique(DtoServiceSupport::finalizeMessages($worded, 'param "'))),
                 violations: array_map(
-                    fn(Violation $violation): Violation => new Violation(
+                    callback: fn(Violation $violation): Violation => new Violation(
                         error: $violation->error,
                         subject: $this->namedAsAField(error: $violation->subject),
                         params: $violation->params,
                     ),
-                    $violations,
+                    array: $violations,
                 ),
             );
         }
@@ -1193,6 +1196,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         /** @var array<string, list<string>>|false|null $formValueLists */
         $formValueLists = null;
 
+        $decodedParams = [];
         foreach ($classMeta['params'] as $paramMeta) {
             $requestFieldName = $paramMeta['requestFieldName'];
 
@@ -1344,7 +1348,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 ) {
                     $errors[] = sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
                     // Keep positional arg alignment; the collected error aborts before use.
-                    $args[] = null;
+                    $decodedParams[] = null;
                     continue;
                 }
 
@@ -1371,7 +1375,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     } catch (JsonException) {
                         $errors[] = sprintf('Parameter "%s" must be valid JSON.', $requestFieldName);
                         // Keep positional arg alignment; the collected error aborts before use.
-                        $args[] = null;
+                        $decodedParams[] = null;
                         continue;
                     }
                 }
@@ -1391,7 +1395,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     } catch (RuntimeException $e) {
                         $errors[] = $e->getMessage();
                         // Keep positional arg alignment; the collected error aborts before use.
-                        $args[] = null;
+                        $decodedParams[] = null;
                         continue;
                     }
                 }
@@ -1423,131 +1427,178 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 }
             }
 
-            if ($paramMeta['readOnly']) {
-                if ($paramMeta['hasDefaultValue']) {
+            $decodedParams[] = ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource];
+        }
+
+        // The request judged whole, by the class's wire schema, over the values just decoded — before
+        // anything is built. See {@see judgeRequestByWireSchema()}.
+        $outerJudged = $this->judgedByWireSchema;
+        $judgesTheRequest = $request !== null && is_callable([$dtoClass, 'getOpenApiRequestSchema']);
+        // A body-only class posted as a form: its fields arrive as text, as parameters do, and are judged
+        // the same way. Not with an upload among them: a file is no JSON value the schema could describe.
+        $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema'])
+            && $request->files->count() === 0
+            && in_array(
+                needle: strtolower(trim(explode(';', (string)$request->headers->get('Content-Type', ''))[0])),
+                haystack: ['application/x-www-form-urlencoded', 'multipart/form-data'],
+                strict: true,
+            );
+        if (!$this->judgedByWireSchema && ($judgesTheRequest || $judgesTheForm)) {
+            $wireErrors = $this->judgeRequestByWireSchema(dtoClass: $dtoClass, params: $classMeta['params'], decodedParams: $decodedParams, keyedByPhpName: $judgesTheRequest);
+            if ($wireErrors !== []) {
+                // Refused before anything is built: building it would only say the same again.
+                throw $this->withUnreadableBodyHint(
+                    exception: new RuntimeException(implode("\n", array_unique(array_filter(DtoServiceSupport::finalizeMessages([...$errors, ...$wireErrors], 'param "'))))),
+                    request: $request,
+                    bodyData: $bodyData,
+                    queryData: $queryData,
+                    formData: $formData,
+                );
+            }
+            // Building only holds the values now, as for a body the wire schema accepted.
+            $this->judgedByWireSchema = $errors === [];
+        }
+
+        try {
+            foreach ($classMeta['params'] as $paramIndex => $paramMeta) {
+                $requestFieldName = $paramMeta['requestFieldName'];
+                $decodedParam = $decodedParams[$paramIndex];
+                if ($decodedParam === null) {
+                    // Keep positional arg alignment; the collected error aborts before use.
+                    $args[] = null;
+                    continue;
+                }
+                ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource] = $decodedParam;
+
+                if ($paramMeta['readOnly']) {
+                    if ($paramMeta['hasDefaultValue']) {
+                        $args[] = $paramMeta['defaultValue'];
+                    } elseif ($paramMeta['allowsNull']) {
+                        $args[] = null;
+                    } else {
+                        $errors[] = sprintf(
+                            'Parameter "%s" is readOnly and non-nullable with no default value.',
+                            $requestFieldName,
+                        );
+                        $args[] = null;
+                    }
+                    continue;
+                }
+
+                if (!$rawWasProvided && $paramMeta['hasDefaultValue']) {
                     $args[] = $paramMeta['defaultValue'];
-                } elseif ($paramMeta['allowsNull']) {
-                    $args[] = null;
-                } else {
-                    $errors[] = sprintf(
-                        'Parameter "%s" is readOnly and non-nullable with no default value.',
-                        $requestFieldName,
-                    );
-                    $args[] = null;
+                    continue;
                 }
-                continue;
-            }
 
-            if (!$rawWasProvided && $paramMeta['hasDefaultValue']) {
-                $args[] = $paramMeta['defaultValue'];
-                continue;
-            }
-
-            // Missing optional parameter should not raise an error.
-            if (!$rawWasProvided && !$paramMeta['isRequired']) {
-                // A non-nullable optional param with no default cannot accept null —
-                // pushing null would make newInstanceArgs() throw an opaque TypeError, so
-                // surface a clear validation error instead.
-                if (!$paramMeta['allowsNull']) {
-                    $errors[] = sprintf(
-                        'Optional parameter "%s" is non-nullable with no default value and was not provided.',
-                        $requestFieldName,
-                    );
-                }
-                $args[] = null;
-                continue;
-            }
-
-            // Cast the pre-resolved raw value to the declared type.
-            try {
-                if (count($paramMeta['typeNames']) === 1) {
-                    // Optional missing params were already handled above, so a missing
-                    // value here always belongs to a required parameter — even when the
-                    // PHP type is nullable (required + nullable means the key must be
-                    // present, its value may be null).
-                    if (!$rawWasProvided) {
-                        throw new RuntimeException(
-                            message: "Required parameter \"{$requestFieldName}\" not found in request.",
+                // Missing optional parameter should not raise an error.
+                if (!$rawWasProvided && !$paramMeta['isRequired']) {
+                    // A non-nullable optional param with no default cannot accept null —
+                    // pushing null would make newInstanceArgs() throw an opaque TypeError, so
+                    // surface a clear validation error instead.
+                    if (!$paramMeta['allowsNull']) {
+                        $errors[] = sprintf(
+                            'Optional parameter "%s" is non-nullable with no default value and was not provided.',
+                            $requestFieldName,
                         );
                     }
-                    $value = $this->castValue(
-                        value: $rawValue,
-                        paramName: $requestFieldName,
-                        typeName: $paramMeta['typeNames'][0],
-                        allowsNull: $paramMeta['allowsNull'],
-                        source: $castSource,
-                        arrayItemType: $paramMeta['arrayItemType'],
-                        paramPath: $requestFieldName,
-                        schemaAllowsNull: $paramMeta['schemaAllowsNull'],
-                        temporalFormat: $paramMeta['temporalFormat'],
-                        openApiFormat: $paramMeta['openApiFormat'],
-                        allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
-                        alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
-                        arrayItemsNullable: $paramMeta['arrayItemsNullable'],
-                        arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
-                        nestedArrayItemType: $paramMeta['nestedArrayItemType'],
-                        nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
-                        constraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
-                    );
-                } else {
-                    $value = $this->castUnionValue(
-                        paramName: $requestFieldName,
-                        typeNames: $this->discriminatedUnionMember(typeNames: $paramMeta['typeNames'], value: $rawValue, constraints: $paramMeta['fieldConstraints']),
-                        rawValue: $rawValue,
-                        rawWasProvided: $rawWasProvided,
-                        exactlyOne: $this->unionMustMatchExactlyOne($paramMeta['fieldConstraints']),
-                        unionConstraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
-                        rawSource: $castSource,
-                        arrayItemType: $paramMeta['arrayItemType'],
-                        schemaAllowsNull: $paramMeta['schemaAllowsNull'],
-                        dtoReflection: $reflection,
-                        openApiFormat: $paramMeta['openApiFormat'],
-                        allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
-                        alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
-                        arrayItemsNullable: $paramMeta['arrayItemsNullable'],
-                        arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
-                        nestedArrayItemType: $paramMeta['nestedArrayItemType'],
-                        nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
-                    );
+                    $args[] = null;
+                    continue;
                 }
-            } catch (RuntimeException $e) {
-                // Collect errors and use null as placeholder so we can continue validating other params.
-                foreach (explode("\n", $e->getMessage()) as $msg) {
-                    $errors[] = $msg;
-                }
-                $args[] = null;
-                continue;
-            }
 
-            $args[] = $value;
-            if ($this->isJsonObjectHeldAsList(cast: $value, raw: $rawValue)) {
-                $jsonObjectFields[$paramMeta['name']] = true;
-            }
+                // Cast the pre-resolved raw value to the declared type.
+                try {
+                    if (count($paramMeta['typeNames']) === 1) {
+                        // Optional missing params were already handled above, so a missing
+                        // value here always belongs to a required parameter — even when the
+                        // PHP type is nullable (required + nullable means the key must be
+                        // present, its value may be null).
+                        if (!$rawWasProvided) {
+                            throw new RuntimeException(
+                                message: "Required parameter \"{$requestFieldName}\" not found in request.",
+                            );
+                        }
+                        $value = $this->castValue(
+                            value: $rawValue,
+                            paramName: $requestFieldName,
+                            typeName: $paramMeta['typeNames'][0],
+                            allowsNull: $paramMeta['allowsNull'],
+                            source: $castSource,
+                            arrayItemType: $paramMeta['arrayItemType'],
+                            paramPath: $requestFieldName,
+                            schemaAllowsNull: $paramMeta['schemaAllowsNull'],
+                            temporalFormat: $paramMeta['temporalFormat'],
+                            openApiFormat: $paramMeta['openApiFormat'],
+                            allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
+                            alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
+                            arrayItemsNullable: $paramMeta['arrayItemsNullable'],
+                            arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
+                            nestedArrayItemType: $paramMeta['nestedArrayItemType'],
+                            nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
+                            constraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
+                        );
+                    } else {
+                        $value = $this->castUnionValue(
+                            paramName: $requestFieldName,
+                            typeNames: $this->discriminatedUnionMember(typeNames: $paramMeta['typeNames'], value: $rawValue, constraints: $paramMeta['fieldConstraints']),
+                            rawValue: $rawValue,
+                            rawWasProvided: $rawWasProvided,
+                            exactlyOne: $this->unionMustMatchExactlyOne($paramMeta['fieldConstraints']),
+                            unionConstraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
+                            rawSource: $castSource,
+                            arrayItemType: $paramMeta['arrayItemType'],
+                            schemaAllowsNull: $paramMeta['schemaAllowsNull'],
+                            dtoReflection: $reflection,
+                            openApiFormat: $paramMeta['openApiFormat'],
+                            allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
+                            alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
+                            arrayItemsNullable: $paramMeta['arrayItemsNullable'],
+                            arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
+                            nestedArrayItemType: $paramMeta['nestedArrayItemType'],
+                            nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
+                        );
+                    }
+                } catch (RuntimeException $e) {
+                    // Collect errors and use null as placeholder so we can continue validating other params.
+                    foreach (explode("\n", $e->getMessage()) as $msg) {
+                        $errors[] = $msg;
+                    }
+                    $args[] = null;
+                    continue;
+                }
 
-            if ($rawWasProvided && $rawSource === 'json' && is_array($paramMeta['fieldConstraints'])) {
-                foreach ($this->listsWhereObjectsBelong(value: $rawValue, constraints: $paramMeta['fieldConstraints'], paramPath: $requestFieldName) as $shapeError) {
-                    $errors[] = $shapeError;
+                $args[] = $value;
+                if ($this->isJsonObjectHeldAsList(cast: $value, raw: $rawValue)) {
+                    $jsonObjectFields[$paramMeta['name']] = true;
+                }
+
+                if ($rawWasProvided && $rawSource === 'json' && is_array($paramMeta['fieldConstraints'])) {
+                    foreach ($this->listsWhereObjectsBelong(value: $rawValue, constraints: $paramMeta['fieldConstraints'], paramPath: $requestFieldName) as $shapeError) {
+                        $errors[] = $shapeError;
+                    }
+                }
+
+                if ($rawWasProvided && is_array($paramMeta['fieldConstraints']) && $paramMeta['fieldConstraints'] !== []) {
+                    foreach (
+                        $this->validateValue(
+                            subject: sprintf('param "%s"', $requestFieldName),
+                            value: $this->asTheObjectItArrivedAs(cast: $value, raw: $rawValue),
+                            constraints: $paramMeta['fieldConstraints'],
+                        ) as $constraintError
+                    ) {
+                        $errors[] = $constraintError;
+                    }
+                    foreach ($this->unionSiblingErrors(subject: sprintf('param "%s"', $requestFieldName), raw: $rawValue, constraints: $paramMeta['fieldConstraints']) as $siblingError) {
+                        $errors[] = $siblingError;
+                    }
+                }
+
+                if ($rawWasProvided) {
+                    $providedParamSources[$paramMeta['name']] = $rawSource;
                 }
             }
-
-            if ($rawWasProvided && is_array($paramMeta['fieldConstraints']) && $paramMeta['fieldConstraints'] !== []) {
-                foreach (
-                    $this->validateValue(
-                        subject: sprintf('param "%s"', $requestFieldName),
-                        value: $this->asTheObjectItArrivedAs(cast: $value, raw: $rawValue),
-                        constraints: $paramMeta['fieldConstraints'],
-                    ) as $constraintError
-                ) {
-                    $errors[] = $constraintError;
-                }
-                foreach ($this->unionSiblingErrors(subject: sprintf('param "%s"', $requestFieldName), raw: $rawValue, constraints: $paramMeta['fieldConstraints']) as $siblingError) {
-                    $errors[] = $siblingError;
-                }
-            }
-
-            if ($rawWasProvided) {
-                $providedParamSources[$paramMeta['name']] = $rawSource;
-            }
+        } finally {
+            $requestJudged = $this->judgedByWireSchema && !$outerJudged;
+            $this->judgedByWireSchema = $outerJudged;
         }
 
         if ($errors !== []) {
@@ -1562,6 +1613,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         $dto = $reflection->newInstanceArgs($args);
         DtoServiceSupport::rememberJsonObjects($dto, $jsonObjectFields);
+        if ($requestJudged) {
+            DtoServiceSupport::rememberJudgedByWireSchema($dto);
+        }
 
         // The `<property>Provided` flags: whether the request carried the field. The constructor cannot
         // tell for a parameter with a default, which it receives either way.
@@ -1577,6 +1631,85 @@ final class DtoDeserializer implements DtoDeserializerInterface
             bodyData: $bodyData,
             requestFieldNames: $classMeta['requestFieldNames'],
         );
+    }
+
+    /**
+     * A decoded parameter or form value in the shape `json_decode()` gives a body: a keyed array — a
+     * `deepObject`, a bracketed form name — is the object it spells, a list stays a list, at every depth.
+     * The validator then reads it as it reads a body, its verdicts on one object remembered as there.
+     */
+    private static function asJsonShape(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $shaped = array_map(self::asJsonShape(...), $value);
+
+        return $shaped === [] || array_is_list($shaped) ? $shaped : (object)$shaped;
+    }
+
+    /**
+     * Judges the values of a request by the class's wire schema (`getOpenApiRequestSchema()`) before anything
+     * is built: each property under the name the request carries it by, as its source delivered it with its
+     * serialization style undone — a parameter's text read as the scalar its schema asks for, a JSON body
+     * field as decoded. A value that could not be decoded (a style it breaks, JSON it is not) is refused
+     * already, so what the schema says of that name is left unsaid.
+     *
+     * @param list<array<string, mixed>> $params the class's parameter metadata, in constructor order
+     * @param list<array{rawValue: mixed, rawWasProvided: bool, rawSource: string, castSource: string}|null> $decodedParams
+     * @return list<string> the refusals, in the validator's words; none when the request passed
+     */
+    private function judgeRequestByWireSchema(string $dtoClass, array $params, array $decodedParams, bool $keyedByPhpName): array
+    {
+        /** @var array<string, mixed>|bool $wire */
+        $wire = $keyedByPhpName ? $dtoClass::getOpenApiRequestSchema() : $dtoClass::getOpenApiSchema();
+        if ($wire === true) {
+            return [];
+        }
+        // Keyed by PHP name, as the schema is (`WireSchema::ofRequest()`); refusals name the wire name.
+        $values = new stdClass();
+        $wireNames = [];
+        $undecoded = [];
+        foreach ($params as $index => $paramMeta) {
+            $name = (string)$paramMeta['requestFieldName'];
+            $decoded = $decodedParams[$index] ?? null;
+            if ($decoded === null) {
+                $undecoded[] = 'param "' . $name . '"';
+                continue;
+            }
+            $key = $keyedByPhpName ? (string)$paramMeta['name'] : $name;
+            $wireNames[$key] = $name;
+            if ($decoded['rawWasProvided'] && $paramMeta['readOnly'] !== true) {
+                $values->{$key} = self::asJsonShape($decoded['rawValue']);
+            }
+        }
+        if ($wire === false) {
+            return [(string)new Violation(error: ValidationError::FalseSchema, subject: 'body')];
+        }
+
+        $this->requestValidator ??= $this->constraintValidator->readingScalarsFromStrings();
+        $verdict = $this->requestValidator->validateReportingEngine(subject: 'body', value: $values, constraints: $wire);
+        if ($verdict['engineGaveUp']) {
+            $this->engineGaveUpCount++;
+        }
+        $errors = [];
+        foreach ($verdict['errors'] as $error) {
+            $worded = $keyedByPhpName
+                ? (string)preg_replace_callback(
+                    pattern: '/^body\.([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)/',
+                    callback: static fn(array $match): string => 'param "' . ($wireNames[$match[1]] ?? $match[1]) . '"',
+                    subject: $error,
+                )
+                : $this->namedAsAField(error: $error);
+            foreach ($undecoded as $subject) {
+                if (str_starts_with($worded, $subject)) {
+                    continue 2;
+                }
+            }
+            $errors[] = $worded;
+        }
+
+        return $errors;
     }
 
     /**

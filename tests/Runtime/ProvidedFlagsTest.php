@@ -133,7 +133,7 @@ final class ProvidedFlagsTest extends TestCase
 
         // The PHP signature alone (`?string`, no default) would read as optional: the map decides.
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Required parameter "size" not found in request');
+        $this->expectExceptionMessage('param "size" is required.');
 
         (new DtoDeserializer())->deserialize(request: $this->parameterRequest(), dtoClass: $class);
     }

@@ -171,7 +171,8 @@ final class HostileRequestTest extends TestCase
             );
             $this->fail('A tree with a leaf of neither kind must be refused.');
         } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('zebra', $exception->getMessage());
+            // 5.0: the validator's words — each kind the leaf is not, at its path.
+            $this->assertStringContainsString('.k must be one of: "a"', $exception->getMessage());
         }
         $this->assertLessThan(self::TIME_BOUND_SECONDS, (hrtime(true) - $started) / 1e9);
     }
@@ -205,8 +206,8 @@ final class HostileRequestTest extends TestCase
             );
             $this->fail('A wrong leaf must be refused.');
         } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('zebra', $exception->getMessage());
-            $this->assertStringContainsString('node.c.k', $exception->getMessage());
+            $this->assertStringContainsString('param "node".c.k must be one of: "a"', $exception->getMessage());
+            $this->assertStringContainsString('param "node".c.k must be one of: "b"', $exception->getMessage());
         }
     }
 

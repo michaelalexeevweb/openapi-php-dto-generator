@@ -657,12 +657,12 @@ PHP;
         }
 
         return array_map(
-            static function (string $error): array {
+            callback: static function (string $error): array {
                 $violation = self::openApiViolation($error);
 
                 return [self::openApiWireErrorKey($error), $violation['message'], $violation['code']];
             },
-            array_values($errors),
+            array: array_values($errors),
         );
     }
 
@@ -916,11 +916,11 @@ PHP . $enumMatch . <<<'PHP'
                 $errors[] = sprintf(ValidationError::EqualityLimit->template(), $path);
             } elseif (!$matches) {
                 $allowed = implode(', ', array_map(
-                    static function (mixed $allowedValue): string {
+                    callback: static function (mixed $allowedValue): string {
                         $json = json_encode($allowedValue);
                         return $json !== false ? $json : var_export($allowedValue, true);
                     },
-                    $schema['enum'],
+                    array: $schema['enum'],
                 ));
                 $errors[] = sprintf(ValidationError::NotInEnum->template(), $path, $allowed);
             }
@@ -3753,8 +3753,8 @@ PHP;
             }
             $marked[$keyword] = match (true) {
                 in_array($keyword, ['properties', 'patternProperties', 'dependentSchemas', 'prefixItems', 'oneOf', 'anyOf', 'allOf'], true) => array_map(
-                    fn(mixed $child): mixed => is_array($child) ? $this->markedAroundANestedDto(schema: $child, depth: $depth + 1) : $child,
-                    $value,
+                    callback: fn(mixed $child): mixed => is_array($child) ? $this->markedAroundANestedDto(schema: $child, depth: $depth + 1) : $child,
+                    array: $value,
                 ),
                 in_array($keyword, ['items', 'additionalProperties', 'unevaluatedProperties', 'unevaluatedItems', 'contains', 'not', 'if', 'then', 'else'], true) => $this->markedAroundANestedDto(
                     schema: $value,

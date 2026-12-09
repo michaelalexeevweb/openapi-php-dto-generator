@@ -1426,6 +1426,11 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             {
                 return $this;
             }
+
+            public function readingScalarsFromStrings(): DtoValidatorInterface
+            {
+                return $this;
+            }
         };
         $strict = new class implements DtoValidatorInterface {
             public function validate(string $subject, mixed $value, array $constraints): array
@@ -1449,6 +1454,11 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             }
 
             public function judgingTheWire(): DtoValidatorInterface
+            {
+                return $this;
+            }
+
+            public function readingScalarsFromStrings(): DtoValidatorInterface
             {
                 return $this;
             }
@@ -1532,6 +1542,13 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             public function judgingTheWire(): DtoValidatorInterface
             {
                 $this->calls[] = 'judgingTheWire';
+
+                return $this;
+            }
+
+            public function readingScalarsFromStrings(): DtoValidatorInterface
+            {
+                $this->calls[] = 'readingScalarsFromStrings';
 
                 return $this;
             }
@@ -2497,7 +2514,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         );
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Required parameter "token" not found in request');
+        $this->expectExceptionMessage('param "token" is required.');
 
         (new DtoDeserializer())->deserialize($request, $cls);
     }
@@ -3065,7 +3082,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         );
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "parts" expects array, got string');
+        $this->expectExceptionMessage('param "parts" must be of type array');
         $deserializer->deserialize($collapsed, $fqcn);
     }
 

@@ -139,6 +139,11 @@ final class DtoValidator implements DtoValidatorInterface
     private bool $judgesTheWire = false;
 
     /**
+     * Whether a string is read as the scalar the schema asks for — see {@see readingScalarsFromStrings()}.
+     */
+    private bool $scalarsFromStrings = false;
+
+    /**
      * The non-empty list a union with an `array` member is judging, while its other branches run — see
      * {@see validateUnionBranches()}. Null outside one.
      *
@@ -197,6 +202,56 @@ final class DtoValidator implements DtoValidatorInterface
         $reading->judgesTheWire = true;
 
         return $reading;
+    }
+
+    /**
+     * This validator for values that arrive as text — a query, path, header or cookie parameter, a form
+     * field: where a schema's `type` asks for an integer, a number or a boolean, a string that spells one is
+     * judged as that value, read as `DtoDeserializer` builds it (`42`, `-1.5e3`; `true`/`false`, `1`/`0`,
+     * `yes`/`no`, `on`/`off`, the empty string false). Any other string stays a string, and `type` refuses it.
+     */
+    public function readingScalarsFromStrings(): self
+    {
+        $reading = clone $this;
+        $reading->scalarsFromStrings = true;
+
+        return $reading;
+    }
+
+    /**
+     * A string as the scalar `$type` asks for, where it spells one — see {@see readingScalarsFromStrings()}.
+     */
+    private static function scalarFromString(string $value, mixed $type): mixed
+    {
+        $types = is_array($type) ? $type : [$type];
+        if (in_array('integer', $types, true) && preg_match('/^[+-]?\d+$/D', $value) === 1) {
+            // Within PHP's int range only, as the cast checks: beyond it the string stays one.
+            $digits = ltrim(ltrim($value, '+-'), '0');
+            $bound = $value[0] === '-' ? '9223372036854775808' : '9223372036854775807';
+            $fits = strlen($digits) < strlen($bound) || (strlen($digits) === strlen($bound) && strcmp($digits, $bound) <= 0);
+
+            return $fits ? (int)$value : $value;
+        }
+        if (in_array('number', $types, true) && preg_match('/^[+-]?(?:\d+\.\d+|\d+|\.\d+)(?:[eE][+-]?\d+)?$/D', $value) === 1) {
+            $number = (float)$value;
+            if (!is_finite($number)) {
+                return $value;
+            }
+
+            // `42` an integer, `42.5` a number: what `json_decode()` would have made of the same digits.
+            return preg_match('/^[+-]?\d+$/D', $value) === 1 && $number === floor($number) && abs($number) < 9.2e18 ? (int)$value : $number;
+        }
+        if (in_array('boolean', $types, true)) {
+            $lower = strtolower($value);
+            if (in_array($lower, ['1', 'true', 'yes', 'on'], true)) {
+                return true;
+            }
+            if (in_array($lower, ['0', 'false', 'no', 'off', ''], true)) {
+                return false;
+            }
+        }
+
+        return $value;
     }
 
     /**
@@ -273,10 +328,12 @@ final class DtoValidator implements DtoValidatorInterface
     /**
      * A failure, reported in the default words and recorded for {@see validateReportingViolations()}: the
      * sentence is what the walk compares, removes duplicates of and counts, as it always did.
+     *
+     * @param list<string|int|float> $params the values the sentence names after the subject, in its order
      */
-    private function violation(ValidationError $error, string $subject, string|int|float ...$params): string
+    private function violation(ValidationError $error, string $subject, array $params = []): string
     {
-        $violation = new Violation(error: $error, subject: $subject, params: array_values(array_map(strval(...), $params)));
+        $violation = new Violation(error: $error, subject: $subject, params: array_map(strval(...), $params));
         $message = (string)$violation;
         $this->violationsByMessage[$message] ??= $violation;
 
@@ -511,6 +568,10 @@ final class DtoValidator implements DtoValidatorInterface
 
         $constraints = self::expandBooleanSubschemas($constraints);
 
+        if ($this->scalarsFromStrings && is_string($value) && array_key_exists('type', $constraints)) {
+            $value = self::scalarFromString($value, $constraints['type']);
+        }
+
         // Guard inlined: the helper returns the value untouched for anything that is not a date,
         // and paying a method call per value to learn that is the common case.
         if ($value instanceof DateTimeInterface) {
@@ -650,7 +711,7 @@ final class DtoValidator implements DtoValidatorInterface
                         },
                         array: $constraints['enum'],
                     ));
-                    $errors[] = $this->violation(ValidationError::NotInEnum, $subject, $allowed);
+                    $errors[] = $this->violation(ValidationError::NotInEnum, $subject, [$allowed]);
                 }
             }
 
@@ -662,9 +723,9 @@ final class DtoValidator implements DtoValidatorInterface
                 } elseif ($fingerprint !== DtoSchemaKeywords::jsonValueFingerprint($constraints['const'])) {
                     $constJson = json_encode($constraints['const']);
                     $errors[] = $this->violation(
-                        ValidationError::NotConst,
-                        $subject,
-                        $constJson !== false ? $constJson : var_export($constraints['const'], true),
+                        error: ValidationError::NotConst,
+                        subject: $subject,
+                        params: [$constJson !== false ? $constJson : var_export($constraints['const'], true)],
                     );
                 }
             }
@@ -742,7 +803,7 @@ final class DtoValidator implements DtoValidatorInterface
             && !($value === null && ($constraints['nullable'] ?? false) === true)
         ) {
             if (!$this->isInstanceOfBranchClass(value: $value, className: $constraints['x-php-instanceof'])) {
-                $errors[] = $this->violation(ValidationError::ClassBranch, $subject, $this->describeBranchClass($constraints['x-php-instanceof']));
+                $errors[] = $this->violation(ValidationError::ClassBranch, $subject, [$this->describeBranchClass($constraints['x-php-instanceof'])]);
             }
         }
 
@@ -758,15 +819,13 @@ final class DtoValidator implements DtoValidatorInterface
                         // An integer too large for PHP arrives as a float: it IS an integer (JSON Schema reads a
                         // zero fraction as one), so the type message would blame the client for the wrong thing.
                         $typeConstraint === 'integer' && is_float($value) && is_finite($value) && floor($value) === $value => $this->violation(
-                            ValidationError::IntegerRange,
-                            $subject,
-                            (string)PHP_INT_MIN,
-                            (string)PHP_INT_MAX,
-                            sprintf('%.0F', $value),
+                            error: ValidationError::IntegerRange,
+                            subject: $subject,
+                            params: [(string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $value)],
                         ),
                         // A number past the float range (`1e400`) decodes to INF: a number as sent, just not one PHP holds.
                         in_array($typeConstraint, ['number', 'integer'], true) && is_float($value) && !is_finite($value) => $this->violation(ValidationError::FiniteNumber, $subject),
-                        default => $this->violation(ValidationError::Type, $subject, $typeConstraint),
+                        default => $this->violation(ValidationError::Type, $subject, [$typeConstraint]),
                     };
                 }
             } elseif (is_array($typeConstraint)) {
@@ -780,9 +839,9 @@ final class DtoValidator implements DtoValidatorInterface
                 }
                 if (!$typeMatched) {
                     $errors[] = $this->violation(
-                        ValidationError::Type,
-                        $subject,
-                        implode('|', array_filter($typeConstraint, 'is_string')),
+                        error: ValidationError::Type,
+                        subject: $subject,
+                        params: [implode('|', array_filter($typeConstraint, 'is_string'))],
                     );
                 }
             }
@@ -914,7 +973,7 @@ final class DtoValidator implements DtoValidatorInterface
                 value: $value,
             ) && !$value instanceof File
         ) {
-            $errors[] = $this->violation(ValidationError::Binary, $subject, $this->typeToOpenApi($value));
+            $errors[] = $this->violation(ValidationError::Binary, $subject, [$this->typeToOpenApi($value)]);
         }
 
         return $errors;
@@ -1044,7 +1103,7 @@ final class DtoValidator implements DtoValidatorInterface
             // A wire schema's class branch (`x-php-schema-of`) the same: the `[]` is a list there too.
             $branchClass = $branch['x-php-instanceof'] ?? $branch['x-php-schema-of'] ?? null;
             if ($emptyListIsNoObject && is_string($branchClass) && !enum_exists($branchClass)) {
-                $errors[] = $this->violation(ValidationError::ClassBranch, $subject, $this->describeBranchClass($branchClass));
+                $errors[] = $this->violation(ValidationError::ClassBranch, $subject, [$this->describeBranchClass($branchClass)]);
 
                 continue;
             }
@@ -1184,13 +1243,11 @@ final class DtoValidator implements DtoValidatorInterface
 
         return [
             $expected === null
-                ? $this->violation(ValidationError::NoBranch, $subject, $kind)
+                ? $this->violation(ValidationError::NoBranch, $subject, [$kind])
                 : $this->violation(
-                    ValidationError::NoBranchExpected,
-                    $subject,
-                    $kind,
-                    $expected,
-                    $this->describeOpenApiTypeOfValue($value),
+                    error: ValidationError::NoBranchExpected,
+                    subject: $subject,
+                    params: [$kind, $expected, $this->describeOpenApiTypeOfValue($value)],
                 ),
         ];
     }
@@ -1212,16 +1269,15 @@ final class DtoValidator implements DtoValidatorInterface
         $mapped = is_string($tag) || is_int($tag) ? ($map[$tag] ?? null) : null;
         if (!is_string($mapped) || $mapped === '') {
             return [$this->violation(
-                ValidationError::DiscriminatorValue,
-                $subject,
-                $propertyName,
-                implode(', ', array_map('strval', array_keys($map))),
+                error: ValidationError::DiscriminatorValue,
+                subject: $subject,
+                params: [$propertyName, implode(', ', array_map('strval', array_keys($map)))],
             )];
         }
 
         return str_ends_with('\\' . $value::class, '\\' . ltrim($mapped, '\\'))
             ? []
-            : [$this->violation(ValidationError::DiscriminatorClass, $subject, $propertyName)];
+            : [$this->violation(ValidationError::DiscriminatorClass, $subject, [$propertyName])];
     }
 
     private function isNonEmptyList(mixed $value): bool
@@ -1787,19 +1843,19 @@ final class DtoValidator implements DtoValidatorInterface
                 $errors[] = match (true) {
                     preg_last_error() === PREG_BAD_UTF8_ERROR => $this->unfinished($this->violation(ValidationError::InvalidUtf8, $subject)),
                     in_array(preg_last_error(), self::PREG_RESOURCE_ERRORS, true) => $this->unfinished(
-                        message: $this->violation(ValidationError::NotChecked, $subject, self::PATTERN_GAVE_UP, $pattern),
+                        message: $this->violation(ValidationError::NotChecked, $subject, [self::PATTERN_GAVE_UP, $pattern]),
                         engineGaveUp: true,
                     ),
-                    default => $this->violation(ValidationError::InvalidPattern, $subject, $pattern),
+                    default => $this->violation(ValidationError::InvalidPattern, $subject, [$pattern]),
                 };
             } elseif (!$match) {
-                $errors[] = $this->violation(ValidationError::Pattern, $subject, $pattern);
+                $errors[] = $this->violation(ValidationError::Pattern, $subject, [$pattern]);
             }
         }
 
         $format = $constraints['format'] ?? null;
         if (is_string($format) && !DtoSchemaKeywords::isValidStringFormat($value, $format)) {
-            $errors[] = $this->violation(ValidationError::Format, $subject, $format);
+            $errors[] = $this->violation(ValidationError::Format, $subject, [$format]);
         }
 
         return $errors;
@@ -1824,7 +1880,7 @@ final class DtoValidator implements DtoValidatorInterface
             $result = DtoSchemaKeywords::decodeContent($value, $encoding);
             if ($result === null) {
                 // Bad encoding: cannot proceed to media-type / schema checks.
-                return [$this->violation(ValidationError::ContentEncoding, $subject, $encoding)];
+                return [$this->violation(ValidationError::ContentEncoding, $subject, [$encoding])];
             }
             $decoded = $result;
         }
@@ -1839,7 +1895,7 @@ final class DtoValidator implements DtoValidatorInterface
             // Objects stay stdClass: decoded to arrays, `[]` passed `type: object` and `{}` failed `array`.
             $parsed = json_decode($decoded, false, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            return [$this->violation(ValidationError::ContentMediaType, $subject, $mediaType)];
+            return [$this->violation(ValidationError::ContentMediaType, $subject, [$mediaType])];
         }
 
         $contentSchema = $constraints['contentSchema'] ?? null;
@@ -1908,11 +1964,11 @@ final class DtoValidator implements DtoValidatorInterface
         $count = count($value) + count(array_diff_key($undeclaredKeysSent, $value));
 
         if (($minProperties = self::countOf($constraints['minProperties'] ?? null)) !== null && $count < $minProperties) {
-            $errors[] = $this->violation(ValidationError::MinProperties, $subject, (string)$minProperties, $minProperties === 1 ? 'property' : 'properties');
+            $errors[] = $this->violation(ValidationError::MinProperties, $subject, [(string)$minProperties, $minProperties === 1 ? 'property' : 'properties']);
         }
 
         if (($maxProperties = self::countOf($constraints['maxProperties'] ?? null)) !== null && $count > $maxProperties) {
-            $errors[] = $this->violation(ValidationError::MaxProperties, $subject, (string)$maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+            $errors[] = $this->violation(ValidationError::MaxProperties, $subject, [(string)$maxProperties, $maxProperties === 1 ? 'property' : 'properties']);
         }
 
         $definedPropertyNames = null;
@@ -1970,7 +2026,7 @@ final class DtoValidator implements DtoValidatorInterface
                         // guards. Refused here, and no further key is tried — each one could cost
                         // the same burn.
                         $errors[] = $this->unfinished(
-                            message: $this->violation(ValidationError::KeyNotChecked, $subject, (string)$key, self::PATTERN_GAVE_UP, $pattern),
+                            message: $this->violation(ValidationError::KeyNotChecked, $subject, [(string)$key, self::PATTERN_GAVE_UP, $pattern]),
                             engineGaveUp: true,
                         );
 
@@ -2023,7 +2079,7 @@ final class DtoValidator implements DtoValidatorInterface
             // a bare additionalProperties:false) must still reject unknown keys.
             foreach (array_keys($value) as $key) {
                 if (!$isKnownKey((string)$key)) {
-                    $errors[] = $this->violation(ValidationError::AdditionalProperty, $subject, (string)$key);
+                    $errors[] = $this->violation(ValidationError::AdditionalProperty, $subject, [(string)$key]);
                 }
             }
         } elseif (is_array($additionalProperties)) {
@@ -2054,7 +2110,7 @@ final class DtoValidator implements DtoValidatorInterface
                 }
                 foreach ($deps as $dep) {
                     if (is_string($dep) && !array_key_exists($dep, $value) && !array_key_exists($dep, $undeclaredKeysSent)) {
-                        $errors[] = $this->violation(ValidationError::DependentRequired, $subject . '.' . $dep, $ifProp);
+                        $errors[] = $this->violation(ValidationError::DependentRequired, $subject . '.' . $dep, [$ifProp]);
                     }
                 }
             }
@@ -2084,7 +2140,7 @@ final class DtoValidator implements DtoValidatorInterface
                     continue;
                 }
                 if ($unevaluated === false) {
-                    $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, $keyStr);
+                    $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, [$keyStr]);
                 } elseif (is_array($unevaluated) && $unevaluated !== []) {
                     $keyErrors = $this->validateConstraints(
                         subject: sprintf('%s.%s', $subject, $keyStr),
@@ -2115,13 +2171,13 @@ final class DtoValidator implements DtoValidatorInterface
         $count = count($value);
 
         if (($minItems = self::countOf($constraints['minItems'] ?? null)) !== null && $count < $minItems) {
-            $errors[] = $this->violation(ValidationError::MinItems, $subject, (string)$minItems);
+            $errors[] = $this->violation(ValidationError::MinItems, $subject, [(string)$minItems]);
         }
 
         if (($maxItems = self::countOf($constraints['maxItems'] ?? null)) !== null && $count > $maxItems) {
             // The array is refused already, and counting was the cheap question: walking every item
             // too let a request ten thousand items long pay a document pattern ten thousand times.
-            return [$this->violation(ValidationError::MaxItems, $subject, (string)$maxItems)];
+            return [$this->violation(ValidationError::MaxItems, $subject, [(string)$maxItems])];
         }
 
         if (($constraints['uniqueItems'] ?? false) === true) {
@@ -2247,11 +2303,11 @@ final class DtoValidator implements DtoValidatorInterface
             $maxContains = self::countOf($constraints['maxContains'] ?? null);
 
             if ($matchCount < $minContains) {
-                $errors[] = $this->violation(ValidationError::MinContains, $subject, (string)$minContains);
+                $errors[] = $this->violation(ValidationError::MinContains, $subject, [(string)$minContains]);
             }
 
             if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = $this->violation(ValidationError::MaxContains, $subject, (string)$maxContains);
+                $errors[] = $this->violation(ValidationError::MaxContains, $subject, [(string)$maxContains]);
             }
         }
 
@@ -2288,7 +2344,7 @@ final class DtoValidator implements DtoValidatorInterface
                     continue;
                 }
                 if ($unevaluated === false) {
-                    $errors[] = $this->violation(ValidationError::UnevaluatedItem, $subject, (string)$index);
+                    $errors[] = $this->violation(ValidationError::UnevaluatedItem, $subject, [(string)$index]);
                 } elseif (is_array($unevaluated) && $unevaluated !== []) {
                     $itemErrors = $this->validateConstraints(
                         subject: sprintf('%s.%s', $subject, (string)$index),

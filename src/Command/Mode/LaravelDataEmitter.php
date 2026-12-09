@@ -620,8 +620,8 @@ final class LaravelDataEmitter implements ModeEmitter
                 // One judge (5.0): a rule only carries its key to the payload laravel-data builds from, and
                 // takes the key away from laravel-data's rule inferrers.
                 'wireRuleKeys' => array_values(array_unique(array_map(
-                    fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
-                    $properties,
+                    callback: fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                    array: $properties,
                 ))),
                 'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
                 'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,

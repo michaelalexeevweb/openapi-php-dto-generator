@@ -193,8 +193,8 @@ final class RuntimeEmitter implements ModeEmitter
             return null;
         }
         $branches = array_map(
-            fn(string $member): string => sprintf("['x-php-instanceof' => %s::class]", $this->emission->formatClassNameForNamespace($member, $namespace)),
-            $members,
+            callback: fn(string $member): string => sprintf("['x-php-instanceof' => %s::class]", $this->emission->formatClassNameForNamespace($member, $namespace)),
+            array: $members,
         );
 
         return sprintf("['anyOf' => [%s]]", implode(', ', $branches));
@@ -535,6 +535,10 @@ final class RuntimeEmitter implements ModeEmitter
             // only: an operation's request class also reads parameters, which this schema does not hold.
             'wireSchema' => $this->wire->judgesTheBodyOf($className)
                 ? $this->renderPhpLiteral($this->wire->of($className))
+                : null,
+            // The same, for a class that reads parameters: judged over every source's values — see `WireSchema`.
+            'requestWireSchema' => $this->wire->judgesTheRequestOf($className)
+                ? $this->renderPhpLiteral($this->wire->ofRequest(className: $className, phpNames: $this->phpNamesByLocation($importScanProperties)))
                 : null,
             'unsetValueRef' => $unsetValueRef,
             'closureRef' => $closureRef,
@@ -1139,6 +1143,31 @@ final class RuntimeEmitter implements ModeEmitter
     private function resolvePresenceFlagName(array $property): string
     {
         return $this->normalizeProvidedFlagName($property['name']);
+    }
+
+    /**
+     * Each property's PHP name by where the request carries it and under what name — `query\0id`, and
+     * `\0name` for a body field: the one key a parameter is unique by (OpenAPI: its name and location).
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, string>
+     */
+    private function phpNamesByLocation(array $properties): array
+    {
+        $names = [];
+        foreach ($properties as $property) {
+            $location = match (true) {
+                ($property['inPath'] ?? false) => 'path',
+                ($property['inQuery'] ?? false) => 'query',
+                ($property['inHeader'] ?? false) => 'header',
+                ($property['inCookie'] ?? false) => 'cookie',
+                ($property['inQueryString'] ?? false) => 'querystring',
+                default => '',
+            };
+            $names[$location . "\0" . $property['openApiName']] = $property['name'];
+        }
+
+        return $names;
     }
 
     private function ensureTypeAllowsNull(string $type): string

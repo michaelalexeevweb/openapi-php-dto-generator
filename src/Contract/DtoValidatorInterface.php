@@ -52,4 +52,10 @@ interface DtoValidatorInterface
      * class's wire schema (`getOpenApiSchema()`) is checked with.
      */
     public function judgingTheWire(): self;
+
+    /**
+     * A copy that reads a string as the integer, number or boolean the schema asks for where it spells one —
+     * what a query, path, header, cookie or form value is judged with: each arrives as text.
+     */
+    public function readingScalarsFromStrings(): self;
 }

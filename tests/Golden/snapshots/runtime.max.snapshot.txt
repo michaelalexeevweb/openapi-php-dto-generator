@@ -1,4 +1,4 @@
-# runtime mode — 102 files, 24882 lines
+# runtime mode — 102 files, 25062 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -1655,6 +1655,21 @@ final class ApiTestCatsActionsGetQueryParams implements GeneratedDtoInterface, S
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'format' => 'uuid', 'example' => '00000000-1111-4222-8333-444455556666'], 'actionId' => ['type' => 'integer'], 'page' => ['type' => 'integer', 'minimum' => 1], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'required' => ['id', 'actionId']];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -1917,6 +1932,21 @@ final class ApiTestCatsActionsPostQueryParams implements GeneratedDtoInterface, 
         $constraints['limit'] = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'format' => 'uuid', 'example' => '00000000-1111-4222-8333-444455556666'], 'actionId' => ['type' => 'integer'], 'page' => ['type' => 'integer', 'minimum' => 1], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'required' => ['id', 'actionId']];
     }
 
     /**
@@ -2185,6 +2215,21 @@ final class ApiTestDogsTagsGetQueryParams implements GeneratedDtoInterface, Stri
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'format' => 'uuid', 'example' => '00000000-1111-4222-8333-444455556666'], 'tagId' => ['type' => 'integer'], 'page' => ['type' => 'integer', 'minimum' => 1], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'required' => ['id', 'tagId']];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -2450,6 +2495,21 @@ final class ApiTestDogsTagsPatchQueryParams implements GeneratedDtoInterface, St
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'format' => 'uuid', 'example' => '00000000-1111-4222-8333-444455556666'], 'tagId' => ['type' => 'integer'], 'page' => ['type' => 'integer', 'minimum' => 1], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]], 'required' => ['id', 'tagId']];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -2621,6 +2681,21 @@ final class ApiTestFileDeleteQueryParams implements GeneratedDtoInterface, Strin
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'format' => 'uuid', 'example' => '00000000-1111-4222-8333-444455556666']], 'required' => ['id']];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -2786,6 +2861,21 @@ final class ApiTestFilePatchQueryParams implements GeneratedDtoInterface, String
         $constraints['id'] = ['type' => 'string', 'format' => 'uuid'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['id' => ['type' => 'string', 'format' => 'uuid', 'example' => '00000000-1111-4222-8333-444455556666']], 'required' => ['id']];
     }
 
     /**
@@ -4221,6 +4311,21 @@ final class ApiTestLegacyPostQueryParams implements GeneratedDtoInterface, Strin
         $constraints['legacyFlag'] = ['type' => 'boolean'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['legacyFlag' => ['type' => 'boolean']], 'deprecated' => true];
     }
 
     /**
@@ -6056,6 +6161,21 @@ final class ApiTestSerializationByMatrixIdsLabelIdsGetQueryParams implements Gen
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['matrixIds' => ['type' => 'array', 'items' => ['type' => 'integer']], 'labelIds' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => ['matrixIds', 'labelIds']];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -6753,6 +6873,21 @@ final class ApiTestSerializationGetQueryParams implements GeneratedDtoInterface,
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['exploded' => ['type' => 'array', 'items' => ['type' => 'integer']], 'badges' => ['type' => 'array', 'items' => ['type' => 'string']], 'tintIds' => ['type' => 'array', 'items' => ['type' => 'integer']], 'joined' => ['type' => 'array', 'items' => ['type' => 'string']], 'spaced' => ['type' => 'array', 'items' => ['type' => 'integer']], 'piped' => ['type' => 'array', 'items' => ['type' => 'string']], 'nested' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']], 'flag' => ['type' => 'boolean'], 'strict' => ['type' => 'string'], 'raw' => ['type' => 'string'], 'xCodes' => ['type' => 'array', 'items' => ['type' => 'string']], 'session' => ['type' => 'string'], 'filter' => ['type' => 'object', 'properties' => ['since' => ['type' => 'string', 'format' => 'date']]]]];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -7173,6 +7308,21 @@ final class ApiTestSharedPathGetQueryParams implements GeneratedDtoInterface, St
     }
 
     /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['cursor' => ['type' => 'string']]];
+    }
+
+    /**
      * Maps each parameter-bound property to its OpenAPI serialization style and
      * explode flag (`form`/`spaceDelimited`/`pipeDelimited`/`deepObject`/`simple`).
      * The deserializer uses this to split delimited array values read from a single
@@ -7405,6 +7555,21 @@ final class ApiTestTenantsDeleteQueryParams implements GeneratedDtoInterface, St
         $constraints['tenantQuery'] = ['type' => 'string'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['tenant' => ['type' => 'integer'], 'region' => ['type' => 'string'], 'tenantQuery' => ['type' => 'string']], 'required' => ['tenant']];
     }
 
     /**
@@ -7672,6 +7837,21 @@ final class ApiTestTenantsGetQueryParams implements GeneratedDtoInterface, Strin
         $constraints['verbose'] = ['type' => 'boolean'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['tenant' => ['type' => 'integer'], 'region' => ['type' => 'integer'], 'tenantQuery' => ['type' => 'string'], 'verbose' => ['type' => 'boolean']], 'required' => ['tenant']];
     }
 
     /**

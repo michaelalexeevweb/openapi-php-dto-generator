@@ -50,6 +50,7 @@ final class TemplateEscapingTest extends TestCase
             'entry.value|raw' => 'object constraints as a PHP array literal from renderPhpLiteral()',
             'property.unsetFallback|raw' => '`null` or the schema default as renderDefaultValue() renders the constructor default',
             'requestBodyMediaTypes|raw' => 'the media-type list as a PHP array literal from renderPhpLiteral()',
+            'requestWireSchema|raw' => 'the request wire schema as a PHP literal, rendered by renderPhpLiteral() from WireSchema::ofRequest()',
             'subject|raw' => '`$value` or `$this->` plus a sanitized PHP property name',
             'unionConstraints|raw' => 'oneOf/anyOf of generated member class names, built by runtimeUnionInterfaceConstraints()',
             'wireSchema|raw' => 'the wire schema as a PHP literal, rendered by renderPhpLiteral() from WireSchema::of()',

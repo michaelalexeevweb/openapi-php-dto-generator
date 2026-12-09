@@ -1,4 +1,4 @@
-# runtime mode — 10 files, 2418 lines
+# runtime mode — 10 files, 2433 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -155,6 +155,21 @@ final class ApiTestGalleriesGetQueryParams implements GeneratedDtoInterface, Str
         $constraints['galleryId'] = ['type' => 'integer'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['galleryId' => ['type' => 'integer']], 'required' => ['galleryId']];
     }
 
     /**

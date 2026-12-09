@@ -331,8 +331,8 @@ final class LaravelEmitter implements ModeEmitter
                 // One judge (5.0): where the wire schema decides, a rule only carries its key — and the whole
                 // value under it — to `validated()`; `sometimes` asserts nothing.
                 'wireRuleKeys' => array_values(array_unique(array_map(
-                    fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
-                    $properties,
+                    callback: fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                    array: $properties,
                 ))),
                 // Emit the object-level pass only where the document actually states something about the
                 // object: otherwise every class with an interpreter would carry three inert lines.

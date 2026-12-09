@@ -703,6 +703,23 @@ interface {{ className }}
     }
 
 {% endif %}
+{% if requestWireSchema is defined and requestWireSchema is not null %}
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return {{ requestWireSchema|raw }};
+    }
+
+{% endif %}
 {% if requestBodyMediaTypes is defined and requestBodyMediaTypes is not null %}
     /**
      * The media types an operation accepts this class as a request body under.

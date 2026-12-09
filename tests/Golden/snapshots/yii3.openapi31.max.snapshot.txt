@@ -3179,11 +3179,11 @@ trait OpenApiYii3Validation
                 $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
             } elseif (!$matches) {
                 $allowed = implode(', ', array_map(
-                    static function (mixed $allowedValue): string {
+                    callback: static function (mixed $allowedValue): string {
                         $json = json_encode($allowedValue);
                         return $json !== false ? $json : var_export($allowedValue, true);
                     },
-                    $schema['enum'],
+                    array: $schema['enum'],
                 ));
                 $errors[] = sprintf('%s must be one of: %s', $path, $allowed);
             }

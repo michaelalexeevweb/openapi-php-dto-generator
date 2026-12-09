@@ -52,8 +52,8 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertSame(['lo' => 5, 'on' => false], $this->normalize($dto->getDeep()));
 
         // Converted, not waved through: a value that is no integer in any spelling is still refused.
-        $this->assertQueryRejected(class: $class, queryString: 'rng[lo]=x', message: 'param "rng.lo" expects int');
-        $this->assertQueryRejected(class: $class, queryString: 'deep[on]=maybe', message: 'param "deep.on" expects bool');
+        $this->assertQueryRejected(class: $class, queryString: 'rng[lo]=x', message: 'param "rng".lo must be of type integer');
+        $this->assertQueryRejected(class: $class, queryString: 'deep[on]=maybe', message: 'param "deep".on must be of type boolean');
     }
 
     public function testDeepObjectMapsKeepTheirConversion(): void
@@ -174,8 +174,8 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertSame('z', $this->query(class: $class, queryString: 'page.size=1&a+b=z')->getAB());
 
         // PHP files `page.size` under `page_size`, but `page_size` is another name, not a spelling.
-        $this->assertQueryRejected(class: $class, queryString: 'page_size=7', message: 'Required parameter "page.size" not found');
-        $this->assertQueryRejected(class: $class, queryString: 'page.size=x', message: 'param "page.size" expects int');
+        $this->assertQueryRejected(class: $class, queryString: 'page_size=7', message: 'param "page.size" is required');
+        $this->assertQueryRejected(class: $class, queryString: 'page.size=x', message: 'param "page.size" must be of type integer');
     }
 
     public function testCookieNamesWithADotAreRead(): void
