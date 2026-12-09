@@ -46,6 +46,11 @@ interface {{ className }}
     /** The union as a property typed by it carries it — what `DtoDeserializer` builds a body that IS the union from. */
     public const array OPENAPI_UNION_CONSTRAINTS = {{ unionConstraints|raw }};
 {% endif %}
+{% if unionWireSchema is defined and unionWireSchema is not null %}
+
+    /** The schema a value of this union is judged by before anything is built — see `getOpenApiSchema()` of a class. */
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = {{ unionWireSchema|raw }};
+{% endif %}
 }
 {% else %}
 /**
@@ -81,6 +86,7 @@ interface {{ className }}
 {% if redeclaresUnionConstraints|default(false) %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_CONSTRAINTS = [];
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = true;
 
 {% endif %}
 {% if extends is null %}

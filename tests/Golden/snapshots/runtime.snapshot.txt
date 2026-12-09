@@ -1,4 +1,4 @@
-# runtime mode — 102 files, 25064 lines
+# runtime mode — 102 files, 25073 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -121,6 +121,9 @@ interface Animal
 {
     /** The union as a property typed by it carries it — what `DtoDeserializer` builds a body that IS the union from. */
     public const array OPENAPI_UNION_CONSTRAINTS = ['oneOf' => [['x-php-instanceof' => Cat::class], ['x-php-instanceof' => Dog::class], ['x-php-instanceof' => AnimalOneOf3::class]]];
+
+    /** The schema a value of this union is judged by before anything is built — see `getOpenApiSchema()` of a class. */
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = ['oneOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]]], 'type' => 'object'];
 }
 
 ===== Animal2.php =====
@@ -140,6 +143,9 @@ interface Animal2
 {
     /** The union as a property typed by it carries it — what `DtoDeserializer` builds a body that IS the union from. */
     public const array OPENAPI_UNION_CONSTRAINTS = ['anyOf' => [['x-php-instanceof' => Cat::class], ['x-php-instanceof' => Dog::class], ['x-php-instanceof' => Dog2::class], ['x-php-instanceof' => Animal2AnyOf4::class]]];
+
+    /** The schema a value of this union is judged by before anything is built — see `getOpenApiSchema()` of a class. */
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = ['anyOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['x-php-schema-of' => 'GoldenCorpus\Dog2'], ['type' => 'object', 'required' => ['test2'], 'properties' => ['test2' => ['type' => 'string']]]], 'type' => 'object'];
 }
 
 ===== Animal2AnyOf4.php =====
@@ -10158,6 +10164,7 @@ class Cat extends Pet implements Animal, Animal2, GeneratedDtoInterface, Stringa
 {
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_CONSTRAINTS = [];
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = true;
 
     private bool $meowProvided = false;
 
@@ -13051,6 +13058,7 @@ class Dog extends Pet implements Animal, Animal2, GeneratedDtoInterface, Stringa
 {
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_CONSTRAINTS = [];
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = true;
 
     private bool $barkProvided = false;
 
@@ -13234,6 +13242,7 @@ final class Dog2 extends Pet implements Animal2, GeneratedDtoInterface, Stringab
 {
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_CONSTRAINTS = [];
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = true;
 
     private bool $barkProvided = false;
 

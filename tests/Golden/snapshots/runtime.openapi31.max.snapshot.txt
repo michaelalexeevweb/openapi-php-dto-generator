@@ -1,4 +1,4 @@
-# runtime mode — 35 files, 7279 lines
+# runtime mode — 35 files, 7282 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -234,6 +234,9 @@ interface Beacon
 {
     /** The union as a property typed by it carries it — what `DtoDeserializer` builds a body that IS the union from. */
     public const array OPENAPI_UNION_CONSTRAINTS = ['anyOf' => [['x-php-instanceof' => Plate::class], ['x-php-instanceof' => Lantern::class]]];
+
+    /** The schema a value of this union is judged by before anything is built — see `getOpenApiSchema()` of a class. */
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = ['anyOf' => [['x-php-schema-of' => 'GoldenCorpus\Plate'], ['description' => 'The outer word.', 'allOf' => [['x-php-schema-of' => 'GoldenCorpus\Lantern']]]], 'type' => 'object'];
 }
 
 ===== Brush.php =====

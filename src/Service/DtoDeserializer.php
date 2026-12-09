@@ -563,12 +563,19 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $outerShapesKnown = $this->jsonShapesKnown;
         $this->jsonShapesKnown = true;
         try {
-            $member = $this->castArrayItemValue(
-                itemValue: $decoded,
-                arrayItemType: $unionClass,
-                itemPath: 'body',
-                source: 'json',
-                itemConstraints: $constraints,
+            $verdict = $this->wireVerdictOfValue(value: $decoded, type: $unionClass, subject: 'body', nullable: false, decodedHere: true);
+            if ($verdict !== null && $verdict !== []) {
+                throw new RuntimeException(implode("\n", array_map(callback: fn(string $error): string => $this->namedAsAField(error: $error), array: $verdict)));
+            }
+            $member = $this->builtAfterVerdict(
+                judged: $verdict === [],
+                build: fn(): mixed => $this->castArrayItemValue(
+                    itemValue: $decoded,
+                    arrayItemType: $unionClass,
+                    itemPath: 'body',
+                    source: 'json',
+                    itemConstraints: $constraints,
+                ),
             );
         } catch (RuntimeException $e) {
             throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages(explode("\n", $e->getMessage()), 'param "'))), previous: $e);
@@ -724,14 +731,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 try {
                     // Reuse the array-item caster so scalars, enums, datetimes and DTOs
                     // (with discriminator support) all behave like nested array elements.
-                    $result[] = $this->castArrayItemValue(
-                        itemValue: $element,
-                        arrayItemType: $itemType,
-                        itemPath: (string)$index,
-                        source: 'json',
-                        itemsNullable: $itemsNullable,
-                        arrayItemTemporalFormat: $itemTemporalFormat,
-                        itemConstraints: $itemConstraints,
+                    $verdict = $this->wireVerdictOfValue(value: $element, type: $itemType, subject: sprintf('param "%d"', $index), nullable: $itemsNullable, decodedHere: true);
+                    if ($verdict !== null && $verdict !== []) {
+                        throw new RuntimeException(implode("\n", $verdict));
+                    }
+                    $result[] = $this->builtAfterVerdict(
+                        judged: $verdict === [],
+                        build: fn(): mixed => $this->castArrayItemValue(
+                            itemValue: $element,
+                            arrayItemType: $itemType,
+                            itemPath: (string)$index,
+                            source: 'json',
+                            itemsNullable: $itemsNullable,
+                            arrayItemTemporalFormat: $itemTemporalFormat,
+                            itemConstraints: $itemConstraints,
+                        ),
                     );
                 } catch (RuntimeException $e) {
                     foreach (explode("\n", $e->getMessage()) as $message) {
@@ -826,14 +840,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $outerShapesKnown = $this->jsonShapesKnown;
             $this->jsonShapesKnown = true;
             try {
-                $item = $this->castArrayItemValue(
-                    itemValue: $decoded,
-                    arrayItemType: $itemType,
-                    itemPath: (string)$position,
-                    source: 'json',
-                    itemsNullable: $itemsNullable,
-                    arrayItemTemporalFormat: $itemTemporalFormat,
-                    itemConstraints: $itemConstraints,
+                $verdict = $this->wireVerdictOfValue(value: $decoded, type: $itemType, subject: sprintf('param "%d"', $position), nullable: $itemsNullable, decodedHere: true);
+                if ($verdict !== null && $verdict !== []) {
+                    throw new RuntimeException(implode("\n", $verdict));
+                }
+                $item = $this->builtAfterVerdict(
+                    judged: $verdict === [],
+                    build: fn(): mixed => $this->castArrayItemValue(
+                        itemValue: $decoded,
+                        arrayItemType: $itemType,
+                        itemPath: (string)$position,
+                        source: 'json',
+                        itemsNullable: $itemsNullable,
+                        arrayItemTemporalFormat: $itemTemporalFormat,
+                        itemConstraints: $itemConstraints,
+                    ),
                 );
             } catch (RuntimeException $e) {
                 $errors = [];
@@ -944,15 +965,86 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         }
 
-        return $this->castArrayItemValue(
-            itemValue: $data,
-            arrayItemType: $type,
-            itemPath: $path,
-            source: 'json',
-            itemsNullable: $nullable,
-            arrayItemTemporalFormat: $temporalFormat,
-            itemConstraints: $this->unionInterfaceConstraintsOf($type),
+        // Handed in decoded by the caller, maybe associatively: read as the validator reads any payload.
+        $verdict = $this->wireVerdictOfValue(value: $data, type: $type, subject: sprintf('param "%s"', $path), nullable: $nullable, decodedHere: false);
+        if ($verdict !== null && $verdict !== []) {
+            throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages($verdict, 'param "'))));
+        }
+
+        return $this->builtAfterVerdict(
+            judged: $verdict === [],
+            build: fn(): mixed => $this->castArrayItemValue(
+                itemValue: $data,
+                arrayItemType: $type,
+                itemPath: $path,
+                source: 'json',
+                itemsNullable: $nullable,
+                arrayItemTemporalFormat: $temporalFormat,
+                itemConstraints: $this->unionInterfaceConstraintsOf($type),
+            ),
         );
+    }
+
+    /**
+     * The verdict of a value's wire schema, given before it is built: the class's (`getOpenApiSchema()`) or
+     * the union's (`OPENAPI_UNION_WIRE_SCHEMA`). Null where the type has none — a scalar, a class generated
+     * without one, a null the caller allows — and the value is judged as it is built, as before; else the
+     * refusals in the validator's words, none when it passed.
+     *
+     * @param bool $decodedHere whether this service decoded the value itself, its objects `\stdClass`
+     * @return list<string>|null
+     */
+    private function wireVerdictOfValue(mixed $value, string $type, string $subject, bool $nullable, bool $decodedHere): ?array
+    {
+        if ($nullable && $value === null) {
+            return null;
+        }
+        $wire = match (true) {
+            interface_exists($type) => defined($type . '::OPENAPI_UNION_WIRE_SCHEMA') ? constant($type . '::OPENAPI_UNION_WIRE_SCHEMA') : null,
+            class_exists($type) && is_callable([$type, 'getOpenApiSchema']) => ['x-php-schema-of' => ltrim($type, '\\')],
+            default => null,
+        };
+        if ($wire === null || $wire === true) {
+            return $wire === null ? null : [];
+        }
+        if (!is_array($wire)) {
+            return [(string)new Violation(error: ValidationError::FalseSchema, subject: $subject)];
+        }
+        $validator = $decodedHere
+            ? ($this->wireValidator ??= $this->constraintValidator->judgingTheWire())
+            : $this->constraintValidator;
+        /** @var array<string, mixed> $wire */
+        $verdict = $validator->validateReportingEngine(subject: $subject, value: $value, constraints: $wire);
+        if ($verdict['engineGaveUp']) {
+            $this->engineGaveUpCount++;
+        }
+
+        return array_values($verdict['errors']);
+    }
+
+    /**
+     * What `$build` builds, holding the value only where its wire schema already judged it — see
+     * {@see $judgedByWireSchema} — and noted on the object as judged so, as a judged body is.
+     *
+     * @param Closure(): mixed $build
+     */
+    private function builtAfterVerdict(bool $judged, Closure $build): mixed
+    {
+        if (!$judged) {
+            return $build();
+        }
+        $outerJudged = $this->judgedByWireSchema;
+        $this->judgedByWireSchema = true;
+        try {
+            $built = $build();
+        } finally {
+            $this->judgedByWireSchema = $outerJudged;
+        }
+        if (is_object($built)) {
+            DtoServiceSupport::rememberJudgedByWireSchema($built);
+        }
+
+        return $built;
     }
 
     /**

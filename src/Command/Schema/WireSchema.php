@@ -62,6 +62,18 @@ final class WireSchema
     }
 
     /**
+     * Whether a union component's interface carries its wire schema (`OPENAPI_UNION_WIRE_SCHEMA`): a value that
+     * IS the union — a body, a list item, a stream record — is judged by it before a member is built. Not
+     * with a file anywhere in it: that is a multipart part, which the wire schema does not describe.
+     */
+    public function judgesTheUnion(string $className): bool
+    {
+        return array_key_exists($className, $this->run->componentNames)
+            && array_key_exists($className, $this->run->dtoSchemas)
+            && !str_contains((string)json_encode($this->run->dtoSchemas[$className]), '"format":"binary"');
+    }
+
+    /**
      * Whether `$className` is judged by its wire schema over the values of the WHOLE request — a class that
      * reads parameters (path, query, headers, cookies), its body fields beside them if any: each value as
      * its source carries it, after its serialization style is undone and before anything is built

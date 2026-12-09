@@ -280,6 +280,10 @@ final class RuntimeEmitter implements ModeEmitter
                     ),
                 ),
                 'interfaceExtends' => $interfaceExtends,
+                // The union's own wire schema: a body, a list item or a value that IS the union is judged by it.
+                'unionWireSchema' => $this->wire->judgesTheUnion($className)
+                    ? $this->renderPhpLiteral($this->wire->of($className))
+                    : null,
                 'unionConstraints' => $this->runtimeUnionInterfaceConstraints(
                     namespace: $namespace,
                     className: $className,

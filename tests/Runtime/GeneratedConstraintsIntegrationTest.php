@@ -4263,7 +4263,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
         // A missing required property still fails — the element is validated, not just built.
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('parameter "value.id"');
+        $this->expectExceptionMessage('param "value".id is required');
         $deserializer->deserializeValue(json_decode('{"tag":"a"}', false), $itemClass);
     }
 
@@ -4355,14 +4355,14 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             $deserializer->deserializeValue(json_decode('{"id":"x"}', false), $itemClass, '3');
             $this->fail('Expected a type error for the non-int id.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('param "3.id"', $e->getMessage());
+            $this->assertStringContainsString('param "3".id', $e->getMessage());
         }
 
         try {
             $deserializer->deserializeValue(json_decode('{"id":"x"}', false), $itemClass);
             $this->fail('Expected a type error for the non-int id.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('param "value.id"', $e->getMessage());
+            $this->assertStringContainsString('param "value".id', $e->getMessage());
         }
 
         // A scalar names the value itself, not a property of it.
@@ -4411,8 +4411,8 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $this->assertSame([0, 2], array_keys($accepted));
         $this->assertSame([1, 3], array_keys($rejected));
         $this->assertSame([1, 3], array_map(static fn(object $i): int => $i->getId(), array_values($accepted)));
-        $this->assertStringContainsString('parameter "1.id"', $rejected[1]);
-        $this->assertStringContainsString('param "3.id"', $rejected[3]);
+        $this->assertStringContainsString('param "1".id is required', $rejected[1]);
+        $this->assertStringContainsString('param "3".id', $rejected[3]);
 
         // The same body through deserializeCollection() fails as a whole — that is the
         // difference the method is there to remove.
