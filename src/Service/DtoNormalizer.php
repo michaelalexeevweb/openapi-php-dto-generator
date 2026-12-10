@@ -13,6 +13,8 @@ use LogicException;
 use OpenapiPhpDtoGenerator\Contract\DtoNormalizerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
+use OpenapiPhpDtoGenerator\Contract\Violation;
 use ReflectionMethod;
 use RuntimeException;
 use stdClass;
@@ -25,6 +27,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
+use function array_push;
 use function array_unique;
 use function array_values;
 use function call_user_func;
@@ -39,6 +42,7 @@ use function implode;
 use function in_array;
 use function interface_exists;
 use function is_array;
+use function is_bool;
 use function is_callable;
 use function is_object;
 use function is_string;
@@ -112,6 +116,9 @@ final class DtoNormalizer implements DtoNormalizerInterface
     /** The validator a response is judged with: the configured one, reading the JSON as it will be sent. */
     private ?DtoValidatorInterface $responseValidator = null;
 
+    /** The validator the values a parameter class holds are judged with: the configured one, reading JSON values. */
+    private ?DtoValidatorInterface $requestValuesValidator = null;
+
     public function __construct(
         ?DtoValidatorInterface $constraintValidator = null,
     ) {
@@ -121,8 +128,9 @@ final class DtoNormalizer implements DtoNormalizerInterface
     /**
      * The response as it will be sent — the JSON {@see toJson()} writes — judged by the class's wire schema
      * (`getOpenApiSchema()`), the one schema a request of the class is judged by too. A DTO that cannot be
-     * written (a cycle, a required field never set) is refused with what stops it. A class that declares
-     * rules but no wire schema was generated before 5.0 or written by hand, and is refused; a plain class
+     * written (a cycle, a required field never set) is refused with what stops it. A class that reads
+     * parameters has the request's wire schema instead, and is judged by it: {@see requestVerdictOf()}. A
+     * class that declares rules but no wire schema was generated before 5.0 or written by hand, and is refused; a plain class
      * with no rules has nothing to check.
      *
      * @return list<string>
@@ -131,6 +139,9 @@ final class DtoNormalizer implements DtoNormalizerInterface
     {
         $class = $dto::class;
         if (!is_callable([$class, 'getOpenApiSchema'])) {
+            if (is_callable([$class, 'getOpenApiRequestSchema'])) {
+                return $this->requestVerdictOf($dto);
+            }
             if ($this->resolveOpenApiConstraintsByClass($class) === [] && $this->resolveOpenApiObjectConstraintsByClass($class) === []) {
                 return $this->unwritable($dto);
             }
@@ -147,16 +158,182 @@ final class DtoNormalizer implements DtoNormalizerInterface
             return $this->unwritable($dto);
         }
         $this->responseValidator ??= $this->constraintValidator->judgingAResponse();
+        // The names a message can open with: the keys written, and every name the schema states.
+        $names = [];
+        foreach ($sent instanceof stdClass ? (array)$sent : [] as $key => $unused) {
+            $names[$key] = (string)$key;
+        }
+        $visitedClasses = [];
+        foreach ($this->namesStatedBy(schema: ['x-php-schema-of' => $class], visitedClasses: $visitedClasses) as $name) {
+            $names[$name] = $name;
+        }
         $errors = [];
         foreach ($this->responseValidator->validate('body', $sent, ['x-php-schema-of' => $class]) as $error) {
             // Each field named as every other message of this class names one: `field "name"`.
-            $named = (string)preg_replace('/^body\.([^.\[\s]+)/', 'field "$1"', $error);
-            $errors[] = str_starts_with($named, 'field "')
-                ? DtoServiceSupport::finalizeMessage($named, 'field "')
-                : DtoServiceSupport::finalizeMessage($named);
+            $errors[] = self::finalized(self::namedAs(error: $error, names: $names, label: 'field'));
         }
 
         return $errors;
+    }
+
+    /**
+     * A class that reads parameters (path, query, headers, cookies) has the request's wire schema only
+     * (`getOpenApiRequestSchema()`), keyed by PHP name. It is never a response — what it writes holds no
+     * parameter, `{}` for a parameters-only class — so the values it HOLDS are judged by that schema, as a
+     * request of it is: each provided property under its PHP name, a `readOnly` one left out as a request
+     * leaves it out, and a refusal names the parameter as the deserializer does, `param "X-Name"`.
+     *
+     * @return list<string>
+     */
+    private function requestVerdictOf(GeneratedDtoInterface $dto): array
+    {
+        $requestSchema = [$dto::class, 'getOpenApiRequestSchema'];
+        $schema = is_callable($requestSchema) ? call_user_func($requestSchema) : true;
+        if ($schema === true || (!is_array($schema) && $schema !== false)) {
+            return [];
+        }
+        if ($schema === false) {
+            return [self::finalized((string)new Violation(error: ValidationError::FalseSchema, subject: 'body'))];
+        }
+        $readOnly = [];
+        foreach ($dto::getNormalizationMap() as $propertyName => $row) {
+            $readOnly[$propertyName] = ($row['metadata']['readOnly'] ?? false) === true;
+        }
+        $meta = $this->getClassMeta($dto);
+        $values = [];
+        $names = [];
+        try {
+            foreach ($meta['getters'] as $getterMeta) {
+                $propertyName = $getterMeta['propertyName'];
+                $names[$propertyName] = $getterMeta['outputName'];
+                if (($readOnly[$propertyName] ?? false) || !$this->fieldWasProvided($dto, $getterMeta)) {
+                    continue;
+                }
+                try {
+                    $value = $this->invokeGetter($dto, $getterMeta['methodName']);
+                } catch (LogicException $exception) {
+                    if (!str_contains($exception->getMessage(), GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE)) {
+                        throw $exception;
+                    }
+                    continue;
+                }
+                $normalized = $this->normalizeValue(
+                    value: $this->coerceEmptyStringToNull($value, $getterMeta, $meta),
+                    visited: [spl_object_id($dto) => true],
+                );
+                if ($getterMeta['isMap'] && is_array($normalized)) {
+                    $normalized = $this->mapAsObject(value: $normalized, schema: $meta['constraintsByField'][$propertyName] ?? []);
+                }
+                $values[$propertyName] = $normalized;
+            }
+            $held = json_decode($this->encode($values), false, 512, JSON_THROW_ON_ERROR);
+        } catch (LogicException | RuntimeException | JsonException $exception) {
+            return [DtoServiceSupport::finalizeMessage($exception->getMessage())];
+        }
+        $this->requestValuesValidator ??= $this->constraintValidator->judgingTheWire();
+        $errors = [];
+        foreach ($this->requestValuesValidator->validate('body', $held, $schema) as $error) {
+            $errors[] = self::finalized(self::namedAs(error: $error, names: $names, label: 'param'));
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `$error` with its subject `body.<name>` renamed to `<label> "<display>"`, the rest kept. The validator
+     * joins a path with `.` and leaves a name as the document spells it, so `body.first name …` and
+     * `body.a.b …` cannot be split by a pattern: the subject is matched against the names the object can
+     * hold — the longest one followed by the end, a space, a `.` or a `[` — and a name none of them is
+     * stays as the validator wrote it.
+     *
+     * @param array<array-key, string> $names the display name by the name the validator sees; a name spelled
+     *                                        as digits is an int key
+     */
+    private static function namedAs(string $error, array $names, string $label): string
+    {
+        if (!str_starts_with($error, 'body.')) {
+            return $error;
+        }
+        $rest = substr($error, strlen('body.'));
+        $matched = null;
+        foreach ($names as $name => $unused) {
+            $name = (string)$name;
+            if ($name === '' || !str_starts_with($rest, $name) || !in_array(substr($rest, strlen($name), 1), ['', ' ', '.', '['], true)) {
+                continue;
+            }
+            if ($matched === null || strlen($name) > strlen($matched)) {
+                $matched = $name;
+            }
+        }
+        if ($matched === null) {
+            return $error;
+        }
+
+        return sprintf('%s "%s"', $label, $names[$matched]) . substr($rest, strlen($matched));
+    }
+
+    private static function finalized(string $message): string
+    {
+        foreach (['field "', 'param "'] as $label) {
+            if (str_starts_with($message, $label)) {
+                return DtoServiceSupport::finalizeMessage($message, $label);
+            }
+        }
+
+        return DtoServiceSupport::finalizeMessage($message);
+    }
+
+    /**
+     * Every property name a wire schema states at its own level — `properties`, `required`,
+     * `dependentRequired` — through its composition keywords and the generated classes it names
+     * (`x-php-schema-of`), each class read once.
+     *
+     * @param array<array-key, mixed>|bool $schema
+     * @param array<string, true> $visitedClasses
+     * @return list<string>
+     */
+    private function namesStatedBy(array|bool $schema, array &$visitedClasses): array
+    {
+        if (!is_array($schema)) {
+            return [];
+        }
+        $names = [];
+        $referenced = $schema['x-php-schema-of'] ?? null;
+        if (is_string($referenced) && !array_key_exists($referenced, $visitedClasses) && is_callable([$referenced, 'getOpenApiSchema'])) {
+            $visitedClasses[$referenced] = true;
+            /** @var array<string, mixed>|bool $referencedSchema */
+            $referencedSchema = [$referenced, 'getOpenApiSchema']();
+            array_push($names, ...$this->namesStatedBy(schema: $referencedSchema, visitedClasses: $visitedClasses));
+        }
+        foreach (is_array($schema['properties'] ?? null) ? $schema['properties'] : [] as $name => $unused) {
+            $names[] = (string)$name;
+        }
+        foreach (is_array($schema['required'] ?? null) ? $schema['required'] : [] as $name) {
+            if (is_string($name)) {
+                $names[] = $name;
+            }
+        }
+        foreach (is_array($schema['dependentRequired'] ?? null) ? $schema['dependentRequired'] : [] as $name => $dependents) {
+            $names[] = (string)$name;
+            foreach (is_array($dependents) ? $dependents : [] as $dependent) {
+                if (is_string($dependent)) {
+                    $names[] = $dependent;
+                }
+            }
+        }
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $member) {
+                array_push($names, ...$this->namesStatedBy(schema: is_array($member) || is_bool($member) ? $member : [], visitedClasses: $visitedClasses));
+            }
+        }
+        foreach (['if', 'then', 'else', 'not'] as $keyword) {
+            $member = $schema[$keyword] ?? null;
+            if (is_array($member)) {
+                array_push($names, ...$this->namesStatedBy(schema: $member, visitedClasses: $visitedClasses));
+            }
+        }
+
+        return $names;
     }
 
     /**
@@ -269,9 +446,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private function validateOrThrow(GeneratedDtoInterface $dto): void
     {
-        if (DtoServiceSupport::wasJudgedByWireSchema($dto)) {
-            return;
-        }
+        // No shortcut for an object the deserializer built: it passed as a REQUEST, a note that survives
+        // `clone` and `with…()`, and says nothing of the response it writes — judged as sent, always.
         $errors = $this->validate($dto);
         if ($errors !== []) {
             throw new RuntimeException('DTO validation failed: ' . implode(', ', $errors));
