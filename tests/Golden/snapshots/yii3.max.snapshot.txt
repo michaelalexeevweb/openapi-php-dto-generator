@@ -1,4 +1,4 @@
-# yii3 mode — 106 files, 20712 lines
+# yii3 mode — 106 files, 20751 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -11616,7 +11616,6 @@ use function mb_strlen;
 use function pack;
 use function preg_last_error;
 use function preg_match;
-use function preg_match_all;
 use function preg_replace;
 use function property_exists;
 use function quoted_printable_decode;
@@ -11631,7 +11630,7 @@ use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function str_split;
-use function stripslashes;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strrpos;
@@ -11699,10 +11698,10 @@ final class OpenApiWireValidator
         }
 
         return array_map(
-            callback: static function (string $error): array {
+            callback: static function (string $error) use ($body): array {
                 $violation = self::openApiViolation($error);
 
-                return ['path' => self::openApiWirePath($error), 'message' => $violation['message'], 'code' => $violation['code']];
+                return ['path' => self::openApiWirePath(error: $error, body: $body), 'message' => $violation['message'], 'code' => $violation['code']];
             },
             array: array_values($errors),
         );
@@ -13870,27 +13869,67 @@ final class OpenApiWireValidator
     /**
      * The keys down to the value a failure names: `field "roles"[0] …` is `['roles', 0]`, `field "f".radius …`
      * `['f', 'radius']`, a key the object should not have sent is that key's own path, the body as a whole `[]`.
+     * The sentence quotes the names as they are, so a name holding a dot, a space or a quote is read off the
+     * body itself: the longest key of the object at hand the sentence goes on with.
      *
      * @return list<int|string>
      */
-    private static function openApiWirePath(string $error): array
+    private static function openApiWirePath(string $error, mixed $body): array
     {
         $path = [];
-        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"((?:\.[^ .\[]+|\[\d+\])*)/s', $error, $match) === 1) {
-            preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[2], $segments, PREG_SET_ORDER);
-            $path = [
-                stripslashes($match[1]),
-                ...array_map(
-                    callback: static fn(array $segment): int|string => ($segment[2] ?? '') !== '' ? (int)$segment[2] : $segment[1],
-                    array: $segments,
-                ),
-            ];
+        $rest = str_starts_with($error, 'field "') ? substr($error, strlen('field "')) : null;
+        $first = $rest === null ? null : self::openApiLongestKeyAhead(node: $body, rest: $rest, ends: ['"']);
+        if ($rest !== null && $first === null && preg_match('/^(.+)" is required\.?$/s', $rest, $missing) === 1) {
+            $path[] = $missing[1];
+        }
+        if ($rest !== null && $first !== null) {
+            $path[] = $first;
+            $node = $body instanceof stdClass ? $body->{$first} : null;
+            $rest = substr($rest, strlen($first) + 1);
+            while (true) {
+                if (preg_match('/^\[(\d+)\]/', $rest, $index) === 1) {
+                    $path[] = (int)$index[1];
+                    $node = is_array($node) ? ($node[(int)$index[1]] ?? null) : null;
+                    $rest = substr($rest, strlen($index[0]));
+
+                    continue;
+                }
+                $key = str_starts_with($rest, '.') ? self::openApiLongestKeyAhead(node: $node, rest: substr($rest, 1), ends: ['', '.', '[', ' ']) : null;
+                if ($key === null) {
+                    // A key the object lacks — `field "f".x is required.` — is named up to the sentence.
+                    if (preg_match('/^\.(.+) is required\.?$/s', $rest, $missing) === 1) {
+                        $path[] = $missing[1];
+                    }
+                    break;
+                }
+                $path[] = $key;
+                $node = $node instanceof stdClass ? $node->{$key} : null;
+                $rest = substr($rest, strlen($key) + 1);
+            }
         }
         if (preg_match('/ has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $extra) === 1) {
             $path[] = $extra[1];
         }
 
         return $path;
+    }
+
+    /**
+     * The longest key of the JSON object `$node` that `$rest` starts with, followed by one of `$ends`.
+     *
+     * @param list<string> $ends
+     */
+    private static function openApiLongestKeyAhead(mixed $node, string $rest, array $ends): ?string
+    {
+        $found = null;
+        foreach ($node instanceof stdClass ? array_keys(get_object_vars($node)) : [] as $key) {
+            $key = (string)$key;
+            if (str_starts_with($rest, $key) && in_array(substr($rest, strlen($key), 1), $ends, true) && ($found === null || strlen($key) > strlen($found))) {
+                $found = $key;
+            }
+        }
+
+        return $found;
     }
 }
 
