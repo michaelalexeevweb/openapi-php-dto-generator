@@ -562,7 +562,8 @@ final class LaravelDataEmitter implements ModeEmitter
         // The raw request body is read by the wire-format trait (`openApiRawRequestBody()`), which names
         // the container and the request itself.
         $stdClassRef = null;
-        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths']) {
+        // A judged class has no shape checks of its own: the wire schema owns them.
+        if ($wireSchema === null && ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'])) {
             $stdClassRef = $this->emission->libraryClassRef('stdClass', $namespace, $useStatements);
         }
 

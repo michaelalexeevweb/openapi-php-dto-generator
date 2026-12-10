@@ -40,7 +40,7 @@ final class LaravelValidationRules
      * so a namespace whose classes need no interpreter does not compile one.
      */
     public const array LARAVEL_SHARED_TRAIT_HELPERS = [
-        'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
+        'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'openApiJudgedData', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
     ];
 
     /**

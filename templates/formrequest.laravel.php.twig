@@ -43,7 +43,10 @@ final class {{ className }} extends \Illuminate\Foundation\Http\FormRequest
     }
 
     /**
-{% if hasInterpreter %}
+{% if judgesWire|default(false) %}
+     * The one judge of the payload: what `validated()` will hold — the body, with the query keys it lacks
+     * — against the DTO's wire schema, every check the document states.
+{% elseif hasInterpreter %}
      * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
      * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator`. It runs against the raw
      * payload, so an undeclared key is still visible to `additionalProperties: false`.

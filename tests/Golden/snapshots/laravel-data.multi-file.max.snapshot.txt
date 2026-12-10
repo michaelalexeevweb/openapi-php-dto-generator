@@ -1,4 +1,4 @@
-# laravel-data mode — 14 files, 8079 lines
+# laravel-data mode — 14 files, 6939 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -107,29 +107,11 @@ use Illuminate\Validation\Validator;
 use Spatie\LaravelData\Optional;
 use Spatie\LaravelData\Support\Transformation\TransformationContext;
 use Spatie\LaravelData\Support\Transformation\TransformationContextFactory;
-use stdClass;
 
 use function array_key_exists;
-use function array_map;
-use function array_shift;
-use function array_slice;
-use function get_object_vars;
-use function implode;
 use function is_array;
-use function is_bool;
-use function is_finite;
-use function is_float;
 use function is_object;
-use function is_string;
 use function json_decode;
-use function preg_match;
-use function preg_match_all;
-use function preg_split;
-use function property_exists;
-use function str_replace;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -247,7 +229,7 @@ final class Circle extends Shape
     public static function rules(): array
     {
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
             'kind' => [self::openApiWireJudgeRule('kind')],
@@ -284,208 +266,32 @@ final class Circle extends Shape
     }
 
     /**
-     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
-     * index of an array and every key of a map.
-     *
-     * @var array<string, string>
-     */
-    private const array OPENAPI_SCALAR_PATHS = [
-        'radius' => 'number',
-    ];
-
-    /**
-     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
-     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
-     * raw payload the validator already holds.
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
      */
     public static function withValidator(Validator $validator): void
     {
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
         });
-    }
-
-    /**
-     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
-     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
-     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
-     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertNoBooleanNumbers(Validator $validator): void
-    {
-        /** @var array<array-key, mixed> $data */
-        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
-            if ($type === 'boolean') {
-                continue;
-            }
-
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
-                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
-                // JSON encoder can write back.
-                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
-     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
-     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
-     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
-    {
-        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
-                if ($lenient && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
-                }
-            }
-        }
-    }
-
-    /**
-     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
-     *
-     * @param array<int, string> $segments
-     * @return array<string, mixed>
-     */
-    private static function rawNodesAt(mixed $node, array $segments, string $path): array
-    {
-        if ($segments === []) {
-            return [$path => $node];
-        }
-
-        $segment = array_shift($segments);
-        if ($segment === '*') {
-            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
-            if ($node instanceof stdClass) {
-                $node = get_object_vars($node);
-            }
-            if (!is_array($node)) {
-                return [];
-            }
-
-            $found = [];
-            foreach ($node as $index => $item) {
-                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
-                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
-                    $found[$deepPath] = $deepNode;
-                }
-            }
-
-            return $found;
-        }
-
-        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
-            return [];
-        }
-
-        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
-    }
-
-    /**
-     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
-     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
-     *
-     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
-     * reported AS that rule, so it reads like the rest of the error bag and the application's
-     * translations apply. Anything else keeps the interpreter's sentence.
-     *
-     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
-     * a field of the request, so that message stays on the property with its own sentence.
-     */
-    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
-    {
-        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
-        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
-        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
-        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
-        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
-        $node = is_object($value) ? get_object_vars($value) : $value;
-        foreach (array_slice($segments, 0, -1) as $segment) {
-            if (!is_array($node) || !array_key_exists($segment, $node)) {
-                $node = null;
-                break;
-            }
-            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
-        }
-        if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        $path = implode('.', [$property, ...$segments]);
-        $claim = $match[2];
-        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
-        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
-        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
-            return;
-        }
-        // The same for a union whose member's rules already failed below it: `null` for a discriminated
-        // union is `pet.kind` required, and "pet does not match any oneOf branch" beside it said it twice.
-        if (str_starts_with($claim, 'does not match any ') && $validator->errors()->has($path . '.*')) {
-            return;
-        }
-
-        $rule = match ($claim) {
-            'is required' => 'present',
-            'must be of type integer' => 'integer',
-            'must be of type number' => 'numeric',
-            'must be of type string' => 'string',
-            'must be of type boolean' => 'boolean',
-            'must be of type array' => 'list',
-            'must be of type object' => 'array',
-            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
-        };
-
-        if ($rule !== null) {
-            $validator->addFailure($path, $rule);
-
-            return;
-        }
-
-        $validator->errors()->add($path, self::openApiMessage($error));
     }
 }
 
@@ -501,29 +307,10 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
-use stdClass;
 
-use function array_key_exists;
-use function array_map;
-use function array_shift;
-use function array_slice;
-use function get_object_vars;
-use function implode;
 use function is_array;
-use function is_bool;
-use function is_finite;
-use function is_float;
 use function is_object;
-use function is_string;
 use function json_decode;
-use function preg_match;
-use function preg_match_all;
-use function preg_split;
-use function property_exists;
-use function str_replace;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -608,7 +395,7 @@ final class Frame extends Data
     public static function rules(): array
     {
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
             'material' => [self::openApiWireJudgeRule('material')],
@@ -645,208 +432,32 @@ final class Frame extends Data
     }
 
     /**
-     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
-     * index of an array and every key of a map.
-     *
-     * @var array<string, string>
-     */
-    private const array OPENAPI_SCALAR_PATHS = [
-        'border' => 'integer',
-    ];
-
-    /**
-     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
-     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
-     * raw payload the validator already holds.
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
      */
     public static function withValidator(Validator $validator): void
     {
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
         });
-    }
-
-    /**
-     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
-     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
-     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
-     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertNoBooleanNumbers(Validator $validator): void
-    {
-        /** @var array<array-key, mixed> $data */
-        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
-            if ($type === 'boolean') {
-                continue;
-            }
-
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
-                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
-                // JSON encoder can write back.
-                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
-     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
-     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
-     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
-    {
-        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
-                if ($lenient && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
-                }
-            }
-        }
-    }
-
-    /**
-     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
-     *
-     * @param array<int, string> $segments
-     * @return array<string, mixed>
-     */
-    private static function rawNodesAt(mixed $node, array $segments, string $path): array
-    {
-        if ($segments === []) {
-            return [$path => $node];
-        }
-
-        $segment = array_shift($segments);
-        if ($segment === '*') {
-            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
-            if ($node instanceof stdClass) {
-                $node = get_object_vars($node);
-            }
-            if (!is_array($node)) {
-                return [];
-            }
-
-            $found = [];
-            foreach ($node as $index => $item) {
-                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
-                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
-                    $found[$deepPath] = $deepNode;
-                }
-            }
-
-            return $found;
-        }
-
-        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
-            return [];
-        }
-
-        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
-    }
-
-    /**
-     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
-     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
-     *
-     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
-     * reported AS that rule, so it reads like the rest of the error bag and the application's
-     * translations apply. Anything else keeps the interpreter's sentence.
-     *
-     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
-     * a field of the request, so that message stays on the property with its own sentence.
-     */
-    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
-    {
-        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
-        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
-        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
-        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
-        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
-        $node = is_object($value) ? get_object_vars($value) : $value;
-        foreach (array_slice($segments, 0, -1) as $segment) {
-            if (!is_array($node) || !array_key_exists($segment, $node)) {
-                $node = null;
-                break;
-            }
-            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
-        }
-        if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        $path = implode('.', [$property, ...$segments]);
-        $claim = $match[2];
-        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
-        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
-        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
-            return;
-        }
-        // The same for a union whose member's rules already failed below it: `null` for a discriminated
-        // union is `pet.kind` required, and "pet does not match any oneOf branch" beside it said it twice.
-        if (str_starts_with($claim, 'does not match any ') && $validator->errors()->has($path . '.*')) {
-            return;
-        }
-
-        $rule = match ($claim) {
-            'is required' => 'present',
-            'must be of type integer' => 'integer',
-            'must be of type number' => 'numeric',
-            'must be of type string' => 'string',
-            'must be of type boolean' => 'boolean',
-            'must be of type array' => 'list',
-            'must be of type object' => 'array',
-            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
-        };
-
-        if ($rule !== null) {
-            $validator->addFailure($path, $rule);
-
-            return;
-        }
-
-        $validator->errors()->add($path, self::openApiMessage($error));
     }
 }
 
@@ -894,34 +505,14 @@ use Spatie\LaravelData\Support\Transformation\TransformationContextFactory;
 use stdClass;
 
 use function array_column;
-use function array_key_exists;
-use function array_last;
-use function array_map;
 use function array_merge;
 use function array_replace;
-use function array_shift;
-use function array_slice;
-use function explode;
-use function get_object_vars;
-use function implode;
 use function in_array;
 use function is_array;
-use function is_bool;
-use function is_finite;
-use function is_float;
 use function is_iterable;
 use function is_object;
-use function is_string;
 use function json_decode;
-use function preg_match;
-use function preg_match_all;
-use function preg_split;
-use function property_exists;
 use function sprintf;
-use function str_replace;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1353,7 +944,7 @@ final class Gallery extends Data
     public static function rules(): array
     {
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
             'title' => [self::openApiWireJudgeRule('title')],
@@ -1367,28 +958,6 @@ final class Gallery extends Data
             'shade' => ['sometimes'],
             'frameSize' => ['sometimes'],
             'pebbles' => ['sometimes'],
-        ];
-    }
-
-    /**
-     * What the nested DTOs below this class's properties add to its validation — their dotted rules and
-     * the paths whose wire shape is checked — asked of each nested class rather than written out here.
-     *
-     * @return array{rules: array<string, array<int, mixed>>, objectPaths: array<int, string>, scalarPaths: array<string, string>}
-     */
-    private static function openApiNestedParts(): array
-    {
-        $parts = [
-            Frame::openApiNestedValidation('frame', [self::class]),
-            Circle::openApiNestedValidation('exhibits.*', [self::class]),
-            Palette::openApiNestedValidation('palette', [self::class]),
-            Pebble::openApiNestedValidation('pebbles.*', [self::class]),
-        ];
-
-        return [
-            'rules' => array_replace(...array_column($parts, 'rules')),
-            'objectPaths' => array_merge(...array_column($parts, 'objectPaths')),
-            'scalarPaths' => array_replace(...array_column($parts, 'scalarPaths')),
         ];
     }
 
@@ -1451,259 +1020,32 @@ final class Gallery extends Data
     }
 
     /**
-     * Paths whose schema is `type: object`. A `*` segment matches every index of an array.
-     *
-     * @var array<int, string>
-     */
-    private const array OPENAPI_OBJECT_PATHS = [
-        'featured',
-        'frame',
-        'exhibits.*',
-        'palette',
-        'pebbles.*',
-    ];
-
-    /**
-     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
-     * index of an array and every key of a map.
-     *
-     * @var array<string, string>
-     */
-    private const array OPENAPI_SCALAR_PATHS = [
-        'size' => 'integer',
-        'frameSize' => 'integer',
-    ];
-
-    /**
-     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
-     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
-     * raw payload the validator already holds.
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
-     *
-     * One check needs the UNDECODED body, because `type: object` versus `type: array` is a property of
-     * the wire shape that PHP loses — a JSON object keyed 0..n-1 and a JSON array decode to the same
-     * list. Only the request still has those bytes, so on a `validateAndCreate($array)` call, where
-     * there is no request, that single check is skipped and everything else still runs.
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
      */
     public static function withValidator(Validator $validator): void
     {
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
         });
-    }
-
-    /**
-     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
-     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
-     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
-     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertNoBooleanNumbers(Validator $validator): void
-    {
-        /** @var array<array-key, mixed> $data */
-        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-        foreach (array_replace(self::OPENAPI_SCALAR_PATHS, self::openApiNestedParts()['scalarPaths']) as $path => $type) {
-            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
-            if ($type === 'boolean') {
-                continue;
-            }
-
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
-                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
-                // JSON encoder can write back.
-                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every `type: object` path the raw body sent as a JSON array.
-     */
-    private static function assertRawObjectShapes(Validator $validator, string $rawJson): void
-    {
-        // Decoded WITHOUT the assoc flag on purpose: that is what keeps a JSON object apart from a
-        // JSON array. Laravel's own `$validator->getData()` cannot answer this question.
-        $decoded = json_decode($rawJson, false);
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (self::OPENAPI_OBJECT_PATHS as $path) {
-            foreach (self::rawNodesAt($decoded, explode('.', (string)$path), '') as $foundPath => $node) {
-                // `[]` is let through: it is how PHP encodes an empty array, `json_encode([])`, so every
-                // PHP client sends it for an empty object. A non-empty list is no object.
-                if (is_array($node) && $node !== []) {
-                    $validator->errors()->add($foundPath, sprintf('%s expects object, got array.', $foundPath));
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
-     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
-     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
-     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
-    {
-        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (array_replace(self::OPENAPI_SCALAR_PATHS, self::openApiNestedParts()['scalarPaths']) as $path => $type) {
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
-                if ($lenient && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
-                }
-            }
-        }
-    }
-
-    /**
-     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
-     *
-     * @param array<int, string> $segments
-     * @return array<string, mixed>
-     */
-    private static function rawNodesAt(mixed $node, array $segments, string $path): array
-    {
-        if ($segments === []) {
-            return [$path => $node];
-        }
-
-        $segment = array_shift($segments);
-        if ($segment === '*') {
-            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
-            if ($node instanceof stdClass) {
-                $node = get_object_vars($node);
-            }
-            if (!is_array($node)) {
-                return [];
-            }
-
-            $found = [];
-            foreach ($node as $index => $item) {
-                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
-                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
-                    $found[$deepPath] = $deepNode;
-                }
-            }
-
-            return $found;
-        }
-
-        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
-            return [];
-        }
-
-        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
-    }
-
-    /**
-     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
-     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
-     *
-     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
-     * reported AS that rule, so it reads like the rest of the error bag and the application's
-     * translations apply. Anything else keeps the interpreter's sentence.
-     *
-     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
-     * a field of the request, so that message stays on the property with its own sentence.
-     */
-    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
-    {
-        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
-        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
-        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
-        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
-        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
-        $node = is_object($value) ? get_object_vars($value) : $value;
-        foreach (array_slice($segments, 0, -1) as $segment) {
-            if (!is_array($node) || !array_key_exists($segment, $node)) {
-                $node = null;
-                break;
-            }
-            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
-        }
-        if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        $path = implode('.', [$property, ...$segments]);
-        $claim = $match[2];
-        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
-        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
-        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
-            return;
-        }
-        // The same for a union whose member's rules already failed below it: `null` for a discriminated
-        // union is `pet.kind` required, and "pet does not match any oneOf branch" beside it said it twice.
-        if (str_starts_with($claim, 'does not match any ') && $validator->errors()->has($path . '.*')) {
-            return;
-        }
-
-        // Every JSON object of the raw body reached the interpreter as a `\stdClass`: an array refused for
-        // `object` is the JSON array it was, and is reported the way the raw shape check reports one.
-        $leaf = $segments === [] ? $value : ($node[array_last($segments)] ?? null);
-        if ($claim === 'must be of type object' && is_array($leaf)) {
-            $validator->errors()->add($path, sprintf('%s expects object, got array.', $path));
-
-            return;
-        }
-
-        $rule = match ($claim) {
-            'is required' => 'present',
-            'must be of type integer' => 'integer',
-            'must be of type number' => 'numeric',
-            'must be of type string' => 'string',
-            'must be of type boolean' => 'boolean',
-            'must be of type array' => 'list',
-            'must be of type object' => 'array',
-            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
-        };
-
-        if ($rule !== null) {
-            $validator->addFailure($path, $rule);
-
-            return;
-        }
-
-        $validator->errors()->add($path, self::openApiMessage($error));
     }
 }
 
@@ -1726,6 +1068,7 @@ use Spatie\LaravelData\Support\DataConfig;
 use stdClass;
 
 use function array_any;
+use function array_is_list;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -1856,6 +1199,31 @@ trait OpenApiLaravelDataWireFormat
     }
 
     /**
+     * The validator's data as the JSON it stands for, the value the wire schema judges (5.0). The values are
+     * the validator's — what `validated()` hands the builder: a query key `Request::all()` merged in, a string
+     * middleware trimmed or turned into `null` — and the raw body only says which of its arrays were JSON
+     * objects: one it sent as an object is a `\stdClass`, one it sent as an array a list. An array the body did
+     * not send (a query key) is an object when its keys are not `0..n-1`, a list when they are.
+     */
+    private static function openApiJudgedData(mixed $data, mixed $raw): mixed
+    {
+        if (!is_array($data)) {
+            return $data;
+        }
+        $rawMembers = match (true) {
+            $raw instanceof stdClass => get_object_vars($raw),
+            is_array($raw) => $raw,
+            default => [],
+        };
+        $judged = [];
+        foreach ($data as $key => $member) {
+            $judged[$key] = self::openApiJudgedData($member, $rawMembers[$key] ?? null);
+        }
+
+        return $raw instanceof stdClass || !array_is_list($data) ? (object)$judged : $judged;
+    }
+
+    /**
      * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
      * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
      */
@@ -1954,8 +1322,12 @@ trait OpenApiLaravelDataWireFormat
      * empty body `{}` — or one whose keys a response echoed — passed for the response's own data, and its
      * nested objects were judged as JSON arrays: `author expects object, got array`, `does not match any
      * oneOf branch (expected object or null, got object)`.
+     *
+     * `$shapesOnly`: a value of the body may differ from the validator's in its scalars — middleware
+     * (`TrimStrings`, `ConvertEmptyStringsToNull`) rewrites the input but not the body — as long as it has
+     * the same keys at every depth. The body then only says which arrays were JSON objects.
      */
-    private static function openApiRawRequestBody(Validator $validator): ?string
+    private static function openApiRawRequestBody(Validator $validator, bool $shapesOnly = false): ?string
     {
         $container = Container::getInstance();
         if (!$container->bound('request')) {
@@ -1985,7 +1357,7 @@ trait OpenApiLaravelDataWireFormat
                 $copies[$property->name] = true;
             }
         }
-        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
+        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || ($shapesOnly ? !self::openApiSameJsonKeys($data[$key], $value) : $data[$key] != $value))) {
             return null;
         }
         $route = $request->route();
@@ -1995,6 +1367,27 @@ trait OpenApiLaravelDataWireFormat
         }
 
         return $content;
+    }
+
+    /**
+     * Whether a value of the validator's data has the keys a value of the body has, at every depth — its
+     * scalars may differ.
+     */
+    private static function openApiSameJsonKeys(mixed $data, mixed $body): bool
+    {
+        if (!is_array($body)) {
+            return !is_array($data);
+        }
+        if (!is_array($data) || array_keys($data) !== array_keys($body)) {
+            return false;
+        }
+        foreach ($body as $key => $member) {
+            if (!self::openApiSameJsonKeys($data[$key], $member)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -4302,29 +3695,10 @@ namespace GoldenCorpus;
 use Illuminate\Validation\Validator;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
-use stdClass;
 
-use function array_key_exists;
-use function array_map;
-use function array_shift;
-use function array_slice;
-use function get_object_vars;
-use function implode;
 use function is_array;
-use function is_bool;
-use function is_finite;
-use function is_float;
 use function is_object;
-use function is_string;
 use function json_decode;
-use function preg_match;
-use function preg_match_all;
-use function preg_split;
-use function property_exists;
-use function str_replace;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -4389,7 +3763,7 @@ final class Pebble extends Data
     public static function rules(): array
     {
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
             'size' => [self::openApiWireJudgeRule('size')],
@@ -4422,208 +3796,32 @@ final class Pebble extends Data
     }
 
     /**
-     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
-     * index of an array and every key of a map.
-     *
-     * @var array<string, string>
-     */
-    private const array OPENAPI_SCALAR_PATHS = [
-        'size' => 'integer',
-    ];
-
-    /**
-     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
-     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
-     * raw payload the validator already holds.
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
      */
     public static function withValidator(Validator $validator): void
     {
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
         });
-    }
-
-    /**
-     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
-     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
-     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
-     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertNoBooleanNumbers(Validator $validator): void
-    {
-        /** @var array<array-key, mixed> $data */
-        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
-            if ($type === 'boolean') {
-                continue;
-            }
-
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
-                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
-                // JSON encoder can write back.
-                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
-     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
-     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
-     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
-    {
-        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
-                if ($lenient && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
-                }
-            }
-        }
-    }
-
-    /**
-     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
-     *
-     * @param array<int, string> $segments
-     * @return array<string, mixed>
-     */
-    private static function rawNodesAt(mixed $node, array $segments, string $path): array
-    {
-        if ($segments === []) {
-            return [$path => $node];
-        }
-
-        $segment = array_shift($segments);
-        if ($segment === '*') {
-            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
-            if ($node instanceof stdClass) {
-                $node = get_object_vars($node);
-            }
-            if (!is_array($node)) {
-                return [];
-            }
-
-            $found = [];
-            foreach ($node as $index => $item) {
-                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
-                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
-                    $found[$deepPath] = $deepNode;
-                }
-            }
-
-            return $found;
-        }
-
-        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
-            return [];
-        }
-
-        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
-    }
-
-    /**
-     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
-     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
-     *
-     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
-     * reported AS that rule, so it reads like the rest of the error bag and the application's
-     * translations apply. Anything else keeps the interpreter's sentence.
-     *
-     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
-     * a field of the request, so that message stays on the property with its own sentence.
-     */
-    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
-    {
-        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
-        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
-        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
-        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
-        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
-        $node = is_object($value) ? get_object_vars($value) : $value;
-        foreach (array_slice($segments, 0, -1) as $segment) {
-            if (!is_array($node) || !array_key_exists($segment, $node)) {
-                $node = null;
-                break;
-            }
-            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
-        }
-        if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        $path = implode('.', [$property, ...$segments]);
-        $claim = $match[2];
-        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
-        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
-        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
-            return;
-        }
-        // The same for a union whose member's rules already failed below it: `null` for a discriminated
-        // union is `pet.kind` required, and "pet does not match any oneOf branch" beside it said it twice.
-        if (str_starts_with($claim, 'does not match any ') && $validator->errors()->has($path . '.*')) {
-            return;
-        }
-
-        $rule = match ($claim) {
-            'is required' => 'present',
-            'must be of type integer' => 'integer',
-            'must be of type number' => 'numeric',
-            'must be of type string' => 'string',
-            'must be of type boolean' => 'boolean',
-            'must be of type array' => 'list',
-            'must be of type object' => 'array',
-            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
-        };
-
-        if ($rule !== null) {
-            $validator->addFailure($path, $rule);
-
-            return;
-        }
-
-        $validator->errors()->add($path, self::openApiMessage($error));
     }
 }
 
@@ -4816,6 +4014,7 @@ use Spatie\LaravelData\Support\DataConfig;
 use stdClass;
 
 use function array_any;
+use function array_is_list;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -4946,6 +4145,31 @@ trait OpenApiLaravelDataWireFormat
     }
 
     /**
+     * The validator's data as the JSON it stands for, the value the wire schema judges (5.0). The values are
+     * the validator's — what `validated()` hands the builder: a query key `Request::all()` merged in, a string
+     * middleware trimmed or turned into `null` — and the raw body only says which of its arrays were JSON
+     * objects: one it sent as an object is a `\stdClass`, one it sent as an array a list. An array the body did
+     * not send (a query key) is an object when its keys are not `0..n-1`, a list when they are.
+     */
+    private static function openApiJudgedData(mixed $data, mixed $raw): mixed
+    {
+        if (!is_array($data)) {
+            return $data;
+        }
+        $rawMembers = match (true) {
+            $raw instanceof stdClass => get_object_vars($raw),
+            is_array($raw) => $raw,
+            default => [],
+        };
+        $judged = [];
+        foreach ($data as $key => $member) {
+            $judged[$key] = self::openApiJudgedData($member, $rawMembers[$key] ?? null);
+        }
+
+        return $raw instanceof stdClass || !array_is_list($data) ? (object)$judged : $judged;
+    }
+
+    /**
      * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
      * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
      */
@@ -5044,8 +4268,12 @@ trait OpenApiLaravelDataWireFormat
      * empty body `{}` — or one whose keys a response echoed — passed for the response's own data, and its
      * nested objects were judged as JSON arrays: `author expects object, got array`, `does not match any
      * oneOf branch (expected object or null, got object)`.
+     *
+     * `$shapesOnly`: a value of the body may differ from the validator's in its scalars — middleware
+     * (`TrimStrings`, `ConvertEmptyStringsToNull`) rewrites the input but not the body — as long as it has
+     * the same keys at every depth. The body then only says which arrays were JSON objects.
      */
-    private static function openApiRawRequestBody(Validator $validator): ?string
+    private static function openApiRawRequestBody(Validator $validator, bool $shapesOnly = false): ?string
     {
         $container = Container::getInstance();
         if (!$container->bound('request')) {
@@ -5075,7 +4303,7 @@ trait OpenApiLaravelDataWireFormat
                 $copies[$property->name] = true;
             }
         }
-        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
+        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || ($shapesOnly ? !self::openApiSameJsonKeys($data[$key], $value) : $data[$key] != $value))) {
             return null;
         }
         $route = $request->route();
@@ -5085,6 +4313,27 @@ trait OpenApiLaravelDataWireFormat
         }
 
         return $content;
+    }
+
+    /**
+     * Whether a value of the validator's data has the keys a value of the body has, at every depth — its
+     * scalars may differ.
+     */
+    private static function openApiSameJsonKeys(mixed $data, mixed $body): bool
+    {
+        if (!is_array($body)) {
+            return !is_array($data);
+        }
+        if (!is_array($data) || array_keys($data) !== array_keys($body)) {
+            return false;
+        }
+        foreach ($body as $key => $member) {
+            if (!self::openApiSameJsonKeys($data[$key], $member)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -7393,29 +6642,10 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
-use stdClass;
 
-use function array_key_exists;
-use function array_map;
-use function array_shift;
-use function array_slice;
-use function get_object_vars;
-use function implode;
 use function is_array;
-use function is_bool;
-use function is_finite;
-use function is_float;
 use function is_object;
-use function is_string;
 use function json_decode;
-use function preg_match;
-use function preg_match_all;
-use function preg_split;
-use function property_exists;
-use function str_replace;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -7514,7 +6744,7 @@ final class Palette extends Data
     public static function rules(): array
     {
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
             'primary' => [self::openApiWireJudgeRule('primary')],
@@ -7552,208 +6782,32 @@ final class Palette extends Data
     }
 
     /**
-     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
-     * index of an array and every key of a map.
-     *
-     * @var array<string, string>
-     */
-    private const array OPENAPI_SCALAR_PATHS = [
-        'swatchSize' => 'integer',
-    ];
-
-    /**
-     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
-     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
-     * raw payload the validator already holds.
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
      */
     public static function withValidator(Validator $validator): void
     {
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
         });
-    }
-
-    /**
-     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
-     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
-     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
-     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertNoBooleanNumbers(Validator $validator): void
-    {
-        /** @var array<array-key, mixed> $data */
-        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
-            if ($type === 'boolean') {
-                continue;
-            }
-
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
-                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
-                // JSON encoder can write back.
-                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
-     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
-     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
-     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
-    {
-        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
-                if ($lenient && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
-                }
-            }
-        }
-    }
-
-    /**
-     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
-     *
-     * @param array<int, string> $segments
-     * @return array<string, mixed>
-     */
-    private static function rawNodesAt(mixed $node, array $segments, string $path): array
-    {
-        if ($segments === []) {
-            return [$path => $node];
-        }
-
-        $segment = array_shift($segments);
-        if ($segment === '*') {
-            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
-            if ($node instanceof stdClass) {
-                $node = get_object_vars($node);
-            }
-            if (!is_array($node)) {
-                return [];
-            }
-
-            $found = [];
-            foreach ($node as $index => $item) {
-                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
-                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
-                    $found[$deepPath] = $deepNode;
-                }
-            }
-
-            return $found;
-        }
-
-        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
-            return [];
-        }
-
-        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
-    }
-
-    /**
-     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
-     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
-     *
-     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
-     * reported AS that rule, so it reads like the rest of the error bag and the application's
-     * translations apply. Anything else keeps the interpreter's sentence.
-     *
-     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
-     * a field of the request, so that message stays on the property with its own sentence.
-     */
-    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
-    {
-        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
-        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
-        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
-        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
-        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
-        $node = is_object($value) ? get_object_vars($value) : $value;
-        foreach (array_slice($segments, 0, -1) as $segment) {
-            if (!is_array($node) || !array_key_exists($segment, $node)) {
-                $node = null;
-                break;
-            }
-            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
-        }
-        if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        $path = implode('.', [$property, ...$segments]);
-        $claim = $match[2];
-        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
-        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
-        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
-            return;
-        }
-        // The same for a union whose member's rules already failed below it: `null` for a discriminated
-        // union is `pet.kind` required, and "pet does not match any oneOf branch" beside it said it twice.
-        if (str_starts_with($claim, 'does not match any ') && $validator->errors()->has($path . '.*')) {
-            return;
-        }
-
-        $rule = match ($claim) {
-            'is required' => 'present',
-            'must be of type integer' => 'integer',
-            'must be of type number' => 'numeric',
-            'must be of type string' => 'string',
-            'must be of type boolean' => 'boolean',
-            'must be of type array' => 'list',
-            'must be of type object' => 'array',
-            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
-        };
-
-        if ($rule !== null) {
-            $validator->addFailure($path, $rule);
-
-            return;
-        }
-
-        $validator->errors()->add($path, self::openApiMessage($error));
     }
 }
 
@@ -7767,29 +6821,11 @@ namespace GoldenCorpus;
 use Illuminate\Validation\Validator;
 use Spatie\LaravelData\Support\Transformation\TransformationContext;
 use Spatie\LaravelData\Support\Transformation\TransformationContextFactory;
-use stdClass;
 
 use function array_key_exists;
-use function array_map;
-use function array_shift;
-use function array_slice;
-use function get_object_vars;
-use function implode;
 use function is_array;
-use function is_bool;
-use function is_finite;
-use function is_float;
 use function is_object;
-use function is_string;
 use function json_decode;
-use function preg_match;
-use function preg_match_all;
-use function preg_split;
-use function property_exists;
-use function str_replace;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -7883,7 +6919,7 @@ final class Square extends Shape
     public static function rules(): array
     {
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
             'kind' => [self::openApiWireJudgeRule('kind')],
@@ -7918,207 +6954,31 @@ final class Square extends Shape
     }
 
     /**
-     * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
-     * index of an array and every key of a map.
-     *
-     * @var array<string, string>
-     */
-    private const array OPENAPI_SCALAR_PATHS = [
-        'side' => 'integer',
-    ];
-
-    /**
-     * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
-     * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
-     * raw payload the validator already holds.
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-     * own `withValidator()` run, which is why every check above is flattened to a path from the root.
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
      */
     public static function withValidator(Validator $validator): void
     {
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
         });
-    }
-
-    /**
-     * Adds an error for every integer or number path that holds a boolean. Laravel's `integer` rule reads
-     * `true` through `filter_var()` as 1, so it passed, and laravel-data then cast it to 1 or stored it
-     * as `true` in an `array<int>`. Read from the validator's data, not the raw body: a boolean is still
-     * a boolean once decoded, so `validateAndCreate($array)` is covered too. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertNoBooleanNumbers(Validator $validator): void
-    {
-        /** @var array<array-key, mixed> $data */
-        $data = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // A nested class reports its boolean paths too; a boolean there is what the schema asks for.
-            if ($type === 'boolean') {
-                continue;
-            }
-
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::openApiDataNodesAt($data, $segments, '') as $foundPath => $node) {
-                // A number past the float range (`1e400`) decodes to INF, which `numeric` takes and no
-                // JSON encoder can write back.
-                if ((is_bool($node) || (is_float($node) && !is_finite($node))) && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : 'integer');
-                }
-            }
-        }
-    }
-
-    /**
-     * Adds an error for every integer, number or boolean path the raw JSON body sent as a string, a boolean
-     * path it sent as 0 or 1, or a number path it sent as a boolean — values Laravel's `boolean` and
-     * `numeric` let through, and a JSON body never means. Nothing is checked without a JSON body: a form
-     * field or a query parameter arrives as a string, and `"1"` there IS a boolean. A path a rule already
-     * failed is left alone, so one mistake is reported once.
-     */
-    private static function assertRawScalarTypes(Validator $validator, ?string $rawJson): void
-    {
-        $decoded = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
-        if (!$decoded instanceof stdClass) {
-            return;
-        }
-
-        foreach (self::OPENAPI_SCALAR_PATHS as $path => $type) {
-            // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
-            $segments = str_replace('\\.', '.', preg_split('/(?<!\\\\)\\./', (string)$path) ?: []);
-            foreach (self::rawNodesAt($decoded, $segments, '') as $foundPath => $node) {
-                $lenient = is_string($node) || ($type === 'boolean' ? $node === 0 || $node === 1 : is_bool($node));
-                if ($lenient && !$validator->errors()->has($foundPath)) {
-                    $validator->addFailure($foundPath, $type === 'number' ? 'numeric' : $type);
-                }
-            }
-        }
-    }
-
-    /**
-     * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
-     *
-     * @param array<int, string> $segments
-     * @return array<string, mixed>
-     */
-    private static function rawNodesAt(mixed $node, array $segments, string $path): array
-    {
-        if ($segments === []) {
-            return [$path => $node];
-        }
-
-        $segment = array_shift($segments);
-        if ($segment === '*') {
-            // `*` stands for both an array index and a map key, so a JSON object node is walked too.
-            if ($node instanceof stdClass) {
-                $node = get_object_vars($node);
-            }
-            if (!is_array($node)) {
-                return [];
-            }
-
-            $found = [];
-            foreach ($node as $index => $item) {
-                $itemPath = $path === '' ? (string)$index : $path . '.' . $index;
-                foreach (self::rawNodesAt($item, $segments, $itemPath) as $deepPath => $deepNode) {
-                    $found[$deepPath] = $deepNode;
-                }
-            }
-
-            return $found;
-        }
-
-        if (!$node instanceof stdClass || !property_exists($node, $segment)) {
-            return [];
-        }
-
-        return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
-    }
-
-    /**
-     * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
-     * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
-     *
-     * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
-     * reported AS that rule, so it reads like the rest of the error bag and the application's
-     * translations apply. Anything else keeps the interpreter's sentence.
-     *
-     * A path the payload does not lead along — one into a JSON string's decoded `contentSchema` — is not
-     * a field of the request, so that message stays on the property with its own sentence.
-     */
-    private static function addOpenApiFieldError(Validator $validator, string $property, mixed $value, string $error): void
-    {
-        // `shape.radius is required`, `levels[0] must be one of: 1, 2`: the deeper segments, then the claim.
-        $rest = str_starts_with($error, $property) ? substr($error, strlen($property)) : '';
-        if (preg_match('/^((?:\.[^ .\[]+|\[\d+\])*) (.+)$/s', $rest, $match) !== 1) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[1], $found, PREG_SET_ORDER);
-        $segments = array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $found);
-        // An empty JSON object reaches here as the `\stdClass` it was put back as: walked like the array.
-        $node = is_object($value) ? get_object_vars($value) : $value;
-        foreach (array_slice($segments, 0, -1) as $segment) {
-            if (!is_array($node) || !array_key_exists($segment, $node)) {
-                $node = null;
-                break;
-            }
-            $node = is_object($node[$segment]) ? get_object_vars($node[$segment]) : $node[$segment];
-        }
-        if ($segments !== [] && !is_array($node)) {
-            $validator->errors()->add($property, self::openApiMessage($error));
-
-            return;
-        }
-
-        $path = implode('.', [$property, ...$segments]);
-        $claim = $match[2];
-        // A field a rule has already failed — `kind` of a discriminated value carries `Rule::enum()`,
-        // a union that holds a scalar branch carries `array` — is one mistake, reported once.
-        if ($validator->errors()->has($path) && ($segments !== [] || str_starts_with($claim, 'does not match any '))) {
-            return;
-        }
-        // The same for a union whose member's rules already failed below it: `null` for a discriminated
-        // union is `pet.kind` required, and "pet does not match any oneOf branch" beside it said it twice.
-        if (str_starts_with($claim, 'does not match any ') && $validator->errors()->has($path . '.*')) {
-            return;
-        }
-
-        $rule = match ($claim) {
-            'is required' => 'present',
-            'must be of type integer' => 'integer',
-            'must be of type number' => 'numeric',
-            'must be of type string' => 'string',
-            'must be of type boolean' => 'boolean',
-            'must be of type array' => 'list',
-            'must be of type object' => 'array',
-            default => str_starts_with($claim, 'must be one of: ') ? 'enum' : null,
-        };
-
-        if ($rule !== null) {
-            $validator->addFailure($path, $rule);
-
-            return;
-        }
-
-        $validator->errors()->add($path, self::openApiMessage($error));
     }
 }
