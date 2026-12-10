@@ -497,7 +497,13 @@ final class InterpreterOracleTest extends TestCase
             openApi: [
                 'openapi' => '3.1.0',
                 'info' => ['title' => 'T', 'version' => '1'],
-                'paths' => [],
+                // The wire validator is written for a JSON request body only.
+                'paths' => $mode === 'wire'
+                    ? ['/toys' => ['post' => [
+                        'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Toy']]]],
+                        'responses' => ['200' => ['description' => 'ok']],
+                    ]]]
+                    : [],
                 'components' => ['schemas' => [
                     // A union of scalars: no framework spells `oneOf`, so the class needs the trait.
                     'Toy' => ['type' => 'object', 'properties' => ['size' => ['oneOf' => [['type' => 'string'], ['type' => 'integer']]]]],

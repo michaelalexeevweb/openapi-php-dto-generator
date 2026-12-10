@@ -396,21 +396,29 @@ PHP,
      * which hands both to the namespace's `OpenApiWireValidator` — recorded for the class being rendered, so
      * the validator is written beside it (or once into `--traits-directory`).
      *
+     * A class no operation takes as its JSON request body — a nested object, a response — keeps the constant
+     * alone: another schema names it there (`x-php-schema-of`), and nothing judges it as a body.
+     *
      * @param array<string, mixed>|bool $wireSchema
      */
-    public function wireValidationMembers(array|bool $wireSchema): string
+    public function wireValidationMembers(array|bool $wireSchema, bool $isRequestBody): string
     {
         $wireLiteral = is_array($wireSchema)
             ? $this->renderPhpArrayLiteral($this->expandBooleanSubschemasForInterpreter($wireSchema), 1)
             : ($wireSchema ? 'true' : 'false');
-        $this->renderedClassTraits[self::WIRE_VALIDATOR_NAME] = true;
         $validator = $this->config->traitsPlacement === null
             ? self::WIRE_VALIDATOR_NAME
             : '\\' . $this->config->traitsPlacement['namespace'] . '\\' . self::WIRE_VALIDATOR_NAME;
 
-        return "    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
+        $constant = "    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
             . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
-            . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ";\n\n"
+            . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ';';
+        if (!$isRequestBody) {
+            return $constant;
+        }
+        $this->renderedClassTraits[self::WIRE_VALIDATOR_NAME] = true;
+
+        return $constant . "\n\n"
             . "    /**\n     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check\n"
             . "     * to run BEFORE the framework builds this class (README: \"Judging the body as the client sent it\").\n"
             . "     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.\n     *\n"

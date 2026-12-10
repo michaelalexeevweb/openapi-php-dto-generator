@@ -93,6 +93,18 @@ final class WireSchema
                 && !str_contains((string)json_encode($this->run->dtoSchemas[$className]['properties'] ?? []), '"format":"binary"'));
     }
 
+    /**
+     * Whether an operation takes `$className` as its JSON request body and the class carries its wire schema:
+     * what a symfony or yii3 DTO gets `validateOpenApiBody()` for.
+     */
+    public function isJsonRequestBody(string $className): bool
+    {
+        $mediaTypes = $this->run->requestBodyMediaTypes[$className] ?? [];
+
+        return array_filter($mediaTypes, static fn(string $mediaType): bool => str_contains($mediaType, 'json')) !== []
+            && $this->judgesTheJsonBodyOf($className);
+    }
+
     /** Keywords that count or name the keys a body sent — which a framework that builds the DTO first never sees. */
     private const array KEY_KEYWORDS = [
         'additionalProperties', 'unevaluatedProperties', 'patternProperties', 'propertyNames',
@@ -110,9 +122,8 @@ final class WireSchema
     public function keyKeywordsOfJsonBodies(): array
     {
         $found = [];
-        foreach ($this->run->requestBodyMediaTypes as $className => $mediaTypes) {
-            $isJson = array_filter($mediaTypes, static fn(string $mediaType): bool => str_contains($mediaType, 'json')) !== [];
-            if (!$isJson || !$this->judgesTheJsonBodyOf($className)) {
+        foreach (array_keys($this->run->requestBodyMediaTypes) as $className) {
+            if (!$this->isJsonRequestBody($className)) {
                 continue;
             }
             $keywords = [];

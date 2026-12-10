@@ -1,4 +1,4 @@
-# symfony mode — 103 files, 17921 lines
+# symfony mode — 103 files, 17115 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -197,19 +197,6 @@ final class Animal2AnyOf4 implements Animal2
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'test2' => ['test2', null],
@@ -265,19 +252,6 @@ final class AnimalOneOf3 implements Animal
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'test' => ['test', null],
@@ -332,19 +306,6 @@ final class ApiTest2403
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -594,19 +555,6 @@ final class ApiTest403
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -1136,19 +1084,6 @@ final class ApiTestJobs200
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'accepted' => ['accepted', null],
@@ -1206,19 +1141,6 @@ final class ApiTestJobs404
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'reason' => ['reason', null],
@@ -1275,19 +1197,6 @@ final class ApiTestJobsDefault
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -1418,19 +1327,6 @@ final class ApiTestLegacy200
         ],
         'deprecated' => true,
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -1803,19 +1699,6 @@ final class ApiTestRepresentations200
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'ok' => ['ok', null],
@@ -1872,19 +1755,6 @@ final class ApiTestRepresentations200Csv
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -2013,19 +1883,6 @@ final class ApiTestRepresentationsPostRequestForm
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'field' => ['field', null],
@@ -2082,19 +1939,6 @@ final class ApiTestRepresentationsPostRequestXml
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -2699,19 +2543,6 @@ final class ApiTestSerializationGetQueryParamsFilter
         'x-parameter-allow-reserved' => false,
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
@@ -3234,19 +3065,6 @@ final class ApplicatorRefs
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -3870,19 +3688,6 @@ final class ApplicatorRefsConditional
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'label' => ['label', 'isLabelProvided'],
@@ -3994,19 +3799,6 @@ final class ApplicatorRefsKeyed
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'trigger' => ['trigger', 'isTriggerProvided'],
@@ -4114,19 +3906,6 @@ final class ApplicatorRefsPoisonedKey
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -4252,19 +4031,6 @@ final class AwkwardNames
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -4555,19 +4321,6 @@ final class Cat implements Animal, Animal2
         'type' => 'object',
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
 
@@ -4647,19 +4400,6 @@ final class ChainLink
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -4785,19 +4525,6 @@ final class ChainMiddle
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'links' => ['list<object>', null],
@@ -4875,19 +4602,6 @@ final class ChainTag
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'label' => ['label', null],
@@ -4947,19 +4661,6 @@ final class Circle implements Shape, MountShape
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -5061,19 +4762,6 @@ final class ContainerAliases
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -5417,19 +5105,6 @@ final class Containers
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'datesByDay' => ['object', 'formatOpenApiDate'],
@@ -5706,19 +5381,6 @@ final class CountMap
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     private const array OPENAPI_PAYLOAD = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -5820,19 +5482,6 @@ final class Discriminator1 implements Discriminator
         ],
         'type' => 'object',
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -5948,19 +5597,6 @@ final class Discriminator2 implements Discriminator
         ],
         'type' => 'object',
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -6082,19 +5718,6 @@ final class Dog implements Animal, Animal2
         'type' => 'object',
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
 
@@ -6171,19 +5794,6 @@ final class Dog2 implements Animal2
         ],
         'type' => 'object',
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -6276,19 +5886,6 @@ final class Easel
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'frame' => ['frame', null],
@@ -6375,19 +5972,6 @@ final class EaselMargin
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -6481,19 +6065,6 @@ final class FileRequest
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -6595,19 +6166,6 @@ final class ItemBounds
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -6870,19 +6428,6 @@ final class Keepsake
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -7303,19 +6848,6 @@ final class MedleyTally
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     private const array OPENAPI_PAYLOAD = [];
 
     private const array OPENAPI_VALIDATION_CONSTRAINTS = [
@@ -7522,19 +7054,6 @@ final class Mount
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -8030,19 +7549,6 @@ final class MountMarksValueOneOf1
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'width' => ['width', null],
@@ -8099,19 +7605,6 @@ final class MountMarksValueOneOf2
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -8190,19 +7683,6 @@ final class MountTileOneOf1
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'width' => ['width', null],
@@ -8259,19 +7739,6 @@ final class MountTileOneOf2
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -8534,19 +8001,6 @@ final class NestedContainers
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -9141,19 +8595,6 @@ final class NullableContainerValues
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'mapOfNullable' => ['object', null],
@@ -9400,19 +8841,6 @@ final class NullableTag
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'id' => ['id', null],
@@ -9512,19 +8940,6 @@ final class ObjectWideRules
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -14360,19 +13775,6 @@ final class Pet
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'name' => ['name', null],
@@ -14444,19 +13846,6 @@ final class ReadOnlyFields
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
@@ -14620,19 +14009,6 @@ final class RetiredShape
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'legacyId' => ['legacyId', null],
@@ -14721,19 +14097,6 @@ final class ShelfBin
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -14843,19 +14206,6 @@ final class ShelfBinValue2
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -15275,19 +14625,6 @@ final class Square implements Shape, MountShape
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'kind' => ['kind', null],
@@ -15416,19 +14753,6 @@ final class Swatch
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -15768,19 +15092,6 @@ final class Tag
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'id' => ['id', null],
@@ -15846,19 +15157,6 @@ final class Test
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -15952,19 +15250,6 @@ final class Test2
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -16187,19 +15472,6 @@ final class Test2UserType
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
@@ -16638,19 +15910,6 @@ final class TreeNode
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
         'children' => ['object', null],
@@ -16985,19 +16244,6 @@ final class UnionUnderContainer
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [
@@ -17524,19 +16770,6 @@ final class UniqueScalars
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [
         'tags' => ['tags', null],
@@ -17670,19 +16903,6 @@ final class User
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
@@ -17956,19 +17176,6 @@ final class User2
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Property => where an empty array of its wire form is a JSON object, and the date formatter of its values. */
     private const array OPENAPI_WIRE_SHAPES = [];
 
@@ -18095,19 +17302,6 @@ final class User2Pet
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */
     private const array OPENAPI_PAYLOAD = [

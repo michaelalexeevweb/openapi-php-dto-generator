@@ -530,7 +530,7 @@ final class Yii3Emitter implements ModeEmitter
             'interpreterTraitUse' => $this->interpreter->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
             'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
-                ? $this->interpreter->wireValidationMembers($this->wire->of($className))
+                ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
                 : '',
             'payloadReadsBlock' => $payloadReads,
             'listShapeBlock' => $listShapeBlock,

@@ -1,4 +1,4 @@
-# yii3 mode — 106 files, 21261 lines
+# yii3 mode — 106 files, 20455 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -217,19 +217,6 @@ final class Animal2AnyOf4 extends AbstractInput implements Animal2, DataSetInter
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'test2' => 'test2',
@@ -333,19 +320,6 @@ final class AnimalOneOf3 extends AbstractInput implements Animal, DataSetInterfa
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'test' => 'test',
@@ -446,19 +420,6 @@ final class ApiTest2403 extends AbstractInput implements DataSetInterface, Rules
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -880,19 +841,6 @@ final class ApiTest403 extends AbstractInput implements DataSetInterface, RulesP
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -1968,19 +1916,6 @@ final class ApiTestJobs200 extends AbstractInput implements DataSetInterface, Ru
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'accepted' => 'accepted',
@@ -2086,19 +2021,6 @@ final class ApiTestJobs404 extends AbstractInput implements DataSetInterface, Ru
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'reason' => 'reason',
@@ -2203,19 +2125,6 @@ final class ApiTestJobsDefault extends AbstractInput implements DataSetInterface
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -2444,19 +2353,6 @@ final class ApiTestLegacy200 extends AbstractInput implements DataSetInterface, 
         ],
         'deprecated' => true,
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -2959,19 +2855,6 @@ final class ApiTestRepresentations200 extends AbstractInput implements DataSetIn
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'ok' => 'ok',
@@ -3076,19 +2959,6 @@ final class ApiTestRepresentations200Csv extends AbstractInput implements DataSe
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -3317,19 +3187,6 @@ final class ApiTestRepresentationsPostRequestForm extends AbstractInput implemen
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'field' => 'field',
@@ -3436,19 +3293,6 @@ final class ApiTestRepresentationsPostRequestXml extends AbstractInput implement
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -4162,19 +4006,6 @@ final class ApiTestSerializationGetQueryParamsFilter extends AbstractInput imple
         'x-parameter-allow-reserved' => false,
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'since' => 'since',
@@ -4821,19 +4652,6 @@ final class ApplicatorRefs extends AbstractInput implements DataSetInterface, Ru
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'mustContain' => 'mustContain',
@@ -5372,19 +5190,6 @@ final class ApplicatorRefsConditional extends AbstractInput implements DataSetIn
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'label' => 'label',
@@ -5511,19 +5316,6 @@ final class ApplicatorRefsKeyed extends AbstractInput implements DataSetInterfac
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'trigger' => 'trigger',
@@ -5646,19 +5438,6 @@ final class ApplicatorRefsPoisonedKey extends AbstractInput implements DataSetIn
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -5806,19 +5585,6 @@ final class AwkwardNames extends AbstractInput implements DataSetInterface, Rule
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -6244,19 +6010,6 @@ final class Cat extends AbstractInput implements Animal, Animal2, DataSetInterfa
         'type' => 'object',
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
 
@@ -6391,19 +6144,6 @@ final class ChainLink extends AbstractInput implements DataSetInterface, RulesPr
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -6547,19 +6287,6 @@ final class ChainMiddle extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'links' => 'links',
@@ -6676,19 +6403,6 @@ final class ChainTag extends AbstractInput implements DataSetInterface, RulesPro
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'label' => 'label',
@@ -6799,19 +6513,6 @@ final class Circle extends AbstractInput implements DataSetInterface, RulesProvi
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -6965,19 +6666,6 @@ final class ContainerAliases extends AbstractInput implements DataSetInterface, 
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -7282,19 +6970,6 @@ final class Containers extends AbstractInput implements DataSetInterface, RulesP
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -7607,19 +7282,6 @@ final class CountMap extends AbstractInput implements DataSetInterface, RulesPro
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
     ];
@@ -7758,19 +7420,6 @@ final class Discriminator1 extends AbstractInput implements Discriminator, DataS
         ],
         'type' => 'object',
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -7951,19 +7600,6 @@ final class Discriminator2 extends AbstractInput implements Discriminator, DataS
         ],
         'type' => 'object',
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -8155,19 +7791,6 @@ final class Dog extends AbstractInput implements Animal, Animal2, DataSetInterfa
         'type' => 'object',
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];
 
@@ -8299,19 +7922,6 @@ final class Dog2 extends AbstractInput implements Animal2, DataSetInterface, Rul
         ],
         'type' => 'object',
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -8457,19 +8067,6 @@ final class Easel extends AbstractInput implements DataSetInterface, RulesProvid
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'frame' => 'frame',
@@ -8601,19 +8198,6 @@ final class EaselMargin extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'width' => 'width',
@@ -8735,19 +8319,6 @@ final class FileRequest extends AbstractInput implements DataSetInterface, Rules
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -8904,19 +8475,6 @@ final class ItemBounds extends AbstractInput implements DataSetInterface, RulesP
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -9170,19 +8728,6 @@ final class Keepsake extends AbstractInput implements DataSetInterface, RulesPro
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -9552,19 +9097,6 @@ final class MedleyTally extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
     ];
@@ -9786,19 +9318,6 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -10246,19 +9765,6 @@ final class MountMarksValueOneOf1 extends AbstractInput implements DataSetInterf
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'width' => 'width',
@@ -10367,19 +9873,6 @@ final class MountMarksValueOneOf2 extends AbstractInput implements DataSetInterf
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -10515,19 +10008,6 @@ final class MountTileOneOf1 extends AbstractInput implements DataSetInterface, R
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'width' => 'width',
@@ -10636,19 +10116,6 @@ final class MountTileOneOf2 extends AbstractInput implements DataSetInterface, R
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -10956,19 +10423,6 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -11593,19 +11047,6 @@ final class NullableContainerValues extends AbstractInput implements DataSetInte
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'listOfNullable' => 'listOfNullable',
@@ -11824,19 +11265,6 @@ final class NullableTag extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'id' => 'id',
@@ -11990,19 +11418,6 @@ final class ObjectWideRules extends AbstractInput implements DataSetInterface, R
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -16997,19 +16412,6 @@ final class Pet extends AbstractInput implements DataSetInterface, RulesProvider
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'name' => 'name',
@@ -17134,19 +16536,6 @@ final class ReadOnlyFields extends AbstractInput implements DataSetInterface, Ru
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -17346,19 +16735,6 @@ final class RetiredShape extends AbstractInput implements DataSetInterface, Rule
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'legacyId' => 'legacyId',
@@ -17502,19 +16878,6 @@ final class ShelfBin extends AbstractInput implements DataSetInterface, RulesPro
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         '1' => 'value1',
@@ -17648,19 +17011,6 @@ final class ShelfBinValue2 extends AbstractInput implements DataSetInterface, Ru
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -18103,19 +17453,6 @@ final class Square extends AbstractInput implements DataSetInterface, RulesProvi
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'kind' => 'kind',
@@ -18299,19 +17636,6 @@ final class Swatch extends AbstractInput implements DataSetInterface, RulesProvi
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -18638,19 +17962,6 @@ final class Tag extends AbstractInput implements DataSetInterface, RulesProvider
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'id' => 'id',
@@ -18775,19 +18086,6 @@ final class Test extends AbstractInput implements DataSetInterface, RulesProvide
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -18933,19 +18231,6 @@ final class Test2 extends AbstractInput implements DataSetInterface, RulesProvid
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -19189,19 +18474,6 @@ final class Test2UserType extends AbstractInput implements DataSetInterface, Rul
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -19761,19 +19033,6 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'label' => 'label',
@@ -20196,19 +19455,6 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -20644,19 +19890,6 @@ final class UniqueScalars extends AbstractInput implements DataSetInterface, Rul
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'tags' => 'tags',
@@ -20828,19 +20061,6 @@ final class User extends AbstractInput implements DataSetInterface, RulesProvide
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -21132,19 +20352,6 @@ final class User2 extends AbstractInput implements DataSetInterface, RulesProvid
         ],
     ];
 
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'id' => 'id',
@@ -21333,19 +20540,6 @@ final class User2Pet extends AbstractInput implements DataSetInterface, RulesPro
             ],
         ],
     ];
-
-    /**
-     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
-     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
-     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
-     *
-     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
-     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
-     */
-    public static function validateOpenApiBody(string $json): array
-    {
-        return OpenApiWireValidator::validate(self::class, $json);
-    }
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [

@@ -71,13 +71,13 @@ final class GenerationHandOffTest extends TestCase
 
     /**
      * The mode, and how many generated helpers `Widget` and `Gadget` need: yii3 enters its validation trait for every class,
-     * and a symfony or yii3 JSON body class calls the wire validator.
+     * and a symfony or yii3 class an operation takes as its JSON body calls the wire validator (none here).
      *
      * @return array<string, array{string, int, int}>
      */
     public static function frameworkModeProvider(): array
     {
-        return ['symfony' => ['symfony', 2, 3], 'laravel' => ['laravel', 2, 2], 'laravel-data' => ['laravel-data', 2, 2], 'yii3' => ['yii3', 3, 3]];
+        return ['symfony' => ['symfony', 1, 2], 'laravel' => ['laravel', 2, 2], 'laravel-data' => ['laravel-data', 2, 2], 'yii3' => ['yii3', 2, 2]];
     }
 
     public function testWarningsAccumulateAndNoneIsReplaced(): void

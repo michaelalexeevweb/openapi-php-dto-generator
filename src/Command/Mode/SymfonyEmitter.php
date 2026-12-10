@@ -603,7 +603,7 @@ final class SymfonyEmitter implements ModeEmitter
                 usesWireFormat: $usesWireFormat,
             ),
             'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
-                ? $this->interpreter->wireValidationMembers($this->wire->of($className))
+                ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
                 : '',
             'validationConstsBlock' => $validationParts['consts'],
             'validationMethodsBlock' => $validationParts['methods'],
