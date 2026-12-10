@@ -306,7 +306,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     {
 {% if judgesWire|default(false) %}
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other rule only carries its key, and the whole value under it, to `validated()`.
         return [
 {% for key in wireRuleKeys %}
@@ -343,7 +343,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 
 {% include 'laravel.nested-validation.php.twig' %}
-{% if objectShapePaths is not empty %}
+{% if objectShapePaths is not empty and not judgesWire|default(false) %}
     /**
      * Paths whose schema is `type: object`. A `*` segment matches every index of an array.
      *
@@ -385,7 +385,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     ];
 
 {% endif %}
-{% if scalarTypePaths is not empty %}
+{% if scalarTypePaths is not empty and not judgesWire|default(false) %}
     /**
      * Paths whose schema is `integer`, `number` or `boolean`, with that type. Laravel's rules for them
      * accept `"5"` and, for a boolean, `0`/`1`/`"0"`/`"1"`; the raw JSON body is checked to refuse those
@@ -401,7 +401,10 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
     /**
-{% if usesInterpreter|default(false) %}
+{% if judgesWire|default(false) %}
+     * The one judge of the payload (5.0): the validator's data against the class's wire schema — every
+     * check the document states — once the rules have carried its keys to `validated()`.
+{% elseif usesInterpreter|default(false) %}
      * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
      * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
      * raw payload the validator already holds.
@@ -428,7 +431,12 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      *     {{ className }}::withValidator($validator, $rawBody);
 {% endif %}
      *
-{% if checksObjectPaths %}
+{% if judgesWire|default(false) %}
+     * `$rawJson` is the UNDECODED body. It says which arrays of the data were JSON objects and which
+     * scalars were strings, which PHP loses on decoding; the values judged stay the validator's — a query
+     * key Laravel merged in, a string middleware trimmed — since those are what `validated()` hands on.
+     * Omit it and the data is judged as decoded, its scalars read as the strings a form sends.
+{% elseif checksObjectPaths %}
      * `$rawJson` is the UNDECODED body. `type: object` versus `type: array` is a property of the wire
      * shape, and PHP loses it — a JSON object keyed 0..n-1 and a JSON array become the same list — so
      * that one check reads the raw body. Omit the argument and it is skipped; everything else still runs.
@@ -445,7 +453,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         // sent; `fromValidated()` reads only the properties it declares.
         $validator->excludeUnvalidatedArrayKeys = false;
 {% if judgesWire|default(false) %}
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 {% endif %}
 {% set readsEmptyContainers = readsEmptyContainers|default(false) %}
@@ -455,16 +463,17 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
         $validator->after(static function (\Illuminate\Validation\Validator $validator) use ($rawJson): void {
 {% if judgesWire|default(false) %}
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules above only
-            // carry the keys to `validated()`.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules above only carry the keys to
+            // `validated()`, so the payload judged is the validator's data, the one `validated()` hands the
+            // builder: a query key Laravel merged in and a string middleware trimmed are judged as they are built.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            // The raw body where it is JSON; a body that is not (a form, nothing at all) is the validator's data,
-            // its scalars read as the strings they arrived as.
+            // A JSON body says which arrays were objects; a body that is not (a form, nothing at all) leaves the
+            // validator's data as it is, its scalars read as the strings they arrived as.
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
 {% else %}
@@ -723,7 +732,10 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
 
-{% if checksObjectPaths or checksScalarPaths %}
+{# A judged class has no shape checks of its own: the wire schema owns them. `rawNodesAt()` stays where the
+   free-form paths below a recursion are read through it. #}
+{% if (checksObjectPaths or checksScalarPaths) and (not judgesWire|default(false) or recursiveFreeForm|default(false)) %}
+{% if not judgesWire|default(false) %}
 {% set splitPath %}
 {% if rawPathsEscapeDots %}
             // `\.` is a dot INSIDE a property name, as in `rules()`: it splits nothing.
@@ -783,6 +795,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {% endif %}
     }
 
+{% endif %}
     /**
      * Every node a (possibly wildcarded) path reaches, keyed by the concrete path that got there.
      *
@@ -942,11 +955,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
     }
 {% endif %}
 
-{% if usesInterpreter|default(false) %}
+{% if usesInterpreter|default(false) and not judgesWire|default(false) %}
     /**
      * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
      * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     * opens with that path.
      *
      * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
      * reported AS that rule, so it reads like the rest of the error bag and the application's

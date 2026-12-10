@@ -837,7 +837,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
     {
 {% if judgesWire|default(false) %}
         // One judge (5.0): the body against the class's wire schema, by `openApiJudgeWire()` — here, for a
-        // validator built from these rules alone, or in `withValidator()` over the raw body, never both.
+        // validator built from these rules alone, or in `withValidator()` with the raw body at hand, never both.
         // Every other key only carries its value, and takes it away from laravel-data's rule inferrers.
         return [
 {% for key in wireRuleKeys %}
@@ -880,7 +880,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 
 {% endif %}
 {% include 'laravel.nested-validation.php.twig' %}
-{% if objectShapePaths is not empty %}
+{% if objectShapePaths is not empty and not judgesWire|default(false) %}
 
     /**
      * Paths whose schema is `type: object`. A `*` segment matches every index of an array.
@@ -893,7 +893,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endfor %}
     ];
 {% endif %}
-{% if scalarTypePaths|default([]) is not empty %}
+{% if scalarTypePaths|default([]) is not empty and not judgesWire|default(false) %}
 
     /**
      * Paths whose schema is `integer`, `number` or `boolean`, with that type. A `*` segment matches every
@@ -912,7 +912,11 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers %}
 
     /**
-{% if usesInterpreter|default(false) %}
+{% if judgesWire|default(false) %}
+     * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
+     * the class's wire schema, every check the document states. The request's raw body, where there is
+     * one, only says which arrays were JSON objects and which scalars were strings.
+{% elseif usesInterpreter|default(false) %}
      * The half of the schema Laravel's rule vocabulary cannot express — composition, conditionals,
      * `contains`, `unevaluated*`, `content*`, `propertyNames`, `discriminator` — checked against the
      * raw payload the validator already holds.
@@ -926,8 +930,12 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
+{% if judgesWire|default(false) %}
+     * own `withValidator()` run: the root's wire schema reaches every nested class's.
+{% else %}
      * own `withValidator()` run, which is why every check above is flattened to a path from the root.
-{% if checksObjectPaths %}
+{% endif %}
+{% if checksObjectPaths and not judgesWire|default(false) %}
      *
      * One check needs the UNDECODED body, because `type: object` versus `type: array` is a property of
      * the wire shape that PHP loses — a JSON object keyed 0..n-1 and a JSON array decode to the same
@@ -938,20 +946,35 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
     public static function withValidator({{ validatorRef }} $validator): void
     {
 {% if judgesWire|default(false) %}
-        // The body is judged below, over the raw body: the judge in `rules()` steps aside.
+        // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 {% endif %}
         $validator->after(static function ({{ validatorRef }} $validator): void {
 {% if judgesWire|default(false) %}
-            // One judge (5.0): the body as it was sent, against the class's wire schema — every check the
-            // document states, by one interpreter, whatever spelling the schema has. The rules only carry the
-            // keys. Without a request (`validateAndCreate($array)`) the payload is judged as decoded.
+            // One judge (5.0): the payload against the class's wire schema — every check the document states,
+            // by one interpreter, whatever spelling the schema has. The rules only carry the keys. The payload
+            // judged is the validator's data, the one laravel-data builds from: a query key the request merged
+            // in and a string middleware trimmed are judged as they are built. The raw body only says which
+            // arrays were JSON objects; without one (`validateAndCreate($array)`) the payload is judged as decoded.
             /** @var array<string, mixed> $payload */
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
-            $rawJson = self::openApiRawRequestBody($validator);
+{% if inputAliasesLiteral is not null %}
+            // laravel-data copies a mapped wire key to its PHP name and keeps both (MapPropertiesDataPipe): the
+            // copy is the pipe's and holds the value judged under the wire name. A body that sent the PHP name
+            // alone has the property built from it, so that value is judged under the wire name.
+            $aliases = {{ inputAliasesLiteral }};
+            foreach ($aliases as $wireName => $phpName) {
+                if (array_key_exists($phpName, $payload) && !array_key_exists($wireName, $payload)) {
+                    $payload[$wireName] = $payload[$phpName];
+                }
+            }
+            // A PHP name that is another property's wire name stays: it is that property's key too.
+            $payload = array_diff_key($payload, array_flip(array_diff($aliases, array_keys($aliases))));
+{% endif %}
+            $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? $raw : $payload, $rawKnown) as [$key, $message]) {
+            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
 {% else %}
@@ -1117,6 +1140,8 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         });
     }
 {% endif %}
+{# A judged class has no shape checks of its own: the wire schema owns them. #}
+{% if not judgesWire|default(false) %}
 {% if checksScalarPaths %}
 
     /**
@@ -1256,12 +1281,13 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         return self::rawNodesAt($node->{$segment}, $segments, $path === '' ? $segment : $path . '.' . $segment);
     }
 {% endif %}
-{% if usesInterpreter|default(false) %}
+{% endif %}
+{% if usesInterpreter|default(false) and not judgesWire|default(false) %}
 
     /**
      * Reports an interpreter message under the field it is about, as Laravel's own rules do: a key
      * missing deep inside a union lands on `shape.radius`, a list item on `levels.0` — the message
-     * opens with that path. Before 2.15.91 every one of them was keyed by the top-level property.
+     * opens with that path.
      *
      * A claim a Laravel rule also makes — a missing key, a wrong type, a value outside an enum — is
      * reported AS that rule, so it reads like the rest of the error bag and the application's

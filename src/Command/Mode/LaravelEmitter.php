@@ -288,7 +288,8 @@ final class LaravelEmitter implements ModeEmitter
                 callback: fn(string $reached): bool => $this->propertyRules->laravelNestedValidationPlan($reached)['freeFormPaths'] !== [],
             ) !== [];
         $listOrMapPaths = array_values(array_unique($listOrMapPaths));
-        if (($checksPaths || $freeFormPaths !== [] || $recursiveFreeForm || $listOrMapPaths !== [] || $listOrMapKeys !== []) && !$this->emission->namespaceDeclaresClass('stdClass', $namespace)) {
+        // A judged class has no shape checks of its own (the wire schema owns them), so they bring no `\stdClass`.
+        if ((($checksPaths && $wireSchema === null) || $freeFormPaths !== [] || $recursiveFreeForm || $listOrMapPaths !== [] || $listOrMapKeys !== []) && !$this->emission->namespaceDeclaresClass('stdClass', $namespace)) {
             $useStatements[] = 'stdClass';
         }
 
@@ -1805,6 +1806,7 @@ final class LaravelEmitter implements ModeEmitter
             'dtoClassName' => $dtoClassName,
             'payloadAlias' => $this->laravelPayloadAlias($dtoClassName),
             'hasInterpreter' => $hasInterpreter,
+            'judgesWire' => $this->wire->judgesTheBodyOf($dtoClassName),
             'pathParameters' => $located['path'],
             'headerParameters' => $located['header'],
             'cookieParameters' => $located['cookie'],

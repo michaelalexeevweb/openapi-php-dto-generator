@@ -58,8 +58,12 @@
      * empty body `{}` — or one whose keys a response echoed — passed for the response's own data, and its
      * nested objects were judged as JSON arrays: `author expects object, got array`, `does not match any
      * oneOf branch (expected object or null, got object)`.
+     *
+     * `$shapesOnly`: a value of the body may differ from the validator's in its scalars — middleware
+     * (`TrimStrings`, `ConvertEmptyStringsToNull`) rewrites the input but not the body — as long as it has
+     * the same keys at every depth. The body then only says which arrays were JSON objects.
      */
-    private static function openApiRawRequestBody(\Illuminate\Validation\Validator $validator): ?string
+    private static function openApiRawRequestBody(\Illuminate\Validation\Validator $validator, bool $shapesOnly = false): ?string
     {
         $container = \Illuminate\Container\Container::getInstance();
         if (!$container->bound('request')) {
@@ -90,7 +94,7 @@
             }
         }
 {% if syntax('arrayPredicates') %}
-        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || $data[$key] != $value)) {
+        if (array_any($body, fn(mixed $value, int|string $key): bool => !array_key_exists($key, $data) || ($shapesOnly ? !self::openApiSameJsonKeys($data[$key], $value) : $data[$key] != $value))) {
             return null;
         }
         $route = $request->route();
@@ -100,7 +104,7 @@
         }
 {% else %}
         foreach ($body as $key => $value) {
-            if (!array_key_exists($key, $data) || $data[$key] != $value) {
+            if (!array_key_exists($key, $data) || ($shapesOnly ? !self::openApiSameJsonKeys($data[$key], $value) : $data[$key] != $value)) {
                 return null;
             }
         }
@@ -114,6 +118,27 @@
 {% endif %}
 
         return $content;
+    }
+
+    /**
+     * Whether a value of the validator's data has the keys a value of the body has, at every depth — its
+     * scalars may differ.
+     */
+    private static function openApiSameJsonKeys(mixed $data, mixed $body): bool
+    {
+        if (!is_array($body)) {
+            return !is_array($data);
+        }
+        if (!is_array($data) || array_keys($data) !== array_keys($body)) {
+            return false;
+        }
+        foreach ($body as $key => $member) {
+            if (!self::openApiSameJsonKeys($data[$key], $member)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
