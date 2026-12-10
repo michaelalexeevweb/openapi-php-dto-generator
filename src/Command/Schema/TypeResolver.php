@@ -30,6 +30,9 @@ final class TypeResolver
     /** @var array<string, true> classes whose `allOf` properties are being collected, see `allOfBranchProperties()` */
     private array $allOfPropertiesInProgress = [];
 
+    /** @var array<string, true> array aliases whose type is being resolved, see `resolveArrayAliasRefType()` */
+    private array $arrayAliasesInProgress = [];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -1424,7 +1427,17 @@ final class TypeResolver
         // way a property's own items are (`withNormalizedReferences()`); left a union, the alias was
         // typed a bare list and its discriminated items were never built or checked.
         $definition = $this->shapes->canonicalNullableRefContainers($definition);
-        [$type] = $this->resolvePropertyType($definition, $className, $propertyName);
+        // An alias that holds itself (`Tree: {type: array, items: {$ref: Tree}}`) has no finite PHP type: the
+        // list it recurs into is a list, and its wire schema judges every level (`WireSchema::classTarget()`).
+        if (array_key_exists($ref, $this->arrayAliasesInProgress)) {
+            return 'array';
+        }
+        $this->arrayAliasesInProgress[$ref] = true;
+        try {
+            [$type] = $this->resolvePropertyType($definition, $className, $propertyName);
+        } finally {
+            $this->arrayAliasesInProgress = array_diff_key($this->arrayAliasesInProgress, [$ref => true]);
+        }
 
         return $inAContainer
             ? $this->details->symfonyAliasInAContainerType(type: $type, definition: $definition, sourceFile: $this->shapes->getSchemaSourceFile($className))

@@ -9,6 +9,7 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
+use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
@@ -43,6 +44,25 @@ final class ResponseJudgedAsSentTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('field "id" must be of type integer');
         $normalizer->validateAndNormalizeToJson(dto: $dto);
+    }
+
+    public function testARequiredReadOnlyKeyIsAskedOfAResponseAndNotOfARequest(): void
+    {
+        $class = $this->generate() . '\Pebble';
+        $wire = $class::getOpenApiSchema();
+        $this->assertIsArray($wire);
+        $this->assertSame(['id', 'colour'], $wire['required']);
+        $validator = new DtoValidator();
+
+        // A response leaves nothing out that is required: `id` is the server's to send.
+        $this->assertSame(
+            ['body.id is required.'],
+            $validator->judgingAResponse()->validate('body', json_decode('{"colour":"teal"}'), ['x-php-schema-of' => $class]),
+        );
+        $this->assertSame([], $validator->judgingAResponse()->validate('body', json_decode('{"id":3,"colour":"teal"}'), ['x-php-schema-of' => $class]));
+        // A request does not send it.
+        $this->assertSame([], $validator->judgingTheWire()->validate('body', json_decode('{"colour":"teal"}'), ['x-php-schema-of' => $class]));
+        $this->assertInstanceOf($class, (new DtoDeserializer())->deserialize(request: self::jsonRequest('{"colour":"teal"}'), dtoClass: $class));
     }
 
     public function testAnUndeclaredValueAddedAfterDeserializingIsRefused(): void

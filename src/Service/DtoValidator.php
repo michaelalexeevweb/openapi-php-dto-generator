@@ -173,6 +173,14 @@ final class DtoValidator implements DtoValidatorInterface
     private array $wireSchemaCache = [];
 
     /**
+     * The definitions (`$defs`) of each wire schema a `x-php-def-of` names, by class, read once — see
+     * {@see withDefinitionInPlace()}. Class-keyed, no request data.
+     *
+     * @var array<string, array<array-key, mixed>>
+     */
+    private array $wireDefinitionsCache = [];
+
+    /**
      * This validator for values whose JSON objects are still `stdClass`, so that an empty PHP array
      * can only have been `[]`: it no longer satisfies `type: object`, and an object keyword
      * (`required`, `minProperties`, …) leaves it alone, as JSON Schema says of any array. Where `type`
@@ -221,7 +229,8 @@ final class DtoValidator implements DtoValidatorInterface
     /**
      * This validator for a response as it will be sent — the JSON `DtoNormalizer` writes, judged by the
      * class's wire schema: {@see judgingTheWire()}, and a `writeOnly` property is not required, since a
-     * response leaves it out.
+     * response leaves it out, while a required `readOnly` one is. Every other reading judges a request,
+     * which does not send a `readOnly` property: it is not required there.
      */
     public function judgingAResponse(): self
     {
@@ -698,6 +707,11 @@ final class DtoValidator implements DtoValidatorInterface
             return [];
         }
 
+        if (array_key_exists('x-php-def', $constraints)) {
+            // The definition joins as an `allOf` member: composition, whatever the caller worked out.
+            $constraints = $this->withDefinitionInPlace($constraints);
+            $hasComposition = true;
+        }
         $constraints = self::expandBooleanSubschemas($constraints);
 
         if ($this->scalarsFromStrings && is_string($value)) {
@@ -2013,6 +2027,11 @@ final class DtoValidator implements DtoValidatorInterface
                 if ($this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['writeOnly'] ?? false) === true) {
                     continue;
                 }
+                // The mirror: a request does not send what is `readOnly` (OpenAPI: "SHOULD NOT be sent as part
+                // of the request"), so it is required of a response only.
+                if (!$this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['readOnly'] ?? false) === true) {
+                    continue;
+                }
                 if (!array_key_exists($requiredProp, $value) && !array_key_exists($requiredProp, $undeclaredKeysSent)) {
                     $errors[] = $this->violation(ValidationError::Required, $subject . '.' . $requiredProp);
                 }
@@ -2379,6 +2398,38 @@ final class DtoValidator implements DtoValidatorInterface
     }
 
     /**
+     * A wire schema's reference to one of its definitions — a cycle of schemas no class carries, written once
+     * under the `$defs` of the wire schema of `x-php-def-of` and named by `x-php-def` where it recurs — as the
+     * in-place `allOf` member it is: each level of the data is judged by it, and the walk ends where the data
+     * does. A definition that is not there judges nothing, as the document's unreadable part never did.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    private function withDefinitionInPlace(array $constraints): array
+    {
+        $name = $constraints['x-php-def'] ?? null;
+        $owner = $constraints['x-php-def-of'] ?? null;
+        if (!is_string($name) || !is_string($owner)) {
+            return $constraints;
+        }
+        if (!array_key_exists($owner, $this->wireDefinitionsCache)) {
+            $root = match (true) {
+                interface_exists($owner) && defined($owner . '::OPENAPI_UNION_WIRE_SCHEMA') => constant($owner . '::OPENAPI_UNION_WIRE_SCHEMA'),
+                is_callable([$owner, 'getOpenApiSchema']) => $this->wireSchemaOf($owner),
+                is_callable([$owner, 'getOpenApiRequestSchema']) => call_user_func([$owner, 'getOpenApiRequestSchema']),
+                default => [],
+            };
+            $this->wireDefinitionsCache[$owner] = is_array($root) && is_array($root['$defs'] ?? null) ? $root['$defs'] : [];
+        }
+        $definition = $this->wireDefinitionsCache[$owner][$name] ?? true;
+        $rest = array_diff_key($constraints, ['x-php-def' => true, 'x-php-def-of' => true]);
+        $rest['allOf'] = [...(is_array($rest['allOf'] ?? null) ? $rest['allOf'] : []), $definition];
+
+        return $rest;
+    }
+
+    /**
      * A wire schema's reference to a generated class (`x-php-schema-of`) as the in-place `allOf` member it
      * is, for the walks that read what a location evaluated: the keys and items the referenced class's
      * schema evaluates are evaluated here too, so `unevaluated*` beside it does not refuse them.
@@ -2388,6 +2439,7 @@ final class DtoValidator implements DtoValidatorInterface
      */
     private function withReferencedWireSchema(array $constraints): array
     {
+        $constraints = $this->withDefinitionInPlace($constraints);
         $schemaOf = $constraints['x-php-schema-of'] ?? null;
         if (!is_string($schemaOf) || !is_callable([$schemaOf, 'getOpenApiSchema'])) {
             return $constraints;

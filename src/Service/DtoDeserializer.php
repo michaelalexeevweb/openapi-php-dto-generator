@@ -401,7 +401,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 && $this->judgeByWireSchema(dtoClass: $dtoClass, bodyData: $bodyData, otherSources: [...$request->query->all(), ...$request->request->all()]);
             /** @var T $dto */
             $dto = $this->deserializeInternal(
-                dtoClass: $dtoClass,
+                // A concrete base is judged as the subtype its tag names, and built as it: none of the
+                // subtype's fields the judge accepted is dropped.
+                dtoClass: $this->subtypeTheTagNames(dtoClass: $dtoClass, bodyData: $bodyData),
                 bodyData: $bodyData,
                 queryData: $request->query->all(),
                 rawQueryProvider: $rawQueryProvider,
@@ -418,6 +420,33 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         return $dto;
+    }
+
+    /**
+     * The class a body of `$dtoClass` is built as: a concrete discriminated base (`Vehicle`, with
+     * `discriminator.mapping` to `Car`) is the subclass its tag names, as its wire schema judged the body —
+     * the class a property typed with the base is built as too. A tag that names no subclass leaves the
+     * class as it is.
+     *
+     * @param class-string $dtoClass
+     * @param array<string, mixed> $bodyData
+     * @return class-string
+     */
+    private function subtypeTheTagNames(string $dtoClass, array $bodyData): string
+    {
+        if (!is_callable([$dtoClass, 'getDiscriminatorPropertyName']) || !is_callable([$dtoClass, 'getDiscriminatorMapping'])) {
+            return $dtoClass;
+        }
+        $tag = $dtoClass::getDiscriminatorPropertyName();
+        $mapping = $dtoClass::getDiscriminatorMapping();
+        $value = is_string($tag) ? ($bodyData[$tag] ?? null) : null;
+        $subtype = is_array($mapping) && (is_string($value) || is_int($value)) ? ($mapping[(string)$value] ?? null) : null;
+
+        if (!is_string($subtype) || !class_exists($subtype) || !is_subclass_of($subtype, $dtoClass)) {
+            return $dtoClass;
+        }
+
+        return $subtype;
     }
 
     /**

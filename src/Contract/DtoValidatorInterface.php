@@ -61,7 +61,9 @@ interface DtoValidatorInterface
 
     /**
      * A copy that judges a response as it will be sent — the JSON `DtoNormalizer` writes — by the class's wire
-     * schema: as {@see judgingTheWire()} does, a `writeOnly` property not required.
+     * schema: as {@see judgingTheWire()} does, a `writeOnly` property not required and a `readOnly` one
+     * required where the schema says so. Every other copy reads a request, which a `readOnly` property is not
+     * required of.
      */
     public function judgingAResponse(): self;
 }
