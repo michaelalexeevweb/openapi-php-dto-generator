@@ -992,13 +992,25 @@ PHP;
     /**
      * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
      * `allOf` member, to what stands beside it — for the validation walk and for the walk that collects
-     * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys.
+     * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys. A node
+     * naming a definition (`x-php-def`, a cycle of schemas no class carries, written once under the `$defs`
+     * of the wire schema of `x-php-def-of`) joins that definition the same way: each level of the data is
+     * judged by it, and the walk ends where the data does.
      *
      * @param array<string, mixed> $schema
      * @return array<string, mixed>
      */
     private static function openApiWithWireSchemaOf(array $schema): array
     {
+        $definition = $schema['x-php-def'] ?? null;
+        $definitionOwner = $schema['x-php-def-of'] ?? null;
+        if (is_string($definition) && is_string($definitionOwner)) {
+            /** @var array<string, mixed>|bool $ownerWire */
+            $ownerWire = constant(self::openApiClassName($definitionOwner) . '::OPENAPI_WIRE_SCHEMA');
+            $defined = is_array($ownerWire) && is_array($ownerWire['$defs'] ?? null) ? ($ownerWire['$defs'][$definition] ?? []) : [];
+            $schema = array_diff_key($schema, ['x-php-def' => true, 'x-php-def-of' => true]);
+            $schema['allOf'] = [...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []), is_array($defined) ? $defined : ($defined ? [] : ['not' => []])];
+        }
         $wireClass = $schema['x-php-schema-of'] ?? null;
         if (!is_string($wireClass)) {
             return $schema;
@@ -1689,15 +1701,21 @@ PHP;
         }
 
         if ($hasRequired) {
-            $sections[] = <<<'PHP'
+            // A wire schema keeps a required `readOnly` property required, for a response; this walk judges a
+            // request, which does not send one.
+            $requestSkipsReadOnly = $this->walkReadsWireSchemas()
+                ? " && ((\$schema['properties'][\$requiredProp] ?? null)['readOnly'] ?? false) !== true"
+                : '';
+            $requiredSection = <<<'PHP'
         if (is_array($structuredValue) && is_array($schema['required'] ?? null)) {
             foreach ($schema['required'] as $requiredProp) {
-                if (is_string($requiredProp) && !array_key_exists($requiredProp, $structuredValue)) {
+                if (is_string($requiredProp) && !array_key_exists($requiredProp, $structuredValue)REQUEST_SKIPS_READ_ONLY) {
                     $errors[] = sprintf(ValidationError::Required->template(), $this->openApiChildPath($path, $requiredProp));
                 }
             }
         }
 PHP;
+            $sections[] = str_replace('REQUEST_SKIPS_READ_ONLY', $requestSkipsReadOnly, $requiredSection);
         }
 
         if ($needsObjectTracking) {
@@ -3206,6 +3224,7 @@ PHP;
         'properties',
         'patternProperties',
         'dependentSchemas',
+        '$defs',
     ];
 
     /** Keys holding a LIST of subschemas, any of which may be boolean. */

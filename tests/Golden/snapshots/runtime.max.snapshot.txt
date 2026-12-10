@@ -18846,7 +18846,7 @@ final class ReadOnlyFields implements GeneratedDtoInterface, Stringable
      */
     public static function getOpenApiSchema(): array|bool
     {
-        return ['type' => 'object', 'required' => ['title'], 'properties' => ['serverId' => ['type' => 'integer', 'readOnly' => true], 'title' => ['type' => 'string'], 'writtenAt' => ['type' => 'string', 'format' => 'date-time', 'readOnly' => true], 'secret' => ['type' => 'string', 'writeOnly' => true]]];
+        return ['type' => 'object', 'required' => ['serverId', 'title'], 'properties' => ['serverId' => ['type' => 'integer', 'readOnly' => true], 'title' => ['type' => 'string'], 'writtenAt' => ['type' => 'string', 'format' => 'date-time', 'readOnly' => true], 'secret' => ['type' => 'string', 'writeOnly' => true]]];
     }
 }
 

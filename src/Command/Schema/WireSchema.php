@@ -27,6 +27,29 @@ final class WireSchema
     /** Keywords whose value is a map of names to subschemas. */
     private const array SCHEMA_MAPS = ['properties', 'patternProperties', 'dependentSchemas', '$defs'];
 
+    /**
+     * Keywords whose subschemas judge a value INSIDE the one at hand — a property, an item, a key: a cycle
+     * that passes one of them goes one level deeper into the data at each turn, so it ends where the data does.
+     */
+    private const array DESCENDING_KEYWORDS = [
+        'properties', 'patternProperties', 'additionalProperties', 'unevaluatedProperties', 'propertyNames',
+        'items', 'prefixItems', 'additionalItems', 'unevaluatedItems', 'contains',
+    ];
+
+    /** Written into the inlining path where it went one level deeper into the data — see `classTarget()`. */
+    private const string DESCENT = "\0descent";
+
+    /**
+     * The definitions the schema being resolved asks for, by class (`$defs`) — see `classTarget()`. Set by
+     * `of()` for the one schema it resolves, and put back as it was.
+     *
+     * @var array<string, true>
+     */
+    private array $definitionsAskedFor = [];
+
+    /** The class whose schema `of()` is resolving: where a definition it asks for is written. */
+    private string $definitionsOwner = '';
+
     public function __construct(
         private readonly GenerationRun $run,
         private readonly SchemaShapes $shapes,
@@ -274,7 +297,24 @@ final class WireSchema
     {
         $schema = $this->run->dtoSchemas[$className] ?? [];
 
-        $marked = $this->resolved(node: $schema, sourceFile: $this->shapes->getSchemaSourceFile($className), inlining: [], ownClass: $className);
+        $outerAskedFor = $this->definitionsAskedFor;
+        $outerOwner = $this->definitionsOwner;
+        $this->definitionsAskedFor = [];
+        $this->definitionsOwner = ltrim(($this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace) . '\\' . $className, '\\');
+        try {
+            $marked = $this->resolved(node: $schema, sourceFile: $this->shapes->getSchemaSourceFile($className), inlining: [], ownClass: $className);
+            // A cycle of schemas no class carries is written once, under `$defs`, and named where it recurs;
+            // a definition may ask for another.
+            $definitions = [];
+            while (($asked = array_diff_key($this->definitionsAskedFor, $definitions)) !== []) {
+                foreach (array_keys($asked) as $defined) {
+                    $definitions[$defined] = $this->definitionOf(className: $defined, sourceFile: $this->shapes->getSchemaSourceFile($className));
+                }
+            }
+        } finally {
+            $this->definitionsAskedFor = $outerAskedFor;
+            $this->definitionsOwner = $outerOwner;
+        }
         /** @var array<string, mixed>|bool $resolved */
         $resolved = self::withoutBuildingMarks($marked);
         // A class holds an object: a schema with no `type` of its own, judged as the class it is, admits no
@@ -284,8 +324,24 @@ final class WireSchema
         if (is_array($resolved) && !array_key_exists('type', $resolved) && !$this->schemaClassifier->componentAdmitsNull($schema) && !self::admitsNull($marked)) {
             $resolved['type'] = 'object';
         }
+        if ($definitions !== [] && is_array($resolved)) {
+            ksort($definitions);
+            $resolved['$defs'] = self::withoutBuildingMarks($definitions);
+        }
 
         return $resolved;
+    }
+
+    /**
+     * The schema of `$className`, a schema no class carries, as a definition of the schema being resolved:
+     * resolved afresh from its own document, so every schema that asks for it is given the same tree.
+     */
+    private function definitionOf(string $className, ?string $sourceFile): mixed
+    {
+        $raw = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? true;
+        $targetSource = $this->run->schemaSourceFiles[$className] ?? $this->run->enumSourceFiles[$className] ?? $sourceFile;
+
+        return $this->resolved(node: $raw, sourceFile: $targetSource, inlining: [$className], ownClass: $className);
     }
 
     /** The marks only the resolution reads (`x-php-nullable`, `x-php-admits-null`), dropped from the result. */
@@ -348,8 +404,9 @@ final class WireSchema
                 $resolved[$keyword] = $value;
             } elseif (in_array($keyword, self::SCHEMA_MAPS, true) && is_array($value)) {
                 $map = [];
+                $mapInlining = in_array($keyword, self::DESCENDING_KEYWORDS, true) ? [...$inlining, self::DESCENT] : $inlining;
                 foreach ($value as $name => $subschema) {
-                    $map[$name] = $this->resolved(node: $subschema, sourceFile: $sourceFile, inlining: $inlining);
+                    $map[$name] = $this->resolved(node: $subschema, sourceFile: $sourceFile, inlining: $mapInlining);
                 }
                 $resolved[$keyword] = $map;
             } elseif (in_array($keyword, ['oneOf', 'anyOf'], true) && is_array($value) && array_is_list($value)) {
@@ -369,11 +426,15 @@ final class WireSchema
                     array: $value,
                 );
             } else {
-                $resolved[$keyword] = $this->resolved(node: $value, sourceFile: $sourceFile, inlining: $inlining);
+                $resolved[$keyword] = $this->resolved(
+                    node: $value,
+                    sourceFile: $sourceFile,
+                    inlining: in_array($keyword, self::DESCENDING_KEYWORDS, true) ? [...$inlining, self::DESCENT] : $inlining,
+                );
             }
         }
 
-        $resolved = self::withReadOnlyNotRequired($resolved);
+        $resolved = self::withDefaultedNotRequired($resolved);
         $resolved = self::withNullMatchedOnce($resolved);
         // `nullable: true` is the generator's own spelling of "admits null", in every version (the
         // normalizer writes it for a 3.1 `type: [X, "null"]` too) — see `withNullAdmitted()`.
@@ -761,14 +822,15 @@ final class WireSchema
     }
 
     /**
-     * A request does not send a `readOnly` property (OpenAPI: "SHOULD NOT be sent as part of the
-     * request"), and a property with a `default` is given it when absent, so a `required` that names either
-     * is not asked of a request body.
+     * A property with a `default` is given it when absent, so a `required` that names one is not asked of
+     * a body. A `readOnly` one stays required: a response sends it, and a request is not asked for it by
+     * the judge, which knows which of the two it is reading (`DtoValidator::judgingAResponse()`) — as a
+     * `writeOnly` one is not asked of a response.
      *
      * @param array<array-key, mixed> $schema
      * @return array<array-key, mixed>
      */
-    private static function withReadOnlyNotRequired(array $schema): array
+    private static function withDefaultedNotRequired(array $schema): array
     {
         $required = $schema['required'] ?? null;
         $properties = $schema['properties'] ?? null;
@@ -780,7 +842,7 @@ final class WireSchema
         $kept = array_values(array_filter(
             array: $required,
             callback: static fn(mixed $name): bool => !is_string($name) || !is_array($properties[$name] ?? null)
-                || (($properties[$name]['readOnly'] ?? false) !== true && !array_key_exists('default', $properties[$name])),
+                || !array_key_exists('default', $properties[$name]),
         ));
         if ($kept === []) {
             return array_diff_key($schema, ['required' => true]);
@@ -788,6 +850,34 @@ final class WireSchema
         $schema['required'] = $kept;
 
         return $schema;
+    }
+
+    /**
+     * A cycle of schemas no class carries (`Tree: {type: array, items: {$ref: Tree}}`, an alias chain back to
+     * itself): the schema is written once, under the `$defs` of the schema being resolved, and named where it
+     * recurs — `x-php-def` the definition, `x-php-def-of` the class whose wire schema holds it — so each level
+     * of the data is judged by it, however deep. A cycle that goes no deeper into the data on its way round
+     * (`A: {allOf: [$ref B]}`, `B: {allOf: [$ref A]}`) says nothing but itself: the value is let through.
+     *
+     * @param list<string> $inlining
+     */
+    private function definitionReference(string $className, mixed $schema, array $inlining): mixed
+    {
+        $lastDescent = array_search(self::DESCENT, array_reverse($inlining, true), true);
+        $sinceDescent = $lastDescent === false ? $inlining : array_slice($inlining, $lastDescent + 1);
+        if (in_array($className, $sinceDescent, true)) {
+            return true;
+        }
+        $this->definitionsAskedFor[$className] = true;
+        $reference = ['x-php-def' => $className, 'x-php-def-of' => $this->definitionsOwner];
+        if (is_array($schema) && $this->schemaClassifier->componentAdmitsNull($schema)) {
+            $reference['x-php-admits-null'] = true;
+        }
+        if (is_array($schema) && ($schema['nullable'] ?? null) === true && $this->schemaClassifier->honoursNullable($schema)) {
+            $reference['x-php-nullable'] = true;
+        }
+
+        return $reference;
     }
 
     /**
@@ -848,10 +938,12 @@ final class WireSchema
         }
 
         $raw = $this->run->rawSchemasByClass[$className] ?? $definition;
-        if ($raw === null || in_array($className, $inlining, true)) {
-            // Nothing to judge by (or a cycle of schemas no class carries): the value is let through,
-            // as the document's unreadable part always was.
+        if ($raw === null) {
+            // Nothing to judge by: the value is let through, as the document's unreadable part always was.
             return true;
+        }
+        if (in_array($className, $inlining, true)) {
+            return $this->definitionReference(className: $className, schema: is_array($definition) ? $definition : $raw, inlining: $inlining);
         }
         $targetSource = $this->run->schemaSourceFiles[$className] ?? $this->run->enumSourceFiles[$className] ?? $sourceFile;
 
