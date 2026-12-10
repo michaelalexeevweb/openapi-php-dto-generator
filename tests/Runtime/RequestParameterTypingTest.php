@@ -153,6 +153,32 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertQueryRejected(class: $class, queryString: 'rng=' . rawurlencode('{"lo":"1"}'), message: 'expects int, got string');
     }
 
+    public function testUnionScalarBranchIsReadFromText(): void
+    {
+        $class = $this->generateParams([
+            ['name' => 'u', 'in' => 'query', 'schema' => ['oneOf' => [['type' => 'integer', 'maximum' => 50], ['type' => 'string', 'enum' => ['auto']]]]],
+            ['name' => 'X-Size', 'in' => 'header', 'schema' => ['anyOf' => [['type' => 'number'], ['type' => 'string', 'enum' => ['auto']]]]],
+            ['name' => 'flag', 'in' => 'query', 'schema' => ['oneOf' => [['type' => 'boolean'], ['type' => 'string', 'enum' => ['auto']]]]],
+        ]);
+
+        $dto = $this->query(class: $class, queryString: 'u=7&flag=true', headers: ['X-Size' => '1.5']);
+        $this->assertSame(7, $dto->getU());
+        $this->assertSame(1.5, $dto->getXSize());
+        $this->assertTrue($dto->getFlag());
+        $this->assertSame('auto', $this->query(class: $class, queryString: 'u=auto')->getU()?->value);
+        // The integer branch judges the integer it read; text that is no integer still meets the enum.
+        $this->assertQueryRejected(class: $class, queryString: 'u=51', message: 'param "u" must be less than or equal to 50');
+        $this->assertQueryRejected(class: $class, queryString: 'u=x', message: 'param "u" must be one of: "auto"');
+
+        $widget = $this->generateComponents();
+        $form = $this->form(class: $widget, body: 'u=7');
+        $this->assertSame(7, $form->getU());
+        $this->assertSame(['u' => 7], (new DtoNormalizer())->toArray($form));
+        // JSON carries types: the string "7" is no integer there.
+        $this->assertJsonRejected(class: $widget, body: '{"u":"7"}', message: 'param "u" must be one of: "auto"');
+        $this->assertSame(7, $this->deserializeJson(class: $widget, body: '{"u":7}')->getU());
+    }
+
     public function testQueryParameterNamesWithADotOrASpaceAreRead(): void
     {
         $class = $this->generateParams([
@@ -236,6 +262,7 @@ final class RequestParameterTypingTest extends TestCase
                         'i' => ['type' => 'integer'],
                         's' => ['$ref' => '#/components/schemas/Shape'],
                         'sl' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Shape']],
+                        'u' => ['oneOf' => [['type' => 'integer', 'maximum' => 50], ['type' => 'string', 'enum' => ['auto']]]],
                     ]],
                 ]],
             ],
