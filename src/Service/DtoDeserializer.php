@@ -221,6 +221,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
     /** @var array<class-string, array<string, string>> */
     private static array $aliasesCache = [];
 
+    /** @var array<string, array<string, true>> JSON names each generated class declares, see `keysHeldBy()` */
+    private static array $declaredWireNamesCache = [];
+
     /**
      * Maps a declared type name to its cast "kind", computed once per type name per
      * process. Avoids enum_exists()/class_exists() calls on every cast value/element.
@@ -3304,6 +3307,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $matched = false;
         $match = null;
         $matchedBranch = null;
+        $best = null;
+        $bestHeld = null;
         // Builds one member from the raw value: the member, or the message it was refused with.
         $attempt = function (string $typeName) use (
             $rawValue,
@@ -3386,9 +3391,23 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
             $cast = $built['cast'];
             // The wire schema judged the body already: which members match is its question, answered.
-            // Building only needs a member that holds the value — the first one that builds.
+            // Building only needs a member that HOLDS the value: of the classes that build, the one that
+            // declares the most keys the value sent, the first such in order. The first that built lost what
+            // it does not declare — `{"y": 1}` built as `One`, which has no `y`, was written back as `{}`.
             if ($this->judgedByWireSchema) {
-                return $cast;
+                if (!is_object($cast) || !$this->isObjectUnionMember($typeName)) {
+                    return $cast;
+                }
+                $held = $this->keysHeldBy(dto: $cast, rawValue: $rawValue);
+                if ($held === null) {
+                    return $cast;
+                }
+                if ($bestHeld === null || $held > $bestHeld) {
+                    $best = $cast;
+                    $bestHeld = $held;
+                }
+
+                continue;
             }
             if ($matched) {
                 throw new RuntimeException(
@@ -3421,8 +3440,49 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($matched) {
             return $match;
         }
+        if ($bestHeld !== null) {
+            return $best;
+        }
 
         throw new RuntimeException(implode("\n", array_values(array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "')))));
+    }
+
+    /**
+     * How many keys of the raw object `$dto` holds: those its class declares, or every one where it keeps the
+     * keys it does not declare (`withUndeclaredProperties()`). Null where the raw value is no object.
+     */
+    private function keysHeldBy(object $dto, mixed $rawValue): ?int
+    {
+        $fields = $rawValue instanceof stdClass ? get_object_vars($rawValue) : $rawValue;
+        if (!is_array($fields) || ($fields !== [] && array_is_list($fields))) {
+            return null;
+        }
+        if (method_exists($dto, 'withUndeclaredProperties')) {
+            return count($fields);
+        }
+        $declared = self::$declaredWireNamesCache[$dto::class] ??= $this->declaredWireNames($dto::class);
+
+        return count(array_intersect_key($fields, $declared));
+    }
+
+    /**
+     * The JSON names a generated class declares a property for.
+     *
+     * @return array<string, true>
+     */
+    private function declaredWireNames(string $class): array
+    {
+        if (!method_exists($class, 'getNormalizationMap')) {
+            return [];
+        }
+        $names = [];
+        $map = $class::getNormalizationMap();
+        foreach (is_array($map) ? $map : [] as $phpName => $entry) {
+            $openApiName = is_array($entry) && is_array($entry['metadata'] ?? null) ? ($entry['metadata']['openApiName'] ?? null) : null;
+            $names[is_string($openApiName) ? $openApiName : (string)$phpName] = true;
+        }
+
+        return $names;
     }
 
     /**

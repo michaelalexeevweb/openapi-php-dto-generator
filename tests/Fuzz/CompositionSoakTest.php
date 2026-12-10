@@ -376,24 +376,54 @@ final class CompositionSoakTest extends TestCase
     }
 
     /**
-     * True or false, or what was thrown when it was no refusal.
+     * True or false, or what went wrong when it was no refusal. Two invariants of 5.0 beside the verdict:
+     * a body the wire schema accepts is BUILT — building checks nothing, so it cannot refuse — and what the DTO
+     * holds survives a round trip: the JSON it is written as, read back, is written the same.
+     *
+     * A key the class does not declare is not held, so the JSON it writes may lack what `required`,
+     * `minProperties` or a branch of the request schema counted on — refused when read back, as a response is
+     * refused that leaves such a key out (owner's decision for 5.0). Only what it does hold must come back.
      *
      * @param class-string|string $class
      */
     private function accepts(string $class, string $json): bool|string
     {
-        $request = Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: $json);
         try {
             /** @var class-string $class */
-            $dto = (new DtoDeserializer())->deserialize($request, $class);
-            (new DtoNormalizer())->validateAndNormalizeToArray($dto);
-        } catch (RuntimeException $exception) {
+            $dto = $this->deserialize(class: $class, json: $json);
+        } catch (RuntimeException) {
             return false;
         } catch (Throwable $throwable) {
             return $throwable::class . ': ' . $throwable->getMessage();
         }
+        try {
+            $written = (new DtoNormalizer())->toJson($dto);
+        } catch (Throwable $throwable) {
+            return 'round trip: ' . $throwable::class . ': ' . $throwable->getMessage();
+        }
+        try {
+            $readBack = $this->deserialize(class: $class, json: $written);
+        } catch (RuntimeException) {
+            return true;
+        } catch (Throwable $throwable) {
+            return 'round trip: ' . $throwable::class . ': ' . $throwable->getMessage();
+        }
+        $again = (new DtoNormalizer())->toJson($readBack);
+        if ($again !== $written) {
+            return sprintf('round trip: written as %s, read back and written as %s', $written, $again);
+        }
 
         return true;
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private function deserialize(string $class, string $json): object
+    {
+        $request = Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: $json);
+
+        return (new DtoDeserializer())->deserialize($request, $class);
     }
 
     private static function withHelpersInlined(mixed $node): mixed

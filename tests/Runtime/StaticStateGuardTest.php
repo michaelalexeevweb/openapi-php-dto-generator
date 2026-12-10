@@ -32,6 +32,7 @@ final class StaticStateGuardTest extends TestCase
         'src/Service/DtoDeserializer.php::$fastCastMetaCache' => 'class-keyed hydrator metadata (no closure, no service), no request data',
         'src/Service/DtoDeserializer.php::$objectConstraintsCache' => 'class-keyed copy of the emitted object-level schema, no request data',
         'src/Service/DtoDeserializer.php::$aliasesCache' => 'class-keyed wire-name map from the emitted metadata, no request data',
+        'src/Service/DtoDeserializer.php::$declaredWireNamesCache' => 'class-keyed JSON names a class declares, read off its emitted normalization map, no request data',
         'src/Service/DtoDeserializer.php::$typeKindCache' => 'declared-type-name-keyed cast kind, read from DTO metadata, no request data',
         'src/Service/DtoDeserializer.php::$fileImportsCache' => 'DTO-source-file-keyed `use` imports, no request data',
         'src/Service/DtoNormalizer.php::$classMetaCache' => 'class-keyed getter and field metadata, no request data',
