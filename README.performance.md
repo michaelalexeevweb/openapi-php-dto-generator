@@ -11,6 +11,9 @@ php bin/benchmark --iterations=100000
 php bin/benchmark --markdown            # the tables below
 ```
 
+The tables below were measured on 3.0.0 and describe how 3.x validated; see [5.0](#50) for what changed
+since and has not been re-measured on the reference setup.
+
 
 ## Method
 
@@ -256,6 +259,28 @@ numbers.
   the path and no rule array to walk: the work is `yiisoft/validator` attributes over an object, plus the
   one `#[Callback]` the interpreter lives behind.
 
+
+## 5.0
+
+5.0 judges each payload once, by the class's wire schema, and builds without checks. Two things move the
+numbers and are not in the tables above:
+
+- **Laravel and laravel-data no longer have Laravel walk a rule array** for a component: `rules()` holds
+  one generated judge and `sometimes`, so "Where Laravel's millisecond goes" and "What laravel-data
+  costs" below describe 3.x;
+- **runtime judges the decoded body before building** instead of checking while it built.
+
+One indicative run on a development machine (PHP 8.5, `php bin/benchmark --iterations=3000`, one run,
+not the reference setup, so not comparable cell by cell with the tables above):
+
+| | runtime | symfony | laravel | laravel-data | yii3 |
+|---|---:|---:|---:|---:|---:|
+| bind | 0.0771 ms | 0.1415 ms | 0.0019 ms | 0.0681 ms | 0.0886 ms |
+| validate | 0.0504 ms | 0.0542 ms | 0.1370 ms | 0.2661 ms | 0.1428 ms |
+| normalize | 0.0057 ms | 0.0467 ms | 0.0013 ms | 0.0222 ms | 0.0083 ms |
+
+The Laravel validate step is several times shorter than in 3.0; the others are in the same range. Re-run
+`bin/benchmark` on your hardware before relying on any of it.
 
 ## 3.0 vs 2.15.169
 

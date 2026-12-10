@@ -6,20 +6,29 @@ building checks nothing any more. A schema can no longer get a different verdict
 document spells it (inline, a component, one object deeper, another file) or on how a mode happens to
 build the value.
 
-That changes generated code in every mode, the runtime services, some error messages and a handful of
+That changes generated code in every mode, the runtime services, the error messages and a handful of
 verdicts. **Regenerate everything after upgrading.**
 
 ## Checklist
 
 1. `composer require michaelalexeevweb/openapi-php-dto-generator:^5.0`.
 2. **Regenerate every DTO, in every mode.** Runtime mode refuses a class with validation rules that was
-   generated before 5.0 (below); the framework modes' traits and classes changed too.
-3. **Runtime mode: replace the copied services** (`--runtime-services-directory` does it).
-4. A class of your own implementing `DtoValidatorInterface` (a decorator, a test double): add the two
-   methods below.
-5. Tests that assert error texts: see [Messages](#messages).
-6. symfony and yii3: add the recipe that judges a JSON body before the framework builds it —
-   [below](#symfony-and-yii3-judging-the-body-as-sent).
+   generated before 5.0 ([below](#a-class-with-rules-and-no-wire-schema-is-refused)); the framework modes'
+   traits and classes changed too, and symfony and yii3 get a new generated class, `OpenApiWireValidator`.
+3. **Runtime mode: replace the copied services** (`--runtime-services-directory` does it). The contracts
+   gained `ValidationError`, `Violation`, `ValidationFailedException` and
+   `ValidationMessageTemplatesInterface`.
+4. A class of your own implementing `DtoValidatorInterface` (a decorator, a test double): add the four
+   methods [below](#dtovalidatorinterface-four-new-methods).
+5. Tests and clients that read error texts: every message changed wording — see [Messages](#messages).
+   Code that reads the codes instead: [`ValidationError`](#codes).
+6. Runtime responses: `DtoNormalizer::validate()` now judges the JSON it writes —
+   [below](#responses-are-judged-as-they-are-sent). A response that left out a `required` field the class
+   does not declare now fails.
+7. laravel: a query key that supplies a body field is judged as a JSON value now —
+   [below](#laravel-and-laravel-data).
+8. symfony and yii3: add the recipe that judges a JSON body before the framework builds it —
+   [below](#symfony-and-yii3-judging-the-body-as-sent). Optional; without it everything works as in 4.x.
 
 ## Runtime mode
 
@@ -28,9 +37,32 @@ verdicts. **Regenerate everything after upgrading.**
 Every class now carries the schema it is judged by: `getOpenApiSchema()` (a body, an item, a value), or
 `getOpenApiRequestSchema()` for a class that reads parameters — judged over the values of the whole
 request, each after its serialization style is undone. A union component's interface carries
-`OPENAPI_UNION_WIRE_SCHEMA`. Every entry point judges first: a JSON or form body, parameters, multipart
-with files, `deserializeCollection()`, `deserializeStream()`, `deserializeValue()`, a union body. Then
-the DTO is built, with no checks.
+`OPENAPI_UNION_WIRE_SCHEMA` beside `OPENAPI_UNION_CONSTRAINTS`. Every entry point judges first: a JSON or
+form body, parameters, multipart with files, `deserializeCollection()`, `deserializeStream()`,
+`deserializeValue()`, a union body. Then the DTO is built, with no checks. `getConstraints()` is still
+generated; it is what `getNormalizationMap()` reads, not what judges a request.
+
+What follows from judging the payload as sent:
+
+- **`[]` is a JSON array.** Where the schema wants an object, `[]` in a JSON body is refused, at any
+  depth — as 4.x refused it in a JSON body, now from the one judge on every path that reads JSON. A PHP
+  client that encodes an empty object as `[]` must send `{}` (`json_encode(new stdClass())`, or
+  `JSON_FORCE_OBJECT`). A value handed to `deserializeValue()` already decoded is still read as `{}`.
+- **A text value is read as the scalar a union branch takes.** A query, path, header, cookie or form
+  value arrives as text; for `oneOf: [{type: integer}, {enum: [red, blue]}]` `?u=7` is the integer 7 and
+  `?u=red` the string, each text value read once, and every branch judged against that one reading.
+- **A union member is the one that holds most of the sent keys.** Of two members that both accept a body
+  (`anyOf: [$ref Circle, $ref Square]`, `Square` also declaring `radius`), `{"radius": 1, "side": 2}` is
+  built as `Square`; 4.x built the first member that accepted it, `Circle`, and dropped `side`.
+- **A list of union items in the query** (`items: {oneOf: [...]}`) is read as a list, each item by its
+  own schema.
+- **A union body has an entry point** even where a member is not a plain class (`oneOf: [$ref Circle,
+  $ref Pet]`, `Pet` itself a union): `deserialize($request, Probe::class)` builds the class its interface
+  names, where 4.x had no member list to build from and the generator warned that nothing builds it.
+  Runtime mode no longer prints that warning.
+- **The body is judged whole**: `additionalProperties`, `maxProperties` and friends see the keys a query
+  string or a form supplied too, and a property named with a dot, a space or a quote is named whole in
+  the message (`param "first name"`, not `param "first" name`).
 
 ### A class with rules and no wire schema is refused
 
@@ -44,9 +76,15 @@ DTO App\Dto\Pet declares validation rules but no wire schema (getOpenApiSchema()
 
 A plain class with no rules at all is still built as before — there is nothing to judge.
 
-### `DtoValidatorInterface`: two new methods
+### `DtoValidatorInterface`: four new methods
 
 ```php
+/** Each failure as data: one Violation per error, in the same order — or none, where no codes are known. */
+public function validateReportingViolations(string $subject, mixed $value, array $constraints): array;
+
+/** A body as json_decode() made it, before anything is built — what getOpenApiSchema() is checked with. */
+public function judgingTheWire(): self;
+
 /** Integers, numbers and booleans read from strings, as a query string or a form carries them. */
 public function readingScalarsFromStrings(): self;
 
@@ -54,63 +92,164 @@ public function readingScalarsFromStrings(): self;
 public function judgingAResponse(): self;
 ```
 
-A decorator hands them on (`return new self($this->inner->judgingAResponse());`); a test double returns
-`$this`.
+`validateReportingViolations()` returns `['errors' => …, 'engineGaveUp' => …, 'violations' => list<Violation>]`.
+A decorator hands each call on (`return new self($this->inner->judgingAResponse());`); a test double
+returns `$this` from the three copies and `['errors' => $this->validate(...), 'engineGaveUp' => false,
+'violations' => []]` from the first.
+
+### Refusals carry their violations
+
+A refused request throws `OpenapiPhpDtoGenerator\Contract\ValidationFailedException`. It extends
+`RuntimeException`, as every refusal did, so `catch (RuntimeException)` still catches it; its message is
+still every sentence on a line of its own. New is `violations()`: each failure as data.
+
+```php
+try {
+    $dto = $deserializer->deserialize($request, Pet::class);
+} catch (ValidationFailedException $refused) {
+    foreach ($refused->violations() as $violation) {
+        $violation->error;     // ValidationError::Required
+        $violation->subject;   // param "name"
+        $violation->params;    // the values the sentence names: a bound, a type, a key
+        $violation->message(); // param "name" is required.
+    }
+}
+```
+
+`deserializeCollection()` and `deserializeStream()` still throw a plain `RuntimeException`, each message
+prefixed with `Element <n>: ` / `Line <n>: `.
 
 ### Responses are judged as they are sent
 
-`DtoNormalizer::validate()` (and `validateAndNormalizeToArray()`) judge the JSON the normalizer writes,
-not the object's properties:
+`DtoNormalizer::validate()` (and `validateAndNormalizeToArray()` / `…ToJson()`) judge the JSON the
+normalizer writes, by the class's wire schema — not the object's properties:
 
 - a `required` name the class does not declare — one only the request schema knew — is an error in the
   response (`field "lid".ear is required.`); it used to be left out silently;
 - `""` written for a `format: date` property is refused (`field "createdAt" must match format date.`);
 - a list property holding a PHP array with gaps is sent as a JSON list, so it is valid — it used to be
   reported as "an associative array";
-- the getters' PHP types are no longer checked against the schema; the JSON they produce is.
+- the getters' PHP types are no longer checked against the schema; the JSON they produce is;
+- the response holds what the class holds: a key the class does not declare (and no
+  `additionalProperties` schema keeps) was not built into it, is not written back, and does not count
+  towards the response's `minProperties`;
+- a parameters class is judged by `getOpenApiRequestSchema()`, a class without either schema by its rules
+  alone.
 
 A DTO that cannot be written at all (a cycle, a value `json_encode()` refuses) is reported with the
 exception's message.
 
-### `[]` is a JSON array
-
-Where the schema wants an object, `[]` in a JSON body is refused, at any depth: the body is judged as
-sent, and `[]` is not `{}`. A PHP client that encodes an empty object as `[]` must send `{}`
-(`json_encode(new stdClass())`, or `JSON_FORCE_OBJECT`).
-
 ## Messages
 
-The validator's own sentences are the only messages: building no longer adds its own. A parameter is
-named `param "x"`, a body field `field "x"`, a path below either with `.key` and `[index]`.
+The validator's own sentences are the only messages: building no longer adds its own, and the framework
+modes' generated code writes the same sentences. How the value is named depends on who judges it:
+
+| | subject | below it |
+|---|---|---|
+| runtime, a request (`DtoDeserializer`) | `param "x"` — a body field too; `Body` for the body itself | `.key`, `.0` |
+| runtime, a response (`DtoNormalizer`) | `field "x"`, prefixed `DTO validation failed: ` and joined by commas | `.key`, `.0` |
+| symfony, yii3, laravel, laravel-data — the generated interpreter and `validateOpenApiBody()` | `field "x"`; `payload` for the body itself | `.key`, `[0]` |
+
+Only the first name is quoted now: 4.x quoted the whole path (`param "tagRows.0.0.id"`). A runtime JSON
+body that is an array (`[]` included) where an object is asked for still reads `JSON body must be an object, got
+array`.
 
 | 4.x | 5.0 |
 |---|---|
-| `Required parameter "token" not found in request` | `param "token" is required.` |
-| `parameter "value.id" …` | `param "value".id is required.` |
+| `Required parameter "token" not found in request.` | `param "token" is required.` |
+| `Required parameter "tagRows.0.0.id" not found in request.` | `param "tagRows".0.0.id is required.` |
+| `param "tagRows.0.0" expects object, got string.` | `param "tagRows".0.0 must be of type object.` |
+| `param "name" expects string, got null.` | `param "name" must be of type string.` |
 | `param "parts" expects array, got string` | `param "parts" must be of type array.` |
 | `param "rng.lo" expects int` | `param "rng".lo must be of type integer.` |
 | `param "id" expects string, got bool` (a union) | `param "id" does not match any oneOf branch (expected integer or string, got boolean).` |
 | `… Y-m-d format`, `got empty string` (a date) | `param "date" must match format date.` |
-| `DTO validation failed: field "items".0 must return enum …` (a response) | the response's JSON judged: `field "items"[0] must be one of …` |
+| `Line 12: Required parameter "12.step" not found in request.` | `Line 12: param "12".step is required.` |
+| `Element 1: param "1.id" expects int, got string.` | `Element 1: param "1".id must be of type integer.` |
+| a union body: `Required parameter "body.radius" not found in request.` | `param "radius" is required.` |
+| `param "u" expects enum App\Dto\PaintU, got "green". Allowed: red, blue.` | `param "u" must be one of: "red", "blue".` |
+| laravel: `flags expects object, got array.` | `field "flags" must be of type object.` |
+| laravel: `JSON body must be an object, got array.` | `payload must be of type object.` |
+| laravel: `validation.integer` / `The score field must be an integer.` | `field "score" must be of type integer.` |
+| laravel: `The selected roles.0 is invalid.` | `field "roles"[0] must be one of: "Owner", "Guest".` |
+| laravel: `validation.present` | `field "f".radius is required.` |
+| laravel: `The start date field must match the format Y-m-d.` | `field "startDate" must match format date.` |
 
-Each message also has a code (`type`, `required`, `min_length`, … — the cases of
-`OpenapiPhpDtoGenerator\Contract\ValidationError`).
+### Codes
+
+Each message has a code — `type`, `required`, `min_length`, `additional_property`, … — the cases of
+`OpenapiPhpDtoGenerator\Contract\ValidationError`. Runtime mode reports them through
+`ValidationFailedException::violations()`; symfony puts it in the violation's `getCode()`, yii3 in the
+error's `code` parameter, laravel(-data) in the third element of `openApiJudgeWire()`.
+
+To word the messages your way: runtime mode takes an implementation of
+`ValidationMessageTemplatesInterface` (one `sprintf()` format per `ValidationError`, the subject first) in
+`new DtoValidator($templates)`, handed to `new DtoDeserializer($validator)` / `new DtoNormalizer($validator)`;
+the framework modes read one at generation time with `--messages-class` and write its sentences into the
+generated trait, which still depends on nothing ([README.cli](README.cli.md)).
 
 ### Laravel and laravel-data
 
-The errors added to the validator are the same sentences, under the dotted key of the value at fault
-(`roles.0`, `f.radius`), instead of the texts the generated rules composed. With `--messages-class` the
-generated trait words them your way at generation time; the code of each failure is there for a
-translator.
+A component's `rules()` holds one judge now — the body against the class's wire schema, by
+`openApiJudgeWire()` — and otherwise only `sometimes`, which carries each key and its whole value to
+`validated()`. Laravel's own rules (`present`, `integer`, `min:`, `Rule::enum()`, `list`, …) are no longer
+emitted for a component, so Laravel's messages and your `validation.*` translations no longer apply to
+it: the errors are the validator's sentences, under the dotted key of the value at fault (`roles.0`,
+`f.radius`). With `--messages-class` the generated trait words them your way. An operation's parameters
+class keeps Laravel's rules beside the interpreter, as in 4.x.
+
+```php
+// 4.x
+'title' => self::withOpenApiBlankStrings(['present', 'string', 'min:3', 'max:80']),
+// 5.0
+'title' => [self::openApiWireJudgeRule('title')],   // the first key; every other one is ['sometimes']
+```
+
+What is judged is the validator's data — `Request::all()`: the JSON body with every query key it lacks
+merged in, after `TrimStrings` and `ConvertEmptyStringsToNull` — with the JSON shapes (`[]` or `{}`,
+`"5"` or `5`) taken from the raw body. Two verdicts change:
+
+- **a query key that supplies a body field is judged as a JSON value.** `POST /pets?count=5` with the
+  body `{"name": "a"}` puts the string `"5"` where the schema says integer: refused
+  (`field "count" must be of type integer.`). 4.x judged it with Laravel's lenient `integer` rule and took
+  it. A query key the body also sends is ignored, as `Request::all()` merges them;
+- a query key the schema does not declare reaches `additionalProperties` / `maxProperties` like a body
+  key.
 
 ## symfony and yii3: judging the body as sent
 
 The framework builds the DTO before any generated constraint runs, and what the class does not declare
-is gone by then: an unknown key, whether `[]` was an array or an object. 5.0 gives every class a JSON
-body is read into its wire schema, `OPENAPI_WIRE_SCHEMA`, and a static `validateOpenApiBody(string
-$json)` (asking the new generated `OpenApiWireValidator` class) that judges the body as sent — the runtime judge, the
-same sentences. Nothing calls it for you: README.symfony and README.yii3 ("Judging the body as the client
-sent it") give the listener / middleware that runs it first. The generator warns when a document's JSON
-bodies use a keyword only that check enforces (`additionalProperties`, `minProperties`, …).
+is gone by then: an unknown key, whether `[]` was an array or an object, a `null` built into an empty
+object. 5.0 gives every class a JSON body is read into its wire schema, `OPENAPI_WIRE_SCHEMA`, and a
+static `validateOpenApiBody(string $json)` — asking the new generated `OpenApiWireValidator` class — that
+judges the body as sent: the runtime judge, the same sentences.
+
+```php
+Pet::validateOpenApiBody('{"name": "a", "count": 1, "zz": 1}');
+// [['path' => ['zz'], 'message' => 'payload has additional property "zz" which is not allowed.', 'code' => 'additional_property']]
+```
+
+Only a class that IS a JSON request body (or a member of a union that is one) has the method. A nested
+class, a response class, a form or multipart body and a parameters class carry the constant alone, or
+nothing; a list body's item class and a union interface have neither, so a list body or a union body
+is not judged by the recipe.
+
+Nothing calls it for you: README.symfony and README.yii3 ("Judging the body as the client sent it") give
+the listener / middleware that runs it first. With it, the symfony and yii3 rows of the support matrix
+that the framework decided before generated code ran — a closed object, `minProperties`, `[]` for an
+object, `null` or a scalar built into an object, `"1"` for an integer enum, a loose `date-time`, an
+impossible date — are answered as runtime answers them. What the framework does with a body the check
+accepts is unchanged: Symfony's serializer still refuses `42.0` for an `int`. See
+[What each framework decides first](README.support-matrix.md#what-each-framework-decides-first).
+
+The generator warns when a document's JSON request bodies use a keyword only that check enforces
+(`additionalProperties`, `minProperties`, …):
+
+```
+[WARNING] Request bodies Pet (additionalProperties, minProperties) use keywords that judge the keys the
+          client sent, which #[MapRequestPayload] drops before any constraint runs: they are not enforced
+          unless each body is judged first by the generated validateOpenApiBody() (README.symfony.md,
+          "Judging the body as the client sent it").
+```
 
 Without the recipe everything works as in 4.x.

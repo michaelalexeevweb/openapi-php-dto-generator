@@ -347,7 +347,12 @@ coerced into another type, and a schema that contradicts itself has no reading:
 - what is skipped: a parameter with neither `schema` nor `content`, a parameter whose `in` is no
   OpenAPI 3 location (`in: body`), a request body with no JSON or form media type (it stays empty);
 - a `discriminator.propertyName` the members do not declare: it is required on input and written back
-  on output.
+  on output;
+- symfony and yii3: JSON request bodies whose schemas use a keyword that judges the keys the client sent
+  (`additionalProperties`, `minProperties`, `propertyNames`, …) — the framework drops undeclared keys
+  before any constraint runs, so they are enforced only when the application runs the generated
+  `validateOpenApiBody()` first (since 5.0; README.symfony / README.yii3, "Judging the body as the client
+  sent it").
 
 Unknown keywords and non-JSON responses are not reported.
 

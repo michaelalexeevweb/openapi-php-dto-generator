@@ -522,7 +522,9 @@ Route::post('/pets')
 `code` is the failure's kind (`type`, `required`, `additional_property`, … — the
 [`--messages-class`](README.cli.md) codes), for an application that words its own messages; `path` is
 the keys down to the value at fault, `[]` for the body as a whole. A body that is no JSON at all is left
-to the body parser, as before. The setup above still applies: a body the recipe accepts is hydrated and
+to the body parser, as before. Only a class that is itself a JSON request body (or a member of a union
+that is one) has the method; a nested class, a response, a form body and a parameters class carry
+`OPENAPI_WIRE_SCHEMA` alone or nothing, and a list or union body is not covered. The setup above still applies: a body the recipe accepts is hydrated and
 validated as without it.
 
 The recipe is driven through the real validating hydrator by `tests/Yii3/Yii3RequestBodyRecipeTest.php`.
@@ -979,7 +981,10 @@ states. A `#[Validate]` of what the source read runs before the reader: an item 
   arrives as a string and is read as `[1]` (see [Boolean parameters](#boolean-parameters));
 - **what the hydrator decides before any check runs stays decided**: a JSON array for a `type: object`
   property, a key `additionalProperties: false` forbids, `null` for a `oneOf` / `anyOf` with a string
-  member (cast to `""`) — see the [support matrix](README.support-matrix.md#divergences);
+  member (cast to `""`) — see the [support matrix](README.support-matrix.md#divergences). For a JSON
+  request body the 5.0 recipe in [Judging the body as the client sent it](#judging-the-body-as-the-client-sent-it)
+  refuses all three before the hydrator runs; parameters, forms, list and union bodies are not covered —
+  the full list is [What each framework decides first](README.support-matrix.md#what-each-framework-decides-first);
 - **a raw-check error in a nested object has only the property's own path** unless the application
   wires the recipe in [Raw checks in a nested object](#raw-checks-in-a-nested-object);
 - **a map of objects in a PAYLOAD is held as the decoded arrays** — `#[Collection]` would renumber
