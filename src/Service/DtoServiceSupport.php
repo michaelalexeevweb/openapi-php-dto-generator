@@ -351,4 +351,41 @@ final class DtoServiceSupport
 
         return self::$noteProperties[$class][$member];
     }
+
+    /**
+     * A string as the scalar `$type` asks for, where it spells one — see {@see readingScalarsFromStrings()}.
+     * The deserializer reads a text list item the same way (`DtoDeserializer::textListItems()`).
+     */
+    public static function scalarFromString(string $value, mixed $type): mixed
+    {
+        $types = is_array($type) ? $type : [$type];
+        if (in_array('integer', $types, true) && preg_match('/^[+-]?\d+$/D', $value) === 1) {
+            // Within PHP's int range only, as the cast checks: beyond it the string stays one.
+            $digits = ltrim(ltrim($value, '+-'), '0');
+            $bound = $value[0] === '-' ? '9223372036854775808' : '9223372036854775807';
+            $fits = strlen($digits) < strlen($bound) || (strlen($digits) === strlen($bound) && strcmp($digits, $bound) <= 0);
+
+            return $fits ? (int)$value : $value;
+        }
+        if (in_array('number', $types, true) && preg_match('/^[+-]?(?:\d+\.\d+|\d+|\.\d+)(?:[eE][+-]?\d+)?$/D', $value) === 1) {
+            $number = (float)$value;
+            if (!is_finite($number)) {
+                return $value;
+            }
+
+            // `42` an integer, `42.5` a number: what `json_decode()` would have made of the same digits.
+            return preg_match('/^[+-]?\d+$/D', $value) === 1 && $number === floor($number) && abs($number) < 9.2e18 ? (int)$value : $number;
+        }
+        if (in_array('boolean', $types, true)) {
+            $lower = strtolower($value);
+            if (in_array($lower, ['1', 'true', 'yes', 'on'], true)) {
+                return true;
+            }
+            if (in_array($lower, ['0', 'false', 'no', 'off', ''], true)) {
+                return false;
+            }
+        }
+
+        return $value;
+    }
 }

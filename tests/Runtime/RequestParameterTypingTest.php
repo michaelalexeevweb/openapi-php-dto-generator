@@ -179,6 +179,24 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertSame(7, $this->deserializeJson(class: $widget, body: '{"u":7}')->getU());
     }
 
+    public function testTextIsReadAsTheUnionMemberItSpells(): void
+    {
+        $class = $this->generateParams([
+            // A string member listed first in PHP (`int|string`) once took `"7"` as the string `"7"`, which
+            // breaks `minLength`; the judge read it as the integer.
+            ['name' => 'code', 'in' => 'query', 'schema' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'minLength' => 3]]]],
+            // A list whose item is a union of scalars has no item type in PHP: it is still a list, its items
+            // read as the item schema takes them.
+            ['name' => 'sizes', 'in' => 'query', 'schema' => ['type' => 'array', 'items' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]]],
+        ]);
+
+        $this->assertSame(7, $this->query(class: $class, queryString: 'code=7')->getCode());
+        $this->assertSame('abc', $this->query(class: $class, queryString: 'code=abc')->getCode());
+        $this->assertSame([7, 'auto'], $this->query(class: $class, queryString: 'sizes=7&sizes=auto')->getSizes());
+        $this->assertSame([3], $this->query(class: $class, queryString: 'sizes=3')->getSizes());
+        $this->assertQueryRejected(class: $class, queryString: 'sizes=7&sizes=huge', message: 'param "sizes".1 must be one of: "auto"');
+    }
+
     public function testQueryParameterNamesWithADotOrASpaceAreRead(): void
     {
         $class = $this->generateParams([

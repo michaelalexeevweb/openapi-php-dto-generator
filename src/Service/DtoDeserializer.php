@@ -166,6 +166,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *     defaultValue: mixed,
      *     schemaAllowsNull: bool,
      *     arrayItemType: string|null,
+     *     untypedListItems: array<string, mixed>|null,
      *     nestedArrayItemType: string|null,
      *     openApiFormat: string|null,
      *     allowsAssociativeArray: bool,
@@ -1406,7 +1407,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 && $rawWasProvided
                 && ($rawSource === 'query' || $rawSource === 'form')
                 && is_string($rawValue)
-                && $paramMeta['arrayItemType'] !== null
+                && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
                 && !$paramMeta['allowsAssociativeArray']
                 && $paramMeta['arrayDelimiter'] === null
                 && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
@@ -1530,6 +1531,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
                         $rawValue = array_map(trim(...), $rawValue);
                     }
                 }
+            }
+
+            if ($paramMeta['untypedListItems'] !== null && $castSource !== 'json' && is_array($rawValue) && array_is_list($rawValue)) {
+                $rawValue = $this->textListItems(items: $rawValue, itemSchema: $paramMeta['untypedListItems']);
             }
 
             $decodedParams[] = ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource];
@@ -1885,6 +1890,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *     defaultValue: mixed,
      *     schemaAllowsNull: bool,
      *     arrayItemType: string|null,
+     *     untypedListItems: array<string, mixed>|null,
      *     nestedArrayItemType: string|null,
      *     openApiFormat: string|null,
      *     allowsAssociativeArray: bool,
@@ -2049,7 +2055,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
             $sourceConstraint = $parameterSources[$paramName] ?? null;
             $styleEntry = $parameterStyles[$paramName] ?? null;
-            $arrayDelimiter = $arrayItemType !== null && $styleEntry !== null
+            // A list whose item has no PHP type of its own — a union of scalars (`items: {oneOf: [integer, …]}`)
+            // — is still a list on the wire: read like any other, its text items read as the item schema says.
+            $untypedListItems = $arrayItemType === null && $typeNames === ['array'] && !$allowsAssociativeArray && is_array($itemsConstraints)
+                ? $itemsConstraints
+                : null;
+            $arrayDelimiter = ($arrayItemType !== null || $untypedListItems !== null) && $styleEntry !== null
                 ? $this->resolveStyleDelimiter($styleEntry['style'], $styleEntry['explode'])
                 : null;
             // A content:application/json parameter carries the 'json' style sentinel: its raw
@@ -2068,6 +2079,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 'defaultValue' => $hasDefaultValue ? $param->getDefaultValue() : null,
                 'schemaAllowsNull' => $schemaAllowsNull,
                 'arrayItemType' => $arrayItemType,
+                'untypedListItems' => $untypedListItems,
                 'nestedArrayItemType' => $nestedArrayItemType,
                 'openApiFormat' => $openApiFormat,
                 'allowsAssociativeArray' => $allowsAssociativeArray,
@@ -3370,6 +3382,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $matchedBranch = null;
         $best = null;
         $bestHeld = null;
+        $textFallback = null;
         // Builds one member from the raw value: the member, or the message it was refused with.
         $attempt = function (string $typeName) use (
             $rawValue,
@@ -3456,6 +3469,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
             // declares the most keys the value sent, the first such in order. The first that built lost what
             // it does not declare — `{"y": 1}` built as `One`, which has no `y`, was written back as `{}`.
             if ($this->judgedByWireSchema) {
+                // A text value (query, path, header, cookie, form) was judged as the scalar it spells where a
+                // branch takes that scalar (`DtoValidator::validateTextScalar()`): `"7"` for `oneOf: [integer,
+                // string]` is the integer. The string member is the last resort, after every member that reads it.
+                if (is_string($cast) && is_string($rawValue) && $rawSource !== 'json' && $textFallback === null && $this->unionReadsTextAsScalar($typeNames)) {
+                    $textFallback = [$cast];
+
+                    continue;
+                }
                 if (!is_object($cast) || !$this->isObjectUnionMember($typeName)) {
                     return $cast;
                 }
@@ -3504,8 +3525,50 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($bestHeld !== null) {
             return $best;
         }
+        if ($textFallback !== null) {
+            return $textFallback[0];
+        }
 
         throw new RuntimeException(implode("\n", array_values(array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "')))));
+    }
+
+    /**
+     * The text items of a list whose item has no PHP type (a union of scalars), each as the value the item
+     * schema takes it as: the first of its readings as an integer, a number, a boolean that the schema accepts,
+     * else the text — what the request's judge read it as.
+     *
+     * @param list<mixed> $items
+     * @param array<string, mixed> $itemSchema
+     * @return list<mixed>
+     */
+    private function textListItems(array $items, array $itemSchema): array
+    {
+        return array_map(
+            callback: function (mixed $item) use ($itemSchema): mixed {
+                if (!is_string($item)) {
+                    return $item;
+                }
+                foreach (['integer', 'number', 'boolean'] as $type) {
+                    $read = DtoServiceSupport::scalarFromString($item, $type);
+                    if ($read !== $item && $this->constraintValidator->validate('item', $read, $itemSchema) === []) {
+                        return $read;
+                    }
+                }
+
+                return $item;
+            },
+            array: $items,
+        );
+    }
+
+    /**
+     * Whether a union lists a scalar member a text value can be read as — `int`, `float`, `bool`.
+     *
+     * @param array<int, string> $typeNames
+     */
+    private function unionReadsTextAsScalar(array $typeNames): bool
+    {
+        return array_intersect(array_map(static fn(string $name): string => ltrim($name, '\\'), $typeNames), ['int', 'float', 'bool']) !== [];
     }
 
     /**
