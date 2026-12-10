@@ -139,17 +139,21 @@ The constructor writes what it is passed in the same way (`new UserResponse(id: 
 
 ### No `#[MergeValidationRules]`
 
-The emitted `rules()` is the whole schema, so laravel-data's own rule inferrers have nothing to add:
+The emitted `rules()` names every property, so laravel-data's own rule inferrers have nothing to add.
+Since 5.0 it holds one judge — the body against the class's wire schema, the same interpreter and
+sentences as Laravel mode ([One judge in the rules](README.laravel.md#one-judge-in-the-rules)) — on its
+first key and `sometimes` on every other one:
 
-```
-without the attribute:  required => [required, string, min:2]
-with it:                required => [required, string, required, string, min:2]
-                        nullableOptional => [nullable, sometimes, string, sometimes, nullable, string]
+```php
+return [
+    'name' => [self::openApiWireJudgeRule('name')],
+    'nickname' => ['sometimes'],
+];
 ```
 
-With the attribute, the inferred rules are merged in — duplicating them and prepending a `nullable` the
-schema never asked for. Both were real bugs in the first-party Laravel mode. The default behaviour, where
-`rules()` wins outright for every property it mentions, is what "our rules are the truth" means.
+With the attribute, laravel-data's inferred rules (`required`, `string`, a `nullable` the schema never
+asked for) would be merged in beside it and decide on their own, in Laravel's words. The default
+behaviour, where `rules()` wins outright for every property it mentions, is what "one judge" means.
 
 ### `#[WithoutValidation]` on nested properties
 
@@ -160,7 +164,7 @@ one mistake:
 
 ```
 {"tags.0.id": ["validation.present"]}       ← laravel-data's injected nested resolution
-{"tags":      ["tags[0].id is required"]}   ← the emitted interpreter
+{"tags":      ["tags[0].id is required"]}   ← the emitted interpreter (4.x wording)
 ```
 
 A verdict comparison cannot see that — both layers correctly reject the payload, just twice over. So a
@@ -175,9 +179,12 @@ dying in the morph resolver — so that one property keeps laravel-data's own re
 
 ### `withValidator()` is the same interpreter as Laravel mode
 
-What Laravel's rule vocabulary cannot express — composition, conditionals, `contains`, `unevaluated*`,
-`content*`, `propertyNames`, `discriminator` — is enforced by the same emitted interpreter, producing the
-same sentences. `tests/Parity/InterpreterMessageParityTest` holds every mode to one wording.
+Since 5.0 the emitted interpreter judges the whole body, not only what Laravel's rule vocabulary cannot
+express, producing the same sentences as every other mode. `tests/Parity/InterpreterMessageParityTest`
+holds every mode to one wording. What it judges is the validator's data — the body with the query keys it
+lacks merged in, after `TrimStrings` and `ConvertEmptyStringsToNull`, as `from($request)` builds it — with
+the JSON shapes read off the raw body, as below; a property sent under its PHP name, which laravel-data
+also maps, is judged too.
 
 Two consequences of laravel-data's hook signature:
 
@@ -201,10 +208,11 @@ Two consequences of laravel-data's hook signature:
   with a different body, that single check is skipped and everything else still runs.
 
 A message is keyed by the field it is about, as in Laravel mode: a wrong `value` deep in a union lands on
-`edge.value`, a list item on `levels.0`. A claim a Laravel rule also makes — a missing key, a wrong type,
-a value outside an enum — is reported as that rule, so it reads like the rest of the error bag and the
-application's translations apply; a field a rule has already failed is not reported twice. Before
-2.15.100 every interpreter message here was keyed by the top-level property.
+`edge.value`, a list item on `levels.0`, and reads as the validator's sentence (`field "levels"[0] must be
+of type integer.`). Until 4.x a claim a Laravel rule also makes — a missing key, a wrong type, a value
+outside an enum — was reported as that rule (`validation.present`); 5.0 writes no such rule for a
+component, so `validation.*` translations do not apply there — `--messages-class` words the sentences
+your way. Before 2.15.100 every interpreter message here was keyed by the top-level property.
 
 ### Discriminated unions are an abstract base, not an interface
 
@@ -450,11 +458,11 @@ Before 2.15.101 the `list` and `boolean` rules refused the first three, and the 
 strings — `"1"` was no int-backed enum case. A path parameter comes in later, through
 `#[FromRouteParameter]`, so a path LIST is not split this way.
 
-A request body sent as a non-empty JSON array is refused under `payload` with `JSON body must be an
-object, got array.`; it decodes to the PHP array an object keyed 0..n-1 does. At the root `[]` is the
+A request body sent as a non-empty JSON array is refused under `payload` with `payload must be of type
+object.` (4.x: `JSON body must be an object, got array.`); it decodes to the PHP array an object keyed 0..n-1 does. At the root `[]` is the
 empty object, what `postJson()` sends with no data. Nested, `[]` for a `type: object` property is the
 empty object too — as an object item, a map and the object member of a union alike — because `json_encode([])`
-writes `[]`, and it is written back as `{}`; a NON-empty list is refused (`flags expects object, got array.`).
+writes `[]`, and it is written back as `{}`; a NON-empty list is refused (`field "flags" must be of type object.`).
 3.0.0 to 4.0.0 refused the empty one as well, by mistake. A union with an `array` member takes `[]` as the
 list. The raw body decides the rest since 2.15.147: `{}` is refused for a list, and
 `{}` for a union of an object and an `array` member is judged as the object. Runtime mode refuses `[]`
@@ -664,8 +672,9 @@ function widgetsFrom(array $items): array
 
 ### Blank strings and literal property names
 
-Generated rules validate present blank strings against the same native rules as other values. An
-unconstrained string can still be empty; a positive minLength, pattern, format or incompatible type
+The judge reads a present blank string like any other value — as Laravel's `TrimStrings` and
+`ConvertEmptyStringsToNull` left it, as in [Laravel mode](README.laravel.md#blank-strings-and-literal-property-names).
+An unconstrained string can still be empty; a positive minLength, pattern, format or incompatible type
 rejects it. Optional absence and schema-declared nullability remain separate from an empty string.
 
 Property names containing `.` or `*` are rejected during generation — see

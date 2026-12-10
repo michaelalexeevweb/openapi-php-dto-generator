@@ -175,7 +175,7 @@ and do name the property and the reason — `Value for code must not be smaller 
 
 | tool | message |
 |---|---|
-| this library | `param "name" expects string, got null.` |
+| this library | `param "name" must be of type string.` (5.0; the run recorded `param "name" expects string, got null.`) |
 | league | `Keyword validation failed: Value cannot be null` |
 | Jane | `This value should not be null.` |
 

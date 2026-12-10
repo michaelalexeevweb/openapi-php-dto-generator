@@ -271,16 +271,25 @@ Measured against `RequestPayloadValueResolver` with a validator attached:
 | a discriminator value outside the mapping, or none at all, at the top of the body | **500** — `NotNormalizableValueException` is thrown while the serializer picks the class, before the resolver collects anything. [Map it yourself](#turning-the-serializers-refusals-into-your-own-response). The same value one level down (`{"payload": {"kind": "oval"}}`) is a 422 at `payload.kind` |
 | `format: date` in another spelling (`tomorrow`, `01/02/2025`, a full timestamp) | **accepted** — DateTimeNormalizer parses anything `DateTime` does. Pinning the format (`DateTimeNormalizer::FORMAT_KEY`) would refuse those but let an impossible date (`2025-13-45`) roll over into another one, which is worse; it is left to the default |
 | unparsable body | **400** `Request payload contains invalid "json" data.` |
-| unknown JSON key | **accepted** — the key is dropped before validation, which is why `additionalProperties: false` / `unevaluatedProperties: false` are near no-ops here; they still fire on a hand-built payload array |
+| unknown JSON key | **accepted** — the key is dropped before validation, which is why `additionalProperties: false` / `unevaluatedProperties: false` are near no-ops here; they still fire on a hand-built payload array, and on the request with the 5.0 recipe below |
 | unknown JSON key with `ALLOW_EXTRA_ATTRIBUTES => false` | **500** — `ExtraAttributesException` is neither of the two exception types the resolver catches. Map it yourself if you want strict rejection |
 | `null` or a scalar for a property typed as a generated class | **accepted**, built as an empty object. `ObjectNormalizer` casts the value to an array (`(array)null === []`) before any type check runs, so neither the property's constraints nor the nested class's callback can tell it from `{}`. [runtime](README.runtime.md), laravel, laravel-data and yii3 refuse it |
-| a JSON array for a `type: object` property | **accepted**, read as a map keyed `0..n-1`. The denormalizer turns both a JSON object and a JSON array into a PHP array before any constraint runs, and a map with keys `0..n-1` is a legitimate payload — so the two cannot be told apart here. [runtime](README.runtime.md) and [laravel](README.laravel.md) mode refuse it: both still hold the raw body |
-| `42.0` for a `type: integer` property | **422** — the spec counts it as an integer (JSON Schema 2020-12 §6.1.1) and [runtime](README.runtime.md) / [laravel](README.laravel.md) mode accept it, but the serializer refuses the float before any constraint runs. The one conformance gap this mode cannot close from generated code |
+| a JSON array for a `type: object` property | **accepted**, read as a map keyed `0..n-1`. The denormalizer turns both a JSON object and a JSON array into a PHP array before any constraint runs, and a map with keys `0..n-1` is a legitimate payload — so the two cannot be told apart here. [runtime](README.runtime.md) and [laravel](README.laravel.md) mode refuse it: both still hold the raw body; so does this mode with the 5.0 recipe below |
+| `42.0` for a `type: integer` property | **422** — the spec counts it as an integer (JSON Schema 2020-12 §6.1.1) and [runtime](README.runtime.md) / [laravel](README.laravel.md) mode accept it, but the serializer refuses the float before any constraint runs. The one conformance gap this mode cannot close from generated code — the 5.0 recipe below accepts `42.0`, and the serializer still refuses it |
 
 The 422 messages for those first three come from Symfony, not from the schema, so they are generic
 (an unknown enum member reads `This value should be of type int|string.`). Anything the
 denormalizer accepts is then checked by the generated constraints, whose messages do name the
 OpenAPI rule.
+
+Since 5.0 most of these rows can be answered before the serializer runs, by the recipe in [Judging the
+body as the client sent it](#judging-the-body-as-the-client-sent-it): a wrong scalar type, an unknown enum
+member, a missing field, `null` or a scalar for a class, a JSON array for an object, an unknown key a
+closed schema forbids and a loose or impossible date are refused there with the validator's sentence and
+code. It does not change `42.0` (still refused by the serializer afterwards), a discriminator at the top
+of the body (a union interface has no `validateOpenApiBody()`: still the 500 above, map it as below),
+nor anything about parameters. The full list, mode by mode:
+[What each framework decides first](README.support-matrix.md#what-each-framework-decides-first).
 
 ### Turning the serializer's refusals into your own response
 
@@ -418,7 +427,10 @@ final class OpenApiRequestBodyListener
 `code` is the failure's kind (`type`, `required`, `additional_property`, … — the
 [`--messages-class`](README.cli.md) codes), for an application that words its own messages; `path` is
 the keys down to the value at fault, `[]` for the body as a whole. A body that is no JSON at all is left
-to the resolver, which answers 400 as before. What the recipe cannot change is how the serializer then
+to the resolver, which answers 400 as before. Only a class that is itself a JSON request body (or a
+member of a union that is one) has the method; a nested class, a response, a form body and a parameters
+class carry `OPENAPI_WIRE_SCHEMA` alone or nothing, and a list body or a union body is not covered —
+the listener skips a parameter whose type has no `validateOpenApiBody()`. What the recipe cannot change is how the serializer then
 BUILDS an accepted body: `42.0` for an integer is still refused there, as the row above says.
 
 The recipe is driven through the real `HttpKernel` and `RequestPayloadValueResolver` by

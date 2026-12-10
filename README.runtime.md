@@ -51,9 +51,22 @@ final class User implements GeneratedDtoInterface, Stringable
     }
 
     // + isNameProvided()/isEmailProvided()/…, toArray(), jsonSerialize(),
-    //   getNormalizationMap(), getAliases(), getConstraints() — consumed by the runtime services
+    //   getNormalizationMap(), getAliases(), getConstraints(), getOpenApiSchema() — consumed by the runtime services
 }
 ```
+
+**One judge, then building (5.0).** `getOpenApiSchema()` is the class's wire schema — the document's
+schema with every `$ref` resolved — and every entry point judges the payload AS SENT against it before
+anything is built: a JSON or form body, multipart with files, `deserializeCollection()`,
+`deserializeStream()`, `deserializeValue()`, a union body. A class that reads parameters has
+`getOpenApiRequestSchema()` instead, judged over the request's values after each serialization style is
+undone; a union interface has `OPENAPI_UNION_WIRE_SCHEMA`. Building checks nothing. A class with rules but
+no wire schema — generated before 5.0 — is refused with "Regenerate the DTOs" ([UPGRADE-5.0](UPGRADE-5.0.md)).
+
+A text value (query, path, header, cookie, form field) is read once, as the scalar the schema or a union
+branch takes: `?u=7` for `oneOf: [{type: integer}, {enum: [red, blue]}]` is the integer 7, `?u=red` the
+string; a list of union items in the query is read as a list. A union body is built as the member that
+accepts it and holds the most of the sent keys.
 
 ## Request in, response out
 
@@ -76,7 +89,8 @@ foreach ($deserializer->deserializeStream($request, TranscriptLine::class) as $l
 // one already-decoded JSON value, without a Request (batch endpoints, see below)
 $item = $deserializer->deserializeValue($decodedElement, Item::class, '3');
 
-// response: validate then normalize, or normalize alone when the data is already trusted
+// response: validate (the JSON it writes, by the class's wire schema) then normalize, or normalize
+// alone when the data is already trusted
 $payload = $normalizer->validateAndNormalizeToArray($dto);
 $payload = $normalizer->toArray($dto);
 $json    = $normalizer->toJson($dto);
@@ -87,8 +101,8 @@ $errors = $normalizer->validate($dto);
 
 A body that IS a union takes the union's own name: `deserialize($request, Pet::class)` builds the member
 the discriminator names for a discriminated union's abstract class, and for a union interface matches
-the body against the members the interface lists in `OPENAPI_UNION_CONSTRAINTS` — exactly as a property
-typed by the union is built. An unknown tag or a payload no member takes is a refusal like any other.
+the body against the members the interface lists in `OPENAPI_UNION_CONSTRAINTS`, after judging the body by
+`OPENAPI_UNION_WIRE_SCHEMA` — exactly as a property typed by the union is built. An unknown tag or a payload no member takes is a refusal like any other.
 `deserializeCollection()` and `deserializeValue()` take the union the same way. A member of two such
 unions redeclares the constant, which it would otherwise inherit from both interfaces (a fatal error at
 load); each interface keeps its own. The constant is left out where the union is nested in another one
@@ -100,9 +114,15 @@ too; `deserializeValue($decodedBody, Circle::class . '|string')` builds the clas
 the union's own keywords.
 
 Errors are thrown as a `RuntimeException` whose message aggregates every violation, each naming the
-OpenAPI rule that failed. The deserializer writes one per line — `param "tags".0 length must be at least
-3 characters.` — and `DtoNormalizer` prefixes `DTO validation failed: ` and separates them with commas,
-naming the subject `field "tags".0`.
+OpenAPI rule that failed. The deserializer throws `ValidationFailedException` (a `RuntimeException`) and
+writes one per line — `param "tags".0 length must be at least 3 characters.`, a body field named `param`
+too, the body itself `Body` — and its `violations()` gives each failure as data: a
+`ValidationError` code, the subject, the values the sentence names. `deserializeCollection()` and
+`deserializeStream()` prefix each line with `Element <n>: ` / `Line <n>: `. `DtoNormalizer` prefixes
+`DTO validation failed: ` and separates them with commas, naming the subject `field "tags".0`. The
+sentences are worded your way by a `ValidationMessageTemplatesInterface` passed to
+`new DtoValidator($templates)`, which `new DtoDeserializer($validator)` and `new DtoNormalizer($validator)`
+take.
 
 ### Streams of JSON values: `itemSchema`
 
@@ -121,8 +141,8 @@ after the operation, `…PostRequestLine` (`…PostRequestRecord` for `json-seq`
 `deserializeStream()` reads the body from its stream, one value at a time: a 20 MB upload is never held
 whole. Each value is cast and validated as one element of `deserializeCollection()` is, and comes keyed
 by its line number (blank lines skipped, still counted) or, for `application/json-seq` (RFC 7464), its
-record number. A value that is not JSON or does not fit stops the read — `Line 12: Required parameter
-"12.step" not found in request.` — after the values before it have been handed over, so wrap the loop in a transaction where
+record number. A value that is not JSON or does not fit stops the read — `Line 12: param "12".step is
+required.` — after the values before it have been handed over, so wrap the loop in a transaction where
 they must not count on their own. The parameters beside it are read with `deserialize()` into their own
 class, which leaves the body alone.
 
@@ -147,7 +167,7 @@ foreach ($elements as $index => $element) {
         // nested DTOs, discriminator resolution. $index names the element in the message.
         $accepted[] = $deserializer->deserializeValue($element, Item::class, (string)$index);
     } catch (RuntimeException $e) {
-        $errors[$index] = $e->getMessage();   // param "3.id" expects int, got string.
+        $errors[$index] = $e->getMessage();   // param "3".id must be of type integer.
     }
 }
 ```
@@ -156,9 +176,8 @@ The third argument is what every error message names the value by; omit it and t
 `param "value"`. `$data` is a value produced by `json_decode($json, false)` — a `stdClass` for an
 object, a list for an array, a scalar otherwise.
 
-One wording caveat on this path: a missing required field on a nested DTO reports `Required parameter
-"3.id" not found in request.` even though no `Request` is involved — the text comes from the shared
-deserialization core, where it is accurate. Read "in request" as "in the payload".
+A missing required field reads `param "3".id is required.` — the same sentence as on a request (until
+5.0 it read `Required parameter "3.id" not found in request.` though no `Request` was involved).
 
 #### Element shapes the items schema knows and a bare type name does not
 
@@ -246,7 +265,7 @@ serialization rules before casting:
 | `parameters` on the PATH ITEM | apply to every operation of that path, merged with the operation's own; the operation overrides by (name, in) and the overridden parameter keeps its position. A `$ref` to `components.parameters` resolves on either level. Since 2.15.32 — before it, a path-level parameter never reached the generated class |
 | `style` + `explode` (`form`, `simple`, `matrix`, `label`, `spaceDelimited`, `pipeDelimited`, `deepObject`) | the raw string is split accordingly (`getParameterStyles()`) |
 | an array with `style: form, explode: true` (the DEFAULT for a query array) | the repeated key is collected: `?ids=1&ids=2` is `[1, 2]`, `?ids=1` is `[1]`, `?ids=` is `[]`. PHP's own `?ids[]=1&ids[]=2` keeps working. A SCALAR parameter is not collected — `?page=1&page=2` is 2, as `parse_str()` has it |
-| the same array in an `application/x-www-form-urlencoded` BODY | collected the same way, from the raw body: `tags=a&tags=b` is `['a', 'b']` (since 2.15.28). A MULTIPART body is not — its parts are not `&`-separated pairs, and a field PHP collapsed there still reports `expects array, got string` rather than silently becoming a one-element array |
+| the same array in an `application/x-www-form-urlencoded` BODY | collected the same way, from the raw body: `tags=a&tags=b` is `['a', 'b']` (since 2.15.28). A MULTIPART body is not — its parts are not `&`-separated pairs, and a field PHP collapsed there still reports `must be of type array` rather than silently becoming a one-element array |
 | `allowReserved` | literal `+` and reserved characters are preserved in the raw query string |
 | `allowEmptyValue: false` | an empty value is rejected; `true` and silence both accept it |
 | `in: querystring` (OAS 3.2) | the whole raw query string is decoded per its single `content` media type |
@@ -258,8 +277,11 @@ Laravel route parameters (`/users/{id}`) resolve automatically; see below.
 
 ### readOnly / writeOnly, enforced
 
-`DtoNormalizer` drops `writeOnly` fields from the response, and `DtoDeserializer` refuses a
-`readOnly` value coming from the client. Nothing to configure. (In Symfony mode the same keywords
+`DtoNormalizer` drops `writeOnly` fields from the response, and `DtoDeserializer` ignores a
+`readOnly` value coming from the client: the property is not filled from it. Nothing to configure. Since 5.0 `DtoNormalizer::validate()` judges the
+JSON it writes, by the class's wire schema with `writeOnly` properties not required: a `required` field
+the response writes no value for is an error there, and a key the class does not hold is neither written
+nor counted. (In Symfony mode the same keywords
 become serialization groups the application has to pass — see
 [the Symfony guide](README.symfony.md#serialization-groups-readonly--writeonly).)
 
@@ -418,7 +440,7 @@ A worker serves request after request from one PHP process, and Swoole runs seve
 process as coroutines, so whatever a request leaves in static state the next one — or a concurrent one —
 sees. 3.0 keeps nothing of a request there.
 
-**What is static: metadata caches, nothing else.** The runtime services hold fourteen static caches
+**What is static: metadata caches, nothing else.** The runtime services hold fifteen static caches
 (`DtoDeserializer`, `DtoNormalizer`, `DtoValidator`, `DtoServiceSupport`). Each is keyed by a class, an
 enum, a declared type name, a DTO source file or a `pattern` the document wrote, and holds what is derived
 from it alone: reflection, field maps, the emitted constraint literals, enum cases, compiled regexes. None
@@ -447,9 +469,10 @@ for — is kept on the DTO itself (`receivedJsonObjects`, `receivedUndeclaredKey
 them in static `WeakMap`s keyed by the DTO: freed with it, but process-wide state all the same. A `clone`
 carries the notes along now.
 
-**The generated classes.** A DTO of any mode declares no static property — with one exception: a Laravel or
-laravel-data DTO whose `withValidator()` reads the raw JSON body has a `private static bool
-$openApiJsonShapesKnown`. It is raised only around the interpreter's pure-CPU pass — no I/O, no callback
+**The generated classes.** A DTO of any mode declares no static property — with these exceptions: a
+Laravel or laravel-data DTO has `private static bool $openApiJsonShapesKnown` and (5.0)
+`$openApiScalarsFromStrings`, and the symfony / yii3 `OpenApiWireValidator` class has
+`$openApiJsonShapesKnown` and `$openApiRootClass`. Each is set only around the judge's pure-CPU pass — no I/O, no callback
 — lowered in a `finally`, and the errors are reported after it is down (reporting reaches the
 translator, which may load a file). Before 3.0 it stayed up while the errors were reported, so a
 coroutine switch there let another request lower it and the first one judge the rest of its payload with

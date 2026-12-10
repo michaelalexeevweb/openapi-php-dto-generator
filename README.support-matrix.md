@@ -105,13 +105,19 @@ Same vocabulary, five deliveries — and this is what the modes are actually cho
 |---|---|
 | runtime | one place: `DtoValidator` walks the schema it holds |
 | symfony | `#[Assert\*]` attributes for what the constraint set can express, one generated `#[Assert\Callback]` for the rest |
-| laravel | `rules()` for what Laravel's rule vocabulary can express, a generated `withValidator()` for the rest — the per-keyword split is the table in [README.laravel.md](README.laravel.md#two-layers-one-vocabulary) |
-| laravel-data | the same `rules()` array and the same `withValidator()` interpreter, emitted onto a `Data` class and run by laravel-data's own pipeline. Identical messages, because it is literally the same emitter |
+| laravel | since 5.0 a component's `rules()` holds one judge — the generated interpreter over the body against the class's wire schema — and `sometimes` for every other key; an operation's parameters class keeps Laravel's rules for what they can express and the interpreter for the rest — see [README.laravel.md](README.laravel.md#one-judge-in-the-rules) |
+| laravel-data | the same `rules()` array and the same interpreter, emitted onto a `Data` class and run by laravel-data's own pipeline. Identical messages, because it is literally the same emitter |
 | yii3 | `yiisoft/validator` attributes for what its rule set can express, one class-level `#[Callback]` for the rest — the same interpreter again, packaged as a method returning a `Result` — plus hydrator-validator `#[Validate]` checks of the RAW value before the hydrator's cast |
 
-A keyword the framework has a native rule for keeps the FRAMEWORK's message, so your own translations
-still apply. Everything the generated interpreter owns produces the same sentence in every mode, differing
-only in how the subject is named — pinned by `tests/Parity/InterpreterMessageParityTest`.
+In symfony and yii3, and in a Laravel parameters class, a keyword the framework has a native rule for
+keeps the FRAMEWORK's message, so your own translations still apply. A Laravel or laravel-data component
+is judged by the interpreter alone since 5.0, so its messages are the interpreter's (worded your way with
+`--messages-class`). Everything the generated interpreter owns produces the same sentence in every mode,
+differing only in how the subject is named — pinned by `tests/Parity/InterpreterMessageParityTest`.
+
+symfony and yii3 also generate, for every class a JSON request body is read into, `validateOpenApiBody()`:
+the same judge over the body as the client sent it, for the application to run before the framework
+builds anything — see [What each framework decides first](#what-each-framework-decides-first).
 
 
 ### A `required` name no property declares stops generation
@@ -138,6 +144,75 @@ symfony refused the payload that sent it —
 only the names its own document requires of it: a referring document's `required` beside such a class is
 not kept, symfony refuses a payload that sends it, and the run warns (README.cli, `--ref`) —
 `tests/Parity/SharedRefReceivedKeysTest`.
+
+## What each framework decides first
+
+A framework mode hands the request to a component this package does not write — Symfony's serializer,
+Laravel's middleware and validator, laravel-data's pipeline, Yii's hydrator — and some of what the client
+sent is decided there before any generated code runs. Generated code is DTOs and nothing else, so it
+cannot reach back into that step; what 5.0 adds is a judge an application can run FIRST. Runtime mode
+decodes the request itself and has no such step: every row below is ✅ there.
+
+"Recipe" is the 5.0 recipe in the mode's README: the generated `validateOpenApiBody()` run by a listener
+(symfony) or a middleware (yii3) on the raw JSON body before the framework builds the DTO. It covers a
+JSON request body whose class has the method — not a list body, not a union body, not a form, not a
+parameter, not a response.
+
+### symfony
+
+| What happens | Why | 5.0 / workaround |
+|---|---|---|
+| `42.0` for an `int` property is refused (422) | the serializer type-checks the constructor argument before any constraint runs | none: the recipe accepts `42.0`, the serializer then refuses it. Send `42`, or use runtime mode |
+| an unknown key is dropped; `additionalProperties: false`, `unevaluatedProperties: false`, `minProperties` / `maxProperties`, `propertyNames`, `patternProperties` on a class see only the declared keys | the serializer builds the object and keeps no key the class does not declare | recipe: the body is judged with every key it carried. Without it the generator warns per body |
+| a key `additionalProperties: {schema}` admits is dropped unchecked | same | recipe: its value is judged; the built object still does not hold it |
+| a JSON array for a `type: object` property is read as a map keyed `0..n-1`; `[]` and `{}` are one value | the serializer decodes the body to PHP arrays first | recipe: judged as sent, `[]` refused for an object, `{}` for a list |
+| `null` or a scalar for a property typed as a class is built as an empty object (the scalar on serializer 7.4.10) | `ObjectNormalizer` casts the value to an array before any type check | recipe: refused |
+| a non-object item of a list of DTOs is built as an empty object | same | recipe: refused |
+| `"1"` for an integer `enum` is taken as case 1 | the backed-enum denormalizer reads the string | recipe: refused |
+| a loose `format: date-time` (`"yesterday"`) and an impossible date (`"2026-02-30"`) are taken | the property is a `DateTimeImmutable`, and PHP's parser rolls over | recipe: refused (`must match format date-time` / `date`) |
+| a discriminator value outside the mapping, or none, at the top of the body: 500 | `NotNormalizableValueException` is thrown while the serializer picks the class, outside the resolver | none from the recipe (a union interface has no `validateOpenApiBody()`): map the exception — [README.symfony](README.symfony.md#turning-the-serializers-refusals-into-your-own-response) |
+| a property beside a union of classes that no member declares is dropped unchecked | the built member has no slot for it | recipe: judged; still not held |
+| an integer query parameter past PHP's int range is `PHP_INT_MAX` | the query string is cast with `(int)` before any constraint | none (not a body); use runtime mode |
+| missing required fields, a wrong scalar type: Symfony's own message (`This value should be of type int.`) | the serializer refuses before the constraints | recipe: the validator's sentence, with its code; or rewrite the serializer's text — [README.symfony](README.symfony.md#turning-the-serializers-refusals-into-your-own-response) |
+| on the way OUT: an empty object inside a free-form value, a list-or-object union holding an object, a map with dense integer keys are written as JSON lists; an unprovided optional field is written as `null` | the serializer writes PHP arrays and has no "absent" | not a request: the `OmitUnsetFieldsNormalizer` recipe for absence ([README.symfony](README.symfony.md#absent-optional-fields-in-the-response)); the rest stands |
+
+### laravel
+
+| What happens | Why | 5.0 / workaround |
+|---|---|---|
+| a string is judged as `TrimStrings` left it, and `""` as the `null` `ConvertEmptyStringsToNull` made of it: `" ab "` passes `maxLength: 3`, `""` fails a required non-nullable string | the default middleware rewrites the request before validation; what is judged is what `fromValidated()` builds (5.0) | exclude the fields (or the API routes) from those two middlewares — see [README.laravel](README.laravel.md#blank-strings-and-literal-property-names) |
+| a query key the JSON body lacks is part of the payload: `?count=5` supplies `count`, as the string `"5"` | `Request::all()` merges the query into the body; that is what `validated()` returns | 5.0 judges it: `"5"` is no JSON integer and is refused (4.x took it). Send body fields in the body |
+| a path, header or cookie parameter is not in `Request::all()` | Laravel validates the query and the body | the generated FormRequest adds them under their OpenAPI names; validating without it, add them yourself |
+| a property named by an integer (`'7'`) fails `present` on Laravel 11 | `Validator::addRules()` renumbers integer keys there | Laravel 12 |
+| on the way OUT: a map with dense integer keys is written as a list | such a PHP array IS a list to `json_encode()` | none |
+
+### laravel-data
+
+The laravel rows above hold here too (the same `Request::all()`, the same middleware), and:
+
+| What happens | Why | 5.0 / workaround |
+|---|---|---|
+| `Data::from($array)` builds a payload without validating it | `validation_strategy` defaults to `OnlyRequests` | `Data::from($request)` or `validateAndCreate()` |
+| a property name with `.` or `*` does not generate | `#[MapName('a.b')]` is a nested path | rename it, or laravel mode |
+| an inline `discriminator` on a property is ignored; the first member is built | laravel-data dispatches through an abstract morph base, which only a component union gets | write the union as a component |
+| a `readOnly` key sent by the client is echoed back | laravel-data has no "hydrate everything except this key" | drop the key before `from()` |
+| an empty object at the root written through `json_encode()` is `[]`; an object held as a list nested in a class is written as a list | laravel-data's normalizer has no notion of the wire shape | none |
+
+### yii3
+
+| What happens | Why | 5.0 / workaround |
+|---|---|---|
+| `42.5` is stored as `42`, `"abc"` as `0`, `null` as `""` for a string | the hydrator casts to the declared type before any rule runs | `ValidatingHydrator` with `ValidateResolver` — [README.yii3](README.yii3.md#setup-you-must-not-skip-part-three-the-validating-hydrator); for a JSON body the recipe refuses them too |
+| `null` for a `oneOf` / `anyOf` with a string member is accepted as `""` | the same cast, and a union carries no raw `#[Validate]` | recipe: refused |
+| an unknown key is ignored; a closed object, `minProperties` and the other key-counting keywords on a class see only the declared keys | the hydrator fills declared properties only | recipe: the body is judged with every key. Without it the generator warns per body |
+| a JSON array for a `type: object` property is accepted; `[]` and `{}` are one value | the body reaches the hydrator decoded to PHP arrays | recipe: judged as sent |
+| an enum property the hydrator cannot cast is left unset, as if absent | no enum caster in the default hydrator | register `EnumTypeCaster` — [README.yii3](README.yii3.md#setup-you-must-not-skip-the-enum-type-caster); the raw `#[Validate(new In(...))]` reports it |
+| a union, and an object beside a `boolean` member, are held as the decoded array; a map of objects too | the hydrator casts to DECLARED types and cannot build an interface | build the member yourself — [README.yii3](README.yii3.md#a-union-oneof-anyof-and-a-discriminated-allof-base) |
+| `in: header` and `in: cookie` are not bound | `input-http` has no header or cookie attribute | read them from the PSR-7 request; or runtime mode |
+| an empty value of a delimited query list (`?sizes=` with `explode: false`) is `['']` | the list reader keeps it | none (not a body) |
+| a failed validation is no 422 | `input-http` hands the action the verdict | the action, or one middleware, turns `getValidationResult()` into a response |
+
+Rows of the divergence table below that one of these explains name it in their "Why".
 
 ## Divergences
 
@@ -330,7 +405,8 @@ name is what is true again. The rows above it used to say `mixed` while holding 
 string, which said less than was known.
 
 The VALUES are still checked, by whichever layer the mode uses: `DtoValidator` (runtime), the emitted
-interpreter (symfony, yii3) or dotted `field.*.*` rules (laravel, laravel-data). A scalar keeps its
+interpreter (symfony, yii3, and since 5.0 laravel and laravel-data, which wrote dotted `field.*.*` rules
+until 4.x). A scalar keeps its
 type, bounds and pattern at any depth, an enum's members are checked, and an OBJECT is checked against
 the component it references — its `required` properties, its property types and bounds, and that it is
 an object at all:
@@ -339,15 +415,15 @@ an object at all:
 array<array<Tag>>, Tag = {required: [id], properties: {id: {type: integer, minimum: 5}}}
 
 [[{"id": 9}]]     accepted
-[[{"id": 1}]]     param "tagRows.0.0.id" must be greater than or equal to 5.
-[[{}]]            Required parameter "tagRows.0.0.id" not found in request.
-[["zzz"]]         param "tagRows.0.0" expects object, got string.
+[[{"id": 1}]]     param "tagRows".0.0.id must be greater than or equal to 5.
+[[{}]]            param "tagRows".0.0.id is required.
+[["zzz"]]         param "tagRows".0.0 must be of type object.
 ```
 
 HYDRATION reaches that depth too, as of 2.15.7: the value IS the DTO the declaration names, in all four
-spellings of two-deep — list of lists, list of maps, map of lists, map of maps. The path is quoted whole
-because the report comes from the same cast that reports a DTO one level up; while the value was a bare
-`stdClass` the container interpreter reported it instead and quoted only the property, `tagRows".0.0.id`.
+spellings of two-deep — list of lists, list of maps, map of lists, map of maps. Since 5.0 the report comes
+from the one judge before anything is built, which quotes the property and appends the path below it;
+4.x reported from the cast and quoted the path whole (`param "tagRows.0.0.id"`).
 
 THREE containers deep nothing is hydrated and the declaration says `mixed` — see
 [Not generated in any mode](#not-generated-in-any-mode). A nested SCALAR is deliberately left to the

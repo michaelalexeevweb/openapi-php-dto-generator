@@ -24,8 +24,9 @@ Everything else the mode emits (`Rule::enum`, `multiple_of`) is older.
 > such a name correctly on both; the framework is the boundary (`NumericPropertyNameParityTest`).
 
 > **Empty strings are changed before validation.** Laravel's default middleware converts `""` to
-> `null`. A required string with `minLength: 1` can therefore report **"must be a string"** instead of
-> a length error. See [blank strings and middleware configuration](#blank-strings-and-literal-property-names)
+> `null`, and `TrimStrings` trims every string; the judge sees what they left (5.0: what `fromValidated()`
+> builds). A required string with `minLength: 1` sent as `""` therefore reports
+> **`field "title" must be of type string.`** instead of a length error, and `" ab "` passes `maxLength: 3`. See [blank strings and middleware configuration](#blank-strings-and-literal-property-names)
 > before integrating the generated FormRequest.
 
 Every schema becomes a DTO. A DTO that describes an INCOMING payload also gets a `FormRequest`:
@@ -44,8 +45,8 @@ The DTO's docblock names its generated FormRequest and `toDto()` (since 3.0; bef
 FormRequest to write by hand even where one was generated). A DTO without one shows the
 `illuminate/validation` route: `rules()`, `withValidator()`, `fromValidated()`.
 
-**`withValidator()` is always there and always forwarded** (since 2.15.64). It runs the interpreter
-when the schema needs one, and in every DTO it switches off `excludeUnvalidatedArrayKeys`: otherwise
+**`withValidator()` is always there and always forwarded** (since 2.15.64). It runs the judge with
+the raw body at hand (see [One judge in the rules](#one-judge-in-the-rules)), and in every DTO it switches off `excludeUnvalidatedArrayKeys`: otherwise
 `validated()` rebuilds a list from the leaves its rules reach, which reorders it when an empty item sits
 between non-empty ones and drops an item no rule reaches. If you call `rules()` from your own
 FormRequest, call `withValidator()` too.
@@ -185,98 +186,92 @@ try {
 }
 ```
 
-## Two layers, one vocabulary
+## One judge in the rules
 
-The mode validates in two passes, and the split is mechanical: whatever Laravel's rules can express is a
-rule, everything else is enforced by an interpreter emitted into the DTO.
+Since 5.0 a component is judged ONCE, by the interpreter emitted into the DTO, against the class's wire
+schema — the same judge, the same sentences as [runtime](README.runtime.md) mode. `rules()` holds that
+judge on its first key and `sometimes` on every other one:
 
 ```php
 public static function rules(): array
 {
     return [
-        'id' => ['present', 'integer', 'min:1'],
-        'title' => ['present', 'string', 'min:3', 'max:80'],
-        'status' => ['present', Rule::enum(Status::class)],
-        'slug' => ['sometimes', 'string', 'regex:#^[a-z|0-9-]+$#u'],
-        'summary' => ['sometimes', 'nullable', 'string'],
-        'tags' => ['sometimes', 'list'],
-        'tags.*.name' => ['string', 'min:2'],
-        'scores.*' => ['integer', 'min:0'],
+        'id' => [self::openApiWireJudgeRule('id')],
+        'title' => ['sometimes'],
+        'status' => ['sometimes'],
+        'tags' => ['sometimes'],
     ];
 }
 ```
 
-Rules are keyed by the **OpenAPI** names, because that is what the payload carries. Details that are
-easy to get wrong and are therefore worth knowing:
+`sometimes` decides nothing: it carries the key, and the whole value under it, to `validated()` — which
+is where presence tracking comes from. The judge runs once per request: from `withValidator()` when the
+raw body is at hand (the generated FormRequest passes it), or as that implicit rule when a validator is
+built from `rules()` alone — never both. Rules are keyed by the **OpenAPI** names, because that is what
+the payload carries.
 
-| Rule | Why it looks like that |
+So Laravel's own rules — `present`, `integer`, `min:`, `Rule::enum()`, `list`, `regex:` — are no longer
+written for a component (4.x split each schema between them and the interpreter, and Laravel's lenient
+readings and messages came with them). An error is the validator's sentence under the dotted key of the
+value at fault:
+
+| payload | error bag |
 |---|---|
-| `present`, not `required` | Laravel's `required` means "present and NOT empty": it rejects `""`, `[]`, `{}` and `null`, all of which are legal values for a required property. `present` asserts the key exists and leaves the value to the type rules |
-| `sometimes` for an optional property | "validate only if the key is there", which is also where presence tracking comes from |
-| `nullable` ONLY when the schema says so | optional is not nullable. `sometimes` already covers the absent key; a key that IS there carrying `null` is a value the schema never allowed, so `slug` above rejects it and `summary` (declared `nullable`) accepts it |
-| no presence rule on a nested property | `present`, `required` and `required_with` all fire when the parent is null, and `required_with` also refuses a legal `null`. Nested presence is the interpreter's job; the remaining rules are skipped for an absent key |
-| the ARRAY form, never a pipe string | a `\|` inside a `regex` pattern would split the rule list |
-| `const` and inline `enum` use the interpreter | JSON equality preserves scalar types and structures; `Rule::in` coerces values |
-| `Rule::enum(Status::class)` | pins the backing type and the members in one rule, with the generated enum as the single source of the values |
-| `list`, not `array` | `list` is `is_array() && array_is_list()`, so `array` beside it only doubled the message for a scalar. `array` is the rule for `type: object` |
-| `min:` / `max:` for integer bounds, lengths and counts | the same rule means length, value or count depending on the type rule beside it, so an unpinned `oneOf` gets no bounds — the interpreter takes them instead. Numeric bounds on `number` also use the interpreter because Laravel rounds floats when converting them to strings |
-| …and never for an EXCLUSIVE bound | `min:` is inclusive and Laravel has no exclusive spelling. A `minimum: 3` carrying `exclusiveMinimum: true` (the OpenAPI 3.0 form, read as `exclusiveMinimum: 3` since 3.0) therefore goes to the interpreter WHOLE. Emitting `min:3` for it also took the keyword away from the interpreter, and the boundary value was accepted where every other mode refused it |
-| no `distinct` for `uniqueItems` | the rule is right about WHETHER and wrong about HOW MANY: it reports once per offending ELEMENT, so one duplicated pair produced two `validation.distinct` messages where every other mode reports the array's single violation once. `uniqueItems` belongs to the interpreter in every mode — which already owned it for object items, since `distinct` cannot compare those |
-| an `int` property is hydrated through a coercion | `42.0` IS an integer per JSON Schema 2020-12 §6.1.1, Laravel's `integer` rule agrees, and PHP still decodes it to a float — so `fromValidated()` converts a zero-fraction float rather than dying with a TypeError after a passing validation |
+| `{"name": "a"}` (`count` required) | `count` => `field "count" is required.` |
+| `{"name": "a", "count": "5"}` | `count` => `field "count" must be of type integer.` |
+| `{"name": "a", "count": 1, "kind": "cow"}` | `kind` => `field "kind" must be one of: "cat", "dog".` |
+| `{"roles": ["Admin"]}` | `roles.0` => `field "roles"[0] must be one of: "Owner", "Guest".` |
+| `{"name": "a", "count": 1, "zz": 1}` (closed object) | `zz` => `payload has additional property "zz" which is not allowed.` |
+| `[1, 2]` | `payload` => `payload must be of type object.` |
 
-### What the interpreter enforces
+Your `validation.*` translations do not apply to these; `--messages-class` writes your own sentences
+into the generated trait at generation time ([README.cli](README.cli.md)), and the code of each failure
+is the third element of `openApiJudgeWire()`. `42.0` is a valid integer, as JSON Schema says, and an
+`int` property is hydrated from it.
 
-Laravel has no rule for composition, and this is where every other spec-first Laravel generator stops.
-These keywords are checked by `withValidator()` against the payload the validator already holds:
+**An operation's parameters class keeps the 4.x split**: Laravel's rules for what they can express
+(`present`, `string`, …, keeping Laravel's messages) and the interpreter for the rest. Its values arrive
+as text, so Laravel's lenient `integer` and `boolean` are the right reading there.
 
-`oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `contains`, `minContains`/`maxContains`,
-`prefixItems`, `unevaluatedProperties`, `unevaluatedItems`, `propertyNames`, `patternProperties`,
-`dependentSchemas`, `discriminator`, `exclusiveMinimum`/`exclusiveMaximum`, `dependentRequired`,
-`uniqueItems` (over any member type, see the note above), and every string format Laravel has no rule for (`hostname`,
-`duration`, `json-pointer`, `uri-template`, `idn-hostname`, `byte`, …).
+### What is judged: the validator's data
 
-Three consequences worth stating plainly:
+The judge reads what Laravel validates, `Request::all()`, which is what `validated()` and therefore
+`fromValidated()` build from:
 
-- **a violation is reported once.** The interpreter only carries what the rules did not take, so a
-  payload breaking `minLength` gets Laravel's message, not two messages;
-- **a schema that needs nothing beyond rules gets no interpreter** (`OPENAPI_VALIDATION_CONSTRAINTS`) —
-  its `withValidator()` only keeps containers whole, checks the JSON types against the raw body and
-  refuses a root JSON array. 22 of the 81 DTOs generated from `example-3.0.yaml` carry an interpreter;
-- **an error sits under the field it is about**, as a rule's error does: a key missing inside a
-  variant is `shape.radius`, a list item `levels.0`. A claim a rule also makes — a missing key, a
-  wrong type, a value outside an enum — is reported as that rule (`The shape.radius field must be
-  present.`), so your translations apply; any other keeps the interpreter's sentence.
+- **the JSON body with every query key it lacks merged in.** `POST /pets?count=5` with `{"name": "a"}`
+  supplies `count` as the string `"5"` — no JSON integer, so it is refused (`field "count" must be of
+  type integer.`); 4.x judged it with Laravel's `integer` rule and took it. A key both send is the body's;
+- **after the default middleware**: a string as `TrimStrings` left it, `""` as the `null`
+  `ConvertEmptyStringsToNull` made of it — see [Blank strings](#blank-strings-and-literal-property-names);
+- **with the JSON shapes taken from the raw body.** PHP loses the wire shape — `{"0":1,"1":2}` and
+  `[1,2]` decode to the same list, `"5"` reaches a rule as a string either way — so `withValidator()`
+  takes a second argument:
 
-### One thing no rule can express: object vs array
+  ```php
+  UserPostRequest::withValidator($validator, $this->getContent());
+  ```
 
-`type: object` and `type: array` differ in the WIRE shape, and PHP loses it — `{"0":1,"1":2}` and `[1,2]`
-both decode to the same list, so no rule (and no check over `$validator->getData()`) can tell them apart.
-That is why `withValidator()` takes a second argument:
+  The generated FormRequest passes it for you. With it a non-empty JSON array for a `type: object`
+  property is refused (`field "flags" must be of type object.`) while a JSON object keyed `0..n-1`
+  passes, `{}` is refused for a list, and `{}` for a union of an object and an `array` member is judged as
+  the object. Omit the argument and these shape checks are skipped; everything else runs.
 
-```php
-UserPostRequest::withValidator($validator, $this->getContent());
-```
-
-The generated FormRequest passes it for you. With the raw body in hand, a non-empty JSON array sent
-for a `type: object` property is refused (`flags expects object, got array.`) while a JSON object keyed
-`0..n-1` still passes. The EMPTY containers are told apart the same way: `{}` is refused for a list, and
-`{}` for a union of an object and an `array` member is judged as the object. An EMPTY `[]` for a
-`type: object` property is the empty object — nested, as an object item, as a map and as the object
-member of a union — because that is what a PHP client sends for `{}` (`json_encode([])` writes `[]`, and a
-stored `{}` read back with `json_decode(…, true)` is `[]` again); it is written back as `{}`. A union with
-an `array` member takes `[]` as the list. Runtime mode refuses `[]` for an object (it judges the JSON as
-sent); 3.0.0 to 4.0.0 refused it here too, by mistake — see the
+An EMPTY `[]` for a `type: object` property is the empty object — nested, as an object item, as a map and
+as the object member of a union — because that is what a PHP client sends for `{}` (`json_encode([])`
+writes `[]`, and a stored `{}` read back with `json_decode(…, true)` is `[]` again); it is written back as
+`{}`. A union with an `array` member takes `[]` as the list. Runtime mode refuses `[]` for an object (it
+judges the JSON as sent); 3.0.0 to 4.0.0 refused it here too, by mistake — see the
 [support matrix](README.support-matrix.md#divergences). A union of a list and an object held as one
 `array` (`anyOf: [{type: array}, {type: object}]`) keeps the object it was sent: `{}` and `{"0": 1}` are
 written back as sent, not as `[]` and `[1]` — `fromValidated()` notes the keys, nested classes included.
-Omit the argument and these checks are skipped — everything else runs.
 
 ### Closed objects are enforced
 
-`additionalProperties: false` and `unevaluatedProperties: false` actually fire here. The interpreter
-reads the raw payload, so an undeclared key is still visible. Runtime mode refuses it too — its
-deserializer reads the raw body as well — while Symfony and yii3 mode bind the payload into an object
-first, and by then the key is gone.
+`additionalProperties: false` and `unevaluatedProperties: false` actually fire here, and so do
+`minProperties`, `propertyNames` and `patternProperties` on a class: the judge reads the payload before
+anything is built, so an undeclared key is still visible — a query key the body lacks included. Runtime
+mode refuses it too; Symfony and yii3 mode bind the payload into an object first, and by then the key is
+gone unless the application runs their 5.0 recipe.
 
 ## PATCH / partial updates
 
@@ -427,17 +422,15 @@ rule failed on every request. The DTO lists those parameters in `OPENAPI_PARAMET
 FormRequest. A value of one scalar type (`integer`, `number`, `boolean`) arrives as a
 string and is hydrated into the declared PHP type.
 
-Laravel's own type rules are lenient in the BODY too: `integer` passes `"5"`, `boolean` passes `0`, `1`,
-`"0"` and `"1"`. For a JSON body `withValidator()` reads the raw body and refuses those with Laravel's own
-message (`The score field must be an integer.`), as every other strict mode does; `42.0` stays a valid
-integer, as JSON Schema says. A form body has no JSON types, so there a value is accepted and hydrated as
-the declared type.
+A body component is judged by the JSON types when the raw JSON body is at hand: `"5"` is no integer and
+`0`, `1`, `"0"`, `"1"` no boolean there (`field "score" must be of type integer.`), as every other strict
+mode answers; `42.0` stays a valid integer, as JSON Schema says. Without the JSON shapes — a form body,
+or `rules()` alone with no raw body — a value is text, read as the integer, number or boolean the schema
+asks for, and hydrated as the declared type.
 
-So `rules()` alone — `$request->validate(Widget::rules())` without `withValidator()` — keeps Laravel's
-lenient reading on every target; Laravel 12.21's `boolean:strict` / `numeric:strict` are not written. Which
-wire reaches a class is a question of the request, not of the class: a class another document `--ref`s is
-written by both runs, and may arrive as JSON in one document and as a form in the other. The raw-body check
-answers per request, so the shared file is the same whichever run wrote it.
+Which wire reaches a class is a question of the request, not of the class: a class another document
+`--ref`s is written by both runs, and may arrive as JSON in one document and as a form in the other. The
+judge answers per request, so the shared file is the same whichever run wrote it.
 
 ### Query parameters as the document serializes them
 
@@ -455,8 +448,8 @@ $validator = Validator::make($data, WidgetsQueryParams::rules());
 
 ### A JSON array where the body is an object
 
-A request body sent as a non-empty JSON array is refused under `payload` with `JSON body must be an
-object, got array.` It decodes to the PHP array an object keyed 0..n-1 does, so with every property
+A request body sent as a non-empty JSON array is refused under `payload` with `payload must be of type
+object.` (4.x: `JSON body must be an object, got array.`). It decodes to the PHP array an object keyed 0..n-1 does, so with every property
 optional it passed before 2.15.101. At the root `[]` is the empty object: Laravel's `postJson()` with no
 data sends it. Nested, `[]` is refused since 3.0 (see above), as runtime mode refuses it; runtime mode
 refuses it at the root too — it decodes the body itself and still tells `[]` from `{}`.
@@ -854,15 +847,17 @@ catch and the one that needs the raw body. Everything the FormRequest delegates 
 
 ### Blank strings and literal property names
 
-Generated rules validate present blank strings against the same native rules as other values. An
-unconstrained string can still be empty; a positive minLength, pattern, format or incompatible type
-rejects it. Optional absence and schema-declared nullability remain separate from an empty string.
+The judge reads a present blank string like any other value. An unconstrained string can still be
+empty; a positive minLength, pattern, format or incompatible type rejects it. Optional absence and
+schema-declared nullability remain separate from an empty string.
 
-Laravel's default `ConvertEmptyStringsToNull` middleware turns `""` into `null` BEFORE validation, so a
-FormRequest never sees the empty string the client sent. For `title: {type: string, minLength: 1}` the
-client then reads `The title field must be a string.` — true of the `null` it was turned into, not of the
-`""` it sent. The 422 is right either way; for messages about the value as sent, exclude the API routes
-from that middleware.
+Laravel's default `ConvertEmptyStringsToNull` middleware turns `""` into `null` BEFORE validation, and
+`TrimStrings` trims every string, so a FormRequest never sees the string the client sent. Since 5.0 the
+judge reads exactly what `validated()` hands `fromValidated()` — the rewritten values — so what it accepts
+is what the DTO holds. For `title: {type: string, minLength: 1}` the client sending `""` reads
+`field "title" must be of type string.` — true of the `null` it was turned into, not of the `""` it sent;
+for `bio: {type: string, maxLength: 3}`, `" ab "` passes, trimmed to `"ab"`. Where the verdict must be
+the document's on the value as sent, exclude the API routes from those middlewares.
 
 For example, this schema requires a non-empty string:
 
@@ -896,8 +891,9 @@ use Illuminate\Http\Request;
 ```
 
 Adjust the path condition to match your API routes. This applies to every field on those routes:
-clients must send an explicit JSON `null` when they mean null. The generated rules still reject `null`
-for non-nullable strings. Laravel's separate `TrimStrings` middleware continues to trim whitespace.
+clients must send an explicit JSON `null` when they mean null. The judge still rejects `null` for
+non-nullable strings. Laravel's separate `TrimStrings` middleware continues to trim whitespace; exclude
+the same routes from it (`$middleware->trimStrings(except: [...])`) to judge strings untrimmed.
 
 A property name containing `.` is one literal key, not a path: `rules()` writes it as `invoice\.note`,
 which Laravel reads as a literal dot, so `{"invoice.note": "…"}` validates and
