@@ -155,9 +155,6 @@ return [
                 'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
                 'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
             ],
-            'instance with correct field' => [
-                'runtime' => ['diverges', 'generator: $dynamicRef resolves statically, so the properties the outermost dynamic anchor evaluates are never seen'],
-            ],
         ],
         'tests for implementation dynamic anchor and reference link' => [
             'incorrect extended schema' => [

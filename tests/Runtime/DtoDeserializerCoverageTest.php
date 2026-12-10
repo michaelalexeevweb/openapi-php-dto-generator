@@ -1105,6 +1105,8 @@ final class CovSimpleDto
 
 final class CovReadOnlyNullableDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public ?int $id,
@@ -1120,6 +1122,8 @@ final class CovReadOnlyNullableDto
 
 final class CovReadOnlyNonNullableDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public int $id,
@@ -1152,6 +1156,8 @@ final class CovListArrayDto
 
 final class CovAssocArrayDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, int> $map */
     public function __construct(
         public array $map,
@@ -1485,6 +1491,8 @@ final class CovPlainValue
 
 final class CovDateTimeFormatDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public DateTimeImmutable $value,
     ) {
@@ -1569,6 +1577,8 @@ final class CovMixedAliasesDto
 
 final class CovDateArrayDto
 {
+    use JudgedByItsOwnRules;
+
     /**
      * @var array<DateTimeImmutable>
      */

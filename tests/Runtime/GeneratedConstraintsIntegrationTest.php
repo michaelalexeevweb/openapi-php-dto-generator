@@ -2005,10 +2005,10 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $normalizer = new DtoNormalizer();
         $errors = $normalizer->validate($a);
         $this->assertNotSame([], $errors);
-        $this->assertStringContainsString('circular reference', implode(' | ', $errors));
+        $this->assertStringContainsString('Circular reference', implode(' | ', $errors));
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('circular reference');
+        $this->expectExceptionMessage('Circular reference');
         $normalizer->validateAndNormalizeToArray($a);
     }
 

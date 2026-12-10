@@ -527,6 +527,8 @@ final class PerformanceTest extends TestCase
  */
 final class PerfGeneratedStyleDto
 {
+    use JudgedByItsOwnRules;
+
     private bool $userIdProvided = false;
     private bool $usernameProvided = false;
     private bool $emailProvided = false;
@@ -729,6 +731,8 @@ final class PerfAddressDto
 
 final class PerfJsonSerializableDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<PerfTagDto> $tags */
     public function __construct(
         private readonly int $id,
@@ -787,6 +791,8 @@ final class PerfJsonSerializableDto implements GeneratedDtoInterface
 
 final class PerfTestRequestDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @var array<PerfTagDto> */
     private array $tags;
 

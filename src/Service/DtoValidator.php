@@ -617,10 +617,10 @@ final class DtoValidator implements DtoValidatorInterface
             && array_is_list($value)
             && $this->typePinsObject($constraints['type'] ?? null)
             && ($value === [] || $value !== $this->listOfTheArrayMember)
-            // Read off a body decoded here, a list is a JSON array — save the `[]` a PHP client sends for an
-            // empty MAP (`json_encode([])`): a schema naming properties, or composing objects, describes no
-            // map, and `[]` is no object for it.
-            && (!$this->judgesTheWire || ($value === [] && array_intersect(['properties', 'required', 'allOf', 'anyOf', 'oneOf'], array_keys($constraints)) === []))
+            // Read off a body decoded here, every list is a JSON array, `[]` included: a JSON object there is
+            // the `stdClass` `json_decode()` made of it, and a list is no object at any depth (5.0 — the
+            // building walk no longer looks for one).
+            && !$this->judgesTheWire
         ) {
             $value = (object)$value;
         }

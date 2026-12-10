@@ -33,6 +33,8 @@ enum TestIntBackedEnum: int
  */
 final class NotProvidedDtoStub implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function toArray(): array
     {
         throw new LogicException('field "x" ' . GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE);
@@ -71,6 +73,8 @@ final class NotProvidedDtoStub implements GeneratedDtoInterface
  */
 final class BrokenDtoStub implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function toArray(): array
     {
         throw new TypeError('Argument #1 ($item) must be of type array, null given');
@@ -110,6 +114,8 @@ final class BrokenDtoStub implements GeneratedDtoInterface
  */
 final class RawObjectNullStub implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public readonly string $puffin,
         public readonly ?string $wren,

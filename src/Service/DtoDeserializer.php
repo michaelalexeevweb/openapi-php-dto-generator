@@ -316,11 +316,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private ?DtoValidatorInterface $wireValidator = null;
 
     /**
-     * {@see $constraintValidator} reading an empty array as `[]`, built on first use.
-     */
-    private ?DtoValidatorInterface $jsonShapesValidator = null;
-
-    /**
      * Whether this is the copy one public call runs on — see {@see forOneCall()}.
      */
     private bool $servingOneCall = false;
@@ -346,8 +341,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($this->servingOneCall) {
             return $this;
         }
-        // Built once on the shared instance, so every copy shares it and the rule caches it keeps.
-        $this->jsonShapesValidator ??= $this->constraintValidator->readingEmptyArraysAsJsonArrays();
+        // Built once on the shared instance, so every copy shares them and the rule caches they keep.
+        $this->wireValidator ??= $this->constraintValidator->judgingTheWire();
+        $this->requestValidator ??= $this->constraintValidator->readingScalarsFromStrings();
         $call = clone $this;
         $call->servingOneCall = true;
 
@@ -1138,6 +1134,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 message: "DTO {$dtoClass} has no constructor.",
             );
         }
+        self::assertJudgedByAWireSchema(dtoClass: $dtoClass, judged: $this->judgedByWireSchema, declaresRules: $this->resolveOpenApiConstraints($reflection) !== [] || $this->resolveOpenApiObjectConstraints($reflection) !== []);
 
         $args = [];
         $providedParamSources = [];
@@ -1211,43 +1208,13 @@ final class DtoDeserializer implements DtoDeserializerInterface
                         } catch (RuntimeException $extraException) {
                             $errors[] = $extraException->getMessage();
                         }
-                    } else {
-                        foreach ($this->listsWhereObjectsBelong(value: $bodyData[$bodyKey], constraints: $extraPropertySchema, paramPath: "{$bodyKey}") as $extraError) {
-                            $errors[] = $extraError;
-                        }
-                        foreach ($this->validateValue('param "' . $bodyKey . '"', $bodyData[$bodyKey], $extraPropertySchema) as $extraError) {
-                            $errors[] = $extraError;
-                        }
                     }
                     $undeclared[$bodyKey] = $this->keptExtraValue(value: $extraValue ?? $bodyData[$bodyKey], schema: $extraPropertySchema);
                     $extraValue = null;
                     continue;
                 }
 
-                $errors[] = sprintf('Unknown property "%s" is not allowed by the schema.', $bodyKey);
-            }
-        }
-
-        // The rest of what the document says about the OBJECT rather than about one property:
-        // `minProperties`, `dependentRequired`, `not`, a top-level conditional. The RAW body is the
-        // only thing these can be asked about — a per-property rule cannot express any of them — and
-        // until 2.15.16 this mode emitted them nowhere and checked none, while Symfony and yii3
-        // refused the same payloads. `properties` and `required` are not among them by construction
-        // (see `RuntimeEmitter::resolveObjectConstraints()`), so nothing here reports twice — but for
-        // the `required` names the class does not declare, which no property flag asks for.
-        $objectConstraints = $this->resolveOpenApiObjectConstraints($reflection);
-        $objectConstraints = array_diff_key($objectConstraints, ['additionalProperties' => true]);
-        if ($objectConstraints !== []) {
-            // `body`, not an empty subject. These messages are composed as `"{subject}.{name}"` and
-            // `"{subject} is …"`, so an empty one produced `.b is required.` and
-            // ` is not allowed by the schema.` — a stray separator where the name of the thing should
-            // be. The root of a request has no property name of its own, so it needs one given to it,
-            // and `body` is the word the neighbouring messages already use
-            // ("JSON body must be an object").
-            // As an OBJECT: the body is one by construction, and an empty or 0..n-keyed one is a PHP
-            // list once decoded, which the object keywords would read as a JSON array and ignore.
-            foreach ($this->validateValue('body', (object)$bodyData, $objectConstraints) as $objectError) {
-                $errors[] = $objectError;
+                // A key the schema does not allow was refused by the wire schema before building.
             }
         }
 
@@ -1532,8 +1499,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema']);
         if (!$this->judgedByWireSchema && ($judgesTheRequest || $judgesTheForm)) {
             $wireErrors = $this->judgeRequestByWireSchema(dtoClass: $dtoClass, params: $classMeta['params'], decodedParams: $decodedParams, keyedByPhpName: $judgesTheRequest);
-            if ($wireErrors !== []) {
-                // Refused before anything is built: building it would only say the same again.
+            if ($wireErrors !== [] || $errors !== []) {
+                // Refused before anything is built — by the schema, or by a value its style could not
+                // decode: building the rest would only judge it again, the old way.
                 throw $this->withUnreadableBodyHint(
                     exception: new RuntimeException(implode("\n", array_unique(array_filter(DtoServiceSupport::finalizeMessages([...$errors, ...$wireErrors], 'param "'))))),
                     request: $request,
@@ -1543,7 +1511,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 );
             }
             // Building only holds the values now, as for a body the wire schema accepted.
-            $this->judgedByWireSchema = $errors === [];
+            $this->judgedByWireSchema = true;
         }
 
         try {
@@ -1658,27 +1626,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     $jsonObjectFields[$paramMeta['name']] = true;
                 }
 
-                if ($rawWasProvided && $rawSource === 'json' && is_array($paramMeta['fieldConstraints'])) {
-                    foreach ($this->listsWhereObjectsBelong(value: $rawValue, constraints: $paramMeta['fieldConstraints'], paramPath: $requestFieldName) as $shapeError) {
-                        $errors[] = $shapeError;
-                    }
-                }
-
-                if ($rawWasProvided && is_array($paramMeta['fieldConstraints']) && $paramMeta['fieldConstraints'] !== []) {
-                    foreach (
-                        $this->validateValue(
-                            subject: sprintf('param "%s"', $requestFieldName),
-                            value: $this->asTheObjectItArrivedAs(cast: $value, raw: $rawValue),
-                            constraints: $paramMeta['fieldConstraints'],
-                        ) as $constraintError
-                    ) {
-                        $errors[] = $constraintError;
-                    }
-                    foreach ($this->unionSiblingErrors(subject: sprintf('param "%s"', $requestFieldName), raw: $rawValue, constraints: $paramMeta['fieldConstraints']) as $siblingError) {
-                        $errors[] = $siblingError;
-                    }
-                }
-
                 if ($rawWasProvided) {
                     $providedParamSources[$paramMeta['name']] = $rawSource;
                 }
@@ -1733,6 +1680,24 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $shaped = array_map(self::asJsonShape(...), $value);
 
         return $shaped === [] || array_is_list($shaped) ? $shaped : (object)$shaped;
+    }
+
+    /**
+     * 5.0 judges a class's values by its wire schema before building, and building checks nothing. A class
+     * that declares rules (`getConstraints()`, `getObjectConstraints()`) but no wire schema was generated by
+     * an earlier version or written by hand: building it would check none of them, so it is refused. A plain
+     * class with no rules is built as before — there is nothing to check.
+     */
+    private static function assertJudgedByAWireSchema(string $dtoClass, bool $judged, bool $declaresRules): void
+    {
+        if ($judged || !$declaresRules || is_callable([$dtoClass, 'getOpenApiSchema']) || is_callable([$dtoClass, 'getOpenApiRequestSchema'])) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'DTO %s declares validation rules but no wire schema (getOpenApiSchema()): it was generated before 5.0 or written by hand. Regenerate the DTOs with openapi-php-dto-generator 5.0 (see UPGRADE-5.0.md).',
+            $dtoClass,
+        ));
     }
 
     /**
@@ -5458,131 +5423,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 $jsonObjectFields[$paramMeta['name']] = true;
             }
 
-            if (is_array($paramMeta['fieldConstraints'])) {
-                foreach ($this->listsWhereObjectsBelong(value: $value, constraints: $paramMeta['fieldConstraints'], paramPath: $name) as $shapeError) {
-                    $errors[] = $shapeError;
-                }
-            }
-
-            if (is_array($paramMeta['fieldConstraints']) && $paramMeta['fieldConstraints'] !== []) {
-                foreach (
-                    $this->validateValue(
-                        subject: sprintf('param "%s"', $name),
-                        value: $this->asTheObjectItArrivedAs(cast: $cast, raw: $value),
-                        constraints: $paramMeta['fieldConstraints'],
-                    ) as $constraintError
-                ) {
-                    $errors[] = $constraintError;
-                }
-                foreach ($this->unionSiblingErrors(subject: sprintf('param "%s"', $name), raw: $value, constraints: $paramMeta['fieldConstraints']) as $siblingError) {
-                    $errors[] = $siblingError;
-                }
-            }
-
             return $cast;
         };
-    }
-
-    /**
-     * The keywords a union of classes carries BESIDE its `oneOf` / `anyOf` — `properties: {value:
-     * {type: integer}}` next to `oneOf: [$ref Mail, $ref Crate]` — checked on the raw value, at the
-     * property and in the items or values of a container of such unions.
-     *
-     * JSON Schema applies them to the same value as the union, but the member that is built declares
-     * none of those keys: the validator then saw an object with no `value` at all, and `{"kind":
-     * "mail", "value": "x"}` passed. The raw value still holds the key. `required` is left to the built
-     * member, which already meets it by the keys that were sent; a sibling that names a class itself
-     * cannot be judged on the raw value and stays unchecked here.
-     *
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function unionSiblingErrors(string $subject, mixed $raw, array $constraints, int $depth = 0): array
-    {
-        if ($depth > 64) {
-            return [];
-        }
-        $fields = $raw instanceof stdClass ? get_object_vars($raw) : $raw;
-        if (!is_array($fields)) {
-            return [];
-        }
-        if (array_is_list($fields) && !$raw instanceof stdClass) {
-            $items = $constraints['items'] ?? null;
-            $errors = [];
-            foreach (is_array($items) ? $fields : [] as $index => $item) {
-                $errors = [...$errors, ...$this->unionSiblingErrors(sprintf('%s.%d', $subject, $index), $item, $items, $depth + 1)];
-            }
-
-            return $errors;
-        }
-        $errors = [];
-        $values = $constraints['additionalProperties'] ?? null;
-        if (is_array($values) && !$this->isUnionOfClasses($constraints)) {
-            foreach ($fields as $key => $value) {
-                $errors = [...$errors, ...$this->unionSiblingErrors(sprintf('%s.%s', $subject, (string)$key), $value, $values, $depth + 1)];
-            }
-        }
-        if (!$this->isUnionOfClasses($constraints)) {
-            return $errors;
-        }
-        $siblings = [];
-        foreach (['properties', 'minProperties', 'maxProperties', 'dependentRequired', 'propertyNames', 'patternProperties'] as $keyword) {
-            if (!array_key_exists($keyword, $constraints)) {
-                continue;
-            }
-            $value = $constraints[$keyword];
-            if (in_array($keyword, ['properties', 'patternProperties'], true) && is_array($value)) {
-                $value = array_filter(
-                    array: $value,
-                    callback: static fn(mixed $schema): bool => !str_contains((string)json_encode($schema), 'x-php-instanceof'),
-                );
-            }
-            $siblings[$keyword] = $value;
-        }
-
-        return $siblings === [] ? $errors : [...$errors, ...array_values($this->validateValue(subject: $subject, value: $raw, constraints: $siblings))];
-    }
-
-    /**
-     * Whether constraints are a `oneOf` / `anyOf` with a branch "is that class".
-     *
-     * @param array<array-key, mixed> $constraints
-     */
-    private function isUnionOfClasses(array $constraints): bool
-    {
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            foreach (is_array($constraints[$keyword] ?? null) ? $constraints[$keyword] : [] as $branch) {
-                if (is_array($branch) && is_string($branch['x-php-instanceof'] ?? null)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The validator's errors for one value, counting a validation the regex engine gave up in — see
-     * {@see $engineGaveUpCount}.
-     *
-     * @param array<string, mixed> $constraints
-     * @return array<string>
-     */
-    private function validateValue(string $subject, mixed $value, array $constraints): array
-    {
-        if ($this->judgedByWireSchema) {
-            return [];
-        }
-        $validator = $this->constraintValidator;
-        if ($this->jsonShapesKnown) {
-            $validator = $this->jsonShapesValidator ??= $validator->readingEmptyArraysAsJsonArrays();
-        }
-        $verdict = $validator->validateReportingEngine(subject: $subject, value: $value, constraints: $constraints);
-        if ($verdict['engineGaveUp']) {
-            $this->engineGaveUpCount++;
-        }
-
-        return $verdict['errors'];
     }
 
     /**
@@ -5881,16 +5723,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
-     * A JSON object cast to a PHP list — `{}`, or `{"0": 1}` — is handed to the validator as the
-     * object it was. Where `type` pins `object` the validator reads a list as one itself; a union
-     * with an object branch pins nothing, so `{}` became `[]` there and matched no branch.
-     */
-    private function asTheObjectItArrivedAs(mixed $cast, mixed $raw): mixed
-    {
-        return $raw instanceof stdClass && is_array($cast) && array_is_list($cast) ? (object)$cast : $cast;
-    }
-
-    /**
      * Whether a JSON object went into a field as a PHP list, which reads as a JSON array from then on —
      * `{}` as `[]`, `{"0": 1}` as `[1]` — noted in {@see DtoServiceSupport::rememberJsonObjects()} so
      * that the write-back says the object again.
@@ -5898,161 +5730,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private function isJsonObjectHeldAsList(mixed $cast, mixed $raw): bool
     {
         return $raw instanceof stdClass && is_array($cast) && array_is_list($cast);
-    }
-
-    /**
-     * A JSON array found where the schema allows only an object, at any depth of a value the request
-     * decoded itself.
-     *
-     * The validator cannot answer this: a typed map is held as a PHP array, and one whose keys are
-     * `0, 1, …` is a list, so it reads any PHP array as a possible object. The cast refuses a JSON
-     * array for the levels it types — a property, the items of a typed list — and nothing looked
-     * deeper: an undeclared key under `additionalProperties: {type: object}`, or the items of a list of
-     * lists, took `[1, 2]` for an object and wrote it back as `{"0":1,"1":2}`. The RAW value still
-     * knows, because a body decoded here keeps every JSON object a `stdClass` (see
-     * `$jsonShapesKnown`); a value handed over already decoded does not, and is left alone. Only
-     * `type` is read, walking `items`, `prefixItems`, `properties` and `additionalProperties`, and
-     * through composition: every `allOf` member applies, and a `oneOf`/`anyOf` refuses only when no
-     * branch takes the raw shape — see {@see compositionListsWhereObjectsBelong()}. Not read, an
-     * object below a union member (`oneOf: [{type: array, items: {type: object}}, {type: null}]`)
-     * took `[[1, 2]]` and wrote it back unchanged. A `$ref` arrives already inlined in the field
-     * constraints, so the walk needs no resolver.
-     *
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function listsWhereObjectsBelong(mixed $value, array $constraints, string $paramPath, int $depth = 0): array
-    {
-        if (!$this->jsonShapesKnown || $depth > 64) {
-            return [];
-        }
-
-        if (is_array($value) && DtoServiceSupport::admitsObjectContainerOnly($constraints)) {
-            return [$this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'object', value: $value)];
-        }
-
-        if (!is_array($value) && !$value instanceof stdClass) {
-            return [];
-        }
-
-        return array_values(array_unique([
-            ...$this->compositionListsWhereObjectsBelong(value: $value, constraints: $constraints, paramPath: $paramPath, depth: $depth),
-            ...$this->containerListsWhereObjectsBelong(value: $value, constraints: $constraints, paramPath: $paramPath, depth: $depth),
-        ]));
-    }
-
-    /**
-     * The composition half of {@see listsWhereObjectsBelong()}: an `allOf` member applies to the
-     * whole value, so each one's errors count. A `oneOf`/`anyOf` is satisfied by one branch: a
-     * branch that admits the raw container (a JSON array for a list, a JSON object for a
-     * `stdClass`; a branch naming no `type` admits both) and finds nothing wrong below it accepts
-     * the value — `[{type: array}, …]` or `[{type: array, items: {type: array}}, …]` takes `[[1, 2]]`.
-     * Only when every admitting branch finds a misplaced list are the first one's errors reported. A
-     * container no branch admits is left to the cast, which names the union mismatch itself.
-     *
-     * @param array<array-key, mixed>|stdClass $value
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function compositionListsWhereObjectsBelong(array|stdClass $value, array $constraints, string $paramPath, int $depth): array
-    {
-        $errors = [];
-        $allOf = $constraints['allOf'] ?? null;
-        if (is_array($allOf)) {
-            foreach ($allOf as $member) {
-                if (is_array($member)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->listsWhereObjectsBelong(value: $value, constraints: $member, paramPath: $paramPath, depth: $depth + 1),
-                    ];
-                }
-            }
-        }
-
-        $container = is_array($value) ? 'array' : 'object';
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $branches = $constraints[$keyword] ?? null;
-            if (!is_array($branches)) {
-                continue;
-            }
-            $refusals = null;
-            foreach ($branches as $branch) {
-                if (!is_array($branch)) {
-                    continue;
-                }
-                $type = $branch['type'] ?? null;
-                $types = is_string($type) ? [$type] : (is_array($type) ? $type : null);
-                if ($types !== null && !in_array($container, $types, true)) {
-                    continue;
-                }
-                $branchErrors = $this->listsWhereObjectsBelong(value: $value, constraints: $branch, paramPath: $paramPath, depth: $depth + 1);
-                if ($branchErrors === []) {
-                    $refusals = null;
-
-                    break;
-                }
-                $refusals ??= $branchErrors;
-            }
-            if ($refusals !== null) {
-                $errors = [...$errors, ...$refusals];
-            }
-        }
-
-        return $errors;
-    }
-
-    /**
-     * The structural half of {@see listsWhereObjectsBelong()}: the items of a list, the members of
-     * an object.
-     *
-     * @param array<array-key, mixed>|stdClass $value
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function containerListsWhereObjectsBelong(array|stdClass $value, array $constraints, string $paramPath, int $depth): array
-    {
-        if (is_array($value)) {
-            $items = $constraints['items'] ?? null;
-            $prefixItems = $constraints['prefixItems'] ?? null;
-            if (!is_array($items) && !is_array($prefixItems)) {
-                return [];
-            }
-
-            $errors = [];
-            foreach ($value as $index => $item) {
-                $itemSchema = is_array($prefixItems) && is_array($prefixItems[$index] ?? null) ? $prefixItems[$index] : $items;
-                if (is_array($itemSchema) && (is_array($item) || $item instanceof stdClass)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->listsWhereObjectsBelong(value: $item, constraints: $itemSchema, paramPath: "{$paramPath}.{$index}", depth: $depth + 1),
-                    ];
-                }
-            }
-
-            return $errors;
-        }
-
-        $properties = $constraints['properties'] ?? null;
-        $additional = $constraints['additionalProperties'] ?? null;
-        if (!is_array($properties) && !is_array($additional)) {
-            return [];
-        }
-
-        $errors = [];
-        foreach (get_object_vars($value) as $key => $member) {
-            if (!is_array($member) && !$member instanceof stdClass) {
-                continue;
-            }
-            $memberSchema = is_array($properties) && is_array($properties[$key] ?? null) ? $properties[$key] : $additional;
-            if (is_array($memberSchema)) {
-                $errors = [
-                    ...$errors,
-                    ...$this->listsWhereObjectsBelong(value: $member, constraints: $memberSchema, paramPath: "{$paramPath}.{$key}", depth: $depth + 1),
-                ];
-            }
-        }
-
-        return $errors;
     }
 
     /**

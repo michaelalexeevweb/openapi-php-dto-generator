@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 use Fiber;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Throwable;
@@ -81,15 +82,17 @@ final class CoroutineInterleavingTest extends TestCase
         }
         $alpha = $namespace . '\Alpha';
         $beta = $namespace . '\Beta';
-        $betaBody = '{"inner":{"tags":[{"name":"ab"}]},"tagsByName":[]}';
+        // 5.0: a `[]` for the map is refused by the wire schema before anything is built, so the state a
+        // request keeps while it builds is watched on what it writes back: the empty map `{}` as an object.
+        $betaBody = '{"inner":{"tags":[{"name":"ab"}]},"tagsByName":{}}';
 
         $deserializer = new DtoDeserializer();
         $outcome = static function (string $class, string $json) use ($deserializer): string {
             $request = Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: $json);
             try {
-                $deserializer->deserialize(request: $request, dtoClass: $class);
+                $dto = $deserializer->deserialize(request: $request, dtoClass: $class);
 
-                return 'built';
+                return 'built ' . (new DtoNormalizer())->toJson($dto);
             } catch (Throwable $e) {
                 return $e->getMessage();
             }
@@ -105,12 +108,12 @@ final class CoroutineInterleavingTest extends TestCase
         $second->start();
         $this->assertTrue($second->isSuspended(), 'the second request waits on the class source');
         $first->resume();
-        $this->assertSame('built', $first->getReturn());
+        $this->assertSame('built {"inner":{"tags":[{"name":"ab"}]}}', $first->getReturn());
         $second->resume();
 
-        $this->assertSame('param "tagsByName" expects object, got array.', $second->getReturn());
+        $this->assertSame('built ' . $betaBody, $second->getReturn());
         // What the same request gets alone.
-        $this->assertSame('param "tagsByName" expects object, got array.', $outcome($beta, $betaBody));
+        $this->assertSame('built ' . $betaBody, $outcome($beta, $betaBody));
     }
 }
 

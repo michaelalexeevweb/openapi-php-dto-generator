@@ -167,7 +167,7 @@ final class DtoDeserializerTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('date');
-        $this->expectExceptionMessage('Y-m-d format');
+        $this->expectExceptionMessage('param "date" must match format date.');
 
         $this->deserializer->deserialize($request, DateOnlyDto::class);
     }
@@ -181,7 +181,7 @@ final class DtoDeserializerTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('date');
-        $this->expectExceptionMessage('Y-m-d format');
+        $this->expectExceptionMessage('param "date" must match format date.');
 
         $this->deserializer->deserialize($request, DateOnlyDto::class);
     }
@@ -909,7 +909,7 @@ final class DtoDeserializerTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "id" expects string, got bool');
+        $this->expectExceptionMessage('param "id" does not match any oneOf branch (expected integer or string, got boolean).');
 
         $this->deserializer->deserialize($request, UnionIdDto::class);
     }
@@ -1383,6 +1383,8 @@ final class DateTimeDto
 
 final class DateOnlyDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public DateTimeImmutable $date,
     ) {
@@ -1674,6 +1676,8 @@ final class EnumOnlyAnimalDto
 
 final class ConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string> $tags */
     public function __construct(
         public float $amount,
@@ -1712,6 +1716,8 @@ final class ConstraintsDto
 
 final class UnionIdDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string|int $id,
     ) {
@@ -1788,6 +1794,8 @@ final class UppercaseFlagRequestDto
 
 final class AdditionalPropertiesRequestDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, string> $testMap */
     public function __construct(
         private array $testMap,
@@ -1813,6 +1821,8 @@ final class AdditionalPropertiesRequestDto
 
 final class AdditionalPropertiesObjectMapRequestDto
 {
+    use JudgedByItsOwnRules;
+
     /** @var array<NameByIdItemRequestDto> */
     private array $namesById;
 
@@ -1866,6 +1876,8 @@ final class FloatFieldDto
 
 final class ExclusiveMaxDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public int $score,
     ) {
@@ -1883,6 +1895,8 @@ final class ExclusiveMaxDto
 
 final class ExclusiveMaxBoolDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public int $rating,
     ) {
@@ -1900,6 +1914,8 @@ final class ExclusiveMaxBoolDto
 
 final class SchemaNullableDto
 {
+    use JudgedByItsOwnRules;
+
     private ?string $name;
 
     public function __construct(?string $name)
@@ -1971,6 +1987,8 @@ final class PriorityDto
 
 final class WrapperDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public SimpleTestDto $user,
     ) {
@@ -2006,6 +2024,8 @@ final readonly class ScalarAsArrayDto
 
 final readonly class ObjectConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, mixed> $meta */
     public function __construct(
         public array $meta,
@@ -2029,6 +2049,8 @@ final readonly class ObjectConstraintsDto
 
 final readonly class MinPropertiesDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, mixed> $meta */
     public function __construct(
         public array $meta,
@@ -2095,6 +2117,8 @@ final class DepthOuterDto
 
 final class ReadOnlyFieldDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public ?int $id = null,
@@ -2125,6 +2149,8 @@ final class UnknownItemTypeDto
 
 final class ReadOnlyFieldWithDefaultDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public int $id = 0,
@@ -2156,6 +2182,8 @@ final class MultipartFilesDto
 /** OpenAPI 3.1: type: [string, null] via getConstraints (no nullable key) */
 final class Oas31NullableDto
 {
+    use JudgedByItsOwnRules;
+
     private ?string $name;
 
     public function __construct(?string $name)

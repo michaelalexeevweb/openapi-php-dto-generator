@@ -129,6 +129,8 @@ final class SentinelDto
 // Variant where 'optional' is nullable with nullable: true in schema
 final class SentinelNullableDto
 {
+    use JudgedByItsOwnRules;
+
     private bool $requiredProvided = false;
     private bool $optionalProvided = false;
     private ?string $optional;

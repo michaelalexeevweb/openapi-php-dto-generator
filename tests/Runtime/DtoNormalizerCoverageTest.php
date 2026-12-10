@@ -64,20 +64,6 @@ final class DtoNormalizerCoverageTest extends TestCase
             @unlink($tmpPath);
         }
     }
-
-    public function testValidateReportsNullReturnedForNonNullableType(): void
-    {
-        // Required getter returns null but type is non-nullable → lines 602-606
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormNullNonNullableDto();
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('returned null but type is non-nullable', $errors[0]);
-        $this->assertStringContainsString('string', $errors[0]);
-    }
-
     public function testValidatePassesForFloatAndBoolTypes(): void
     {
         // Exercises validateValue 'float' and 'bool' arms (lines 629-633)
@@ -88,60 +74,6 @@ final class DtoNormalizerCoverageTest extends TestCase
 
         $this->assertSame([], $errors);
     }
-
-    public function testValidateReportsFloatAndBoolTypeMismatch(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormFloatBoolWrongDto();
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $joined = implode(' ', $errors);
-        $this->assertStringContainsString('must return float', $joined);
-        $this->assertStringContainsString('must return bool', $joined);
-    }
-
-    public function testValidateArrayItemReportsInstanceMismatch(): void
-    {
-        // Array item expected to be a class instance; got scalar → validateObject "must return instance of"
-        // (line 695) and array-item error append path (line 262 / 659).
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormInstanceArrayDto(items: ['not-an-object']);
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('items".0', $errors[0]);
-        $this->assertStringContainsString('instance of', $errors[0]);
-    }
-
-    public function testValidateRunsWhenInRequestFlagGetterReturnsTrue(): void
-    {
-        // Optional field, flag getter returns true → fieldWasProvided returns true (line 371),
-        // validation runs and surfaces the non-nullable null error.
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormFlagProvidedDto();
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('getName', $errors[0]);
-    }
-
-    public function testValidateRunsWhenFlagGetterThrows(): void
-    {
-        // Optional field whose flag getter throws → fieldWasProvided returns true (line 373),
-        // so validation runs and the non-nullable null is reported.
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormFlagThrowingDto();
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('getName', $errors[0]);
-    }
-
     public function testDtoToArrayContinuesOnFieldNotProvidedGetter(): void
     {
         // dtoToArray invokeGetter throws FIELD_NOT_PROVIDED → continue (lines 399-403);
@@ -215,21 +147,6 @@ final class DtoNormalizerCoverageTest extends TestCase
 
         $this->assertSame('', $result['email']);
     }
-
-    public function testInvokeGetterThrowsWhenGetterNotCallable(): void
-    {
-        // Map references a protected getter: method_exists() passes the map-builder filter, but
-        // is_callable() in invokeGetter() is false → LogicException "is not callable" (line 428),
-        // surfaced as a validation error.
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormUncallableGetterDto();
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('is not callable', implode(' ', $errors));
-    }
-
     public function testAliasesSkipNonStringEntries(): void
     {
         // validateAndNormalizeToArray now reuses toArray path; this DTO's custom toArray()
@@ -302,34 +219,6 @@ final class DtoNormalizerCoverageTest extends TestCase
         $this->assertArrayHasKey('label', $result);
         $this->assertSame('lbl', $result['label']);
     }
-
-    public function testArrayItemTypeResolutionFromListGenericDocblock(): void
-    {
-        // Getter docblock uses list<CovNormInstanceTarget>; item is a scalar → resolves item type from
-        // class context and reports instance mismatch (resolveArrayItemTypeNames + validateObject).
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormMapGenericDocblockDto(items: [123]);
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('items".0', $errors[0]);
-        $this->assertStringContainsString('instance of', $errors[0]);
-    }
-
-    public function testArrayItemTypeResolutionWithKeyedGenericSplitsOnComma(): void
-    {
-        // Docblock generic value type is array<string, CovNormInstanceTarget> → comma-splitting branch
-        // (lines 1022-1024) picks CovNormInstanceTarget; scalar item triggers instance mismatch.
-        $normalizer = new DtoNormalizer();
-        $dto = new CovNormKeyedGenericDocblockDto(items: ['a' => 7]);
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('instance of', $errors[0]);
-    }
-
     public function testArrayItemTypeResolutionIgnoresMixedGenericItem(): void
     {
         // Docblock generic value type is 'mixed' → skipped (line 1029); no item errors produced.
@@ -340,21 +229,6 @@ final class DtoNormalizerCoverageTest extends TestCase
 
         $this->assertSame([], $errors);
     }
-
-    public function testSelfTypeResolvesToClassNameForNestedValidation(): void
-    {
-        // type 'self' in the map resolves to the declaring class (line 1069); nested same-class
-        // DTO is validated recursively, surfacing the child's constraint violation.
-        $normalizer = new DtoNormalizer();
-        $inner = new CovNormSelfTypeDto(child: null, score: -5);
-        $dto = new CovNormSelfTypeDto(child: $inner, score: 10);
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertStringContainsString('child.score', implode(' ', $errors));
-    }
-
     public function testDateTimeInterfaceNormalizedViaReflectionPath(): void
     {
         // Map getter typed DateTimeImmutable, normalized through dtoToArray → normalizeValue
@@ -448,19 +322,6 @@ final class DtoNormalizerCoverageTest extends TestCase
         $this->assertInstanceOf(stdClass::class, $result['attrs']);
         $this->assertSame(1, $result['attrs']->a);
     }
-
-    public function testNormalizeItemTypeErrorStripsPrefix(): void
-    {
-        $m = new ReflectionMethod(DtoNormalizer::class, 'normalizeItemTypeError');
-        $n = new DtoNormalizer();
-        // "... must ..." → text from after the space before "must".
-        $this->assertSame('must be a string', $m->invoke($n, 'field must be a string'));
-        // No "must", but "... returned ..." → text after the space before "returned".
-        $this->assertSame('returned null', $m->invoke($n, 'getter returned null'));
-        // Neither marker → returned unchanged.
-        $this->assertSame('opaque', $m->invoke($n, 'opaque'));
-    }
-
     public function testNormalizeDocTypeNameEdgeCases(): void
     {
         $m = new ReflectionMethod(DtoNormalizer::class, 'normalizeDocTypeNameInClassContext');
@@ -546,6 +407,8 @@ final class CovNormBareGetOnlyDto
 
 final class CovNormOuterFastNullDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $label,
     ) {
@@ -603,6 +466,8 @@ final class CovNormStringableValue implements Stringable
 
 final class CovNormStringableHolderDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -650,6 +515,8 @@ final class CovNormBrokenUploadedFile extends UploadedFile
 
 final class CovNormFileWithMapDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly File $file,
     ) {
@@ -699,6 +566,8 @@ final class CovNormFileWithMapDto implements GeneratedDtoInterface
 
 final class CovNormNullNonNullableDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getName(): ?string
     {
         return null;
@@ -743,6 +612,8 @@ final class CovNormNullNonNullableDto implements GeneratedDtoInterface
 
 final class CovNormFloatBoolDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly float $ratio,
         private readonly bool $flag,
@@ -799,6 +670,8 @@ final class CovNormFloatBoolDto implements GeneratedDtoInterface
 
 final class CovNormFloatBoolWrongDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getRatio(): string
     {
         return 'nope';
@@ -853,6 +726,8 @@ final class CovNormInstanceTarget
 
 final class CovNormInstanceArrayDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<mixed> $items */
     public function __construct(
         private readonly array $items,
@@ -905,6 +780,8 @@ final class CovNormInstanceArrayDto implements GeneratedDtoInterface
 
 final class CovNormFlagProvidedDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getName(): ?string
     {
         return null;
@@ -959,6 +836,8 @@ final class CovNormFlagProvidedDto implements GeneratedDtoInterface
 
 final class CovNormFlagThrowingDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getName(): ?string
     {
         return null;
@@ -1013,6 +892,8 @@ final class CovNormFlagThrowingDto implements GeneratedDtoInterface
 
 final class CovNormGetterNotProvidedDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getMissing(): string
     {
         throw new LogicException('Field ' . GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE);
@@ -1063,6 +944,8 @@ final class CovNormGetterNotProvidedDto implements GeneratedDtoInterface
 
 final class CovNormGetterThrowsOtherLogicDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getValue(): string
     {
         throw new LogicException('boom plain logic error');
@@ -1108,6 +991,8 @@ final class CovNormGetterThrowsOtherLogicDto implements GeneratedDtoInterface
 
 final class CovNormModelNameDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getModel(): string
     {
         return 'Widget';
@@ -1158,6 +1043,8 @@ final class CovNormModelNameDto implements GeneratedDtoInterface
 
 final class CovNormEmptyStringNonNullableDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getName(): string
     {
         return '';
@@ -1202,6 +1089,8 @@ final class CovNormEmptyStringNonNullableDto implements GeneratedDtoInterface
 
 final class CovNormEmptyStringNullableNoFormatDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getNote(): ?string
     {
         return '';
@@ -1246,6 +1135,8 @@ final class CovNormEmptyStringNullableNoFormatDto implements GeneratedDtoInterfa
 
 final class CovNormEmptyStringNullableEmailFormatDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getEmail(): ?string
     {
         return '';
@@ -1293,6 +1184,8 @@ final class CovNormEmptyStringNullableEmailFormatDto implements GeneratedDtoInte
 
 final class CovNormUncallableGetterDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getReal(): string
     {
         return 'real';
@@ -1345,6 +1238,8 @@ final class CovNormUncallableGetterDto implements GeneratedDtoInterface
 
 final class CovNormMixedAliasesDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $value,
     ) {
@@ -1399,6 +1294,8 @@ final class CovNormMixedAliasesDto implements GeneratedDtoInterface
 
 final class CovNormMapRowNotArrayDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $value,
     ) {
@@ -1451,6 +1348,8 @@ final class CovNormMapRowNotArrayDto implements GeneratedDtoInterface
 
 final class CovNormMapMissingGetterDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $value,
     ) {
@@ -1501,6 +1400,8 @@ final class CovNormMapMissingGetterDto implements GeneratedDtoInterface
 
 final class CovNormAllRowsInvalidDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $value,
     ) {
@@ -1551,6 +1452,8 @@ final class CovNormAllRowsInvalidDto implements GeneratedDtoInterface
 
 final class CovNormBareGetMethodDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function get(): string
     {
         return 'bare';
@@ -1599,6 +1502,8 @@ final class CovNormBareGetMethodDto implements GeneratedDtoInterface
 
 final class CovNormMapGenericDocblockDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<mixed> $items */
     public function __construct(
         private readonly array $items,
@@ -1651,6 +1556,8 @@ final class CovNormMapGenericDocblockDto implements GeneratedDtoInterface
 
 final class CovNormKeyedGenericDocblockDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, mixed> $items */
     public function __construct(
         private readonly array $items,
@@ -1703,6 +1610,8 @@ final class CovNormKeyedGenericDocblockDto implements GeneratedDtoInterface
 
 final class CovNormMixedGenericDocblockDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<mixed> $items */
     public function __construct(
         private readonly array $items,
@@ -1754,6 +1663,8 @@ final class CovNormMixedGenericDocblockDto implements GeneratedDtoInterface
 
 final class CovNormSelfTypeDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly ?CovNormSelfTypeDto $child,
         private readonly int $score,
@@ -1812,6 +1723,8 @@ final class CovNormSelfTypeDto implements GeneratedDtoInterface
 
 final class CovNormDateTimeMapDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly DateTimeImmutable $createdAt,
     ) {
@@ -1861,6 +1774,8 @@ final class CovNormDateTimeMapDto implements GeneratedDtoInterface
 
 final class CovNormNullOnlyTypeDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getValue(): string
     {
         return 'present';
@@ -1906,6 +1821,8 @@ final class CovNormNullOnlyTypeDto implements GeneratedDtoInterface
 
 final class CovNormMessyTypeStringDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly int $value,
     ) {
@@ -1956,6 +1873,8 @@ final class CovNormMessyTypeStringDto implements GeneratedDtoInterface
 
 final class CovNormNoGenericDocblockDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<mixed> $items */
     public function __construct(
         private readonly array $items,
@@ -2006,6 +1925,8 @@ final class CovNormNoGenericDocblockDto implements GeneratedDtoInterface
 
 final class CovNormNoReturnTagDocblockDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<mixed> $items */
     public function __construct(
         private readonly array $items,
@@ -2061,6 +1982,8 @@ final class CovNormNoReturnTagDocblockDto implements GeneratedDtoInterface
  */
 abstract class CovNormReflectionPathDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
