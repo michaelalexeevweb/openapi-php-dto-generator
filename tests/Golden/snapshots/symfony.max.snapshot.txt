@@ -1,4 +1,4 @@
-# symfony mode — 103 files, 17921 lines
+# symfony mode — 103 files, 18177 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -9664,7 +9664,6 @@ use function array_intersect;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
-use function array_map;
 use function array_pop;
 use function array_slice;
 use function array_unique;
@@ -9812,30 +9811,11 @@ trait OpenApiSymfonyValidation
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
-            if ($fingerprint === null) {
-                $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
-                $expected = json_encode($schema['const']);
-                $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
-            }
+            $errors = [...$errors, ...$this->openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
-            if ($fingerprint === null) {
-                $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif (!$matches) {
-                $allowed = implode(', ', array_map(
-                    callback: static function (mixed $allowedValue): string {
-                        $json = json_encode($allowedValue);
-                        return $json !== false ? $json : var_export($allowedValue, true);
-                    },
-                    array: $schema['enum'],
-                ));
-                $errors[] = sprintf('%s must be one of: %s', $path, $allowed);
-            }
+            $errors = [...$errors, ...$this->openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 
         if (is_array($schema['oneOf'] ?? null)) {
@@ -9933,7 +9913,7 @@ trait OpenApiSymfonyValidation
                 $errors[] = sprintf('%s matches more than one allowed oneOf branch', $path);
             } elseif ($matchingBranches === 0 && $undecidedBranches === 0) {
                 $errors = $branchErrors === []
-                    ? [...$errors, $this->describeOpenApiUnionMismatch($path, 'oneOf', $schema['oneOf'], $value)]
+                    ? [...$errors, $this->openApiUnionMismatchError($path, 'oneOf', $schema['oneOf'], $value instanceof BackedEnum ? $value->value : $value)]
                     : [...$errors, ...array_values(array_unique($branchErrors))];
             }
 
@@ -10021,16 +10001,11 @@ trait OpenApiSymfonyValidation
             $typeConstraint = $schema['type'];
             if (is_string($typeConstraint)) {
                 if (!$this->matchesOpenApiCallbackType($normalizedValue, $typeConstraint)) {
-                    $errors[] = match (true) {
-                        $typeConstraint === 'array' && is_array($normalizedValue) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path),
-                        in_array($typeConstraint, ['number', 'integer'], true) && is_float($normalizedValue) && !is_finite($normalizedValue) => sprintf('%s must be a finite number', $path),
-                        $typeConstraint === 'integer' && is_float($normalizedValue) && is_finite($normalizedValue) && floor($normalizedValue) === $normalizedValue => sprintf('%s must be within integer range (%s to %s), got %s', $path, (string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $normalizedValue)),
-                        default => sprintf('%s must be of type %s', $path, $typeConstraint),
-                    };
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
-                    $errors[] = sprintf('%s must be of type %s', $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
             }
         }
@@ -10071,29 +10046,14 @@ trait OpenApiSymfonyValidation
         }
 
         if (is_string($value) && $this->schemaHasAnyOpenApiKey($schema, ['contentEncoding', 'contentMediaType', 'contentSchema'])) {
-            $decoded = $value;
-            if (is_string($encoding = $schema['contentEncoding'] ?? null)) {
-                $decodedValue = $this->decodeOpenApiContent($value, $encoding);
-                if ($decodedValue === null) {
-                    $errors[] = sprintf('%s is not valid %s-encoded content', $path, $encoding);
-                    return $errors;
-                }
-                $decoded = $decodedValue;
-            }
-
-            $mediaType = $schema['contentMediaType'] ?? null;
-            if (is_string($mediaType) && $this->isOpenApiJsonMediaType($mediaType)) {
-                // Objects stay stdClass: decoded to arrays, `[]` passed `type: object`.
-                $parsed = json_decode($decoded);
-                if (json_last_error() !== JSON_ERROR_NONE) {
-                    $errors[] = sprintf('%s is not valid %s content', $path, $mediaType);
-                } elseif (is_array($schema['contentSchema'] ?? null)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->openApiContentShapeErrors($path, $parsed, $schema['contentSchema'], $depth + 1),
-                        ...$this->validateOpenApiNode($parsed, $schema['contentSchema'], $path, $depth + 1),
-                    ];
-                }
+            $content = $this->openApiContentDocument($path, $value, $schema);
+            $errors = [...$errors, ...$content['errors']];
+            if ($content['judge'] && is_array($schema['contentSchema'] ?? null)) {
+                $errors = [
+                    ...$errors,
+                    ...$this->openApiContentShapeErrors($path, $content['document'], $schema['contentSchema'], $depth + 1),
+                    ...$this->validateOpenApiNode($content['document'], $schema['contentSchema'], $path, $depth + 1),
+                ];
             }
         }
 
@@ -10106,14 +10066,8 @@ trait OpenApiSymfonyValidation
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
-            if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf('%s must contain at least %s items', $path, $minItems);
-            }
-
-            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
-            if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf('%s must contain at most %s items', $path, $maxItems);
+            if ($isList) {
+                $errors = [...$errors, ...$this->openApiItemCountErrors($path, $count, $schema)];
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -10121,30 +10075,12 @@ trait OpenApiSymfonyValidation
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
-            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
-            if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf('%s must have at least %s %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
-            }
-
-            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
-            if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf('%s must have at most %s %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+            if ($countsProperties) {
+                $errors = [...$errors, ...$this->openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $seen = [];
-                foreach ($valueArray as $item) {
-                    $fingerprint = $this->openApiJsonValueFingerprint($item);
-                    if ($fingerprint === null) {
-                        $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-                        break;
-                    }
-                    if (array_key_exists($fingerprint, $seen)) {
-                        $errors[] = sprintf('%s must contain unique items', $path);
-                        break;
-                    }
-                    $seen[$fingerprint] = true;
-                }
+                $errors = [...$errors, ...$this->openApiUniqueItemsErrors($path, $valueArray)];
             }
         }
 
@@ -10254,11 +10190,7 @@ trait OpenApiSymfonyValidation
         }
 
         if (is_array($schema['not'] ?? null) && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
-            // `not: {}` is how the generator spells the schema `false`, and a document that wrote `false`
-            // never mentioned `not` — the same sentence the runtime validator writes for it.
-            $errors[] = $schema['not'] === []
-                ? sprintf('%s is not allowed by the schema', $path)
-                : sprintf('%s must not match the \'not\' schema', $path);
+            $errors[] = $this->openApiNotError($path, $schema['not']);
         }
 
         if (is_array($schema['if'] ?? null)) {
@@ -10328,16 +10260,7 @@ trait OpenApiSymfonyValidation
                 }
             }
 
-            $minContains = is_int($schema['minContains'] ?? null) || (is_float($schema['minContains'] ?? null) && floor($schema['minContains']) === $schema['minContains']) ? (int)$schema['minContains'] : 1;
-            $maxContains = is_int($schema['maxContains'] ?? null) || (is_float($schema['maxContains'] ?? null) && floor($schema['maxContains']) === $schema['maxContains'])
-                ? (int)$schema['maxContains']
-                : null;
-            if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $path, $maxContains);
-            }
-            if ($matchCount < $minContains) {
-                $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $path, $minContains);
-            }
+            $errors = [...$errors, ...$this->openApiContainsCountErrors($path, $matchCount, $schema)];
         }
 
         if (is_array($schema['allOf'] ?? null)) {
@@ -10409,7 +10332,7 @@ trait OpenApiSymfonyValidation
 
             if (!$anyOfMatched) {
                 $errors = $anyOfErrors === []
-                    ? [...$errors, $this->describeOpenApiUnionMismatch($path, 'anyOf', $schema['anyOf'], $value)]
+                    ? [...$errors, $this->openApiUnionMismatchError($path, 'anyOf', $schema['anyOf'], $value instanceof BackedEnum ? $value->value : $value)]
                     : [...$errors, ...array_values(array_unique($anyOfErrors))];
             }
         }
@@ -10599,20 +10522,92 @@ trait OpenApiSymfonyValidation
     }
 
     /**
-     * Every branch was gated out by its declared type, so no branch has a reason to report. Naming the
-     * types the union does accept turns an unactionable sentence into one the caller can act on. Same
-     * wording as the runtime validator, so a payload reads the same whichever mode answered it.
+     * `const`: the value must equal it, by JSON equality, nested containers included.
      *
-     * @param array<int, mixed> $branches
+     * @return array<int, string>
      */
-    private function describeOpenApiUnionMismatch(string $path, string $kind, array $branches, mixed $value): string
+    private function openApiConstErrors(string $subject, mixed $value, mixed $const): array
+    {
+        $fingerprint = $this->openApiJsonValueFingerprint($value);
+        if ($fingerprint === null) {
+            return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
+        }
+        if ($fingerprint === $this->openApiJsonValueFingerprint($const)) {
+            return [];
+        }
+        $expected = json_encode($const);
+
+        return [sprintf('%s must equal %s', $subject, $expected !== false ? $expected : var_export($const, true))];
+    }
+
+    /**
+     * `enum`: the value must equal one of the members, by JSON equality (no scalar coercion). The
+     * equality limit — a value too deep to fingerprint — is reported as such, never as a mismatch.
+     *
+     * @param array<array-key, mixed> $enum
+     * @return array<int, string>
+     */
+    private function openApiEnumErrors(string $subject, mixed $value, array $enum): array
+    {
+        $fingerprint = $this->openApiJsonValueFingerprint($value);
+        if ($fingerprint === null) {
+            return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
+        }
+        foreach ($enum as $candidate) {
+            if ($fingerprint === $this->openApiJsonValueFingerprint($candidate)) {
+                return [];
+            }
+        }
+        $allowed = [];
+        foreach ($enum as $candidate) {
+            $json = json_encode($candidate);
+            $allowed[] = $json !== false ? $json : var_export($candidate, true);
+        }
+
+        return [sprintf('%s must be one of: %s', $subject, implode(', ', $allowed))];
+    }
+
+    /**
+     * The sentence for a value `type` refused — the caller has asked its own type matcher. One name gets
+     * the message that says what went wrong where a bare "must be of type" would mislead: an associative
+     * array for `array`, an integer past PHP's range (it arrives as a float with no fraction, an integer
+     * by JSON Schema), a number past the float range. A list of names is named as the list.
+     */
+    private function openApiTypeError(string $subject, mixed $value, mixed $type): string
+    {
+        if (is_array($type)) {
+            return sprintf('%s must be of type %s', $subject, implode('|', array_filter($type, 'is_string')));
+        }
+        $name = is_string($type) ? $type : '';
+
+        return match (true) {
+            $name === 'array' && is_array($value) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $subject),
+            $name === 'integer' && is_float($value) && is_finite($value) && floor($value) === $value => sprintf(
+                '%s must be within integer range (%s to %s), got %s',
+                $subject,
+                (string)PHP_INT_MIN,
+                (string)PHP_INT_MAX,
+                sprintf('%.0F', $value),
+            ),
+            in_array($name, ['number', 'integer'], true) && is_float($value) && !is_finite($value) => sprintf('%s must be a finite number', $subject),
+            default => sprintf('%s must be of type %s', $subject, $name),
+        };
+    }
+
+    /**
+     * The sentence for a `oneOf` / `anyOf` no branch gave a reason against: every branch was gated out by
+     * its declared type. Naming the types the union does accept, in document order and without repeats
+     * (`integer or string`), turns an unactionable sentence into one the caller can act on.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private function openApiUnionMismatchError(string $subject, string $kind, array $branches, mixed $value): string
     {
         $types = [];
         foreach ($branches as $branch) {
             if (!is_array($branch)) {
                 continue;
             }
-
             $declared = is_array($branch['type'] ?? null) ? $branch['type'] : [$branch['type'] ?? null];
             foreach ($declared as $type) {
                 if (is_string($type) && $type !== '' && !in_array($type, $types, true)) {
@@ -10620,32 +10615,202 @@ trait OpenApiSymfonyValidation
                 }
             }
         }
-
         if ($types === []) {
-            return sprintf('%s does not match any %s branch', $path, $kind);
+            return sprintf('%s does not match any %s branch', $subject, $kind);
         }
-
         $last = array_pop($types);
         $expected = $types === [] ? $last : implode(', ', $types) . ' or ' . $last;
-        if ($value instanceof BackedEnum) {
-            $value = $value->value;
+
+        return sprintf('%s does not match any %s branch (expected %s, got %s)', $subject, $kind, $expected, $this->openApiJsonTypeName($value));
+    }
+
+    /** A value's JSON type as OpenAPI names it, so both halves of a message speak one vocabulary. */
+    private function openApiJsonTypeName(mixed $value): string
+    {
+        return match (true) {
+            $value === null => 'null',
+            is_bool($value) => 'boolean',
+            is_int($value) => 'integer',
+            is_float($value) => 'number',
+            is_string($value) => 'string',
+            is_array($value) => array_is_list($value) ? 'array' : 'object',
+            default => 'object',
+        };
+    }
+
+    /**
+     * The sentence for a value its `not` matched. `not: {}` is how a boolean schema `false` is spelled once
+     * expanded, and a document that wrote `false` never mentioned `not`: it reads as the refusal it is.
+     *
+     * @param array<array-key, mixed> $not
+     */
+    private function openApiNotError(string $subject, array $not): string
+    {
+        return $not === []
+            ? sprintf('%s is not allowed by the schema', $subject)
+            : sprintf('%s must not match the \'not\' schema', $subject);
+    }
+
+    /**
+     * `minItems` / `maxItems` over a list of `$count` items, the counts in their canonical form.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private function openApiItemCountErrors(string $subject, int $count, array $schema): array
+    {
+        $errors = [];
+        $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
+        if ($minItems !== null && $count < $minItems) {
+            $errors[] = sprintf('%s must contain at least %s items', $subject, (string)$minItems);
+        }
+        $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
+        if ($maxItems !== null && $count > $maxItems) {
+            $errors[] = sprintf('%s must contain at most %s items', $subject, (string)$maxItems);
         }
 
-        return sprintf(
-            '%s does not match any %s branch (expected %s, got %s)',
-            $path,
-            $kind,
-            $expected,
-            match (true) {
-                $value === null => 'null',
-                is_bool($value) => 'boolean',
-                is_int($value) => 'integer',
-                is_float($value) => 'number',
-                is_string($value) => 'string',
-                is_array($value) => array_is_list($value) ? 'array' : 'object',
-                default => 'object',
-            },
-        );
+        return $errors;
+    }
+
+    /**
+     * `minProperties` / `maxProperties` over an object of `$count` members, the counts in their canonical
+     * form. The caller counts: which members an object has is the host's question.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private function openApiPropertyCountErrors(string $subject, int $count, array $schema): array
+    {
+        $errors = [];
+        $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
+        if ($minProperties !== null && $count < $minProperties) {
+            $errors[] = sprintf('%s must have at least %s %s', $subject, (string)$minProperties, $minProperties === 1 ? 'property' : 'properties');
+        }
+        $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
+        if ($maxProperties !== null && $count > $maxProperties) {
+            $errors[] = sprintf('%s must have at most %s %s', $subject, (string)$maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `uniqueItems: true` over a list: JSON equality, by fingerprint. An item whose fingerprint could not be
+     * taken is no verdict — the equality limit is reported instead, and the caller treats it as unfinished.
+     *
+     * @param array<array-key, mixed> $items
+     * @return array<int, string>
+     */
+    private function openApiUniqueItemsErrors(string $subject, array $items): array
+    {
+        $seen = [];
+        foreach ($items as $item) {
+            $fingerprint = $this->openApiJsonValueFingerprint($item);
+            if ($fingerprint === null) {
+                return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
+            }
+            if (array_key_exists($fingerprint, $seen)) {
+                return [sprintf('%s must contain unique items', $subject)];
+            }
+            $seen[$fingerprint] = true;
+        }
+
+        return [];
+    }
+
+    /**
+     * `minContains` (one by default) / `maxContains` over the `$matchCount` items that matched `contains`,
+     * the counts in their canonical form.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private function openApiContainsCountErrors(string $subject, int $matchCount, array $schema): array
+    {
+        $errors = [];
+        $minContains = $this->openApiIntConstraint($schema['minContains'] ?? null) ?? 1;
+        if ($matchCount < $minContains) {
+            $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $subject, (string)$minContains);
+        }
+        $maxContains = $this->openApiIntConstraint($schema['maxContains'] ?? null);
+        if ($maxContains !== null && $matchCount > $maxContains) {
+            $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $subject, (string)$maxContains);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `contentEncoding` / `contentMediaType` over a string, up to the embedded document: the string must
+     * decode under the encoding, the decoded bytes must parse as a JSON media type. `judge` says whether a
+     * `contentSchema` is left for the caller to apply to `document` (decoded with its objects as
+     * `\stdClass`: decoded to arrays, `[]` passed `type: object`). An unknown encoding or a media type that
+     * is not JSON asserts nothing further.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array{errors: array<int, string>, document: mixed, judge: bool}
+     */
+    private function openApiContentDocument(string $subject, string $value, array $schema): array
+    {
+        $decoded = $value;
+        $encoding = $schema['contentEncoding'] ?? null;
+        if (is_string($encoding)) {
+            $decodedValue = $this->decodeOpenApiContent($value, $encoding);
+            if ($decodedValue === null) {
+                return ['errors' => [sprintf('%s is not valid %s-encoded content', $subject, $encoding)], 'document' => null, 'judge' => false];
+            }
+            $decoded = $decodedValue;
+        }
+        $mediaType = $schema['contentMediaType'] ?? null;
+        if (!is_string($mediaType) || !$this->isOpenApiJsonMediaType($mediaType)) {
+            return ['errors' => [], 'document' => null, 'judge' => false];
+        }
+        $document = json_decode($decoded);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            return ['errors' => [sprintf('%s is not valid %s content', $subject, $mediaType)], 'document' => null, 'judge' => false];
+        }
+        $contentSchema = $schema['contentSchema'] ?? null;
+
+        return ['errors' => [], 'document' => $document, 'judge' => is_array($contentSchema) && $contentSchema !== []];
+    }
+
+    /**
+     * Decodes `contentEncoding`, or null when the value is not valid in it. The identity codecs
+     * (`7bit`, `8bit`, `binary`) and an unknown one (`base32`) take the value as it is.
+     */
+    private function decodeOpenApiContent(string $value, string $encoding): ?string
+    {
+        switch (strtolower($encoding)) {
+            case 'base64':
+                if (!$this->isValidOpenApiBase64($value)) {
+                    return null;
+                }
+                $decoded = base64_decode($value, true);
+
+                return $decoded === false ? null : $decoded;
+            case 'base16':
+                if ($value === '') {
+                    return '';
+                }
+                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
+                    return null;
+                }
+                $decoded = hex2bin($value);
+
+                return $decoded === false ? null : $decoded;
+            case 'quoted-printable':
+                return quoted_printable_decode($value);
+            default:
+                return $value;
+        }
+    }
+
+    /** `application/json` and every structured-suffix `+json` type (`application/ld+json`, …). */
+    private function isOpenApiJsonMediaType(string $mediaType): bool
+    {
+        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
+
+        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
     }
 
     private function matchesOpenApiCallbackType(mixed $value, mixed $type): bool
@@ -11723,45 +11888,6 @@ trait OpenApiSymfonyValidation
     }
 
     /**
-     * Decodes `contentEncoding`, or null when the value is not valid in it. The identity codecs
-     * (`7bit`, `8bit`, `binary`) and an unknown one (`base32`) take the value as it is.
-     */
-    private function decodeOpenApiContent(string $value, string $encoding): ?string
-    {
-        switch (strtolower($encoding)) {
-            case 'base64':
-                if (!$this->isValidOpenApiBase64($value)) {
-                    return null;
-                }
-                $decoded = base64_decode($value, true);
-
-                return $decoded === false ? null : $decoded;
-            case 'base16':
-                if ($value === '') {
-                    return '';
-                }
-                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
-                    return null;
-                }
-                $decoded = hex2bin($value);
-
-                return $decoded === false ? null : $decoded;
-            case 'quoted-printable':
-                return quoted_printable_decode($value);
-            default:
-                return $value;
-        }
-    }
-
-    /** `application/json` and every structured-suffix `+json` type (`application/ld+json`, …). */
-    private function isOpenApiJsonMediaType(string $mediaType): bool
-    {
-        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
-
-        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
-    }
-
-    /**
      * Every failure the interpreter reports, by code: the pattern that reads its sentence back, and the
      * sentence it leaves the trait with — `sprintf()` formats, the subject first.
      *
@@ -12369,30 +12495,11 @@ final class OpenApiWireValidator
         }
 
         if (array_key_exists('const', $schema)) {
-            $fingerprint = self::openApiJsonValueFingerprint($normalizedValue);
-            if ($fingerprint === null) {
-                $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== self::openApiJsonValueFingerprint($schema['const'])) {
-                $expected = json_encode($schema['const']);
-                $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
-            }
+            $errors = [...$errors, ...self::openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = self::openApiJsonValueFingerprint($normalizedValue);
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === self::openApiJsonValueFingerprint($candidate));
-            if ($fingerprint === null) {
-                $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif (!$matches) {
-                $allowed = implode(', ', array_map(
-                    callback: static function (mixed $allowedValue): string {
-                        $json = json_encode($allowedValue);
-                        return $json !== false ? $json : var_export($allowedValue, true);
-                    },
-                    array: $schema['enum'],
-                ));
-                $errors[] = sprintf('%s must be one of: %s', $path, $allowed);
-            }
+            $errors = [...$errors, ...self::openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 
         if (is_array($schema['oneOf'] ?? null)) {
@@ -12481,7 +12588,7 @@ final class OpenApiWireValidator
                 $errors[] = sprintf('%s matches more than one allowed oneOf branch', $path);
             } elseif ($matchingBranches === 0 && $undecidedBranches === 0) {
                 $errors = $branchErrors === []
-                    ? [...$errors, self::describeOpenApiUnionMismatch($path, 'oneOf', $schema['oneOf'], $value)]
+                    ? [...$errors, self::openApiUnionMismatchError($path, 'oneOf', $schema['oneOf'], $value)]
                     : [...$errors, ...array_values(array_unique($branchErrors))];
             }
 
@@ -12569,16 +12676,11 @@ final class OpenApiWireValidator
             $typeConstraint = $schema['type'];
             if (is_string($typeConstraint)) {
                 if (!self::matchesOpenApiCallbackType($normalizedValue, $typeConstraint)) {
-                    $errors[] = match (true) {
-                        $typeConstraint === 'array' && is_array($normalizedValue) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path),
-                        in_array($typeConstraint, ['number', 'integer'], true) && is_float($normalizedValue) && !is_finite($normalizedValue) => sprintf('%s must be a finite number', $path),
-                        $typeConstraint === 'integer' && is_float($normalizedValue) && is_finite($normalizedValue) && floor($normalizedValue) === $normalizedValue => sprintf('%s must be within integer range (%s to %s), got %s', $path, (string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $normalizedValue)),
-                        default => sprintf('%s must be of type %s', $path, $typeConstraint),
-                    };
+                    $errors[] = self::openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && self::matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
-                    $errors[] = sprintf('%s must be of type %s', $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                    $errors[] = self::openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
             }
         }
@@ -12619,29 +12721,14 @@ final class OpenApiWireValidator
         }
 
         if (is_string($value) && self::schemaHasAnyOpenApiKey($schema, ['contentEncoding', 'contentMediaType', 'contentSchema'])) {
-            $decoded = $value;
-            if (is_string($encoding = $schema['contentEncoding'] ?? null)) {
-                $decodedValue = self::decodeOpenApiContent($value, $encoding);
-                if ($decodedValue === null) {
-                    $errors[] = sprintf('%s is not valid %s-encoded content', $path, $encoding);
-                    return $errors;
-                }
-                $decoded = $decodedValue;
-            }
-
-            $mediaType = $schema['contentMediaType'] ?? null;
-            if (is_string($mediaType) && self::isOpenApiJsonMediaType($mediaType)) {
-                // Objects stay stdClass: decoded to arrays, `[]` passed `type: object`.
-                $parsed = json_decode($decoded);
-                if (json_last_error() !== JSON_ERROR_NONE) {
-                    $errors[] = sprintf('%s is not valid %s content', $path, $mediaType);
-                } elseif (is_array($schema['contentSchema'] ?? null)) {
-                    $errors = [
-                        ...$errors,
-                        ...self::openApiContentShapeErrors($path, $parsed, $schema['contentSchema'], $depth + 1),
-                        ...self::validateOpenApiNode($parsed, $schema['contentSchema'], $path, $depth + 1),
-                    ];
-                }
+            $content = self::openApiContentDocument($path, $value, $schema);
+            $errors = [...$errors, ...$content['errors']];
+            if ($content['judge'] && is_array($schema['contentSchema'] ?? null)) {
+                $errors = [
+                    ...$errors,
+                    ...self::openApiContentShapeErrors($path, $content['document'], $schema['contentSchema'], $depth + 1),
+                    ...self::validateOpenApiNode($content['document'], $schema['contentSchema'], $path, $depth + 1),
+                ];
             }
         }
 
@@ -12654,14 +12741,8 @@ final class OpenApiWireValidator
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = self::openApiIntConstraint($schema['minItems'] ?? null);
-            if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf('%s must contain at least %s items', $path, $minItems);
-            }
-
-            $maxItems = self::openApiIntConstraint($schema['maxItems'] ?? null);
-            if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf('%s must contain at most %s items', $path, $maxItems);
+            if ($isList) {
+                $errors = [...$errors, ...self::openApiItemCountErrors($path, $count, $schema)];
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -12674,30 +12755,12 @@ final class OpenApiWireValidator
                     || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)
                         && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST));
             }
-            $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
-            if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf('%s must have at least %s %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
-            }
-
-            $maxProperties = self::openApiIntConstraint($schema['maxProperties'] ?? null);
-            if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf('%s must have at most %s %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+            if ($countsProperties) {
+                $errors = [...$errors, ...self::openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $seen = [];
-                foreach ($valueArray as $item) {
-                    $fingerprint = self::openApiJsonValueFingerprint($item);
-                    if ($fingerprint === null) {
-                        $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-                        break;
-                    }
-                    if (array_key_exists($fingerprint, $seen)) {
-                        $errors[] = sprintf('%s must contain unique items', $path);
-                        break;
-                    }
-                    $seen[$fingerprint] = true;
-                }
+                $errors = [...$errors, ...self::openApiUniqueItemsErrors($path, $valueArray)];
             }
         }
 
@@ -12803,11 +12866,7 @@ final class OpenApiWireValidator
         }
 
         if (is_array($schema['not'] ?? null) && self::matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
-            // `not: {}` is how the generator spells the schema `false`, and a document that wrote `false`
-            // never mentioned `not` — the same sentence the runtime validator writes for it.
-            $errors[] = $schema['not'] === []
-                ? sprintf('%s is not allowed by the schema', $path)
-                : sprintf('%s must not match the \'not\' schema', $path);
+            $errors[] = self::openApiNotError($path, $schema['not']);
         }
 
         if (is_array($schema['if'] ?? null)) {
@@ -12869,16 +12928,7 @@ final class OpenApiWireValidator
                 }
             }
 
-            $minContains = is_int($schema['minContains'] ?? null) || (is_float($schema['minContains'] ?? null) && floor($schema['minContains']) === $schema['minContains']) ? (int)$schema['minContains'] : 1;
-            $maxContains = is_int($schema['maxContains'] ?? null) || (is_float($schema['maxContains'] ?? null) && floor($schema['maxContains']) === $schema['maxContains'])
-                ? (int)$schema['maxContains']
-                : null;
-            if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $path, $maxContains);
-            }
-            if ($matchCount < $minContains) {
-                $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $path, $minContains);
-            }
+            $errors = [...$errors, ...self::openApiContainsCountErrors($path, $matchCount, $schema)];
         }
 
         if (is_array($schema['allOf'] ?? null)) {
@@ -12950,7 +13000,7 @@ final class OpenApiWireValidator
 
             if (!$anyOfMatched) {
                 $errors = $anyOfErrors === []
-                    ? [...$errors, self::describeOpenApiUnionMismatch($path, 'anyOf', $schema['anyOf'], $value)]
+                    ? [...$errors, self::openApiUnionMismatchError($path, 'anyOf', $schema['anyOf'], $value)]
                     : [...$errors, ...array_values(array_unique($anyOfErrors))];
             }
         }
@@ -13127,20 +13177,92 @@ final class OpenApiWireValidator
     }
 
     /**
-     * Every branch was gated out by its declared type, so no branch has a reason to report. Naming the
-     * types the union does accept turns an unactionable sentence into one the caller can act on. Same
-     * wording as the runtime validator, so a payload reads the same whichever mode answered it.
+     * `const`: the value must equal it, by JSON equality, nested containers included.
      *
-     * @param array<int, mixed> $branches
+     * @return array<int, string>
      */
-    private static function describeOpenApiUnionMismatch(string $path, string $kind, array $branches, mixed $value): string
+    private static function openApiConstErrors(string $subject, mixed $value, mixed $const): array
+    {
+        $fingerprint = self::openApiJsonValueFingerprint($value);
+        if ($fingerprint === null) {
+            return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
+        }
+        if ($fingerprint === self::openApiJsonValueFingerprint($const)) {
+            return [];
+        }
+        $expected = json_encode($const);
+
+        return [sprintf('%s must equal %s', $subject, $expected !== false ? $expected : var_export($const, true))];
+    }
+
+    /**
+     * `enum`: the value must equal one of the members, by JSON equality (no scalar coercion). The
+     * equality limit — a value too deep to fingerprint — is reported as such, never as a mismatch.
+     *
+     * @param array<array-key, mixed> $enum
+     * @return array<int, string>
+     */
+    private static function openApiEnumErrors(string $subject, mixed $value, array $enum): array
+    {
+        $fingerprint = self::openApiJsonValueFingerprint($value);
+        if ($fingerprint === null) {
+            return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
+        }
+        foreach ($enum as $candidate) {
+            if ($fingerprint === self::openApiJsonValueFingerprint($candidate)) {
+                return [];
+            }
+        }
+        $allowed = [];
+        foreach ($enum as $candidate) {
+            $json = json_encode($candidate);
+            $allowed[] = $json !== false ? $json : var_export($candidate, true);
+        }
+
+        return [sprintf('%s must be one of: %s', $subject, implode(', ', $allowed))];
+    }
+
+    /**
+     * The sentence for a value `type` refused — the caller has asked its own type matcher. One name gets
+     * the message that says what went wrong where a bare "must be of type" would mislead: an associative
+     * array for `array`, an integer past PHP's range (it arrives as a float with no fraction, an integer
+     * by JSON Schema), a number past the float range. A list of names is named as the list.
+     */
+    private static function openApiTypeError(string $subject, mixed $value, mixed $type): string
+    {
+        if (is_array($type)) {
+            return sprintf('%s must be of type %s', $subject, implode('|', array_filter($type, 'is_string')));
+        }
+        $name = is_string($type) ? $type : '';
+
+        return match (true) {
+            $name === 'array' && is_array($value) => sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $subject),
+            $name === 'integer' && is_float($value) && is_finite($value) && floor($value) === $value => sprintf(
+                '%s must be within integer range (%s to %s), got %s',
+                $subject,
+                (string)PHP_INT_MIN,
+                (string)PHP_INT_MAX,
+                sprintf('%.0F', $value),
+            ),
+            in_array($name, ['number', 'integer'], true) && is_float($value) && !is_finite($value) => sprintf('%s must be a finite number', $subject),
+            default => sprintf('%s must be of type %s', $subject, $name),
+        };
+    }
+
+    /**
+     * The sentence for a `oneOf` / `anyOf` no branch gave a reason against: every branch was gated out by
+     * its declared type. Naming the types the union does accept, in document order and without repeats
+     * (`integer or string`), turns an unactionable sentence into one the caller can act on.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private static function openApiUnionMismatchError(string $subject, string $kind, array $branches, mixed $value): string
     {
         $types = [];
         foreach ($branches as $branch) {
             if (!is_array($branch)) {
                 continue;
             }
-
             $declared = is_array($branch['type'] ?? null) ? $branch['type'] : [$branch['type'] ?? null];
             foreach ($declared as $type) {
                 if (is_string($type) && $type !== '' && !in_array($type, $types, true)) {
@@ -13148,29 +13270,202 @@ final class OpenApiWireValidator
                 }
             }
         }
-
         if ($types === []) {
-            return sprintf('%s does not match any %s branch', $path, $kind);
+            return sprintf('%s does not match any %s branch', $subject, $kind);
         }
-
         $last = array_pop($types);
         $expected = $types === [] ? $last : implode(', ', $types) . ' or ' . $last;
 
-        return sprintf(
-            '%s does not match any %s branch (expected %s, got %s)',
-            $path,
-            $kind,
-            $expected,
-            match (true) {
-                $value === null => 'null',
-                is_bool($value) => 'boolean',
-                is_int($value) => 'integer',
-                is_float($value) => 'number',
-                is_string($value) => 'string',
-                is_array($value) => array_is_list($value) ? 'array' : 'object',
-                default => 'object',
-            },
-        );
+        return sprintf('%s does not match any %s branch (expected %s, got %s)', $subject, $kind, $expected, self::openApiJsonTypeName($value));
+    }
+
+    /** A value's JSON type as OpenAPI names it, so both halves of a message speak one vocabulary. */
+    private static function openApiJsonTypeName(mixed $value): string
+    {
+        return match (true) {
+            $value === null => 'null',
+            is_bool($value) => 'boolean',
+            is_int($value) => 'integer',
+            is_float($value) => 'number',
+            is_string($value) => 'string',
+            is_array($value) => array_is_list($value) ? 'array' : 'object',
+            default => 'object',
+        };
+    }
+
+    /**
+     * The sentence for a value its `not` matched. `not: {}` is how a boolean schema `false` is spelled once
+     * expanded, and a document that wrote `false` never mentioned `not`: it reads as the refusal it is.
+     *
+     * @param array<array-key, mixed> $not
+     */
+    private static function openApiNotError(string $subject, array $not): string
+    {
+        return $not === []
+            ? sprintf('%s is not allowed by the schema', $subject)
+            : sprintf('%s must not match the \'not\' schema', $subject);
+    }
+
+    /**
+     * `minItems` / `maxItems` over a list of `$count` items, the counts in their canonical form.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private static function openApiItemCountErrors(string $subject, int $count, array $schema): array
+    {
+        $errors = [];
+        $minItems = self::openApiIntConstraint($schema['minItems'] ?? null);
+        if ($minItems !== null && $count < $minItems) {
+            $errors[] = sprintf('%s must contain at least %s items', $subject, (string)$minItems);
+        }
+        $maxItems = self::openApiIntConstraint($schema['maxItems'] ?? null);
+        if ($maxItems !== null && $count > $maxItems) {
+            $errors[] = sprintf('%s must contain at most %s items', $subject, (string)$maxItems);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `minProperties` / `maxProperties` over an object of `$count` members, the counts in their canonical
+     * form. The caller counts: which members an object has is the host's question.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private static function openApiPropertyCountErrors(string $subject, int $count, array $schema): array
+    {
+        $errors = [];
+        $minProperties = self::openApiIntConstraint($schema['minProperties'] ?? null);
+        if ($minProperties !== null && $count < $minProperties) {
+            $errors[] = sprintf('%s must have at least %s %s', $subject, (string)$minProperties, $minProperties === 1 ? 'property' : 'properties');
+        }
+        $maxProperties = self::openApiIntConstraint($schema['maxProperties'] ?? null);
+        if ($maxProperties !== null && $count > $maxProperties) {
+            $errors[] = sprintf('%s must have at most %s %s', $subject, (string)$maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `uniqueItems: true` over a list: JSON equality, by fingerprint. An item whose fingerprint could not be
+     * taken is no verdict — the equality limit is reported instead, and the caller treats it as unfinished.
+     *
+     * @param array<array-key, mixed> $items
+     * @return array<int, string>
+     */
+    private static function openApiUniqueItemsErrors(string $subject, array $items): array
+    {
+        $seen = [];
+        foreach ($items as $item) {
+            $fingerprint = self::openApiJsonValueFingerprint($item);
+            if ($fingerprint === null) {
+                return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
+            }
+            if (array_key_exists($fingerprint, $seen)) {
+                return [sprintf('%s must contain unique items', $subject)];
+            }
+            $seen[$fingerprint] = true;
+        }
+
+        return [];
+    }
+
+    /**
+     * `minContains` (one by default) / `maxContains` over the `$matchCount` items that matched `contains`,
+     * the counts in their canonical form.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    private static function openApiContainsCountErrors(string $subject, int $matchCount, array $schema): array
+    {
+        $errors = [];
+        $minContains = self::openApiIntConstraint($schema['minContains'] ?? null) ?? 1;
+        if ($matchCount < $minContains) {
+            $errors[] = sprintf('%s must contain at least %s item(s) matching the \'contains\' schema', $subject, (string)$minContains);
+        }
+        $maxContains = self::openApiIntConstraint($schema['maxContains'] ?? null);
+        if ($maxContains !== null && $matchCount > $maxContains) {
+            $errors[] = sprintf('%s must contain at most %s item(s) matching the \'contains\' schema', $subject, (string)$maxContains);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `contentEncoding` / `contentMediaType` over a string, up to the embedded document: the string must
+     * decode under the encoding, the decoded bytes must parse as a JSON media type. `judge` says whether a
+     * `contentSchema` is left for the caller to apply to `document` (decoded with its objects as
+     * `\stdClass`: decoded to arrays, `[]` passed `type: object`). An unknown encoding or a media type that
+     * is not JSON asserts nothing further.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array{errors: array<int, string>, document: mixed, judge: bool}
+     */
+    private static function openApiContentDocument(string $subject, string $value, array $schema): array
+    {
+        $decoded = $value;
+        $encoding = $schema['contentEncoding'] ?? null;
+        if (is_string($encoding)) {
+            $decodedValue = self::decodeOpenApiContent($value, $encoding);
+            if ($decodedValue === null) {
+                return ['errors' => [sprintf('%s is not valid %s-encoded content', $subject, $encoding)], 'document' => null, 'judge' => false];
+            }
+            $decoded = $decodedValue;
+        }
+        $mediaType = $schema['contentMediaType'] ?? null;
+        if (!is_string($mediaType) || !self::isOpenApiJsonMediaType($mediaType)) {
+            return ['errors' => [], 'document' => null, 'judge' => false];
+        }
+        $document = json_decode($decoded);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            return ['errors' => [sprintf('%s is not valid %s content', $subject, $mediaType)], 'document' => null, 'judge' => false];
+        }
+        $contentSchema = $schema['contentSchema'] ?? null;
+
+        return ['errors' => [], 'document' => $document, 'judge' => is_array($contentSchema) && $contentSchema !== []];
+    }
+
+    /**
+     * Decodes `contentEncoding`, or null when the value is not valid in it. The identity codecs
+     * (`7bit`, `8bit`, `binary`) and an unknown one (`base32`) take the value as it is.
+     */
+    private static function decodeOpenApiContent(string $value, string $encoding): ?string
+    {
+        switch (strtolower($encoding)) {
+            case 'base64':
+                if (!self::isValidOpenApiBase64($value)) {
+                    return null;
+                }
+                $decoded = base64_decode($value, true);
+
+                return $decoded === false ? null : $decoded;
+            case 'base16':
+                if ($value === '') {
+                    return '';
+                }
+                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
+                    return null;
+                }
+                $decoded = hex2bin($value);
+
+                return $decoded === false ? null : $decoded;
+            case 'quoted-printable':
+                return quoted_printable_decode($value);
+            default:
+                return $value;
+        }
+    }
+
+    /** `application/json` and every structured-suffix `+json` type (`application/ld+json`, …). */
+    private static function isOpenApiJsonMediaType(string $mediaType): bool
+    {
+        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
+
+        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
     }
 
     private static function matchesOpenApiCallbackType(mixed $value, mixed $type): bool
@@ -14160,45 +14455,6 @@ final class OpenApiWireValidator
         }
 
         return $errors;
-    }
-
-    /**
-     * Decodes `contentEncoding`, or null when the value is not valid in it. The identity codecs
-     * (`7bit`, `8bit`, `binary`) and an unknown one (`base32`) take the value as it is.
-     */
-    private static function decodeOpenApiContent(string $value, string $encoding): ?string
-    {
-        switch (strtolower($encoding)) {
-            case 'base64':
-                if (!self::isValidOpenApiBase64($value)) {
-                    return null;
-                }
-                $decoded = base64_decode($value, true);
-
-                return $decoded === false ? null : $decoded;
-            case 'base16':
-                if ($value === '') {
-                    return '';
-                }
-                if (strlen($value) % 2 !== 0 || !ctype_xdigit($value)) {
-                    return null;
-                }
-                $decoded = hex2bin($value);
-
-                return $decoded === false ? null : $decoded;
-            case 'quoted-printable':
-                return quoted_printable_decode($value);
-            default:
-                return $value;
-        }
-    }
-
-    /** `application/json` and every structured-suffix `+json` type (`application/ld+json`, …). */
-    private static function isOpenApiJsonMediaType(string $mediaType): bool
-    {
-        $normalized = strtolower(trim(explode(';', $mediaType)[0]));
-
-        return $normalized === 'application/json' || str_ends_with($normalized, '+json');
     }
 
     /**

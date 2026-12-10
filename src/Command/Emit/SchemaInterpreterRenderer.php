@@ -730,8 +730,6 @@ PHP;
         $usedContentEncodings = array_map('strtolower', $this->collectSchemaKeywordStrings($constraints, 'contentEncoding'));
         $usedNumericFormats = array_values(array_intersect($usedFormats, self::OPENAPI_NUMERIC_FORMATS));
         $needsNumericFormatValidation = $usedNumericFormats !== [];
-        $hasMinContains = $this->schemaUsesKeyword($constraints, 'minContains');
-        $hasMaxContains = $this->schemaUsesKeyword($constraints, 'maxContains');
         $needsCollectionCountValidation = $hasMinItems || $hasMaxItems || $hasUniqueItems || $hasMinProperties || $hasMaxProperties;
         $needsValueNormalization = $hasConst
             || $hasEnum
@@ -817,6 +815,9 @@ PHP;
                 $indent,
             );
         };
+
+        // The value a union nothing matched is described by: an enum case as the scalar it holds.
+        $mismatchValue = $canHoldEnum ? '$value instanceof \BackedEnum ? $value->value : $value' : '$value';
 
         $sections = [];
 
@@ -1108,52 +1109,15 @@ PHP;
         if ($hasConst) {
             $sections[] = <<<'PHP'
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
-            if ($fingerprint === null) {
-                $errors[] = sprintf(ValidationError::EqualityLimit->template(), $path);
-            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
-                $expected = json_encode($schema['const']);
-                $errors[] = sprintf(ValidationError::NotConst->template(), $path, $expected !== false ? $expected : var_export($schema['const'], true));
-            }
+            $errors = [...$errors, ...$this->openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 PHP;
         }
 
         if ($hasEnum) {
-            $enumMatch = $this->config->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES)
-                ? <<<'PHP'
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
-
-PHP
-                : <<<'PHP'
-            $matches = false;
-            if ($fingerprint !== null) {
-                foreach ($schema['enum'] as $candidate) {
-                    if ($fingerprint === $this->openApiJsonValueFingerprint($candidate)) {
-                        $matches = true;
-                        break;
-                    }
-                }
-            }
-
-PHP;
             $sections[] = <<<'PHP'
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
-
-PHP . $enumMatch . <<<'PHP'
-            if ($fingerprint === null) {
-                $errors[] = sprintf(ValidationError::EqualityLimit->template(), $path);
-            } elseif (!$matches) {
-                $allowed = implode(', ', array_map(
-                    callback: static function (mixed $allowedValue): string {
-                        $json = json_encode($allowedValue);
-                        return $json !== false ? $json : var_export($allowedValue, true);
-                    },
-                    array: $schema['enum'],
-                ));
-                $errors[] = sprintf(ValidationError::NotInEnum->template(), $path, $allowed);
-            }
+            $errors = [...$errors, ...$this->openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 PHP;
         }
@@ -1409,7 +1373,7 @@ PHP
                 \$errors[] = sprintf(ValidationError::SeveralOneOfBranches->template(), \$path);
             } elseif ({$noMatchCondition}) {
                 \$errors = \$branchErrors === []
-                    ? [...\$errors, \$this->describeOpenApiUnionMismatch(\$path, 'oneOf', \$schema['oneOf'], \$value)]
+                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'oneOf', \$schema['oneOf'], {$mismatchValue})]
                     : [...\$errors, ...array_values(array_unique(\$branchErrors))];
             }
 
@@ -1426,7 +1390,7 @@ PHP;
                 $this->config->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES) => <<<'PHP'
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
-                    $errors[] = sprintf(ValidationError::Type->template(), $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
 
 PHP,
@@ -1440,40 +1404,16 @@ PHP,
                     }
                 }
                 if (!$typeMatched) {
-                    $errors[] = sprintf(ValidationError::Type->template(), $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
 
 PHP,
             };
-            // The messages `DtoValidator` gives — an associative array for `array`, an integer past PHP's range
-            // (it arrives as a float with no fraction, an integer by JSON Schema) — each emitted only where
-            // the schemas use that type.
-            $typeMessageArms = '';
-            if (in_array('array', $usedTypes, true)) {
-                $typeMessageArms .= <<<'PHP'
-                        $typeConstraint === 'array' && is_array($normalizedValue) => sprintf(ValidationError::AssociativeArray->template(), $path),
-
+            // The sentence is `DtoValidator`'s own (`DtoSchemaKeywords::typeError()`): an associative array for
+            // `array`, an integer past PHP's range, a number past the float range each named as such.
+            $listTypeMessage = <<<'PHP'
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
 PHP;
-            }
-            if (in_array('integer', $usedTypes, true) || in_array('number', $usedTypes, true)) {
-                $typeMessageArms .= <<<'PHP'
-                        in_array($typeConstraint, ['number', 'integer'], true) && is_float($normalizedValue) && !is_finite($normalizedValue) => sprintf(ValidationError::FiniteNumber->template(), $path),
-
-PHP;
-            }
-            if (in_array('integer', $usedTypes, true)) {
-                $typeMessageArms .= <<<'PHP'
-                        $typeConstraint === 'integer' && is_float($normalizedValue) && is_finite($normalizedValue) && floor($normalizedValue) === $normalizedValue => sprintf(ValidationError::IntegerRange->template(), $path, (string)PHP_INT_MIN, (string)PHP_INT_MAX, sprintf('%.0F', $normalizedValue)),
-
-PHP;
-            }
-            $listTypeMessage = $typeMessageArms === ''
-                ? <<<'PHP'
-                    $errors[] = sprintf(ValidationError::Type->template(), $path, $typeConstraint);
-PHP
-                : "                    \$errors[] = match (true) {\n" . $typeMessageArms
-                    . "                        default => sprintf(ValidationError::Type->template(), \$path, \$typeConstraint),\n"
-                    . '                    };';
             $nullableTypeGuard = $hasNullable
                 ? " && !(\$value === null && (\$schema['nullable'] ?? false) === true)"
                 : '';
@@ -1586,29 +1526,14 @@ PHP;
         if ($hasContentEncoding || $hasContentMediaType || $hasContentSchema) {
             $sections[] = <<<'PHP'
         if (is_string($value) && $this->schemaHasAnyOpenApiKey($schema, ['contentEncoding', 'contentMediaType', 'contentSchema'])) {
-            $decoded = $value;
-            if (is_string($encoding = $schema['contentEncoding'] ?? null)) {
-                $decodedValue = $this->decodeOpenApiContent($value, $encoding);
-                if ($decodedValue === null) {
-                    $errors[] = sprintf(ValidationError::ContentEncoding->template(), $path, $encoding);
-                    return $errors;
-                }
-                $decoded = $decodedValue;
-            }
-
-            $mediaType = $schema['contentMediaType'] ?? null;
-            if (is_string($mediaType) && $this->isOpenApiJsonMediaType($mediaType)) {
-                // Objects stay stdClass: decoded to arrays, `[]` passed `type: object`.
-                $parsed = json_decode($decoded);
-                if (json_last_error() !== JSON_ERROR_NONE) {
-                    $errors[] = sprintf(ValidationError::ContentMediaType->template(), $path, $mediaType);
-                } elseif (is_array($schema['contentSchema'] ?? null)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->openApiContentShapeErrors($path, $parsed, $schema['contentSchema'], $depth + 1),
-                        ...$this->validateOpenApiNode($parsed, $schema['contentSchema'], $path, $depth + 1),
-                    ];
-                }
+            $content = $this->openApiContentDocument($path, $value, $schema);
+            $errors = [...$errors, ...$content['errors']];
+            if ($content['judge'] && is_array($schema['contentSchema'] ?? null)) {
+                $errors = [
+                    ...$errors,
+                    ...$this->openApiContentShapeErrors($path, $content['document'], $schema['contentSchema'], $depth + 1),
+                    ...$this->validateOpenApiNode($content['document'], $schema['contentSchema'], $path, $depth + 1),
+                ];
             }
         }
 PHP;
@@ -1635,14 +1560,8 @@ PHP : '';
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
-            if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf(ValidationError::MinItems->template(), $path, $minItems);
-            }
-
-            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
-            if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf(ValidationError::MaxItems->template(), $path, $maxItems);
+            if ($isList) {
+                $errors = [...$errors, ...$this->openApiItemCountErrors($path, $count, $schema)];
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -1650,30 +1569,12 @@ PHP : '';
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));RAW_SHAPE_COUNT
-            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
-            if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf(ValidationError::MinProperties->template(), $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
-            }
-
-            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
-            if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf(ValidationError::MaxProperties->template(), $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+            if ($countsProperties) {
+                $errors = [...$errors, ...$this->openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $seen = [];
-                foreach ($valueArray as $item) {
-                    $fingerprint = $this->openApiJsonValueFingerprint($item);
-                    if ($fingerprint === null) {
-                        $errors[] = sprintf(ValidationError::EqualityLimit->template(), $path);
-                        break;
-                    }
-                    if (array_key_exists($fingerprint, $seen)) {
-                        $errors[] = sprintf(ValidationError::UniqueItems->template(), $path);
-                        break;
-                    }
-                    $seen[$fingerprint] = true;
-                }
+                $errors = [...$errors, ...$this->openApiUniqueItemsErrors($path, $valueArray)];
             }
         }
 PHP;
@@ -1821,11 +1722,7 @@ PHP;
         if ($hasNot) {
             $sections[] = <<<'PHP'
         if (is_array($schema['not'] ?? null) && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
-            // `not: {}` is how the generator spells the schema `false`, and a document that wrote `false`
-            // never mentioned `not` — the same sentence the runtime validator writes for it.
-            $errors[] = $schema['not'] === []
-                ? sprintf(ValidationError::NotAllowed->template(), $path)
-                : sprintf(ValidationError::MatchesNot->template(), $path);
+            $errors[] = $this->openApiNotError($path, $schema['not']);
         }
 PHP;
         }
@@ -1922,23 +1819,8 @@ PHP;
             $trackContainsIndex = $needsItemIndexTracking
                 ? "                    \$evaluatedItemIndices[\$index] = true;\n"
                 : '';
-            // `contains` defaults to "at least one match"; the bounds only need reading when the
-            // schema actually carries them. An integral float is the integer it spells — `2.0` read as
-            // "not an int" fell back to the default and the bound was gone.
-            $minContainsExpression = $hasMinContains
-                ? "is_int(\$schema['minContains'] ?? null) || (is_float(\$schema['minContains'] ?? null) && floor(\$schema['minContains']) === \$schema['minContains']) ? (int)\$schema['minContains'] : 1"
-                : '1';
-            $maxContainsCheck = $hasMaxContains
-                ? <<<'PHP'
-            $maxContains = is_int($schema['maxContains'] ?? null) || (is_float($schema['maxContains'] ?? null) && floor($schema['maxContains']) === $schema['maxContains'])
-                ? (int)$schema['maxContains']
-                : null;
-            if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf(ValidationError::MaxContains->template(), $path, $maxContains);
-            }
-
-PHP
-                : '';
+            // `contains` defaults to "at least one match" — the runtime validator's reading of the bounds
+            // (`DtoSchemaKeywords::containsCountErrors()`).
             $sections[] = <<<PHP
         if (\$listValue && is_array(\$schema['contains'] ?? null)) {
             \$matchCount = 0;
@@ -1948,10 +1830,7 @@ PHP
 {$trackContainsIndex}                }
             }
 
-            \$minContains = {$minContainsExpression};
-{$maxContainsCheck}            if (\$matchCount < \$minContains) {
-                \$errors[] = sprintf(ValidationError::MinContains->template(), \$path, \$minContains);
-            }
+            \$errors = [...\$errors, ...\$this->openApiContainsCountErrors(\$path, \$matchCount, \$schema)];
         }
 PHP;
         }
@@ -2082,7 +1961,7 @@ PHP
 
             if (!\$anyOfMatched) {
                 \$errors = \$anyOfErrors === []
-                    ? [...\$errors, \$this->describeOpenApiUnionMismatch(\$path, 'anyOf', \$schema['anyOf'], \$value)]
+                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'anyOf', \$schema['anyOf'], {$mismatchValue})]
                     : [...\$errors, ...array_values(array_unique(\$anyOfErrors))];
             }
         }
@@ -2256,64 +2135,31 @@ PHP;
 PHP;
         }
 
+        // The keyword verdicts themselves are the runtime validator's (`DtoSchemaKeywords`), copied in for the
+        // keywords this interpreter can meet.
+        if ($hasConst) {
+            $sections[] = $this->kernel->methods('constErrors');
+        }
+        if ($hasEnum) {
+            $sections[] = $this->kernel->methods('enumErrors');
+        }
+        if ($hasType) {
+            $sections[] = $this->kernel->methods('typeError');
+        }
         if ($hasOneOf || $hasAnyOf) {
-            $enumUnwrapInDescription = $canHoldEnum
-                ? <<<'PHP'
-        if ($value instanceof \BackedEnum) {
-            $value = $value->value;
+            $sections[] = $this->kernel->methods('unionMismatchError', 'jsonTypeName');
         }
-
-PHP
-                : '';
-            $sections[] = <<<PHP
-
-    /**
-     * Every branch was gated out by its declared type, so no branch has a reason to report. Naming the
-     * types the union does accept turns an unactionable sentence into one the caller can act on. Same
-     * wording as the runtime validator, so a payload reads the same whichever mode answered it.
-     *
-     * @param array<int, mixed> \$branches
-     */
-    private function describeOpenApiUnionMismatch(string \$path, string \$kind, array \$branches, mixed \$value): string
-    {
-        \$types = [];
-        foreach (\$branches as \$branch) {
-            if (!is_array(\$branch)) {
-                continue;
-            }
-
-            \$declared = is_array(\$branch['type'] ?? null) ? \$branch['type'] : [\$branch['type'] ?? null];
-            foreach (\$declared as \$type) {
-                if (is_string(\$type) && \$type !== '' && !in_array(\$type, \$types, true)) {
-                    \$types[] = \$type;
-                }
-            }
+        if ($hasNot) {
+            $sections[] = $this->kernel->methods('notError');
         }
-
-        if (\$types === []) {
-            return sprintf(ValidationError::NoBranch->template(), \$path, \$kind);
+        if ($needsCollectionCountValidation) {
+            $sections[] = $this->kernel->methods('itemCountErrors', 'propertyCountErrors', 'uniqueItemsErrors');
         }
-
-        \$last = array_pop(\$types);
-        \$expected = \$types === [] ? \$last : implode(', ', \$types) . ' or ' . \$last;
-{$enumUnwrapInDescription}
-        return sprintf(
-            ValidationError::NoBranchExpected->template(),
-            \$path,
-            \$kind,
-            \$expected,
-            match (true) {
-                \$value === null => 'null',
-                is_bool(\$value) => 'boolean',
-                is_int(\$value) => 'integer',
-                is_float(\$value) => 'number',
-                is_string(\$value) => 'string',
-                is_array(\$value) => array_is_list(\$value) ? 'array' : 'object',
-                default => 'object',
-            },
-        );
-    }
-PHP;
+        if ($hasContains) {
+            $sections[] = $this->kernel->methods('containsCountErrors');
+        }
+        if ($hasContentEncoding || $hasContentMediaType || $hasContentSchema) {
+            $sections[] = $this->kernel->methods('contentDocument', 'decodeContent', 'isJsonMediaType');
         }
 
         if ($needsTypeMatcher) {
@@ -2717,7 +2563,7 @@ PHP;
 
         // Read helpers follow their own keywords: lengths/counts need the int reader, the numeric
         // bounds need the float one.
-        if ($hasMinLength || $hasMaxLength || $needsCollectionCountValidation) {
+        if ($hasMinLength || $hasMaxLength || $needsCollectionCountValidation || $hasContains) {
             $sections[] = $this->kernel->methods('intConstraint');
         }
 
@@ -2931,14 +2777,6 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
 
         if ($hasContentSchema) {
             $sections[] = $this->kernel->methods('contentShapeErrors');
-        }
-
-        if ($hasContentEncoding) {
-            $sections[] = $this->kernel->methods('decodeContent');
-        }
-
-        if ($hasContentMediaType) {
-            $sections[] = $this->kernel->methods('isJsonMediaType');
         }
 
         // Sections are separated by exactly one blank line: some carry their own leading newline
