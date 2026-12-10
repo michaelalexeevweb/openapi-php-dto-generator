@@ -273,6 +273,107 @@ final class DtoValidator implements DtoValidatorInterface
     }
 
     /**
+     * A string that arrived as text, judged as each value it can be read as — see
+     * {@see readingScalarsFromStrings()}. The candidates are the string itself and its reading as every
+     * scalar type the schema names for this value (`type` at this level, in a union branch, an `allOf`
+     * member, `if`/`then`/`else`, `not`, a referenced class's wire schema). The value passes when ONE
+     * candidate passes the whole schema: `?u=7` is the integer 7 to `oneOf: [{type: integer}, {type:
+     * string, enum: [auto]}]`, and still a single match to `oneOf: [{type: integer}, {type: string}]` —
+     * read in every branch at once, the string "7" and the integer 7 matched both.
+     *
+     * Each candidate is judged with the reading off: it is one value, and a branch reading the string
+     * again would bring the other candidates back in. Refused, the reading's reasons are given where
+     * there is one (`must be less than or equal to 5` for `9`), the string's otherwise.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string>
+     */
+    private function validateTextScalar(
+        string $subject,
+        string $value,
+        array $constraints,
+        int $depth,
+        ?bool $hasComposition,
+        bool $propertyRulesOwnedByDto,
+    ): array {
+        $readings = [];
+        foreach (array_keys($this->textReadableTypesOf(constraints: $constraints, depth: 0)) as $type) {
+            $reading = self::scalarFromString($value, $type);
+            if (!is_string($reading) && !in_array($reading, $readings, true)) {
+                $readings[] = $reading;
+            }
+        }
+
+        $this->scalarsFromStrings = false;
+        try {
+            $refusals = [];
+            foreach ([$value, ...$readings] as $index => $candidate) {
+                $errors = $this->validateConstraints(
+                    subject: $subject,
+                    value: $candidate,
+                    constraints: $constraints,
+                    depth: $depth,
+                    hasComposition: $hasComposition,
+                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                );
+                if ($errors === []) {
+                    return [];
+                }
+                // The first reading's reasons replace the string's: text that spells a number most likely is one.
+                if ($index <= 1) {
+                    $refusals = $errors;
+                }
+            }
+
+            return $refusals;
+        } finally {
+            $this->scalarsFromStrings = true;
+        }
+    }
+
+    /**
+     * The scalar types a string sent as text can be read as for this value: `integer`, `number` and
+     * `boolean`, wherever the schema names them for the same value — see {@see validateTextScalar()}.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, true>
+     */
+    private function textReadableTypesOf(array $constraints, int $depth): array
+    {
+        if ($depth >= self::MAX_VALIDATION_DEPTH) {
+            return [];
+        }
+        $types = [];
+        $declared = $constraints['type'] ?? null;
+        foreach (is_array($declared) ? $declared : [$declared] as $type) {
+            if (in_array($type, ['integer', 'number', 'boolean'], true)) {
+                $types[$type] = true;
+            }
+        }
+        $subschemas = [];
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            if (is_array($constraints[$keyword] ?? null)) {
+                array_push($subschemas, ...array_values($constraints[$keyword]));
+            }
+        }
+        foreach (['not', 'if', 'then', 'else'] as $keyword) {
+            $subschemas[] = $constraints[$keyword] ?? null;
+        }
+        $schemaOf = $constraints['x-php-schema-of'] ?? null;
+        if (is_string($schemaOf) && is_callable([$schemaOf, 'getOpenApiSchema'])) {
+            $subschemas[] = $this->wireSchemaOf($schemaOf);
+        }
+        foreach ($subschemas as $subschema) {
+            if (is_array($subschema)) {
+                /** @var array<string, mixed> $subschema */
+                $types = [...$types, ...$this->textReadableTypesOf(constraints: $subschema, depth: $depth + 1)];
+            }
+        }
+
+        return $types;
+    }
+
+    /**
      * @param array<string, mixed> $constraints
      * @return array<string>
      */
@@ -586,8 +687,15 @@ final class DtoValidator implements DtoValidatorInterface
 
         $constraints = self::expandBooleanSubschemas($constraints);
 
-        if ($this->scalarsFromStrings && is_string($value) && array_key_exists('type', $constraints)) {
-            $value = self::scalarFromString($value, $constraints['type']);
+        if ($this->scalarsFromStrings && is_string($value)) {
+            return $this->validateTextScalar(
+                subject: $subject,
+                value: $value,
+                constraints: $constraints,
+                depth: $depth,
+                hasComposition: $hasComposition,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+            );
         }
 
         // Guard inlined: the helper returns the value untouched for anything that is not a date,

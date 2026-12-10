@@ -4149,4 +4149,52 @@ final class DtoValidatorTest extends TestCase
         // The same raw object as a `stdClass`, the shape the runtime decodes a body into.
         self::assertNotSame([], $this->validator->validate('zebu', (object)[...$complete, 'puffin' => null], $union));
     }
+
+    public function testTextScalarReadsAsTheUnionBranchType(): void
+    {
+        $text = $this->validator->readingScalarsFromStrings();
+        $intOrAuto = ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]];
+        self::assertSame([], $text->validate('u', '7', $intOrAuto));
+        self::assertSame([], $text->validate('u', 'auto', $intOrAuto));
+        self::assertSame(['u must be one of: "auto".'], $text->validate('u', 'x', $intOrAuto));
+        // The integer branch still judges the integer it read.
+        $boundedOrAuto = ['oneOf' => [['type' => 'integer', 'maximum' => 5], ['type' => 'string', 'enum' => ['auto']]]];
+        self::assertSame([], $text->validate('u', '3', $boundedOrAuto));
+        self::assertSame(['u must be less than or equal to 5.'], $text->validate('u', '9', $boundedOrAuto));
+        self::assertSame([], $text->validate('u', '1.5', ['anyOf' => [['type' => 'number'], ['type' => 'string', 'enum' => ['auto']]]]));
+        self::assertSame([], $text->validate('u', 'on', ['oneOf' => [['type' => 'boolean'], ['type' => 'string', 'enum' => ['auto']]]]));
+        self::assertSame([], $text->validate('u', '1', ['anyOf' => [['type' => 'integer'], ['type' => 'boolean']]]));
+        // JSON stays strict: the same string is no integer there.
+        self::assertSame(['u must be one of: "auto".'], $this->validator->validate('u', '7', $intOrAuto));
+    }
+
+    public function testTextScalarIsOneValueToAOneOf(): void
+    {
+        $text = $this->validator->readingScalarsFromStrings();
+        // `7` is the string "7" or the integer 7, never both at once: oneOf sees a single match either way.
+        self::assertSame([], $text->validate('u', '7', ['oneOf' => [['type' => 'integer'], ['type' => 'string']]]));
+        self::assertSame([], $text->validate('u', '7', ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'minLength' => 3]]]));
+        self::assertSame([], $text->validate('u', '1234', ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'minLength' => 3]]]));
+        // A string-only schema reads nothing: its own message stays.
+        self::assertSame(['u length must be at most 2 characters.'], $text->validate('u', '123', ['type' => 'string', 'maxLength' => 2]));
+    }
+
+    public function testTextScalarReadsInEveryTypeGate(): void
+    {
+        $text = $this->validator->readingScalarsFromStrings();
+        self::assertSame([], $text->validate('u', '7', ['type' => ['integer', 'null']]));
+        self::assertSame([], $text->validate('u', '7', ['anyOf' => [['type' => 'integer'], ['type' => 'null']]]));
+        self::assertSame([], $text->validate('u', '7', ['type' => 'integer', 'nullable' => true]));
+        self::assertSame([], $text->validate('u', '7', ['allOf' => [['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]]]));
+        $ifInteger = ['if' => ['type' => 'integer'], 'then' => ['maximum' => 5], 'else' => ['enum' => ['auto']]];
+        self::assertSame([], $text->validate('u', '3', $ifInteger));
+        self::assertSame([], $text->validate('u', 'auto', $ifInteger));
+        self::assertNotSame([], $text->validate('u', '9', $ifInteger));
+        $items = ['type' => 'array', 'items' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]];
+        self::assertSame([], $text->validate('u', ['7', 'auto'], $items));
+        self::assertSame(['u.1 must be one of: "auto".'], $text->validate('u', ['7', 'x'], $items));
+        self::assertSame([], $text->validate('u', ['x', '7'], ['type' => 'array', 'contains' => ['type' => 'integer']]));
+        self::assertSame([], $text->validate('u', ['k' => '7'], ['type' => 'object', 'properties' => ['k' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]]]));
+        self::assertSame(['u must be of type integer|null.'], $text->validate('u', 'x', ['type' => ['integer', 'null']]));
+    }
 }
