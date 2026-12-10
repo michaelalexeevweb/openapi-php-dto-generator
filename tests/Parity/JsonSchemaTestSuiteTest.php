@@ -788,9 +788,6 @@ final class JsonSchemaTestSuiteTest extends TestCase
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    /**
      * symfony and yii3 give `validateOpenApiBody()` — what the recipe column asks — only to a class an operation
      * takes as its JSON body: the probe is made one there.
      *
@@ -809,6 +806,9 @@ final class JsonSchemaTestSuiteTest extends TestCase
         ]]]];
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     private static function document(array|bool $property, array $components): array
     {
         return [

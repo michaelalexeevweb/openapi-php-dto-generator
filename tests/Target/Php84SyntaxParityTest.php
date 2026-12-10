@@ -84,7 +84,9 @@ final class Php84SyntaxParityTest extends TestCase
         foreach (glob($this->outputDirectory . '/Syntax84' . $mode->tag() . '/*.php') ?: [] as $file) {
             $emitted .= (string)file_get_contents($file);
         }
-        $this->assertGreaterThanOrEqual(5, substr_count($emitted, 'array_any('), 'every interpreter predicate is rewritten');
+        // Four predicates are the interpreter's own; the enum and type checks are copied from the runtime's
+        // `DtoSchemaKeywords` since 5.0, as the runtime writes them.
+        $this->assertGreaterThanOrEqual(4, substr_count($emitted, 'array_any('), 'every interpreter predicate is rewritten');
         if ($mode === GenerationMode::Yii3 || $mode === GenerationMode::LaravelData) {
             $this->assertMatchesRegularExpression('/[^(]new \w+\([^)]*\)->\w+\(/', $emitted, 'an instantiation is dereferenced directly');
         }
