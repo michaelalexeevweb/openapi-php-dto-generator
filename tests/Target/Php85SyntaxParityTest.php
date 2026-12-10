@@ -91,8 +91,11 @@ final class Php85SyntaxParityTest extends TestCase
         $emitted = $this->emitted('Upper85' . $mode->tag());
         $this->assertSame(0, substr_count($this->emitted('Lower85' . $mode->tag()), 'NoDiscard'), 'the 8.3 output carries no attribute');
         if ($mode === GenerationMode::Laravel || $mode === GenerationMode::LaravelData) {
-            $this->assertStringContainsString('array_last($segments)', $emitted, 'the last segment is read with array_last()');
-            $this->assertStringContainsString('use function array_last;', $emitted, 'array_last() is imported');
+            // Emitted only by a class the wire schema does not judge (5.0): wherever the 8.3 output reads the last
+            // segment by its key, the 8.5 output reads it with array_last(), and imports it.
+            $lastByKey = substr_count($this->emitted('Lower85' . $mode->tag()), '$segments[array_key_last($segments)]');
+            $this->assertSame($lastByKey, substr_count($emitted, 'array_last($segments)'), 'the last segment is read with array_last()');
+            $this->assertSame($lastByKey > 0, str_contains($emitted, 'use function array_last;'), 'array_last() is imported where it is read');
         }
         if ($mode === GenerationMode::Laravel || $mode === GenerationMode::Runtime) {
             $this->assertMatchesRegularExpression('/return clone\(\$this, \[\'\w+\' => /', $emitted, 'the copy is cloned with its change');

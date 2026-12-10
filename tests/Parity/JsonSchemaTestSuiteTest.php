@@ -203,7 +203,7 @@ final class JsonSchemaTestSuiteTest extends TestCase
                 $namespace = 'Jsts' . $mode->tag() . substr(md5($file . "\0" . $group['description']), 0, 12);
                 try {
                     $generated[$groupIndex][$mode->value] = $this->generate(
-                        spec: $wrapped['spec'],
+                        spec: self::withProbeAsJsonBody(spec: $wrapped['spec'], mode: $mode),
                         namespace: $namespace,
                         mode: $mode->value,
                     );
@@ -437,7 +437,8 @@ final class JsonSchemaTestSuiteTest extends TestCase
             content: $json,
         );
         try {
-            (new DtoNormalizer())->validateAndNormalizeToArray((new DtoDeserializer())->deserialize($request, $fqcn));
+            // The request's verdict; written back as a response writes it, not judged as one (see RunsPayloadsThroughModes).
+            (new DtoNormalizer())->toArray((new DtoDeserializer())->deserialize($request, $fqcn));
         } catch (Exception $exception) {
             if ($exception instanceof ErrorException) {
                 throw $exception;
@@ -791,6 +792,25 @@ final class JsonSchemaTestSuiteTest extends TestCase
      * @param array<string, mixed> $components
      * @return array<string, mixed>
      */
+    /**
+     * symfony and yii3 give `validateOpenApiBody()` — what the recipe column asks — only to a class an operation
+     * takes as its JSON body: the probe is made one there.
+     *
+     * @param array<string, mixed> $spec
+     * @return array<string, mixed>
+     */
+    private static function withProbeAsJsonBody(array $spec, GenerationMode $mode): array
+    {
+        if (!in_array($mode, [GenerationMode::Symfony, GenerationMode::Yii3], true)) {
+            return $spec;
+        }
+
+        return [...$spec, 'paths' => ['/probe' => ['post' => [
+            'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Probe']]]],
+            'responses' => ['200' => ['description' => 'ok']],
+        ]]]];
+    }
+
     private static function document(array|bool $property, array $components): array
     {
         return [
