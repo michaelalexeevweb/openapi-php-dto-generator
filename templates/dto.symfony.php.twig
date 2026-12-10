@@ -86,6 +86,10 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {{ interpreterTraitUse }}
 
 {% endif %}
+{% if wireValidationBlock|default('') is not empty %}
+{{ wireValidationBlock|raw }}
+
+{% endif %}
 {% if redeclaresUnionMemberList|default(false) %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];

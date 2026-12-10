@@ -151,6 +151,14 @@ give a container, or PHP itself refusing to let `mixed` join a union.
 not — not "accepted" versus "refused". `42.0` for `type: integer` is a conformant payload (JSON Schema
 2020-12 §6.1.1), so accepting it is ✅ and refusing it is ❌; `42.5` is not, so the marks flip.
 
+**symfony and yii3 with the recipe (5.0).** A row marked ❌ for symfony or yii3 because the framework
+builds the DTO before any generated check runs — an unknown key dropped, `[]` read as an object, `null`
+built as an empty object, a keyword that counts the keys the client sent — is answered as runtime answers
+it once the application judges the body first with the generated `validateOpenApiBody()`: README.symfony
+and README.yii3, "Judging the body as the client sent it". What the framework does with a body the check
+accepts is unchanged (Symfony's serializer still refuses `42.0` for an `int`). The JSON-Schema-Test-Suite
+and spelling-equivalence suites measure both columns, with and without the recipe.
+
 | Behaviour | runtime | symfony | laravel | laravel-data | yii3 | Why |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | `42.0` for `type: integer` or an integer `enum` (JSON Schema 2020-12 §6.1.1) | ✅ accepted | ❌ 422 | ✅ accepted | ✅ accepted | ✅ accepted | A number with a ZERO fractional part IS an integer, so accepting it is the conformant answer. Symfony's serializer type-checks the `int` property before any generated constraint runs, so it refuses the one value the spec calls an integer — a gap it cannot close from generated code — `ValidationParityTest::testAnIntegralFloatIsAnIntegerWhereverTheGeneratorOwnsTheCheck`. It is the PROPERTY that is refused: inside a container the value goes to the callback, which reads the spec's answer, so a list AND a map of `type: integer` both accept `42.0`. An int-backed enum is read the same way: `1.0` is its case 1 in every other mode, and `1.5` no case anywhere — `ValidationParityTest::testAnIntegralFloatIsTheInteger` |

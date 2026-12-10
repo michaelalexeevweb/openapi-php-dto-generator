@@ -57,6 +57,7 @@ final class TemplateEscapingTest extends TestCase
             'wireSchema|raw' => 'the wire schema as a PHP literal, rendered by renderPhpLiteral() from WireSchema::of()',
         ],
         'dto.symfony.php.twig' => [
+            'wireValidationBlock|raw' => 'the wire-validation trait use and OPENAPI_WIRE_SCHEMA, rendered by wireValidationMembers() from WireSchema::of()',
             'payloadConstBlock|raw' => 'the OPENAPI_PAYLOAD constant: names via phpStringLiteral()',
             'validationConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
             'validationMethodsBlock|raw' => 'the emitted interpreter methods (SchemaInterpreterRenderer), fixed code around sanitized names',
@@ -100,6 +101,7 @@ final class TemplateEscapingTest extends TestCase
             'rule.rules|raw' => 'a Laravel rules array literal from laravelRulesLiteral(), strings via phpStringLiteral()',
         ],
         'dto.yii3.php.twig' => [
+            'wireValidationBlock|raw' => 'the wire-validation trait use and OPENAPI_WIRE_SCHEMA, rendered by wireValidationMembers() from WireSchema::of()',
             'interpreterConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
             'param.getterValue|raw' => 'the getter expression from the yii3 renderer: sanitized property names and fixed code',
             "(param.default ?? 'null')|raw" => 'the schema default as a PHP literal from the shared default-literal builder',

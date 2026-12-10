@@ -1385,6 +1385,6 @@ final class Yii3RequestShapeTest extends TestCase
             array: (array)glob($this->outputDirectory . '/' . $namespace . '/*.php'),
         );
 
-        self::assertSame(['OpenApiYii3Validation.php', 'OpenApiYii3WireFormat.php', 'Probe.php'], $files);
+        self::assertSame(['OpenApiWireValidator.php', 'OpenApiYii3Validation.php', 'OpenApiYii3WireFormat.php', 'Probe.php'], $files);
     }
 }

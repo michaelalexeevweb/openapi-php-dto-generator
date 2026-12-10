@@ -353,6 +353,77 @@ To apply the `write` group described above in a controller:
 #[MapRequestPayload(serializationContext: ['groups' => 'write'])]
 ```
 
+## Judging the body as the client sent it
+
+The table above is what `#[MapRequestPayload]` decides on its own, before a generated constraint runs:
+an unknown key is dropped, a JSON array is read as an object, a `null` builds an empty object. Since 5.0
+every class a JSON body is read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`,
+and a static method that judges a body against it as the client SENT it: `validateOpenApiBody()`, which
+asks the generated `OpenApiWireValidator` class beside the DTOs. It answers what [runtime](README.runtime.md) mode answers —
+the same judge, the same sentences — and `[]` when the body is valid:
+
+```php
+Pet::validateOpenApiBody('{"name": "Rex", "tag": {"id": "x", "colour": 1}}');
+// [
+//     ['path' => ['tag', 'id'], 'message' => 'field "tag".id must be of type integer.', 'code' => 'type'],
+//     ['path' => ['tag', 'colour'], 'message' => 'field "tag" has additional property "colour" which is not allowed.', 'code' => 'additional_property'],
+// ]
+```
+
+Run it before the serializer builds anything. One listener covers every `#[MapRequestPayload]` argument
+whose class is generated; a body it refuses never reaches the serializer, and one it accepts goes on as
+before:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\EventListener;
+
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
+use Symfony\Component\HttpKernel\Event\ControllerEvent;
+
+#[AsEventListener]
+final class OpenApiRequestBodyListener
+{
+    public function __invoke(ControllerEvent $event): void
+    {
+        $request = $event->getRequest();
+        if ($request->getContentTypeFormat() !== 'json') {
+            return;
+        }
+        foreach ($event->getControllerReflector()->getParameters() as $parameter) {
+            $type = $parameter->getType();
+            if (
+                $parameter->getAttributes(MapRequestPayload::class) === []
+                || !$type instanceof \ReflectionNamedType
+                || !method_exists($type->getName(), 'validateOpenApiBody')
+            ) {
+                continue;
+            }
+            $violations = $type->getName()::validateOpenApiBody($request->getContent());
+            if ($violations !== []) {
+                $event->setController(static fn (): JsonResponse => new JsonResponse(['violations' => $violations], 422));
+
+                return;
+            }
+        }
+    }
+}
+```
+
+`code` is the failure's kind (`type`, `required`, `additional_property`, … — the
+[`--messages-class`](README.cli.md) codes), for an application that words its own messages; `path` is
+the keys down to the value at fault, `[]` for the body as a whole. A body that is no JSON at all is left
+to the resolver, which answers 400 as before. What the recipe cannot change is how the serializer then
+BUILDS an accepted body: `42.0` for an integer is still refused there, as the row above says.
+
+The recipe is driven through the real `HttpKernel` and `RequestPayloadValueResolver` by
+`tests/Symfony/SymfonyRequestBodyRecipeTest.php`.
+
 ## Presence tracking (PATCH / partial updates)
 
 An optional property is `?T = null`, so its value alone cannot tell "the client omitted this key"

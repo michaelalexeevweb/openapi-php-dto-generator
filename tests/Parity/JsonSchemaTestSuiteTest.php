@@ -60,6 +60,9 @@ final class JsonSchemaTestSuiteTest extends TestCase
 {
     private const string FIXTURE_DIRECTORY = __DIR__ . '/../fixtures/json-schema-test-suite';
     private const string EXPECTATIONS_FILE = self::FIXTURE_DIRECTORY . '/expectations.php';
+    /** The column of symfony or yii3 with README's recipe in front (`validateOpenApiBody()`). */
+    private const string WITH_RECIPE = ' with recipe';
+
     private const string WHOLE_GROUP = '*';
     private const string COMPONENT = 'ProbeF';
     private const string COMPONENT_POINTER = '#/components/schemas/' . self::COMPONENT;
@@ -255,20 +258,28 @@ final class JsonSchemaTestSuiteTest extends TestCase
                         flags: JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
                     );
                     [$answer, $detail] = $this->answer(mode: $mode, fqcn: $fqcn, json: $body);
-                    if ($answer === 'crashes') {
-                        $observed[$group['description']][$test['description']][$mode->value] = [self::STATUS_CRASHES, $detail];
+                    $columns = [$mode->value => [$answer, $detail]];
+                    // symfony and yii3 again with README's recipe in front: the body judged by
+                    // `validateOpenApiBody()` before the framework builds anything.
+                    if (in_array($mode, [GenerationMode::Symfony, GenerationMode::Yii3], true)) {
+                        $columns[$mode->value . self::WITH_RECIPE] = $this->recipeAnswer(fqcn: $fqcn, json: $body, withoutRecipe: [$answer, $detail]);
+                    }
+                    foreach ($columns as $column => [$columnAnswer, $columnDetail]) {
+                        if ($columnAnswer === 'crashes') {
+                            $observed[$group['description']][$test['description']][$column] = [self::STATUS_CRASHES, $columnDetail];
 
-                        continue;
+                            continue;
+                        }
+                        if (($columnAnswer === 'accepts') === $test['valid']) {
+                            continue;
+                        }
+                        $observed[$group['description']][$test['description']][$column] = [
+                            self::STATUS_DIVERGES,
+                            $test['valid']
+                                ? 'refuses data the suite accepts (untriaged)'
+                                : 'accepts data the suite rejects (untriaged)',
+                        ];
                     }
-                    if (($answer === 'accepts') === $test['valid']) {
-                        continue;
-                    }
-                    $observed[$group['description']][$test['description']][$mode->value] = [
-                        self::STATUS_DIVERGES,
-                        $test['valid']
-                            ? 'refuses data the suite accepts (untriaged)'
-                            : 'accepts data the suite rejects (untriaged)',
-                    ];
                 }
             }
         }
@@ -292,9 +303,11 @@ final class JsonSchemaTestSuiteTest extends TestCase
             $tests = [self::WHOLE_GROUP, ...array_column($group['tests'], 'description')];
             foreach ($tests as $test) {
                 foreach (GenerationMode::cases() as $mode) {
-                    $entry = $entries[$test][$mode->value] ?? null;
-                    if ($entry !== null) {
-                        $ordered[$group['description']][$test][$mode->value] = $entry;
+                    foreach ([$mode->value, $mode->value . self::WITH_RECIPE] as $column) {
+                        $entry = $entries[$test][$column] ?? null;
+                        if ($entry !== null) {
+                            $ordered[$group['description']][$test][$column] = $entry;
+                        }
                     }
                 }
             }
@@ -383,6 +396,30 @@ final class JsonSchemaTestSuiteTest extends TestCase
         }
 
         return [$accepts ? 'accepts' : 'refuses', ''];
+    }
+
+    /**
+     * The answer with README's recipe in front of the framework: a body `validateOpenApiBody()` refuses never
+     * reaches it; one it accepts goes on as without the recipe.
+     *
+     * @param array{0: string, 1: string} $withoutRecipe
+     * @return array{0: string, 1: string}
+     */
+    private function recipeAnswer(string $fqcn, string $json, array $withoutRecipe): array
+    {
+        if (!method_exists($fqcn, 'validateOpenApiBody')) {
+            return $withoutRecipe;
+        }
+        self::throwOnWarnings();
+        try {
+            $violations = $fqcn::validateOpenApiBody($json);
+        } catch (Throwable $throwable) {
+            return ['crashes', self::describe($throwable)];
+        } finally {
+            restore_error_handler();
+        }
+
+        return $violations === [] ? $withoutRecipe : ['refuses', ''];
     }
 
     /**
@@ -1020,6 +1057,20 @@ final class JsonSchemaTestSuiteTest extends TestCase
                     $old = $previous[$group][$test][$mode] ?? null;
                     if ($old !== null && $old[0] === $status) {
                         $recorded[$group][$test][$mode] = $old;
+
+                        continue;
+                    }
+                    if (!str_ends_with($mode, self::WITH_RECIPE)) {
+                        continue;
+                    }
+                    // A recipe column answers as runtime does — the same judge — or, where the recipe let the
+                    // body through, as the framework does after it: the reason is that column's.
+                    $runtime = $recorded[$group][$test][GenerationMode::Runtime->value] ?? null;
+                    $framework = $recorded[$group][$test][substr($mode, 0, -strlen(self::WITH_RECIPE))] ?? null;
+                    if ($runtime !== null && $runtime[0] === $status) {
+                        $recorded[$group][$test][$mode] = [$status, 'as runtime: ' . $runtime[1]];
+                    } elseif ($framework !== null && $framework[0] === $status) {
+                        $recorded[$group][$test][$mode] = [$status, 'the framework, after the recipe: ' . $framework[1]];
                     }
                 }
             }

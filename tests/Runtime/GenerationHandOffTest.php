@@ -49,7 +49,7 @@ final class GenerationHandOffTest extends TestCase
     }
 
     #[DataProvider('frameworkModeProvider')]
-    public function testEachRenderedClassCarriesOnlyItsOwnTraits(string $mode, int $widgetTraits): void
+    public function testEachRenderedClassCarriesOnlyItsOwnTraits(string $mode, int $widgetTraits, int $gadgetTraits): void
     {
         $this->outputDirectory = sys_get_temp_dir() . '/opg-hand-off-' . bin2hex(random_bytes(6));
         $command = new GenerateDtoCommand();
@@ -63,20 +63,21 @@ final class GenerationHandOffTest extends TestCase
         self::assertSame($widgetFirst->code, $widgetAfterGadget->code);
         self::assertSame($widgetFirst->warnings, $widgetAfterGadget->warnings);
         self::assertCount($widgetTraits, $widgetFirst->traits);
-        self::assertCount(2, $gadget->traits);
+        self::assertCount($gadgetTraits, $gadget->traits);
         foreach ([$widgetAfterGadget, $gadget] as $rendered) {
             self::assertSame($this->traitsUsedIn($rendered->code), $this->sorted($rendered->traits));
         }
     }
 
     /**
-     * The mode, and how many traits `Widget` uses: yii3 enters its validation trait for every class.
+     * The mode, and how many generated helpers `Widget` and `Gadget` need: yii3 enters its validation trait for every class,
+     * and a symfony or yii3 JSON body class calls the wire validator.
      *
-     * @return array<string, array{string, int}>
+     * @return array<string, array{string, int, int}>
      */
     public static function frameworkModeProvider(): array
     {
-        return ['symfony' => ['symfony', 1], 'laravel' => ['laravel', 2], 'laravel-data' => ['laravel-data', 2], 'yii3' => ['yii3', 2]];
+        return ['symfony' => ['symfony', 2, 3], 'laravel' => ['laravel', 2, 2], 'laravel-data' => ['laravel-data', 2, 2], 'yii3' => ['yii3', 3, 3]];
     }
 
     public function testWarningsAccumulateAndNoneIsReplaced(): void
@@ -110,8 +111,10 @@ final class GenerationHandOffTest extends TestCase
     private function traitsUsedIn(string $code): array
     {
         preg_match_all('/^    use (OpenApi\w+);$/m', $code, $matches);
+        // The wire validator is a class the DTO calls, not a trait it uses: written beside it all the same.
+        $calls = preg_match('/\bOpenApiWireValidator::validate\(/', $code) === 1 ? ['OpenApiWireValidator'] : [];
 
-        return $this->sorted($matches[1]);
+        return $this->sorted([...$matches[1], ...$calls]);
     }
 
     /**

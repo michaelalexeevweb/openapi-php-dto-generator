@@ -411,6 +411,28 @@ final class SpellingEquivalenceTest extends TestCase
                             $observed[$group['name']][$spelling][(string)$payloadName][$mode->value] = $answers[self::BASELINE] . ' -> ' . $answer;
                         }
                     }
+                    if (!in_array($mode, [GenerationMode::Symfony, GenerationMode::Yii3], true)) {
+                        continue;
+                    }
+                    // The same mode with README's recipe in front: the body judged by `validateOpenApiBody()`
+                    // before the framework builds anything. No closed-DTO exception here — the recipe sees the
+                    // keys the class drops.
+                    $recipeAnswers = [];
+                    foreach (self::SPELLINGS as $spelling => $shape) {
+                        $class = $byClass[$spelling];
+                        $recipeAnswers[$spelling] = self::isClass($class)
+                            ? $this->recipeAnswer(fqcn: $class, json: sprintf($shape['body'], $json), withoutRecipe: $answers[$spelling])
+                            : $class;
+                    }
+                    foreach ($recipeAnswers as $spelling => $answer) {
+                        $baseline = self::answerStatus($recipeAnswers[self::BASELINE]);
+                        if (
+                            self::answerStatus($answer) !== $baseline
+                            && !($baseline === 'accepts' && self::answerStatus($answer) === 'refuses' && !str_starts_with($json, '{'))
+                        ) {
+                            $observed[$group['name']][$spelling][(string)$payloadName][$mode->value . ' with recipe'] = $recipeAnswers[self::BASELINE] . ' -> ' . $answer;
+                        }
+                    }
                 }
             }
         }
@@ -617,6 +639,29 @@ final class SpellingEquivalenceTest extends TestCase
             PayloadVerdict::Refused => 'refuses',
             PayloadVerdict::Crashed => 'crashes',
         };
+    }
+
+    /**
+     * What the application answers with README's recipe in front of the framework: a body
+     * `validateOpenApiBody()` refuses never reaches it; one it accepts goes on as without the recipe.
+     *
+     * @param string $withoutRecipe the mode's own answer to the same body
+     */
+    private function recipeAnswer(string $fqcn, string $json, string $withoutRecipe): string
+    {
+        if (!method_exists($fqcn, 'validateOpenApiBody')) {
+            return $withoutRecipe;
+        }
+        self::throwOnWarnings();
+        try {
+            $violations = $fqcn::validateOpenApiBody($json);
+        } catch (Throwable) {
+            return 'crashes';
+        } finally {
+            restore_error_handler();
+        }
+
+        return $violations === [] ? $withoutRecipe : 'refuses';
     }
 
     private static function throwOnWarnings(): void

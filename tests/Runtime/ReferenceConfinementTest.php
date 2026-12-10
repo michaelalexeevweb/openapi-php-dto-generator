@@ -209,7 +209,7 @@ final class ReferenceConfinementTest extends TestCase
         // The validation trait a DTO there uses is written beside it; it is no class of the document.
         $withoutTrait = static fn(array|false $listed): array => array_values(array_filter(
             array: $listed === false ? [] : $listed,
-            callback: static fn(string $file): bool => preg_match('/^OpenApi\w+(?:Validation|WireFormat)\.php$/', $file) !== 1,
+            callback: static fn(string $file): bool => preg_match('/^OpenApi\w+(?:Validation|WireFormat|Validator)\.php$/', $file) !== 1,
         ));
         $this->assertSame(expected: ['.', '..', 'Tint.php'], actual: $withoutTrait(scandir($this->root . '/gen/Shared')));
         $this->assertStringContainsString(

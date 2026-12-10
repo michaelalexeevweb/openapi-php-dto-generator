@@ -22,7 +22,9 @@ return [
         'contains keyword validation' => [
             'not array is valid' => [
                 'symfony' => ['diverges', 'documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
+                'yii3 with recipe' => ['diverges', 'the framework, after the recipe: documented: the data is {}, which the framework hands over as an empty list (README.support-matrix, empty JSON array row)'],
             ],
         ],
     ],
@@ -31,71 +33,89 @@ return [
             'an invalid JSON document; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
         ],
         'validation of binary string-encoding' => [
             'an invalid base64 string (% is not a valid character); validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
         ],
         'validation of binary-encoded media type documents' => [
             'a validly-encoded invalid JSON document; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
             'an invalid base64 string that is valid JSON; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
         ],
         'validation of binary-encoded media type documents with schema' => [
             'an invalid base64-encoded JSON document; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
             'an empty object as a base64-encoded JSON document; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
             'an empty array as a base64-encoded JSON document' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
             'a validly-encoded invalid JSON document; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
             'an invalid base64 string that is valid JSON; validates true' => [
                 'runtime' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'symfony' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'laravel-data' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
                 'yii3' => ['diverges', 'deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: contentEncoding/contentMediaType/contentSchema are asserted (README.support-matrix); the suite treats them as annotations'],
             ],
         ],
     ],
@@ -176,11 +196,13 @@ return [
         'enum with 0 does not match false' => [
             'float zero is valid' => [
                 'symfony' => ['diverges', 'documented: the Symfony serializer refuses a float for an int-backed enum, as for an int property (README.support-matrix, 42.0 row)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: the Symfony serializer refuses a float for an int-backed enum, as for an int property (README.support-matrix, 42.0 row)'],
             ],
         ],
         'enum with 1 does not match true' => [
             'float one is valid' => [
                 'symfony' => ['diverges', 'documented: the Symfony serializer refuses a float for an int-backed enum, as for an int property (README.support-matrix, 42.0 row)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: the Symfony serializer refuses a float for an int-backed enum, as for an int property (README.support-matrix, 42.0 row)'],
             ],
         ],
         'empty enum' => [
@@ -198,144 +220,176 @@ return [
             'invalid email string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'idn-email format' => [
             'invalid idn-email string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'regex format' => [
             'invalid regex string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'ipv4 format' => [
             'invalid ipv4 string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'ipv6 format' => [
             'invalid ipv6 string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'idn-hostname format' => [
             'invalid idn-hostname string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'hostname format' => [
             'invalid hostname string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'date format' => [
             'invalid date string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'date-time format' => [
             'invalid date-time string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'time format' => [
             'invalid time string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'json-pointer format' => [
             'invalid json-pointer string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'relative-json-pointer format' => [
             'invalid relative-json-pointer string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'uri format' => [
             'invalid uri string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'uri-template format' => [
             'invalid uri-template string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'uuid format' => [
             'invalid uuid string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
         'duration format' => [
             'invalid duration string is only an annotation by default' => [
                 'runtime' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'symfony' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'symfony with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'laravel-data' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
                 'yii3' => ['diverges', 'deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: deliberate: format is asserted, not an annotation (README.validation, extended string formats)'],
             ],
         ],
     ],
@@ -354,7 +408,9 @@ return [
         'minProperties validation' => [
             'ignores arrays' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'yii3 with recipe' => ['diverges', 'the framework, after the recipe: documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],
     ],
@@ -362,15 +418,19 @@ return [
         'root pointer ref' => [
             'match' => [
                 'runtime' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
+                'symfony with recipe' => ['diverges', 'as runtime: documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
                 'laravel' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
                 'laravel-data' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
                 'yii3' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
             ],
             'recursive match' => [
                 'runtime' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
+                'symfony with recipe' => ['diverges', 'as runtime: documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
                 'laravel' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
                 'laravel-data' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
                 'yii3' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
             ],
             'mismatch' => [
                 'symfony' => ['diverges', 'documented: a schema with properties and no type is an object here, so false is no value for it (README.support-matrix, declared divergence)'],
@@ -399,8 +459,10 @@ return [
         'simple URN base URI with $ref via the URN' => [
             'valid under the URN IDed schema' => [
                 'runtime' => ['diverges', 'documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
+                'symfony with recipe' => ['diverges', 'as runtime: documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
                 'laravel' => ['diverges', 'documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
                 'laravel-data' => ['diverges', 'documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
+                'yii3 with recipe' => ['diverges', 'as runtime: documented: a schema with properties and no type is an object, as the class it is written as holds one (README.support-matrix)'],
             ],
         ],
     ],
@@ -408,13 +470,17 @@ return [
         'required validation' => [
             'ignores arrays' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'yii3 with recipe' => ['diverges', 'the framework, after the recipe: documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],
         'required properties whose names are Javascript object property names' => [
             'ignores arrays' => [
                 'symfony' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
+                'yii3 with recipe' => ['diverges', 'the framework, after the recipe: documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],
     ],
@@ -422,6 +488,7 @@ return [
         'integer type matches integers' => [
             'a float with zero fractional part is an integer' => [
                 'symfony' => ['diverges', 'documented: lenient scalar types in this mode (README.support-matrix)'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: documented: lenient scalar types in this mode (README.support-matrix)'],
             ],
         ],
         'object type matches objects' => [
@@ -441,6 +508,7 @@ return [
         'type: array, object or null' => [
             'null is valid' => [
                 'symfony' => ['diverges', 'generator: a type list of array/object (and null) is not enforced in this mode'],
+                'symfony with recipe' => ['diverges', 'the framework, after the recipe: generator: a type list of array/object (and null) is not enforced in this mode'],
             ],
         ],
     ],

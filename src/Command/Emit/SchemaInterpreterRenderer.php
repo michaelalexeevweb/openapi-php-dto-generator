@@ -71,6 +71,12 @@ final class SchemaInterpreterRenderer
     private bool $interpreterRendersEveryBranch = false;
 
     /**
+     * Set while the wire validator of symfony and yii3 is rendered (`renderWireValidatorFile()`):
+     * the walk then reads `x-php-schema-of` like the Laravel modes' does, over a body as the client sent it.
+     */
+    private bool $interpreterRendersWireTrait = false;
+
+    /**
      * The generated traits the class being rendered `use`s, by name, see `recordingTraitUses()`. The
      * generator writes one copy of each next to the classes that list it.
      *
@@ -380,28 +386,249 @@ PHP,
     }
 
     /**
-     * A generated trait file — the validation trait or the wire-format one. Same contract for both: the
-     * bytes depend on the mode and the PHP target alone, it holds no state, and each DTO that `use`s it
-     * passes its own constants in.
+     * The generated class a symfony- or yii3-mode DTO judges its JSON body with, as sent, before the framework
+     * builds it. A class, not a trait: its walk is a hundred methods, which a trait would copy into every DTO.
      */
-    public function renderGeneratedTraitFile(string $namespace, string $traitName, string $purpose, string $body): string
+    public const string WIRE_VALIDATOR_NAME = 'OpenApiWireValidator';
+
+    /**
+     * A JSON body class's half of the wire check: its schema, `OPENAPI_WIRE_SCHEMA`, and `validateOpenApiBody()`,
+     * which hands both to the namespace's `OpenApiWireValidator` — recorded for the class being rendered, so
+     * the validator is written beside it (or once into `--traits-directory`).
+     *
+     * @param array<string, mixed>|bool $wireSchema
+     */
+    public function wireValidationMembers(array|bool $wireSchema): string
+    {
+        $wireLiteral = is_array($wireSchema)
+            ? $this->renderPhpArrayLiteral($this->expandBooleanSubschemasForInterpreter($wireSchema), 1)
+            : ($wireSchema ? 'true' : 'false');
+        $this->renderedClassTraits[self::WIRE_VALIDATOR_NAME] = true;
+        $validator = $this->config->traitsPlacement === null
+            ? self::WIRE_VALIDATOR_NAME
+            : '\\' . $this->config->traitsPlacement['namespace'] . '\\' . self::WIRE_VALIDATOR_NAME;
+
+        return "    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
+            . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
+            . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ";\n\n"
+            . "    /**\n     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check\n"
+            . "     * to run BEFORE the framework builds this class (README: \"Judging the body as the client sent it\").\n"
+            . "     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.\n     *\n"
+            . "     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to\n"
+            . "     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)\n     */\n"
+            . "    public static function validateOpenApiBody(string \$json): array\n    {\n"
+            . '        return ' . $validator . "::validate(self::class, \$json);\n    }";
+    }
+
+    /**
+     * The one warning of a symfony or yii3 run whose JSON request bodies use a keyword that counts or names
+     * the keys the client sent: the framework builds the DTO before any constraint runs and drops what the
+     * class does not declare, so only the wire-validation recipe, run first, judges those keywords.
+     *
+     * @param array<string, list<string>> $keywordsByClass see `WireSchema::keyKeywordsOfJsonBodies()`
+     * @param string $buildsFirst what builds the DTO first (`#[MapRequestPayload]`, the hydrator)
+     * @param string $recipe where the recipe is (`README.symfony.md, "Judging the body as the client sent it"`)
+     * @return list<string>
+     */
+    public function wireRecipeWarnings(array $keywordsByClass, string $buildsFirst, string $recipe): array
+    {
+        if ($keywordsByClass === []) {
+            return [];
+        }
+        $named = [];
+        foreach (array_slice($keywordsByClass, 0, 5, true) as $className => $keywords) {
+            $named[] = sprintf('%s (%s)', $className, implode(', ', $keywords));
+        }
+        $more = count($keywordsByClass) > 5 ? sprintf(' and %d more', count($keywordsByClass) - 5) : '';
+
+        return [sprintf(
+            'Request bodies %s%s use keywords that judge the keys the client sent, which %s drops before any '
+            . 'constraint runs: they are not enforced unless each body is judged first by the generated '
+            . 'validateOpenApiBody() (%s).',
+            implode(', ', $named),
+            $more,
+            $buildsFirst,
+            $recipe,
+        )];
+    }
+
+    /**
+     * Whether the walk being rendered reads a wire schema (`x-php-schema-of`): the two Laravel modes'
+     * validation trait, and the wire validator of symfony and yii3.
+     */
+    private function walkReadsWireSchemas(): bool
+    {
+        return $this->interpreterRendersWireTrait
+            || in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true);
+    }
+
+    /**
+     * The emitted interpreter in static form — the two Laravel modes' validation trait, and the wire-validation
+     * trait. Safe because the emitted code is pure: every method takes what it needs as arguments and reads
+     * only `self::`-scoped constants. The sole instance-bound helper, `toOpenApiValidationPayload()`, is not
+     * emitted for a payload that is already an array (`payloadIsHydratedObject: false`).
+     */
+    public function staticForm(string $code): string
+    {
+        return str_replace(
+            search: ['    private function ', '$this->'],
+            replace: ['    private static function ', 'self::'],
+            subject: $code,
+        );
+    }
+
+    /**
+     * The wire validator of symfony and yii3 (one file, the same bytes for both): the interpreter in static form
+     * over a body as the client sent it, behind one method, `validate()`, which a DTO's `validateOpenApiBody()`
+     * calls with its own class.
+     */
+    public function renderWireValidatorFile(string $namespace): string
+    {
+        $this->interpreterRendersWireTrait = true;
+        try {
+            $walk = $this->renderEveryInterpreterBranch(
+                // The body as sent: an enum or a date is still the string the client wrote.
+                valueKinds: ['enum' => false, 'temporal' => false],
+                payloadIsHydratedObject: false,
+                // A wire schema names a recursive class by `x-php-schema-of`, never by a stored copy.
+                resolvesRecursiveRefs: false,
+                judgesUnionsAroundNestedDtos: true,
+                readsDateTimeLeniently: false,
+                readsRawJsonShapes: true,
+            );
+        } finally {
+            $this->interpreterRendersWireTrait = false;
+        }
+        $entry = <<<'PHP'
+    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `validate()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /**
+     * `[]` is the JSON array it was, never the empty object a PHP client may have meant — the body is judged
+     * as sent, as the runtime deserializer judges it. Read by the walk; the Laravel modes declare no such constant.
+     */
+    private const bool OPENAPI_EMPTY_ARRAY_IS_A_LIST = true;
+
+    /** The DTO whose body is being judged: a class its schema names without a namespace is in its namespace. */
+    private static string $openApiRootClass = '';
+
+    /**
+     * @internal called by a generated DTO's `validateOpenApiBody()`
+     *
+     * @param class-string $dtoClass the DTO whose `OPENAPI_WIRE_SCHEMA` judges the body
+     * @return list<array{path: list<int|string>, message: string, code: string}>
+     */
+    public static function validate(string $dtoClass, string $json): array
+    {
+        try {
+            $body = json_decode($json, false, 512, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+        /** @var array<string, mixed>|bool $schema */
+        $schema = constant($dtoClass . '::OPENAPI_WIRE_SCHEMA');
+        self::$openApiJsonShapesKnown = true;
+        self::$openApiRootClass = $dtoClass;
+        try {
+            $errors = match (true) {
+                is_array($schema) => self::validateOpenApiNode($body, $schema, 'payload', 0),
+                $schema => [],
+                default => ['payload must not be present'],
+            };
+        } finally {
+            self::$openApiJsonShapesKnown = false;
+            self::$openApiRootClass = '';
+        }
+
+        return array_map(
+            callback: static function (string $error): array {
+                $violation = self::openApiViolation($error);
+
+                return ['path' => self::openApiWirePath($error), 'message' => $violation['message'], 'code' => $violation['code']];
+            },
+            array: array_values($errors),
+        );
+    }
+PHP;
+        $helpers = <<<'PHP'
+    /** A class a wire schema names, fully qualified in the namespace of the DTO being judged. */
+    private static function openApiClassName(string $class): string
+    {
+        if (str_contains($class, '\\')) {
+            return ltrim($class, '\\');
+        }
+        $separator = strrpos(self::$openApiRootClass, '\\');
+
+        return $separator === false ? $class : substr(self::$openApiRootClass, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The keys down to the value a failure names: `field "roles"[0] …` is `['roles', 0]`, `field "f".radius …`
+     * `['f', 'radius']`, a key the object should not have sent is that key's own path, the body as a whole `[]`.
+     *
+     * @return list<int|string>
+     */
+    private static function openApiWirePath(string $error): array
+    {
+        $path = [];
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"((?:\.[^ .\[]+|\[\d+\])*)/s', $error, $match) === 1) {
+            preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[2], $segments, PREG_SET_ORDER);
+            $path = [
+                stripslashes($match[1]),
+                ...array_map(
+                    callback: static fn(array $segment): int|string => ($segment[2] ?? '') !== '' ? (int)$segment[2] : $segment[1],
+                    array: $segments,
+                ),
+            ];
+        }
+        if (preg_match('/ has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $extra) === 1) {
+            $path[] = $extra[1];
+        }
+
+        return $path;
+    }
+PHP;
+
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: self::WIRE_VALIDATOR_NAME,
+            purpose: ' * The wire validator of the symfony- and yii3-mode DTOs: a JSON body, as the client sent it, judged'
+                . "\n * against the DTO's `OPENAPI_WIRE_SCHEMA` — what the DTO's `validateOpenApiBody()` asks, the check"
+                . "\n * to run before the framework builds the DTO (README recipe).",
+            body: $entry . "\n\n" . $this->staticForm($walk) . "\n\n"
+                . (new MessageCatalog($this->config->messageTemplates))->traitSection() . "\n\n" . $helpers,
+            declaration: 'final class',
+        );
+    }
+
+    /**
+     * A generated trait file — the validation trait or the wire-format one — or the wire validator class
+     * (`declaration: 'final class'`). Same contract for all: the bytes depend on the mode and the PHP target
+     * alone, it holds no schema, and each DTO passes its own constants in.
+     */
+    public function renderGeneratedTraitFile(string $namespace, string $traitName, string $purpose, string $body, string $declaration = 'trait'): string
     {
         $namespaceLine = trim($namespace, '\\') === '' ? '' : 'namespace ' . trim($namespace, '\\') . ";\n\n";
+        $what = $declaration === 'trait' ? 'trait' : 'class';
+        $howUsed = $declaration === 'trait'
+            ? "It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written\n * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run."
+            : "It holds no schema: each DTO that calls it passes its own class in. It is written next to the DTOs\n * that need it, or once into `--traits-directory`: the same bytes from every run.";
         $content = <<<PHP
 <?php
 
 declare(strict_types=1);
 
 {$namespaceLine}/**
- * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * NOTE: This {$what} is auto-generated from an OpenAPI schema.
  * Do not edit this file manually.
  *
 {$purpose}
  *
- * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
- * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
+ * {$howUsed}
  */
-trait {$traitName}
+{$declaration} {$traitName}
 {
 {$body}
 }
@@ -610,8 +837,8 @@ PHP
         // A wire schema's reference to a generated class (`x-php-schema-of`, 5.0): that class's own wire
         // schema, read off its constant, as one more `allOf` member — what the reference says joins what
         // stands beside it, and an `unevaluated*` beside it sees what it evaluated. The two Laravel modes
-        // judge a body by it; the others name no such class yet.
-        if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
+        // judge a body by it, and so does the wire validator of symfony and yii3.
+        if ($this->walkReadsWireSchemas()) {
             $resolveRecursiveRef .= <<<'PHP'
 
         // A payload read off a form or a query string holds every scalar as the string it was sent as, which
@@ -751,6 +978,8 @@ PHP;
         return "\0openapi-wire-judged-by-hook";
     }
 PHP;
+        }
+        if ($this->walkReadsWireSchemas()) {
             $sections[] = <<<'PHP'
     /**
      * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
@@ -855,7 +1084,8 @@ PHP;
             $prologue[] = ($readsRawJsonShapes ? <<<'PHP'
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
             $structuredValue = is_array($value)
-                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true)
+                    || (defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST))
                 ? null
                 : $structuredValue;
         } elseif (
@@ -1391,7 +1621,8 @@ PHP;
 
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
                 $countsProperties = !is_array($value)
-                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)
+                        && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST));
             }
 PHP : '';
             $sections[] = <<<'PHP'
@@ -2106,7 +2337,7 @@ PHP;
                 // The flag is the DTO's own (a trait declares no static state), and only a DTO that reads
                 // the raw body declares it: without it no JSON object shape is known.
                 'object' => $readsRawJsonShapes
-                    ? "is_object(\$value) || (is_array(\$value) && (\$value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
+                    ? "is_object(\$value) || (is_array(\$value) && ((\$value === [] && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
                     : 'is_array($value) || is_object($value)',
                 'null' => '$value === null',
             ];
@@ -2630,7 +2861,7 @@ PHP
 
         return %s;
     }
-PHP, $rawObjectArm, in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)
+PHP, $rawObjectArm, $this->walkReadsWireSchemas()
                 // A branch naming a class's wire schema evaluated what that schema evaluates.
                 ? 'array_map(self::openApiWithWireSchemaOf(...), $branches)'
                 : '$branches');
@@ -2713,8 +2944,34 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
         // Sections are separated by exactly one blank line: some carry their own leading newline
         // (whole methods), so joining alone would double it up.
         $body = implode("\n\n", $sections);
+        if (!$this->interpreterRendersWireTrait) {
+            $body = self::withoutEmptyArrayListGuard($body);
+        }
 
         return preg_replace("/\n{3,}/", "\n\n", $body) ?? $body;
+    }
+
+    /**
+     * The walk without its reading of `OPENAPI_EMPTY_ARRAY_IS_A_LIST`, which only the wire validator declares:
+     * every other trait reads `[]` as it always did, and its bytes stay as they were.
+     */
+    private static function withoutEmptyArrayListGuard(string $body): string
+    {
+        $guard = "(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)";
+
+        return str_replace(
+            search: [
+                "\n                    || " . $guard . ')',
+                "\n                        && !" . $guard . ');',
+                '(($value === [] && !' . $guard . ') || !(property_exists',
+            ],
+            replace: [
+                ')',
+                ');',
+                '($value === [] || !(property_exists',
+            ],
+            subject: $body,
+        );
     }
 
     /** @param array<string, mixed> $constraints */
@@ -2812,6 +3069,12 @@ PHP : <<<'PHP'
 
     private function isValidOpenApiDateTimeFormat(string $value): bool
     {
+PHP . ($this->interpreterRendersWireTrait ? <<<'PHP'
+
+        // A body judged as sent reads `t` and `z` in either case, as RFC 3339 and the runtime deserializer do.
+        $value = strtoupper($value);
+PHP : '') . <<<'PHP'
+
         // The shape first: PHP's `p` reads `+0200`, `+02`, `+25:00` and a zone name (`EST`) as offsets,
         // and the patterns below alone let all four through. An RFC 3339 offset (`Z`, `z`, `+HH:MM` of a
         // time of day) after an optional fraction, or one of the two offset-less spellings every mode

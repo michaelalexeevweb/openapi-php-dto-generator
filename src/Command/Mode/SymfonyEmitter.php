@@ -22,6 +22,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 
 /**
@@ -94,6 +95,7 @@ final class SymfonyEmitter implements ModeEmitter
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly WireSchema $wire,
         private readonly DtoParts $parts,
         private readonly SymfonySchemaDecisions $decisions,
     ) {
@@ -148,14 +150,23 @@ final class SymfonyEmitter implements ModeEmitter
 
     public function renderTrait(string $traitName, string $namespace): string
     {
-        return $traitName === $this->interpreter->wireFormatTraitName()
-            ? $this->renderSymfonyWireFormatTrait($namespace)
-            : $this->renderSymfonyValidationTrait($namespace);
+        return match ($traitName) {
+            $this->interpreter->wireFormatTraitName() => $this->renderSymfonyWireFormatTrait($namespace),
+            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => $this->interpreter->renderWireValidatorFile($namespace),
+            default => $this->renderSymfonyValidationTrait($namespace),
+        };
     }
 
     public function endRendering(): array
     {
-        return $this->missingPhpdocTypeExtractorWarnings();
+        return [
+            ...$this->missingPhpdocTypeExtractorWarnings(),
+            ...$this->interpreter->wireRecipeWarnings(
+                keywordsByClass: $this->wire->keyKeywordsOfJsonBodies(),
+                buildsFirst: '#[MapRequestPayload]',
+                recipe: 'README.symfony.md, "Judging the body as the client sent it"',
+            ),
+        ];
     }
 
     /**
@@ -591,6 +602,9 @@ final class SymfonyEmitter implements ModeEmitter
                 interpreterConstants: $validationParts['consts'],
                 usesWireFormat: $usesWireFormat,
             ),
+            'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
+                ? $this->interpreter->wireValidationMembers($this->wire->of($className))
+                : '',
             'validationConstsBlock' => $validationParts['consts'],
             'validationMethodsBlock' => $validationParts['methods'],
             'serializationGroups' => $needsGroups,

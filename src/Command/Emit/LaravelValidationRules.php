@@ -452,7 +452,7 @@ PHP;
             purpose: ' * The OpenAPI schema interpreter of the laravel- and laravel-data-mode DTOs: it checks what Laravel\'s'
                 . "\n * rule vocabulary cannot express — composition, conditionals, `contains`, `unevaluated*`,"
                 . "\n * `content*`, `propertyNames`, `discriminator` — from the DTO's `withValidator()`.",
-            methods: $this->laravelStaticizeEmittedInterpreter($this->interpreter->renderEveryInterpreterBranch(
+            methods: $this->interpreter->staticForm($this->interpreter->renderEveryInterpreterBranch(
                 valueKinds: ['enum' => false, 'temporal' => false],
                 // No `#[Assert\Callback]`, and no object-payload view for it to feed.
                 payloadIsHydratedObject: false,
@@ -461,23 +461,6 @@ PHP;
                 readsDateTimeLeniently: false,
                 readsRawJsonShapes: true,
             )),
-        );
-    }
-
-    /**
-     * Rewrites the emitted interpreter into static form.
-     *
-     * Safe because the emitted code is pure: every method takes what it needs as arguments and reads only
-     * `self::`-scoped constants. The sole instance-bound helper, `toOpenApiValidationPayload()`, is
-     * suppressed at emission — a Laravel payload is already an array, so nothing has to be unwrapped from
-     * an object first.
-     */
-    private function laravelStaticizeEmittedInterpreter(string $code): string
-    {
-        return str_replace(
-            search: ['    private function ', '$this->'],
-            replace: ['    private static function ', 'self::'],
-            subject: $code,
         );
     }
 

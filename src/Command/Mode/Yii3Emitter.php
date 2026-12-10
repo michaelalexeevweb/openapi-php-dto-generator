@@ -24,6 +24,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 
@@ -258,6 +259,7 @@ final class Yii3Emitter implements ModeEmitter
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly WireSchema $wire,
         private readonly DtoParts $parts,
     ) {
     }
@@ -296,14 +298,20 @@ final class Yii3Emitter implements ModeEmitter
 
     public function renderTrait(string $traitName, string $namespace): string
     {
-        return $traitName === $this->interpreter->wireFormatTraitName()
-            ? $this->renderYii3WireFormatTrait($namespace)
-            : $this->renderYii3ValidationTrait($namespace);
+        return match ($traitName) {
+            $this->interpreter->wireFormatTraitName() => $this->renderYii3WireFormatTrait($namespace),
+            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => $this->interpreter->renderWireValidatorFile($namespace),
+            default => $this->renderYii3ValidationTrait($namespace),
+        };
     }
 
     public function endRendering(): array
     {
-        return [];
+        return $this->interpreter->wireRecipeWarnings(
+            keywordsByClass: $this->wire->keyKeywordsOfJsonBodies(),
+            buildsFirst: 'the hydrator',
+            recipe: 'README.yii3.md, "Judging the body as the client sent it"',
+        );
     }
 
     /**
@@ -521,6 +529,9 @@ final class Yii3Emitter implements ModeEmitter
             'shapedParams' => $shapedParams,
             'interpreterTraitUse' => $this->interpreter->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
+            'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
+                ? $this->interpreter->wireValidationMembers($this->wire->of($className))
+                : '',
             'payloadReadsBlock' => $payloadReads,
             'listShapeBlock' => $listShapeBlock,
             'libStdClass' => $this->yii3Lib('stdClass', 'stdClass'),

@@ -82,6 +82,102 @@ final class WireSchema
     }
 
     /**
+     * Whether a symfony- or yii3-mode class carries its wire schema (`OPENAPI_WIRE_SCHEMA`, judged by the
+     * wire-validation trait): every class {@see judgesTheBodyOf()} — what another wire schema may name — and
+     * a class written for an inline JSON body too. Not a multipart one: a file is a part, not a JSON value.
+     */
+    public function judgesTheJsonBodyOf(string $className): bool
+    {
+        return $this->judgesTheBodyOf($className)
+            || ($this->judgesTheRuntimeBodyOf($className)
+                && !str_contains((string)json_encode($this->run->dtoSchemas[$className]['properties'] ?? []), '"format":"binary"'));
+    }
+
+    /** Keywords that count or name the keys a body sent — which a framework that builds the DTO first never sees. */
+    private const array KEY_KEYWORDS = [
+        'additionalProperties', 'unevaluatedProperties', 'patternProperties', 'propertyNames',
+        'minProperties', 'maxProperties', 'dependentRequired', 'dependentSchemas',
+    ];
+
+    /**
+     * The keywords of the JSON request bodies whose verdict depends on the keys the client sent
+     * (`additionalProperties`, `minProperties`, …), by body class: what symfony and yii3 cannot judge once
+     * the framework has built the DTO, and the wire-validation recipe judges as sent. A body names a class
+     * by `x-php-schema-of`; its keywords count as the body's.
+     *
+     * @return array<string, list<string>>
+     */
+    public function keyKeywordsOfJsonBodies(): array
+    {
+        $found = [];
+        foreach ($this->run->requestBodyMediaTypes as $className => $mediaTypes) {
+            $isJson = array_filter($mediaTypes, static fn(string $mediaType): bool => str_contains($mediaType, 'json')) !== [];
+            if (!$isJson || !$this->judgesTheJsonBodyOf($className)) {
+                continue;
+            }
+            $keywords = [];
+            $pending = [$className];
+            $visited = [];
+            while ($pending !== []) {
+                $current = array_shift($pending);
+                if (array_key_exists($current, $visited) || !array_key_exists($current, $this->run->dtoSchemas)) {
+                    continue;
+                }
+                $visited[$current] = true;
+                foreach ($this->keywordsAndClassesIn(node: $this->of($current)) as [$keyword, $named]) {
+                    if ($keyword !== null) {
+                        $keywords[$keyword] = true;
+                    }
+                    if ($named !== null) {
+                        $separator = strrpos($named, '\\');
+                        $pending[] = $separator === false ? $named : substr($named, $separator + 1);
+                    }
+                }
+            }
+            if ($keywords !== []) {
+                $found[$className] = array_keys($keywords);
+            }
+        }
+        ksort($found);
+
+        return $found;
+    }
+
+    /**
+     * The key keywords a schema node uses and the classes it names (`x-php-schema-of`), one pair each, at
+     * any depth — the names of a map of subschemas (`properties`, …) are names, never keywords.
+     *
+     * @return list<array{0: string|null, 1: string|null}>
+     */
+    private function keywordsAndClassesIn(mixed $node): array
+    {
+        if (!is_array($node)) {
+            return [];
+        }
+        $found = [];
+        $isList = array_is_list($node);
+        foreach ($node as $key => $value) {
+            // `additionalProperties: true`, `{}`, `minProperties: 0` judge nothing.
+            if (!$isList && in_array($key, self::KEY_KEYWORDS, true) && $value !== true && $value !== [] && $value !== 0) {
+                $found[] = [$key, null];
+            }
+            if (!$isList && $key === 'x-php-schema-of' && is_string($value)) {
+                $found[] = [null, $value];
+            }
+            if (!$isList && in_array($key, self::SCHEMA_MAPS, true) && is_array($value)) {
+                foreach ($value as $subschema) {
+                    $found = [...$found, ...$this->keywordsAndClassesIn(node: $subschema)];
+                }
+
+                continue;
+            }
+            $found = [...$found, ...$this->keywordsAndClassesIn(node: $value)];
+        }
+
+        return $found;
+    }
+
+    /**
      * Whether a union component's interface carries its wire schema (`OPENAPI_UNION_WIRE_SCHEMA`): a value that
      * IS the union — a body, a list item, a stream record — is judged by it before a member is built. Not
      * with a file anywhere in it: that is a multipart part, which the wire schema does not describe.

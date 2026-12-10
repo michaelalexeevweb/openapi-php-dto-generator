@@ -453,6 +453,80 @@ final class PathAwareCollectionResolver implements ParameterAttributeResolverInt
 }
 ```
 
+## Judging the body as the client sent it
+
+The hydrator reads a body before any rule runs, and some of what the client sent is gone by then: a key
+the class does not declare, whether `[]` was an array or an object. Since 5.0 every class a JSON body is
+read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`, and a static method that
+judges a body against it as the client SENT it: `validateOpenApiBody()`, which asks the generated
+`OpenApiWireValidator` class beside the DTOs. It answers what [runtime](README.runtime.md) mode answers — the same
+judge, the same sentences — and `[]` when the body is valid:
+
+```php
+CreatePet::validateOpenApiBody('{"name": "Rex", "tag": {"id": "x", "colour": 1}}');
+// [
+//     ['path' => ['tag', 'id'], 'message' => 'field "tag".id must be of type integer.', 'code' => 'type'],
+//     ['path' => ['tag', 'colour'], 'message' => 'field "tag" has additional property "colour" which is not allowed.', 'code' => 'additional_property'],
+// ]
+```
+
+Run it before the action hydrates the input — one middleware, added to the route with the class it reads:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Middleware;
+
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+final class OpenApiRequestBodyMiddleware implements MiddlewareInterface
+{
+    /**
+     * @param class-string $inputClass the generated class the route's action reads the body into
+     */
+    public function __construct(
+        private readonly string $inputClass,
+        private readonly ResponseFactoryInterface $responseFactory,
+    ) {
+    }
+
+    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
+    {
+        if (!str_contains($request->getHeaderLine('Content-Type'), 'json') || !method_exists($this->inputClass, 'validateOpenApiBody')) {
+            return $handler->handle($request);
+        }
+        $violations = $this->inputClass::validateOpenApiBody((string)$request->getBody());
+        if ($violations === []) {
+            return $handler->handle($request);
+        }
+        $response = $this->responseFactory->createResponse(422)->withHeader('Content-Type', 'application/json');
+        $response->getBody()->write(json_encode(['violations' => $violations], JSON_THROW_ON_ERROR));
+
+        return $response;
+    }
+}
+```
+
+```php
+Route::post('/pets')
+    ->middleware(static fn (ResponseFactoryInterface $responses) => new OpenApiRequestBodyMiddleware(CreatePet::class, $responses))
+    ->action([PetController::class, 'create']);
+```
+
+`code` is the failure's kind (`type`, `required`, `additional_property`, … — the
+[`--messages-class`](README.cli.md) codes), for an application that words its own messages; `path` is
+the keys down to the value at fault, `[]` for the body as a whole. A body that is no JSON at all is left
+to the body parser, as before. The setup above still applies: a body the recipe accepts is hydrated and
+validated as without it.
+
+The recipe is driven through the real validating hydrator by `tests/Yii3/Yii3RequestBodyRecipeTest.php`.
+
 ## What the generated class looks like
 
 ```php
