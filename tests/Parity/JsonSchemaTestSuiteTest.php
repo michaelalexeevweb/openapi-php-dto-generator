@@ -788,8 +788,6 @@ final class JsonSchemaTestSuiteTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed>|bool $property
-     * @param array<string, mixed> $components
      * @return array<string, mixed>
      */
     /**
