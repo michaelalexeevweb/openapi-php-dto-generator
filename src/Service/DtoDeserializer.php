@@ -423,10 +423,51 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * A wire schema's refusal, its subject named as every other message names a field: a property is
      * `param "name"`, what lies below it follows the name; the body as a whole stays `body`. The words are
      * the validator's own — the one source of messages, whichever spelling of the schema refused.
+     *
+     * @param list<string> $names the names the body and its schema know at the top, see `namesOf()`
      */
-    private function namedAsAField(string $error): string
+    private function namedAsAField(string $error, array $names = []): string
     {
-        return (string)preg_replace('/^body\.([^.\[\s]+)/', 'param "$1"', $error);
+        if (!str_starts_with($error, 'body.')) {
+            return $error;
+        }
+        // The validator joins a path with dots, so a name that holds a dot or a space would be cut at it: the
+        // longest name the body or its schema knows that the path starts with is the property.
+        $rest = substr($error, strlen('body.'));
+        $property = null;
+        foreach ($names as $name) {
+            $after = substr($rest, strlen($name), 1);
+            if (
+                $name !== '' && str_starts_with($rest, $name) && in_array($after, ['', '.', '[', ' '], true)
+                && ($property === null || strlen($name) > strlen($property))
+            ) {
+                $property = $name;
+            }
+        }
+        if ($property === null) {
+            return (string)preg_replace('/^body\.([^.\[\s]+)/', 'param "$1"', $error);
+        }
+
+        return 'param "' . $property . '"' . substr($rest, strlen($property));
+    }
+
+    /**
+     * The names a property of `$value` may be refused under: its own keys and those its schema names.
+     *
+     * @return list<string>
+     */
+    private static function namesOf(mixed $value, mixed $schema): array
+    {
+        $names = $value instanceof stdClass ? array_keys(get_object_vars($value)) : (is_array($value) ? array_keys($value) : []);
+        if (is_array($schema)) {
+            $names = [
+                ...$names,
+                ...array_keys(is_array($schema['properties'] ?? null) ? $schema['properties'] : []),
+                ...(is_array($schema['required'] ?? null) ? $schema['required'] : []),
+            ];
+        }
+
+        return array_values(array_unique(array_map(strval(...), array_filter($names, static fn(mixed $name): bool => is_string($name) || is_int($name)))));
     }
 
     /**
@@ -474,8 +515,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
         }
         if ($errors !== []) {
+            $names = self::namesOf(value: $body, schema: $wire);
             $worded = array_map(
-                callback: fn(string $error): string => $this->namedAsAField(error: $error),
+                callback: fn(string $error): string => $this->namedAsAField(error: $error, names: $names),
                 array: $errors,
             );
             throw new ValidationFailedException(
@@ -483,7 +525,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 violations: array_map(
                     callback: fn(Violation $violation): Violation => new Violation(
                         error: $violation->error,
-                        subject: $this->namedAsAField(error: $violation->subject),
+                        subject: $this->namedAsAField(error: $violation->subject, names: $names),
                         params: $violation->params,
                     ),
                     array: $violations,
@@ -564,7 +606,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
         try {
             $verdict = $this->wireVerdictOfValue(value: $decoded, type: $unionClass, subject: 'body', nullable: false, decodedHere: true);
             if ($verdict !== null && $verdict !== []) {
-                throw new RuntimeException(implode("\n", array_map(callback: fn(string $error): string => $this->namedAsAField(error: $error), array: $verdict)));
+                $names = self::namesOf(value: $decoded, schema: null);
+                throw new RuntimeException(implode("\n", array_map(callback: fn(string $error): string => $this->namedAsAField(error: $error, names: $names), array: $verdict)));
             }
             $member = $this->builtAfterVerdict(
                 judged: $verdict === [],
@@ -1501,7 +1544,15 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // the query string or the form fields supply. Judged the same way, over the values each source gave.
         $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema']);
         if (!$this->judgedByWireSchema && ($judgesTheRequest || $judgesTheForm)) {
-            $wireErrors = $this->judgeRequestByWireSchema(dtoClass: $dtoClass, params: $classMeta['params'], decodedParams: $decodedParams, keyedByPhpName: $judgesTheRequest);
+            $wireErrors = $this->judgeRequestByWireSchema(
+                dtoClass: $dtoClass,
+                params: $classMeta['params'],
+                decodedParams: $decodedParams,
+                keyedByPhpName: $judgesTheRequest,
+                // The body's own keys, those the class declares none for among them: `additionalProperties`,
+                // `maxProperties` and the like judge them too. A query key is no part of the body.
+                bodyFields: $bodyData !== [] ? $bodyData : $formData,
+            );
             if ($wireErrors !== [] || $errors !== []) {
                 // Refused before anything is built — by the schema, or by a value its style could not
                 // decode: building the rest would only judge it again, the old way.
@@ -1712,9 +1763,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *
      * @param list<array<string, mixed>> $params the class's parameter metadata, in constructor order
      * @param list<array{rawValue: mixed, rawWasProvided: bool, rawSource: string, castSource: string}|null> $decodedParams
+     * @param array<array-key, mixed> $bodyFields the body as sent (JSON or form fields): a key no parameter reads is
+     *                                            judged as the body carried it, for a body-only class
      * @return list<string> the refusals, in the validator's words; none when the request passed
      */
-    private function judgeRequestByWireSchema(string $dtoClass, array $params, array $decodedParams, bool $keyedByPhpName): array
+    private function judgeRequestByWireSchema(string $dtoClass, array $params, array $decodedParams, bool $keyedByPhpName, array $bodyFields = []): array
     {
         /** @var array<string, mixed>|bool $wire */
         $wire = $keyedByPhpName ? $dtoClass::getOpenApiRequestSchema() : $dtoClass::getOpenApiSchema();
@@ -1738,6 +1791,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 $values->{$key} = self::asJsonShape($decoded['rawValue']);
             }
         }
+        if (!$keyedByPhpName) {
+            foreach ($bodyFields as $field => $value) {
+                $field = (string)$field;
+                if (!array_key_exists($field, $wireNames)) {
+                    $values->{$field} = self::asJsonShape($value);
+                }
+            }
+        }
         if ($wire === false) {
             return [(string)new Violation(error: ValidationError::FalseSchema, subject: 'body')];
         }
@@ -1755,7 +1816,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     callback: static fn(array $match): string => 'param "' . ($wireNames[$match[1]] ?? $match[1]) . '"',
                     subject: $error,
                 )
-                : $this->namedAsAField(error: $error);
+                : $this->namedAsAField(error: $error, names: self::namesOf(value: $values, schema: $wire));
             foreach ($undecoded as $subject) {
                 if (str_starts_with($worded, $subject)) {
                     continue 2;
