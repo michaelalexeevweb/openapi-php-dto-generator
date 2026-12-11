@@ -2044,7 +2044,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 || ($arrayItemType !== null && $this->declaredItemAdmitsNull(reflection: $reflection, paramName: $paramName));
             // One hop further: the `?Node` of `array<array<?Node>>`. Without it the inner null was cast
             // as an object and refused before the constraints, which allow it, were ever read.
-            $itemSchema = $fieldConstraints['items'] ?? $fieldConstraints['additionalProperties'] ?? null;
+            $itemSchema = $this->itemSchemaOf($fieldConstraints);
             // An item the schema lets be EITHER container — `anyOf: [{type: array}, {type: object}]` — is
             // read as either, whichever form the declaration spelled: `array<mixed>` refused the object.
             if (
@@ -4952,6 +4952,29 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
+     * The schema an item of the container answers to: `items`, a map value's `additionalProperties`, or —
+     * a map whose other keys are closed or free — what its `patternProperties` admit, any of them. Read
+     * from `additionalProperties: false` alone, a pattern value's null item was cast as an object and
+     * refused.
+     *
+     * @param array<string, mixed>|null $constraints
+     */
+    private function itemSchemaOf(?array $constraints): mixed
+    {
+        $itemSchema = $constraints['items'] ?? $constraints['additionalProperties'] ?? null;
+        if (is_array($itemSchema)) {
+            return $itemSchema;
+        }
+        $patterns = array_values(array_filter(is_array($constraints['patternProperties'] ?? null) ? $constraints['patternProperties'] : [], 'is_array'));
+
+        return match (count($patterns)) {
+            0 => $itemSchema,
+            1 => $patterns[0],
+            default => ['anyOf' => $patterns],
+        };
+    }
+
+    /**
      * The format every `patternProperties` value schema of a map agrees on — a map whose values are typed by
      * their patterns alone (`additionalProperties: false`) carries no value schema of its own, and its
      * `format: date` values were parsed as date-times.
@@ -5076,7 +5099,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // `additionalProperties` as well as `items`: a map's VALUE schema is spelled the other way,
         // and reading only one of them made the two spellings of one schema disagree — a nullable
         // ITEM was accepted, a nullable map VALUE died in the cast with `expects string, got null`.
-        $itemSchema = $fieldConstraints['items'] ?? $fieldConstraints['additionalProperties'] ?? null;
+        $itemSchema = $this->itemSchemaOf($fieldConstraints);
         if (!is_array($itemSchema)) {
             return false;
         }

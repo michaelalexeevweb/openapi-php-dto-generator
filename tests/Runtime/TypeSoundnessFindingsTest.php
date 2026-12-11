@@ -143,6 +143,55 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertRejected(class: $class, body: '{"crate":{"lid":"x","paw":1}}', message: 'additional property "paw"');
     }
 
+    /** A 3.0 inline `nullable` object member still lends its names to a closed sibling, as `[object, null]` does. */
+    public function testANullableInlineMemberLendsItsNamesToAClosedSibling(): void
+    {
+        $class = $this->generate(properties: ['crate' => ['allOf' => [
+            ['type' => 'object', 'properties' => ['lid' => ['type' => 'string']], 'additionalProperties' => false],
+            ['type' => 'object', 'nullable' => true, 'properties' => ['paw' => ['type' => 'integer']]],
+        ]]]);
+
+        $this->assertSame(['lid' => 'x', 'paw' => 1], $this->deserialize(class: $class, body: '{"crate":{"lid":"x","paw":1}}')->getCrate()?->toArray());
+    }
+
+    /** A component whose own keys describe an object is one, whatever null its `allOf` members admit. */
+    public function testAComponentObjectByItsOwnKeysTakesNoOtherValue(): void
+    {
+        $class = $this->generate(
+            properties: ['lid' => ['$ref' => '#/components/schemas/Lid']],
+            components: ['Lid' => [
+                'allOf' => [
+                    ['anyOf' => [
+                        ['if' => false, 'then' => ['const' => [1, 2]], 'else' => ['enum' => [[1, 2]]]],
+                        ['type' => ['array', 'null'], 'items' => ['type' => 'number']],
+                    ]],
+                    ['if' => ['type' => ['integer', 'object', 'null'], 'multipleOf' => 3], 'then' => ['enum' => [1]]],
+                ],
+                'unevaluatedProperties' => false,
+            ]],
+            openapi: '3.1.0',
+        );
+
+        $this->assertRejected(class: $class, body: '{"lid":[1]}', message: 'lid');
+        $this->assertRejected(class: $class, body: '{"lid":null}', message: 'lid');
+    }
+
+    /** A list a pattern admits as a map value takes the null items its schema allows. */
+    public function testAPatternValueListTakesTheNullItemsItAllows(): void
+    {
+        $class = $this->generate(properties: [
+            'shelf' => [
+                'type' => 'object',
+                'patternProperties' => ['^x' => ['type' => 'array', 'items' => ['type' => ['object', 'null'], 'properties' => ['peg' => ['enum' => [null, 'one']]]]]],
+                'additionalProperties' => false,
+            ],
+        ], openapi: '3.1.0');
+
+        $items = $this->deserialize(class: $class, body: '{"shelf":{"x1":[{},null]}}')->getShelf()['x1'];
+        $this->assertCount(2, $items);
+        $this->assertNull($items[1]);
+    }
+
     /** Two branches naming their item alike, one a class, one an enum: the second takes the next name. */
     public function testAnItemClassAndAnItemEnumOfOneNameBothGenerate(): void
     {

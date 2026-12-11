@@ -321,8 +321,11 @@ final class WireSchema
         // A class holds an object: a schema with no `type` of its own, judged as the class it is, admits no
         // other value (README.support-matrix: a schema with `properties` and no `type` is an object here).
         // A component that admits null itself (a nullable alias, `allOf` of a nullable target) keeps its own
-        // answer: null is what it says, and an object only otherwise.
-        if (is_array($resolved) && !array_key_exists('type', $resolved) && !$this->schemaClassifier->componentAdmitsNull($schema) && !self::admitsNull($marked)) {
+        // answer: null is what it says, and an object only otherwise — unless its own keys make it an object
+        // by the convention (`unevaluatedProperties`, `properties` beside the `allOf`), which no member's
+        // null undoes.
+        $byConvention = $this->registry->isObjectByConvention($schema) && !in_array('null', $this->registry->admittedKinds($schema), true);
+        if (is_array($resolved) && !array_key_exists('type', $resolved) && ($byConvention || !$this->schemaClassifier->componentAdmitsNull($schema) && !self::admitsNull($marked))) {
             $resolved['type'] = 'object';
         }
         if ($definitions !== [] && is_array($resolved)) {
@@ -673,10 +676,11 @@ final class WireSchema
         if (!is_array($members) || !array_is_list($members)) {
             return $schema;
         }
-        // A 3.0 nullable member (`{$ref, nullable: true}`, as the normalizer writes it `{allOf: [{$ref}],
-        // nullable: true}`) is that object or null, no parent: the class is not built from it, so the names
+        // A 3.0 nullable reference member (`{$ref, nullable: true}`, as the normalizer writes it `{allOf:
+        // [{$ref}], nullable: true}`) is that object or null, no parent: the class is not built from it, so the names
         // it declares are not the class's own.
-        $isNullable = fn(mixed $member): bool => is_array($member) && ($member['nullable'] ?? false) === true && $this->schemaClassifier->honoursNullable($member);
+        $isNullable = fn(mixed $member): bool => is_array($member) && ($member['nullable'] ?? false) === true && $this->schemaClassifier->honoursNullable($member)
+            && (is_string($member['$ref'] ?? null) || self::isOneMemberAllOf($member) && is_string($member['allOf'][0]['$ref'] ?? null));
         $isParent = static fn(mixed $member): bool => is_array($member) && is_string($member['$ref'] ?? null) && !$isNullable($member);
         $namesByMember = [];
         foreach ($members as $index => $member) {
