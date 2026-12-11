@@ -9,6 +9,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use RuntimeException;
 
 /**
@@ -406,7 +407,10 @@ final class InheritanceModel
                     $beside[$keyword] = $value;
                 }
             }
-            if (!$this->canFlattenAllOfPropertyItem($beside)) {
+            // `{allOf: [{$ref: X}], nullable: true}` is "X, or null" (the 3.0 idiom, README.validation): its
+            // `nullable` scopes the wrapper, not a fragment beside X. Poured into the outer `allOf`, it became
+            // "X and anything", and the null both members admit was refused.
+            if (!$this->canFlattenAllOfPropertyItem($beside) || array_key_exists('nullable', $beside) || array_key_exists(SchemaNormalizer::HONOURED_NULLABLE, $beside)) {
                 $flattened[] = $part;
 
                 continue;
@@ -620,8 +624,14 @@ final class InheritanceModel
             foreach ($unprocessed as $schemaName) {
                 $processed[$schemaName] = true;
                 $schemaDefinition = $this->run->dtoSchemas[$schemaName];
-                // A union that is an alias of a value gets no file, so nothing may implement it.
-                if (!$this->shapes->rendersAsUnion($schemaDefinition) || $this->registry->isScalarAliasSchema($schemaDefinition)) {
+                // A union that is an alias of a value gets no file, so nothing may implement it — a list alias
+                // (`{type: array, oneOf: […]}`) included: its object branches implemented an interface never
+                // written, and loading one was a fatal error.
+                if (
+                    !$this->shapes->rendersAsUnion($schemaDefinition)
+                    || $this->registry->isScalarAliasSchema($schemaDefinition)
+                    || $this->registry->isArrayAliasComponent($schemaDefinition)
+                ) {
                     continue;
                 }
 

@@ -204,11 +204,36 @@ final class SoakHarness
         } catch (Throwable $throwable) {
             return 'round trip: ' . $throwable::class . ': ' . $throwable->getMessage();
         }
-        if ($again !== $written) {
+        if (!self::sameJson($again, $written)) {
             return sprintf('round trip: written as %s, read back and written as %s', $written, $again);
         }
 
         return true;
+    }
+
+    /**
+     * Whether two JSON texts hold the same value: the members of an object in any order (JSON objects are
+     * unordered — a value read back as an equivalent member of a union writes its keys in that member's order),
+     * a list in its own order, and a number as written.
+     */
+    public static function sameJson(string $left, string $right): bool
+    {
+        return $left === $right || self::canonical(json_decode($left, false)) === self::canonical(json_decode($right, false));
+    }
+
+    private static function canonical(mixed $value): string
+    {
+        if ($value instanceof stdClass) {
+            $members = get_object_vars($value);
+            ksort($members, SORT_STRING);
+
+            return '{' . implode(',', array_map(static fn(string $key, mixed $member): string => json_encode($key) . ':' . self::canonical($member), array_keys($members), $members)) . '}';
+        }
+        if (is_array($value)) {
+            return '[' . implode(',', array_map(self::canonical(...), $value)) . ']';
+        }
+
+        return (string)json_encode($value, JSON_PRESERVE_ZERO_FRACTION);
     }
 
     /**

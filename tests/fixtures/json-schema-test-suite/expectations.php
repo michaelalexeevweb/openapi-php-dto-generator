@@ -10,14 +10,6 @@ declare(strict_types=1);
  */
 
 return [
-    'additionalProperties.json' => [
-        'additionalProperties does not look in applicators' => [
-            'properties defined in allOf are not examined' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-        ],
-    ],
     'contains.json' => [
         'contains keyword validation' => [
             'not array is valid' => [
@@ -513,18 +505,6 @@ return [
         ],
     ],
     'unevaluatedProperties.json' => [
-        'unevaluatedProperties with nested properties' => [
-            'with additional properties' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-        ],
-        'unevaluatedProperties with nested patternProperties' => [
-            'with additional properties' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-        ],
         'unevaluatedProperties with $ref' => [
             'with unevaluated properties' => [
                 'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
@@ -539,18 +519,6 @@ return [
         ],
         'unevaluatedProperties with $dynamicRef' => [
             'with unevaluated properties' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-        ],
-        'nested unevaluatedProperties, outer true, inner false, properties inside' => [
-            'with nested unevaluated properties' => [
-                'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-                'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
-            ],
-        ],
-        'cousin unevaluatedProperties, true and false, false with properties' => [
-            'with nested unevaluated properties' => [
                 'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
                 'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
             ],

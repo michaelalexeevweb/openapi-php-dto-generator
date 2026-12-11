@@ -2037,7 +2037,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $nestedArrayItemType = in_array($arrayItemType, ['array', 'list', 'container'], true)
                 ? $this->resolveNestedArrayItemType(reflection: $reflection, paramName: $paramName)
                 : null;
-            $arrayItemsNullable = $this->resolveArrayItemsNullable($fieldConstraints);
+            // The declared item type answers as well as the schema: the generator types an item `?X` when
+            // null can reach it, however the schema spells that (`allOf: [{items: {type: [array, "null"]}}, …]`
+            // carries no `items` at its top, and null was refused after the body was judged valid).
+            $arrayItemsNullable = $this->resolveArrayItemsNullable($fieldConstraints)
+                || ($arrayItemType !== null && $this->declaredItemAdmitsNull(reflection: $reflection, paramName: $paramName));
             // One hop further: the `?Node` of `array<array<?Node>>`. Without it the inner null was cast
             // as an object and refused before the constraints, which allow it, were ever read.
             $itemSchema = $fieldConstraints['items'] ?? $fieldConstraints['additionalProperties'] ?? null;
@@ -2073,7 +2077,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 ? $this->resolveTemporalFormat(
                     reflection: $reflection,
                     paramName: $paramName,
-                    openApiFormat: $this->resolveOpenApiFormat($itemsConstraints),
+                    openApiFormat: $this->resolveOpenApiFormat($itemsConstraints) ?? $this->patternValueFormat($fieldConstraints),
                 )
                 : null;
 
@@ -4452,13 +4456,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         }
 
-        $union = $this->unionMembersFromConstraints(typeName: $typeName, constraints: $constraints);
-        // A property whose constraints were spelled out names no member class; the interface names the
-        // classes the value can be built as. Only once the wire schema judged the body: building then
-        // needs a class that holds the value, not a verdict.
-        if ($union === null && $this->judgedByWireSchema && $this->unionInterfaceConstraintsOf($typeName) !== []) {
-            $union = $this->unionMembersFromConstraints(typeName: $typeName, constraints: $this->unionInterfaceConstraintsOf($typeName));
-        }
+        // Once the wire schema judged the body, building needs a class that HOLDS the value, and the interface
+        // names every class it can be built as. The property's constraints may name fewer — a branch spelled
+        // out inline there (`{type: object}`) is no member class — and `{"a": 1}` for `oneOf: [{type: object},
+        // {properties: {a: {type: string}}}]` was built as the one class it does not fit.
+        $union = $this->judgedByWireSchema && $this->unionInterfaceConstraintsOf($typeName) !== []
+            ? $this->unionMembersFromConstraints(typeName: $typeName, constraints: $this->unionInterfaceConstraintsOf($typeName))
+            : null;
+        $union ??= $this->unionMembersFromConstraints(typeName: $typeName, constraints: $constraints);
         if ($union !== null) {
             return $this->castUnionValue(
                 paramName: $paramPath,
@@ -4947,6 +4952,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
+     * The format every `patternProperties` value schema of a map agrees on — a map whose values are typed by
+     * their patterns alone (`additionalProperties: false`) carries no value schema of its own, and its
+     * `format: date` values were parsed as date-times.
+     *
+     * @param array<array-key, mixed>|null $constraints
+     */
+    private function patternValueFormat(?array $constraints): ?string
+    {
+        $patterns = $constraints['patternProperties'] ?? null;
+        if (!is_array($patterns) || $patterns === []) {
+            return null;
+        }
+        $formats = [];
+        foreach ($patterns as $valueSchema) {
+            $formats[] = is_array($valueSchema) ? $this->resolveOpenApiFormat($valueSchema) : null;
+        }
+        $formats = array_values(array_unique($formats));
+
+        return count($formats) === 1 ? $formats[0] : null;
+    }
+
+    /**
      * The `date` / `date-time` format a union branch carries, itself or through the members of an
      * `allOf`, `oneOf` or `anyOf` inside it: `oneOf: [{allOf: [{type: string, format: date}]}]` is a
      * date, and read one level deep it was parsed as a date-time and every date refused.
@@ -4991,6 +5018,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         $formats = [];
         foreach ($branches as $branch) {
+            // A `false` branch admits nothing and says nothing about the format.
+            if ($branch === false) {
+                continue;
+            }
             if (!is_array($branch)) {
                 return null;
             }
@@ -5052,6 +5083,43 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         // Read as a property's null is read, through `allOf` / `oneOf` / `anyOf` members.
         return DtoSchemaKeywords::constraintsAdmitNull($itemSchema) === true;
+    }
+
+    /**
+     * Whether the item (or map value) type the property's docblock declares admits null: `?X`, `X|null`.
+     *
+     * @param ReflectionClass<object> $reflection
+     */
+    private function declaredItemAdmitsNull(ReflectionClass $reflection, string $paramName): bool
+    {
+        $docComment = $this->findPropertyInHierarchy($reflection, $paramName)?->getDocComment();
+        $varType = is_string($docComment) ? $this->docVarType($docComment) : null;
+        $inner = $varType === null ? null : $this->genericValuePart($varType);
+        if ($inner === null) {
+            return false;
+        }
+        if (str_starts_with($inner, '?')) {
+            return true;
+        }
+        $depth = 0;
+        $member = '';
+        foreach (str_split($inner . '|') as $character) {
+            $depth += match ($character) {
+                '<' => 1,
+                '>' => -1,
+                default => 0,
+            };
+            if ($character === '|' && $depth === 0) {
+                if (strtolower(trim($member)) === 'null') {
+                    return true;
+                }
+                $member = '';
+                continue;
+            }
+            $member .= $character;
+        }
+
+        return false;
     }
 
     /**

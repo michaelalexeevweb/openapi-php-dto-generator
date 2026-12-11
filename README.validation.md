@@ -99,6 +99,18 @@ A few behaviours worth knowing when validating against the schema:
   `nullable` next to an `enum` means "one of these, or null", the ecosystem's tools read it that way,
   and 2.15.48 did too. Members other than null are still checked. The 3.1 spelling
   `type: [string, "null"]` is plain JSON Schema and stays strict — there `enum` must list `null` itself.
+- **In 3.0, null is one match of a `oneOf`, however many branches are `nullable` — a deliberate
+  deviation.** `oneOf: [{type: integer, nullable: true}, {type: string, nullable: true}]` accepts
+  `null`: read literally, both branches match it and the `oneOf` fails, but a document putting
+  `nullable` on each branch (or on a reference to a nullable component beside another) means "one of
+  these, or null". Every other value is judged by the `oneOf` as written. The 3.1 spelling
+  `oneOf: [{type: [integer, "null"]}, {type: [string, "null"]}]` is plain JSON Schema and refuses
+  `null` — write `anyOf: [{type: "null"}, {oneOf: [...]}]` there to mean the same thing.
+- **A 3.0 `nullable` belongs to its own branch.** In `allOf: [{oneOf: [$ref Count, {type: boolean}]},
+  {type: number, nullable: true}]` the `nullable` adds null to the second member only, and the first
+  still refuses it; likewise `{anyOf: [{$ref: Count}, {type: null}], type: integer}` refuses `null`
+  through its `type`. Before 5.0 both accepted `null`: a folding step carried the `nullable` over the
+  whole schema.
 - **A malformed `required` or an unknown `type` stops generation.** `required` must be a list of
   property names — written as a bare string it used to drop the requirement in silence, leaving the
   property optional — and a `type` must be one JSON Schema defines, since an unrecognised one left the

@@ -687,12 +687,15 @@ final class TypeResolver
             // branch and its `then` in another — admit any value. Merged into a class, they refused
             // the number they were written for with `Cannot deserialize nested DTO … from non-array
             // value`; the value stays `mixed` and the `allOf` is checked as the constraint it is.
-            if (!$this->registry->shapesAnObject($propertySchema)) {
+            // Read as JSON Schema reads it, as every inline schema is: the OpenAPI convention that a schema
+            // describing keys is an object is a COMPONENT's (README.support-matrix). An inline `allOf` of
+            // `{maxItems: 3}` beside `unevaluatedProperties: false` admits a list, which the class refused.
+            if (!$this->registry->shapesAnObject(schema: $propertySchema, convention: false)) {
                 return ['mixed', $nullable];
             }
 
             $mergedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $this->registry->registerSchema(
+            $mergedClassName = $this->registry->registerSynthesizedSchema(
                 className: $mergedClassName,
                 schemaDefinition: $propertySchema,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -726,7 +729,7 @@ final class TypeResolver
         $sharedObject = $this->inheritance->referencedObjectSharedWithSiblings($propertySchema, $ownerClassName);
         if ($sharedObject !== null) {
             $mergedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $this->registry->registerSchema(
+            $mergedClassName = $this->registry->registerSynthesizedSchema(
                 className: $mergedClassName,
                 schemaDefinition: $sharedObject,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -867,7 +870,7 @@ final class TypeResolver
             }
 
             $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $this->registry->registerSchema(
+            $nestedClassName = $this->registry->registerSynthesizedSchema(
                 className: $nestedClassName,
                 schemaDefinition: $propertySchema,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -1024,7 +1027,7 @@ final class TypeResolver
                 }
 
                 $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName) . 'Item';
-                $this->registry->registerSchema(
+                $nestedClassName = $this->registry->registerSynthesizedSchema(
                     className: $nestedClassName,
                     schemaDefinition: $items,
                     sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),

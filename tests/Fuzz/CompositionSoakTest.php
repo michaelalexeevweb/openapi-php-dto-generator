@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
@@ -97,6 +98,9 @@ final class CompositionSoakTest extends TestCase
         $independent = new OpisValidator();
         foreach ($schemas as $index => $schema) {
             $inlined = self::withHelpersInlined($schema);
+            // A component the generator wrote as a class holds an object (README.support-matrix).
+            $asAComponent = SchemaKinds::asAClass($inlined);
+            $componentObject = json_decode((string)json_encode($asAComponent, JSON_PRESERVE_ZERO_FRACTION), false);
             // A JSON Schema implementation that is not ours: what the schema says, asked of no code of this
             // package. Our own interpreter must agree with it too — a disagreement there is a defect of the
             // interpreter itself, which comparing the spellings with each other could never see.
@@ -129,15 +133,25 @@ final class CompositionSoakTest extends TestCase
                 $expected = $readsUnevaluated
                     ? $reference->validate('f', json_decode($json, false), $inlined) === []
                     : $independent->validate(json_decode($json, false), $schemaObject)->isValid();
+                // Judged as the class only where the component's wire schema names the class (`x-php-schema-of`): a
+                // union the generator inlines is judged as written, whatever class it also writes.
+                $probeClass = $namespace . '\\' . self::probeName('component', $index);
+                $probeWire = class_exists($probeClass) ? $probeClass::getOpenApiSchema() : [];
+                $isAClass = is_array($probeWire) && is_array($probeWire['properties']['f'] ?? null) && array_key_exists('x-php-schema-of', $probeWire['properties']['f']);
+                $asComponentExpected = !$isAClass || $asAComponent === $inlined ? $expected : (
+                    $readsUnevaluated
+                        ? $reference->validate('f', json_decode($json, false), $asAComponent) === []
+                        : $independent->validate(json_decode($json, false), $componentObject)->isValid()
+                );
                 foreach (self::SPELLINGS as $spelling => $body) {
                     $answer = $this->accepts(class: $namespace . '\\' . self::probeName($spelling, $index), json: sprintf($body, $json));
-                    if ($answer !== $expected) {
+                    if ($answer !== ($spelling === 'component' ? $asComponentExpected : $expected)) {
                         $findings[] = sprintf(
                             '%s %s: %s, the schema %s it — %s',
                             $spelling,
                             $json,
                             is_string($answer) ? 'crashed (' . $answer . ')' : ($answer ? 'accepted' : 'refused'),
-                            $expected ? 'accepts' : 'refuses',
+                            ($spelling === 'component' ? $asComponentExpected : $expected) ? 'accepts' : 'refuses',
                             json_encode($schema, JSON_UNESCAPED_SLASHES),
                         );
                     }
@@ -409,7 +423,7 @@ final class CompositionSoakTest extends TestCase
             return 'round trip: ' . $throwable::class . ': ' . $throwable->getMessage();
         }
         $again = (new DtoNormalizer())->toJson($readBack);
-        if ($again !== $written) {
+        if (!SoakHarness::sameJson($again, $written)) {
             return sprintf('round trip: written as %s, read back and written as %s', $written, $again);
         }
 

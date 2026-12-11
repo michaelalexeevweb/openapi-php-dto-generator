@@ -1,4 +1,4 @@
-# yii3 mode — 38 files, 7576 lines
+# yii3 mode — 38 files, 7592 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -2865,13 +2865,17 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                 'items' => [
                     'anyOf' => [
                         [
-                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                        ],
-                        [
-                            'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                        ],
-                        [
                             'type' => 'null',
+                        ],
+                        [
+                            'anyOf' => [
+                                [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                                ],
+                                [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                                ],
+                            ],
                         ],
                     ],
                 ],
@@ -2879,80 +2883,92 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
             'marks' => [
                 'type' => 'object',
                 'additionalProperties' => [
-                    'oneOf' => [
-                        [
-                            'type' => 'object',
-                            'required' => [
-                                'width',
-                            ],
-                            'properties' => [
-                                'width' => [
-                                    'type' => 'integer',
-                                ],
-                            ],
-                        ],
-                        [
-                            'type' => 'object',
-                            'required' => [
-                                'depth',
-                            ],
-                            'properties' => [
-                                'depth' => [
-                                    'type' => 'integer',
-                                ],
-                            ],
-                        ],
+                    'anyOf' => [
                         [
                             'type' => 'null',
+                        ],
+                        [
+                            'oneOf' => [
+                                [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'width',
+                                    ],
+                                    'properties' => [
+                                        'width' => [
+                                            'type' => 'integer',
+                                        ],
+                                    ],
+                                ],
+                                [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'depth',
+                                    ],
+                                    'properties' => [
+                                        'depth' => [
+                                            'type' => 'integer',
+                                        ],
+                                    ],
+                                ],
+                            ],
                         ],
                     ],
                 ],
             ],
             'tile' => [
-                'oneOf' => [
-                    [
-                        'type' => 'object',
-                        'required' => [
-                            'width',
-                        ],
-                        'properties' => [
-                            'width' => [
-                                'type' => 'integer',
-                            ],
-                        ],
-                    ],
-                    [
-                        'type' => 'object',
-                        'required' => [
-                            'depth',
-                        ],
-                        'properties' => [
-                            'depth' => [
-                                'type' => 'integer',
-                            ],
-                        ],
-                    ],
+                'anyOf' => [
                     [
                         'type' => 'null',
                     ],
+                    [
+                        'oneOf' => [
+                            [
+                                'type' => 'object',
+                                'required' => [
+                                    'width',
+                                ],
+                                'properties' => [
+                                    'width' => [
+                                        'type' => 'integer',
+                                    ],
+                                ],
+                            ],
+                            [
+                                'type' => 'object',
+                                'required' => [
+                                    'depth',
+                                ],
+                                'properties' => [
+                                    'depth' => [
+                                        'type' => 'integer',
+                                    ],
+                                ],
+                            ],
+                        ],
+                        'minProperties' => 2,
+                    ],
                 ],
-                'minProperties' => 2,
             ],
             'slabs' => [
                 'type' => 'array',
                 'items' => [
                     'anyOf' => [
                         [
-                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                        ],
-                        [
-                            'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                        ],
-                        [
                             'type' => 'null',
                         ],
+                        [
+                            'anyOf' => [
+                                [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
+                                ],
+                                [
+                                    'x-php-schema-of' => 'GoldenCorpus\\Plate',
+                                ],
+                            ],
+                            'maxProperties' => 2,
+                        ],
                     ],
-                    'maxProperties' => 2,
                 ],
             ],
         ],

@@ -1093,6 +1093,12 @@ final class SchemaNormalizer
                     return null;
                 }
             }
+            // A 3.0 `nullable` adds null to ITS fragment's type only. Beside the union it would read "the
+            // union, or null" — null passed a union that refuses it (README.validation: folding must not
+            // spread `nullable` into another branch).
+            if (array_key_exists('nullable', $member)) {
+                return null;
+            }
             $fragments[] = $member;
         }
         if ($union === null) {

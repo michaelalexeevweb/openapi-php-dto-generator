@@ -300,6 +300,26 @@ final class VersionSpellingSoakTest extends TestCase
     }
 
     /**
+     * Whether the modelled schema takes null through a 3.0 `nullable`: on itself, through a union member, or
+     * through every member of an `allOf` (`WireSchema::admitsNullAsNullable()`).
+     *
+     * @param array<string, mixed> $model
+     */
+    private static function takesNullThroughNullable(array $model): bool
+    {
+        if ((bool)($model['nullable'] ?? false)) {
+            return true;
+        }
+        $members = is_array($model['members'] ?? null) ? $model['members'] : [];
+
+        return match ($model['kind']) {
+            'anyOf', 'oneOf' => array_filter($members, self::takesNullThroughNullable(...)) !== [],
+            'allOf' => $members !== [] && array_filter($members, static fn(array $member): bool => !self::takesNullThroughNullable($member)) === [],
+            default => false,
+        };
+    }
+
+    /**
      * The model as the given OpenAPI version spells it.
      *
      * @param array<string, mixed> $model
@@ -319,7 +339,14 @@ final class VersionSpellingSoakTest extends TestCase
             return $older ? $reference + ['nullable' => true] : ['anyOf' => [$reference, ['type' => 'null']]];
         }
         if (in_array($kind, ['allOf', 'anyOf', 'oneOf'], true)) {
-            return [$kind => array_map(static fn(array $member): array => self::render(model: $member, version: $version), $model['members'])];
+            $members = array_map(static fn(array $member): array => self::render(model: $member, version: $version), $model['members']);
+            // In 3.0 null is ONE match of a `oneOf`, however many of its branches take it through `nullable`
+            // (README.validation); 3.1 says the same thing as "null, or one of these".
+            if ($kind === 'oneOf' && !$older && count(array_filter($model['members'], self::takesNullThroughNullable(...))) >= 2) {
+                return ['anyOf' => [['type' => 'null'], ['oneOf' => $members]]];
+            }
+
+            return [$kind => $members];
         }
         $type = $kind === 'not' ? $model['type'] : $kind;
         $schema = ['type' => $nullable && !$older ? [$type, 'null'] : $type];

@@ -444,6 +444,16 @@ final class WireSchema
         // beside whatever the member says. Two members keep `nullable`'s 3.0 scope.
         $nullableReference = $nullable
             && (is_string($node['$ref'] ?? null) || self::isOneMemberAllOf($node));
+        // "This schema, or null", as the normalizer marks the 3.1 pair `anyOf: [S, {type: null}]` and the 3.0
+        // `nullable` beside an inline union: null is the other branch, and S is judged as written. Spread
+        // into S instead (`withNullAdmitted()`), null went down into S's own `oneOf` and was refused by a
+        // branch that is no null — `oneOf: [{type: null}, {oneOf: […], type: object}]` refused null.
+        $orNull = $nullable && !$nullableReference && ($node[SchemaNormalizer::HONOURED_NULLABLE] ?? null) === true;
+        if ($orNull) {
+            $resolved = array_diff_key($resolved, ['nullable' => true]);
+
+            return ['anyOf' => [['type' => 'null'], $resolved === [] ? true : $resolved], 'x-php-nullable' => true];
+        }
         if ($nullable && !$nullableReference) {
             $resolved = self::withNullAdmitted($resolved);
         }
@@ -469,7 +479,17 @@ final class WireSchema
             }
         }
 
-        return $nullableReference ? ['anyOf' => [['type' => 'null'], $resolved === [] ? true : $resolved]] : $resolved;
+        if (!$nullableReference) {
+            return $resolved;
+        }
+        $orNullReference = ['anyOf' => [['type' => 'null'], $resolved === [] ? true : $resolved]];
+        // A 3.0 `nullable` beside a reference is OpenAPI's "or null", which a `oneOf` counts once
+        // (`withNullMatchedOnce()`, README.validation) like the same `nullable` on any other branch.
+        if ($this->schemaClassifier->honoursNullable(['nullable' => true])) {
+            $orNullReference['x-php-nullable'] = true;
+        }
+
+        return $orNullReference;
     }
 
     /**
@@ -887,6 +907,14 @@ final class WireSchema
      */
     private function target(string $ref, ?string $sourceFile, array $inlining, ?string $parentOf = null): mixed
     {
+        // A pointer below another document's component to a scalar (`lib.yaml#/components/schemas/Widget/
+        // properties/id`) is that scalar, inlined — as the generator types it. Read as a class it names no
+        // class, and the value was let through unjudged.
+        $scalar = $this->shapes->tryInlineExternalScalarRef($ref, $sourceFile);
+        if ($scalar !== null) {
+            return $this->resolved(node: $scalar, sourceFile: $sourceFile, inlining: $inlining);
+        }
+
         return $this->classTarget(className: $this->registry->schemaRefToClassName($ref, $sourceFile), sourceFile: $sourceFile, inlining: $inlining, parentOf: $parentOf);
     }
 

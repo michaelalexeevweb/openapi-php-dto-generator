@@ -253,3 +253,57 @@ The generator warns when a document's JSON request bodies use a keyword only tha
 ```
 
 Without the recipe everything works as in 4.x.
+
+## Generated types: wider than the schema, never narrower
+
+The body is judged before it is built, so a value the schema admits must also fit the PHP type that holds
+it. 5.0 checks this for every property when it generates the classes. Where the type would refuse a value
+the wire schema accepts, the type is made wider: first it becomes nullable, then `array`, then `mixed`.
+The wire schema still checks the value. In practice:
+
+- **A component that admits more than objects is a value, not a class.** `{type: [string, array]}`,
+  `{type: string, not: {type: object}}`, `{type: string, properties: …}` (every string is valid there) and
+  a union with a scalar member get no class of their own. A `$ref` to one is typed as the value (`string`,
+  `mixed`, …). In 4.x these were classes that refused every non-object value they allow.
+- **A typed property may turn `mixed` or nullable** where its schema lets more through than the old type
+  held. For example: a union with a `true` member, a `patternProperties` map whose other keys take any
+  value, list items that admit `null` through an `allOf`, a union interface no class implements.
+- **The "keys without `type` mean an object" reading belongs to components.** A component that names no
+  `type` and describes keys (`properties`, `required`, `additionalProperties`, …) is still a class and
+  holds objects only (README.support-matrix). The same schema written inline means what JSON Schema says,
+  so an inline `allOf` of such members is `mixed` now, no longer a class: `{allOf: [{maxItems: 3}],
+  unevaluatedProperties: false}` accepts `[]`.
+- **A class name the generator makes up may get a number.** When two different inline schemas would get
+  the same class name, the second one is called `…2`. Examples: the item classes of two array members of
+  one union (`OwnerPropItem`, `OwnerPropItem2`), or one property that two `allOf` members declare as
+  different inline objects. In 4.x generation stopped with "DTO schema name collision".
+- **A union interface is built as the member the value fits.** The member is picked from all the classes
+  the interface lists, not only those the property names. `{"a": 1}` for `oneOf: [{type: object},
+  {properties: {a: {type: string}}}]` is built as the first member; in 4.x it was refused.
+
+## Null readings that changed
+
+- **A 3.0 `nullable` belongs to its own branch.** In `allOf: [{oneOf: [$ref Count, {type: boolean}]},
+  {type: number, nullable: true}]` the `oneOf` still refuses `null`. So do `{allOf: [{type: string,
+  nullable: true}, {$ref: Fox, nullable: true}]}` items. In 4.x a folding step spread the `nullable` over
+  the whole schema and `null` passed.
+- **`{anyOf: [{$ref: Count}, {type: "null"}], type: integer}` refuses `null`**, as its `type` says. The
+  same holds below a list's `items`.
+- **"X or null" is judged as two branches.** For the 3.1 pair `oneOf: [{type: null}, X]`, null takes the
+  null branch and X is judged as written. In 4.x null was pushed into X's own `oneOf`, and a branch that
+  takes no null refused it.
+- **Documented, unchanged:** in 3.0 `null` is one match of a `oneOf` however many branches are `nullable`
+  (README.validation). The 3.1 type lists stay plain JSON Schema.
+
+## Other verdicts that changed
+
+- **A concrete discriminated base is built as the subtype its tag names.** If a class that is itself an
+  object (not abstract) carries a `discriminator`, it is built as the mapped subtype, the same way an
+  abstract base is. 4.x built the base and lost the subtype's own fields.
+- **`readOnly` properties stay in `required` for responses.** A request may leave a `readOnly` property
+  out. A response must still write it if the schema requires it, and `DtoNormalizer::validate()` now
+  checks that.
+- **A schema that refers to itself without a class is judged at every level.** Such a cycle (a recursive
+  list alias, say) is written once under the wire schema's `$defs` and named where it recurs
+  (`x-php-def`), so a nested level is no longer let through unjudged. 4.x stopped generating a recursive
+  list alias with an error; 5.0 generates it.

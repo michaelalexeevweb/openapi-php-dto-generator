@@ -6990,7 +6990,7 @@ final class GenerateDtoCommandTest extends TestCase
      * composition keyword next to the `type` — is not one, and must keep its class: inlining it
      * would silently drop the shape it declares.
      */
-    public function testAScalarTypeWithAnObjectShapeIsNotTreatedAsAnAlias(): void
+    public function testAScalarTypeWithAnObjectShapeIsTheScalar(): void
     {
         $openApi = [
             'openapi' => '3.0.3',
@@ -7002,8 +7002,9 @@ final class GenerateDtoCommandTest extends TestCase
                         'required' => ['a'],
                         'properties' => ['a' => ['type' => 'string']],
                     ],
-                    // `type: string` alongside `properties` is a contradiction in the document; the
-                    // shape wins, so this is a class, not a string.
+                    // `type: string` alongside `properties`: every string is valid (`properties` says
+                    // nothing about a string), so this is a string, never a class — a class would refuse
+                    // every value the schema admits (5.0: a type may be wider than its schema, not narrower).
                     'Shaped' => [
                         'type' => 'string',
                         'properties' => ['a' => ['type' => 'string']],
@@ -7027,11 +7028,13 @@ final class GenerateDtoCommandTest extends TestCase
 
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'ShapedScalar');
 
-        $this->assertFileExists($this->outputDirectory . '/Shaped.php');
-        $this->assertFileExists($this->outputDirectory . '/Composed.php');
+        $listed = scandir($this->outputDirectory);
+        $this->assertIsArray($listed);
+        $this->assertNotContains('Shaped.php', $listed);
+        $this->assertContains('Composed.php', $listed);
 
         $holder = (string)file_get_contents($this->outputDirectory . '/Holder.php');
-        $this->assertStringContainsString('private readonly Shaped $shaped', $holder);
+        $this->assertStringContainsString('private readonly string $shaped', $holder);
         $this->assertStringContainsString('private readonly Composed $composed', $holder);
     }
 

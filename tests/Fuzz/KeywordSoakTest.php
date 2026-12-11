@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use Opis\JsonSchema\Validator as OpisValidator;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -122,6 +123,10 @@ final class KeywordSoakTest extends TestCase
         $verdicts = 0;
         foreach ($schemas as $index => $schema) {
             $schemaObject = json_decode((string)json_encode(self::forOpis($schema), JSON_PRESERVE_ZERO_FRACTION), false);
+            // A component the generator wrote as a class holds an object (README.support-matrix): judged as such,
+            // written out for a validator that knows no class.
+            $asAComponent = SchemaKinds::asAClass($schema);
+            $componentObject = json_decode((string)json_encode(self::forOpis($asAComponent), JSON_PRESERVE_ZERO_FRACTION), false);
             $readsUnevaluated = str_contains((string)json_encode($schema), '"unevaluated');
             $namespace = $namespaces[$index] ?? null;
             foreach ($payloads[$index] as $json) {
@@ -138,11 +143,21 @@ final class KeywordSoakTest extends TestCase
                 if ($namespace === null) {
                     continue;
                 }
+                // Judged as the class only where the component's wire schema names the class (`x-php-schema-of`): a
+                // union the generator inlines is judged as written, whatever class it also writes.
+                $probeClass = $namespace . '\\' . SoakHarness::probeName('component', $index);
+                $probeWire = class_exists($probeClass) ? $probeClass::getOpenApiSchema() : [];
+                $isAClass = is_array($probeWire) && is_array($probeWire['properties']['f'] ?? null) && array_key_exists('x-php-schema-of', $probeWire['properties']['f']);
+                $asComponentExpected = !$isAClass || $asAComponent === $schema ? $expected : (
+                    $readsUnevaluated
+                        ? $reference->validate('f', json_decode($json, false), $asAComponent) === []
+                        : $independent->validate(json_decode($json, false), $componentObject)->isValid()
+                );
                 foreach (SoakHarness::SPELLINGS as $spelling => $body) {
                     $verdicts++;
                     $class = $namespace . '\\' . SoakHarness::probeName($spelling, $index);
                     $answer = $harness->accepts(class: $class, json: sprintf($body, $json));
-                    if ($answer === $expected) {
+                    if ($answer === ($spelling === 'component' ? $asComponentExpected : $expected)) {
                         continue;
                     }
                     $refusal = $answer === false ? (string)$harness->refusal(class: $class, json: sprintf($body, $json)) : '';
@@ -156,7 +171,7 @@ final class KeywordSoakTest extends TestCase
                         $spelling,
                         $json,
                         is_string($answer) ? 'crashed (' . $answer . ')' : ($answer ? 'accepted' : 'refused (' . $refusal . ')'),
-                        $expected ? 'accepts' : 'refuses',
+                        ($spelling === 'component' ? $asComponentExpected : $expected) ? 'accepts' : 'refuses',
                         self::encode($schema),
                     );
                 }

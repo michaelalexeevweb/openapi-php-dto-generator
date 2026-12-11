@@ -622,6 +622,18 @@ final class PropertyDetails
             return count($formats) === 1 ? array_key_first($formats) : null;
         }
         $items = $propertySchema['items'] ?? $propertySchema['additionalProperties'] ?? null;
+        // A map typed by its patterns alone (`patternProperties: {"^x": {format: date}}`, no value schema of
+        // its own) holds the dates its patterns agree on: without this its values were written out whole,
+        // as `{"date": …, "timezone": …}` objects.
+        if (!is_array($items) && is_array($propertySchema['patternProperties'] ?? null) && $propertySchema['patternProperties'] !== []) {
+            $formats = [];
+            foreach ($propertySchema['patternProperties'] as $valueSchema) {
+                $formats[] = is_array($valueSchema) ? ($this->resolveTemporalPhpDocFormat($valueSchema) ?? $this->nullableUnionTemporalPhpDocFormat($valueSchema)) : null;
+            }
+            $formats = array_values(array_unique($formats));
+
+            return count($formats) === 1 ? $formats[0] : null;
+        }
         if (!is_array($items) || $this->hasPrefixItems($propertySchema)) {
             return null;
         }

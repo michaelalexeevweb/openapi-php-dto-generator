@@ -34,6 +34,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\TypeSoundness;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
@@ -124,6 +125,9 @@ final class DtoGenerator
     private PropertyDetails $details;
 
     private TypeResolver $types;
+
+    /** Widens a property type that holds less than its wire schema admits — see `TypeSoundness`. */
+    private TypeSoundness $soundness;
 
     /** The Laravel validator rules laravel and laravel-data share: what the property rules leave to the interpreter. */
     private LaravelValidationRules $laravelRules;
@@ -942,6 +946,7 @@ final class DtoGenerator
         $this->laravelRules = new LaravelValidationRules(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, propertyRules: $this->propertyRules);
         // The schema a class's JSON is judged by before anything is built — one for every mode that judges it.
         $wire = new WireSchema(run: $this->run, shapes: $this->shapes, registry: $this->registry, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
+        $this->soundness = new TypeSoundness(run: $this->run, wire: $wire, shapes: $this->shapes, registry: $this->registry);
         $this->modeEmitter = match ($this->config->mode) {
             GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => new RuntimeEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts, wire: $wire),
             GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => new SymfonyEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, wire: $wire, parts: $this->parts, decisions: new SymfonySchemaDecisions(run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts)),
@@ -1070,6 +1075,17 @@ final class DtoGenerator
             }
         }
         $this->run->registryComplete = true;
+        // A type may be wider than its schema, never narrower: the wire schema judged the value before it is
+        // built, so a value it admits must land in the type (`TypeSoundness`).
+        $this->soundness->writes(array_map(strval(...), array_keys($analysedClasses)));
+        foreach ($analysedClasses as $className => $schemaMetadata) {
+            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+            try {
+                $analysedClasses[$className] = $this->soundness->widened(className: $className, metadata: $schemaMetadata);
+            } finally {
+                $this->run->constraintSourceFile = null;
+            }
+        }
 
         if ($this->renderInReverseOrder) {
             $analysedClasses = array_reverse($analysedClasses, true);
