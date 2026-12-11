@@ -26,12 +26,15 @@ use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
  *
  * @phpstan-import-type SchemaMetadata from GenerateDtoCommand
  * @phpstan-import-type SchemaProperty from GenerateDtoCommand
- * @phpstan-type ValueShape array{kinds: list<string>, items: mixed, values: mixed, enum: array<string, list<mixed>>, free: bool}
+ * @phpstan-type ValueShape array{kinds: list<string>, items: mixed, values: mixed, enum: array<string, list<mixed>>, free: bool, strings: list<array{dates: bool, enum: list<mixed>|null}>}
  *
  * @internal
  */
 final class TypeSoundness
 {
+    /** How many separately read kinds of string a shape keeps before it reads them as any string. */
+    private const int MAX_STRING_PARTS = 16;
+
     /** How many classes deep a property's shape follows the wire schemas it names. */
     private const int MAX_DEPTH = 8;
 
@@ -166,6 +169,23 @@ final class TypeSoundness
                 }
                 continue;
             }
+            if ($kind === 'string') {
+                // Each kind of string the shape admits (a union's date branch, its enum branch) is held by
+                // some member: `DateTime|Tone` holds `anyOf: [{format: date}, {enum: [crimson]}]`.
+                foreach ($shape['strings'] as $strings) {
+                    $held = false;
+                    foreach ($members as $member) {
+                        if ($this->memberHoldsStrings(member: $member, strings: $strings)) {
+                            $held = true;
+                            break;
+                        }
+                    }
+                    if (!$held) {
+                        return false;
+                    }
+                }
+                continue;
+            }
             $held = false;
             foreach ($members as $member) {
                 if ($this->memberHolds(member: $member, kind: $kind, shape: $shape, nested: $nested)) {
@@ -209,7 +229,7 @@ final class TypeSoundness
             'boolean' => in_array($name, ['bool', 'true', 'false'], true),
             'integer' => in_array($name, ['int', 'float'], true) || $this->enumHolds(name: $name, kind: $kind, shape: $shape) || $this->isUnknownClass($name),
             'number' => $name === 'float' || $this->enumHolds(name: $name, kind: $kind, shape: $shape) || $this->isUnknownClass($name),
-            'string' => $name === 'string' || $this->enumHolds(name: $name, kind: $kind, shape: $shape) || str_contains($name, 'DateTime') || $this->isUnknownClass($name),
+            'string' => $this->memberHoldsStrings(member: $member, strings: ['dates' => false, 'enum' => null]),
             'array' => match (true) {
                 $name === 'iterable', $name === 'array' && $arguments === null => true,
                 $name === 'array' && $count === 1, $name === 'list' => $this->holds(type: $valueType, nullable: false, shape: self::shapeOrAll($shape['items']), nested: true),
@@ -224,6 +244,35 @@ final class TypeSoundness
             },
             default => false,
         };
+    }
+
+    /**
+     * Whether the member holds the strings one part of a shape admits: `string` any, a date class those
+     * that are all `format: date` / `date-time` (a free branch beside lets any string through), an enum
+     * class those an `enum` lists when it has a case for each.
+     *
+     * @param array{dates: bool, enum: list<mixed>|null} $strings
+     */
+    private function memberHoldsStrings(string $member, array $strings): bool
+    {
+        $name = ltrim($member, '\\');
+        if ($name === 'string' || $this->isUnknownClass($name)) {
+            return true;
+        }
+        if (str_contains($name, 'DateTime')) {
+            return $strings['dates'];
+        }
+        $enum = $this->run->enumSchemas[self::shortName($name)] ?? null;
+        if ($enum === null || $strings['enum'] === null) {
+            return false;
+        }
+        foreach ($strings['enum'] as $value) {
+            if (!in_array($value, $enum['values'], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -416,6 +465,11 @@ final class TypeSoundness
         // An object only a schema that says nothing of its keys lets through is any object; one whose keys
         // it describes is the object a class built from it reads.
         $shape['free'] = array_intersect_key($schema, self::OBJECT_KEYWORDS) === [];
+        $shape['strings'] = [[
+            // The formats a string is read as a date in (`PropertyDetails::mapStringFormatType()`).
+            'dates' => in_array($schema['format'] ?? null, ['date', 'date-time', 'datetime'], true),
+            'enum' => null,
+        ]];
         $type = $schema['type'] ?? null;
         if (is_string($type) || is_array($type)) {
             $types = is_string($type) ? [$type] : array_values(array_filter($type, is_string(...)));
@@ -428,6 +482,7 @@ final class TypeSoundness
             if (is_array($values)) {
                 $shape['kinds'] = SchemaKinds::intersect($shape['kinds'], SchemaKinds::ofValues($values));
                 $shape['enum'] = self::intersectValues($shape['enum'], self::listedByKind(array_values($values)));
+                $shape['strings'] = self::intersectStrings($shape['strings'], [['dates' => false, 'enum' => self::listedByKind(array_values($values))['string']]]);
             }
         }
         if (array_key_exists('prefixItems', $schema) && is_array($schema['prefixItems'])) {
@@ -540,7 +595,7 @@ final class TypeSoundness
      */
     private static function all(): array
     {
-        return ['kinds' => SchemaKinds::ALL, 'items' => null, 'values' => null, 'enum' => [], 'free' => true];
+        return ['kinds' => SchemaKinds::ALL, 'items' => null, 'values' => null, 'enum' => [], 'free' => true, 'strings' => [['dates' => false, 'enum' => null]]];
     }
 
     /**
@@ -550,7 +605,7 @@ final class TypeSoundness
      */
     private static function unknown(): array
     {
-        return ['free' => false] + self::all();
+        return ['free' => false, 'strings' => [['dates' => true, 'enum' => null]]] + self::all();
     }
 
     /**
@@ -558,7 +613,7 @@ final class TypeSoundness
      */
     private static function none(): array
     {
-        return ['kinds' => [], 'items' => null, 'values' => null, 'enum' => array_fill_keys(SchemaKinds::ALL, []), 'free' => false];
+        return ['kinds' => [], 'items' => null, 'values' => null, 'enum' => array_fill_keys(SchemaKinds::ALL, []), 'free' => false, 'strings' => []];
     }
 
     /**
@@ -586,6 +641,7 @@ final class TypeSoundness
             'values' => $left['values'] === null ? $right['values'] : ($right['values'] === null ? $left['values'] : self::intersect(self::shapeOrAll($left['values']), self::shapeOrAll($right['values']))),
             'enum' => self::intersectValues($left['enum'], $right['enum']),
             'free' => $left['free'] && $right['free'],
+            'strings' => self::intersectStrings($left['strings'], $right['strings']),
         ];
     }
 
@@ -604,6 +660,31 @@ final class TypeSoundness
         }
 
         return $listed;
+    }
+
+    /**
+     * The strings both sides admit, part by part: a string is a date when either side says so, and among
+     * the values both list. Past a few parts it is read as any string — wider, never narrower.
+     *
+     * @param list<array{dates: bool, enum: list<mixed>|null}> $left
+     * @param list<array{dates: bool, enum: list<mixed>|null}> $right
+     * @return list<array{dates: bool, enum: list<mixed>|null}>
+     */
+    private static function intersectStrings(array $left, array $right): array
+    {
+        $strings = [];
+        foreach ($left as $one) {
+            foreach ($right as $other) {
+                $strings[] = [
+                    'dates' => $one['dates'] || $other['dates'],
+                    'enum' => $one['enum'] === null || $other['enum'] === null
+                        ? $one['enum'] ?? $other['enum']
+                        : array_values(array_filter($one['enum'], static fn(mixed $value): bool => in_array($value, $other['enum'], true))),
+                ];
+            }
+        }
+
+        return count($strings) > self::MAX_STRING_PARTS ? [['dates' => false, 'enum' => null]] : $strings;
     }
 
     /**
@@ -640,6 +721,10 @@ final class TypeSoundness
             'values' => self::unionPart(left: $left, right: $right, part: 'values', kind: 'object'),
             'enum' => self::unionValues($left, $right),
             'free' => in_array('object', $left['kinds'], true) && $left['free'] || in_array('object', $right['kinds'], true) && $right['free'],
+            'strings' => [
+                ...(in_array('string', $left['kinds'], true) ? $left['strings'] : []),
+                ...(in_array('string', $right['kinds'], true) ? $right['strings'] : []),
+            ],
         ];
     }
 

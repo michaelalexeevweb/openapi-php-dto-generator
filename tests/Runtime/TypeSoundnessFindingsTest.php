@@ -192,6 +192,30 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertNull($items[1]);
     }
 
+    /** A `true` branch nested in a union of scalars and a list lets an object through. */
+    public function testAFreeBranchBesideScalarsAndAListTakesAnObject(): void
+    {
+        $class = $this->generate(properties: [
+            'knob' => ['anyOf' => [
+                ['type' => ['string', 'null']],
+                ['anyOf' => [true, ['oneOf' => [['type' => 'boolean'], ['type' => ['number', 'null']]]]]],
+                ['type' => 'array', 'items' => ['type' => 'string']],
+            ]],
+        ], openapi: '3.1.0');
+
+        $this->assertNotNull($this->deserialize(class: $class, body: '{"knob":{"dial":1}}')->getKnob());
+    }
+
+    /** A date class holds the strings a date branch admits, not those a `true` branch beside it lets through. */
+    public function testADateBranchBesideTrueDoesNotNarrowTheStrings(): void
+    {
+        $class = $this->generate(properties: [
+            'stamp' => ['type' => 'string', 'anyOf' => [['type' => 'string', 'format' => 'date'], true, ['type' => 'boolean']]],
+        ], openapi: '3.1.0');
+
+        $this->assertSame('teal', $this->deserialize(class: $class, body: '{"stamp":"teal"}')->getStamp());
+    }
+
     /** Two branches naming their item alike, one a class, one an enum: the second takes the next name. */
     public function testAnItemClassAndAnItemEnumOfOneNameBothGenerate(): void
     {

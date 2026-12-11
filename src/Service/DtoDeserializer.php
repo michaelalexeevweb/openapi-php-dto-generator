@@ -5894,6 +5894,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 return true;
             }
         }
+        // A `true` (or `{}`) branch takes any value, an object among them: `anyOf: [{type: string}, true]`.
+        if ($this->hasAFreeBranch($constraints, 0)) {
+            return true;
+        }
 
         // An untyped property spelled `allOf: [{type: object}]` is declared `array` as well, and every
         // JSON object was refused as "expects array, got object". Every member constrains, so it takes
@@ -5913,6 +5917,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
 
             return $namesObject;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an `anyOf` / `oneOf` branch, here or in a union nested in one, is `true` or `{}`: a schema
+     * that admits every value.
+     *
+     * @param array<array-key, mixed> $constraints
+     */
+    private function hasAFreeBranch(array $constraints, int $depth): bool
+    {
+        foreach (['anyOf', 'oneOf'] as $keyword) {
+            foreach (is_array($constraints[$keyword] ?? null) ? $constraints[$keyword] : [] as $branch) {
+                if ($branch === true || $branch === []) {
+                    return true;
+                }
+                if (is_array($branch) && $depth < self::MAX_UNION_BRANCH_DEPTH && $this->declaredBranchTypes($branch) === [] && $this->hasAFreeBranch($branch, $depth + 1)) {
+                    return true;
+                }
+            }
         }
 
         return false;
