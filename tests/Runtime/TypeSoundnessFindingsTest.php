@@ -111,6 +111,21 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertNull($this->deserialize(class: $class, body: '{"lid":null}')->getLid());
     }
 
+    /** A member whose `type` lists null but whose own `allOf` takes objects only lends the `allOf` no null. */
+    public function testAMemberThatListsNullButRefusesItLendsNoNull(): void
+    {
+        $class = $this->generate(
+            properties: ['lid' => ['$ref' => '#/components/schemas/Lid']],
+            components: ['Lid' => ['allOf' => [
+                ['type' => ['object', 'null'], 'allOf' => [['type' => 'object', 'properties' => ['rim' => ['type' => 'string']]]]],
+                ['maxProperties' => 3],
+            ]]],
+            openapi: '3.1.0',
+        );
+
+        $this->assertRejected(class: $class, body: '{"lid":null}', message: 'lid');
+    }
+
     /**
      * 3.0 `{$ref, nullable: true}` in an `allOf` is that object or null, no parent: a closed sibling does
      * not take its keys, as the 3.1 spelling `anyOf: [{$ref}, {type: null}]` does not.

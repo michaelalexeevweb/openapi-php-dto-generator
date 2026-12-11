@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Command\Schema;
 use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 
 /**
@@ -599,7 +600,7 @@ final class WireSchema
         if (is_array($members) && $members !== [] && !array_key_exists('type', $schema) && !array_key_exists('enum', $schema) && !array_key_exists('const', $schema)) {
             $named = false;
             foreach ($members as $member) {
-                if (self::admitsNull($member)) {
+                if (self::admitsNull($member) && in_array('null', SchemaKinds::admitted(schema: $member, convention: false), true)) {
                     $named = true;
                 } elseif (!is_array($member) || array_intersect_key($member, SchemaClassifier::TYPE_PINNING_KEYWORDS) !== []) {
                     return false;
