@@ -238,9 +238,11 @@ final readonly class SchemaClassifier
             // A member's own spelling says null (`type: [object, null]`) and nothing inside it takes null
             // back out: its `allOf` of objects refuses null whatever its `type` lists.
             $follow = fn(string $ref): ?array => $this->resolver === null ? null : ($this->resolver)($ref, $file)[0] ?? null;
-            if (is_string($reference)
+            if (
+                is_string($reference)
                 ? $this->referenceAdmitsNull(ref: $reference, file: $file, visited: $visited)
-                : $this->componentAdmitsNull(definition: $member, file: $file, visited: $visited) && in_array('null', SchemaKinds::admitted(schema: $member, target: $follow, convention: false), true)) {
+                : $this->componentAdmitsNull(definition: $member, file: $file, visited: $visited) && in_array('null', SchemaKinds::admitted(schema: $member, target: $follow, convention: false), true)
+            ) {
                 $named = true;
             } elseif (array_intersect_key($member, self::TYPE_PINNING_KEYWORDS) !== []) {
                 return false;
