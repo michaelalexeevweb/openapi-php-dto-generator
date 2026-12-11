@@ -25286,7 +25286,7 @@ final class User2Pet implements GeneratedDtoInterface, Stringable
      */
     public static function getOpenApiSchema(): array|bool
     {
-        return ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]]]];
+        return ['allOf' => [['x-php-schema-of' => 'GoldenCorpus\Cat'], ['x-php-schema-of' => 'GoldenCorpus\Dog'], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]], ['type' => 'object', 'required' => ['test'], 'properties' => ['test' => ['type' => 'string']]]], 'type' => 'object'];
     }
 
     /**

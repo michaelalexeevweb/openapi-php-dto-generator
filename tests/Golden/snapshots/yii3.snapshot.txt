@@ -1,4 +1,4 @@
-# yii3 mode — 106 files, 20831 lines
+# yii3 mode — 106 files, 20832 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -20915,6 +20915,7 @@ final class User2Pet extends AbstractInput implements DataSetInterface, RulesPro
                 ],
             ],
         ],
+        'type' => 'object',
     ];
 
     /** OpenAPI name => PHP property name. */

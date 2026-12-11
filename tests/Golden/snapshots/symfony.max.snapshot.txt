@@ -1,4 +1,4 @@
-# symfony mode — 103 files, 17439 lines
+# symfony mode — 103 files, 17440 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -17625,6 +17625,7 @@ final class User2Pet
                 ],
             ],
         ],
+        'type' => 'object',
     ];
 
     /** PHP property => [OpenAPI name, presence getter; null: always sent]. */

@@ -6,8 +6,8 @@ namespace OpenapiPhpDtoGenerator\Command\Schema;
 
 use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Schema\NullStance;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
-use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 
 /**
@@ -325,7 +325,7 @@ final class WireSchema
         // by the convention (`unevaluatedProperties`, `properties` beside the `allOf`), which no member's
         // null undoes.
         $byConvention = $this->registry->isObjectByConvention($schema) && !in_array('null', $this->registry->admittedKinds($schema), true);
-        if (is_array($resolved) && !array_key_exists('type', $resolved) && ($byConvention || !$this->schemaClassifier->componentAdmitsNull($schema) && !self::admitsNull($marked))) {
+        if (is_array($resolved) && !array_key_exists('type', $resolved) && ($byConvention || !$this->schemaClassifier->componentAdmitsNull($schema) && NullStance::of(schema: $marked, convention: true) !== true)) {
             $resolved['type'] = 'object';
         }
         if ($definitions !== [] && is_array($resolved)) {
@@ -471,7 +471,7 @@ final class WireSchema
             // A target that takes null by its own type decides about null itself: the normalizer marks a
             // reference to such a component as "or null", but the component may still refuse it (a
             // 3.1 `type: [object, "null"]` beside an `allOf` of objects does).
-            $targetDecidesNull = self::admitsNull(schema: $target, judgedByNot: false) || (is_array($target) && ($target['x-php-nullable'] ?? false) === true);
+            $targetDecidesNull = self::declaresNull($target) || (is_array($target) && ($target['x-php-nullable'] ?? false) === true);
             $nullableReference = $nullableReference && !$targetDecidesNull;
             if (($node[SchemaNormalizer::HONOURED_NULLABLE] ?? null) === true && !$targetDecidesNull) {
                 $target = ['anyOf' => [['type' => 'null'], $target]];
@@ -526,19 +526,17 @@ final class WireSchema
 
     /**
      * Whether a resolved subschema takes null through OpenAPI's `nullable` (marked `x-php-nullable`), at
-     * its top, through a union branch, or through every member of an `allOf`.
+     * its top, through a union branch, or through every member of an `allOf` — and takes it in fact
+     * ({@see NullStance}): a `type`, a `not` beside the mark still judge null.
      */
     private static function admitsNullAsNullable(mixed $schema): bool
     {
+        return self::marksNullable($schema) && NullStance::of(schema: $schema) === true;
+    }
+
+    private static function marksNullable(mixed $schema): bool
+    {
         if (!is_array($schema)) {
-            return false;
-        }
-        // What stands beside still judges null: a `type` without it, or a `not` whose schema takes it.
-        $types = $schema['type'] ?? null;
-        if ($types !== null && !in_array('null', is_array($types) ? $types : [$types], true)) {
-            return false;
-        }
-        if (array_key_exists('not', $schema) && self::admitsNull($schema['not'])) {
             return false;
         }
         if (($schema['x-php-nullable'] ?? false) === true) {
@@ -546,7 +544,7 @@ final class WireSchema
         }
         foreach (['oneOf', 'anyOf'] as $keyword) {
             foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
-                if (self::admitsNullAsNullable($branch)) {
+                if (self::marksNullable($branch)) {
                     return true;
                 }
             }
@@ -554,7 +552,7 @@ final class WireSchema
         $members = $schema['allOf'] ?? null;
         if (is_array($members) && $members !== [] && !array_key_exists('type', $schema)) {
             foreach ($members as $member) {
-                if (!self::admitsNullAsNullable($member)) {
+                if (!self::marksNullable($member)) {
                     return false;
                 }
             }
@@ -576,20 +574,24 @@ final class WireSchema
     }
 
     /**
-     * Whether a resolved subschema takes null by itself: a `type` naming it, an `enum` listing it, a null
-     * branch of its union.
+     * Whether a resolved subschema admits null ({@see NullStance}).
      */
-    private static function admitsNull(mixed $schema, bool $judgedByNot = true): bool
+    private static function admitsNull(mixed $schema): bool
+    {
+        return NullStance::of(schema: $schema) === true;
+    }
+
+    /**
+     * Whether a resolved subschema speaks of null itself — a `type` naming it, an `enum` listing it, a
+     * branch of its union or every member of its `allOf` doing so — whatever else then judges it: a
+     * reference's target that does decides about null itself.
+     */
+    private static function declaresNull(mixed $schema): bool
     {
         if ($schema === true) {
             return true;
         }
         if (!is_array($schema)) {
-            return false;
-        }
-        // A `not` whose schema takes null refuses it, whatever else says null — unless the question is whether
-        // the schema speaks of null itself (`$judgedByNot` false), as a reference's target does.
-        if ($judgedByNot && array_key_exists('not', $schema) && self::admitsNull($schema['not'])) {
             return false;
         }
         if (($schema['x-php-admits-null'] ?? false) === true) {
@@ -604,26 +606,20 @@ final class WireSchema
         }
         foreach (['oneOf', 'anyOf'] as $keyword) {
             foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
-                if (self::admitsNull($branch)) {
+                if (self::declaresNull($branch)) {
                     return true;
                 }
             }
         }
-        // An `allOf` takes null when a member does, every other member does or pins no type (`if`, `not`,
-        // bounds), and nothing beside it pins one: an annotated reference, `{description: …, allOf:
-        // [<the reference>]}`, is the reference.
         $members = $schema['allOf'] ?? null;
         if (is_array($members) && $members !== [] && !array_key_exists('type', $schema) && !array_key_exists('enum', $schema) && !array_key_exists('const', $schema)) {
-            $named = false;
             foreach ($members as $member) {
-                if (self::admitsNull($member) && in_array('null', SchemaKinds::admitted(schema: $member, convention: false), true)) {
-                    $named = true;
-                } elseif (!is_array($member) || array_intersect_key($member, SchemaClassifier::TYPE_PINNING_KEYWORDS) !== []) {
+                if (!self::declaresNull($member)) {
                     return false;
                 }
             }
 
-            return $named;
+            return true;
         }
 
         return false;
