@@ -647,8 +647,7 @@ final class UnionModel
      */
     public function isNullBranch(array $branch): bool
     {
-        return ($branch['type'] ?? null) === 'null'
-            || ($this->schemaClassifier->honoursNullable($branch) && SchemaBranches::isNullOnlyBranch($branch));
+        return SchemaBranches::isNullUnionBranch(schemaClassifier: $this->schemaClassifier, variant: $branch);
     }
 
     /**

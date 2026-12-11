@@ -478,6 +478,16 @@ final class SchemaRegistry
     }
 
     /**
+     * The schema a `$ref` names, for {@see SchemaKinds} and {@see NullStance} to follow.
+     *
+     * @return Closure(string): (array<array-key, mixed>|null)
+     */
+    public function kindTargetClosure(): Closure
+    {
+        return $this->kindTarget();
+    }
+
+    /**
      * @return Closure(string): (array<array-key, mixed>|null)
      */
     private function kindTarget(): Closure

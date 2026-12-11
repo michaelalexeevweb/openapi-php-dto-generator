@@ -9,6 +9,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use RuntimeException;
 
 /**
@@ -1203,6 +1204,13 @@ final class TypeResolver
 
             if (($variant['type'] ?? null) === 'null') {
                 $nullable = true;
+                continue;
+            }
+
+            // A branch no value satisfies (`{type: string, oneOf: [{type: integer}, {type: object}]}`) holds
+            // nothing: a class built from the object inside it stood for no value, and was taken for the
+            // class of another branch.
+            if (SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false) === []) {
                 continue;
             }
 

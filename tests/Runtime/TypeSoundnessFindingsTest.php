@@ -265,6 +265,30 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertRejected(class: $class, body: '{"lid":null}', message: 'lid');
     }
 
+    /** A `type: null` member beside a `const` that refuses null is no null branch: the union refuses null. */
+    public function testATypeNullMemberRefusedByItsConstIsNoNullBranch(): void
+    {
+        $class = $this->generate(properties: ['tint' => ['oneOf' => [['type' => 'array', 'minItems' => 0, 'maxItems' => 2], ['type' => 'array', 'items' => ['type' => 'object'], 'minItems' => 1], ['allOf' => [['type' => 'null'], ['oneOf' => [['enum' => [['k' => 1], null, 1]], ['enum' => [null]], ['type' => 'string']]], ['const' => 'a']]]]]], openapi: '3.1.0');
+
+        $this->assertRejected(class: $class, body: '{"tint":null}', message: 'tint');
+    }
+
+    /** A branch no value satisfies gets no class, and lends no class to another branch. */
+    public function testAnUnsatisfiableBranchLendsNoClassToAnother(): void
+    {
+        $class = $this->generate(properties: ['tint' => ['oneOf' => [['allOf' => [['type' => 'object', 'patternProperties' => ['^x' => ['type' => ['integer', 'boolean', 'null'], 'minimum' => -1, 'multipleOf' => 2]], 'maxProperties' => 3], true, ['type' => 'object']]], ['oneOf' => [['type' => 'integer', 'multipleOf' => 3], ['type' => 'object', 'properties' => ['b' => ['type' => 'string', 'maxLength' => 2, 'format' => 'uri'], 'c' => ['type' => 'string', 'maxLength' => 3]], 'required' => ['b'], 'minProperties' => 1, 'dependentRequired' => ['b' => ['c']], 'dependentSchemas' => ['b' => ['type' => 'object', 'properties' => ['a' => ['type' => 'string', 'pattern' => 'b']], 'minProperties' => 2]]]], 'type' => 'string'], ['type' => 'string', 'format' => 'ipv4']], 'unevaluatedProperties' => false]], openapi: '3.1.0');
+
+        $this->assertNotNull($this->deserialize(class: $class, body: '{"tint":{}}'));
+    }
+
+    /** Objects arriving by two branches need two holders: one class for both is too narrow. */
+    public function testObjectsByTwoBranchesNeedTwoHolders(): void
+    {
+        $class = $this->generate(properties: ['tint' => ['anyOf' => [['anyOf' => [['type' => 'object', 'patternProperties' => ['^x' => ['type' => 'integer', 'maximum' => 4, 'multipleOf' => 3]], 'unevaluatedProperties' => ['type' => 'string', 'minLength' => 2]], ['type' => 'object', 'properties' => ['a' => ['type' => 'string'], 'b' => ['type' => ['string', 'number', 'null'], 'maxLength' => 2, 'exclusiveMinimum' => 1, 'exclusiveMaximum' => 7], 'c' => ['enum' => ['one']]], 'required' => ['b', 'c']]], 'type' => 'object'], ['enum' => ['one']], ['type' => ['array', 'null'], 'items' => ['not' => ['type' => 'boolean'], 'type' => 'integer']]]]], openapi: '3.1.0');
+
+        $this->assertNotNull($this->deserialize(class: $class, body: '{"tint":{}}'));
+    }
+
     /** A map whose pattern values are strings is not typed by the lists `additionalProperties` names. */
     public function testAPatternValueStringIsNotTypedAsTheAdditionalList(): void
     {
