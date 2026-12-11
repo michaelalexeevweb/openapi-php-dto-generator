@@ -254,6 +254,17 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertNull($dto->getHue());
     }
 
+    /** A `not` is read as JSON Schema reads it, not as a component: here it refuses null, and so does the reference. */
+    public function testAComponentWhoseNotRefusesNullIsNoNullableReference(): void
+    {
+        $class = $this->generate(
+            properties: ['lid' => ['$ref' => '#/components/schemas/Lid']],
+            components: ['Lid' => ['not' => ['anyOf' => [['not' => ['type' => 'boolean']], ['type' => 'integer']], 'unevaluatedProperties' => false]]],
+        );
+
+        $this->assertRejected(class: $class, body: '{"lid":null}', message: 'lid');
+    }
+
     /** A map whose pattern values are strings is not typed by the lists `additionalProperties` names. */
     public function testAPatternValueStringIsNotTypedAsTheAdditionalList(): void
     {

@@ -64,6 +64,14 @@ final class NullStance
             convention: $convention || $asAComponent,
             depth: $depth + 1,
         );
+        // Below `not` and `if` / `then` / `else` a schema means what JSON Schema says: the convention reads a
+        // component and the members it is made of, not a condition about it.
+        $inline = static fn(mixed $member): ?bool => self::of(
+            schema: $member,
+            target: $target,
+            honoursNullable: $honoursNullable,
+            depth: $depth + 1,
+        );
         $stances = [];
 
         $type = $schema['type'] ?? null;
@@ -114,14 +122,14 @@ final class NullStance
         }
 
         if (array_key_exists('not', $schema)) {
-            $negated = $next($schema['not']);
+            $negated = $inline($schema['not']);
             $stances[] = $negated === null ? null : !$negated;
         }
 
         if (array_key_exists('if', $schema)) {
-            $condition = $next($schema['if']);
-            $then = array_key_exists('then', $schema) ? $next($schema['then']) : true;
-            $else = array_key_exists('else', $schema) ? $next($schema['else']) : true;
+            $condition = $inline($schema['if']);
+            $then = array_key_exists('then', $schema) ? $inline($schema['then']) : true;
+            $else = array_key_exists('else', $schema) ? $inline($schema['else']) : true;
             $stances[] = match ($condition) {
                 true => $then,
                 false => $else,
