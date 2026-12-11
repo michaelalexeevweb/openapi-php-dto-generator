@@ -25,6 +25,12 @@ use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 final readonly class SchemaClassifier
 {
     /** Keywords that assert nothing and that a docblock may read. */
+    /** Keywords that limit which JSON types a schema admits; a schema with none of them admits every type. */
+    public const array TYPE_PINNING_KEYWORDS = [
+        'type' => true, 'enum' => true, 'const' => true, 'allOf' => true, 'anyOf' => true, 'oneOf' => true,
+        '$ref' => true, 'x-php-schema-of' => true, 'x-php-def' => true,
+    ];
+
     private const array DOC_ANNOTATIONS = ['description', 'title', 'example', 'examples', 'deprecated', 'externalDocs'];
 
     /** What may stand beside a one-member `allOf` around a `$ref` for it to be that reference. */
@@ -204,7 +210,39 @@ final readonly class SchemaClassifier
             }
         }
 
-        return false;
+        return $this->allOfAdmitsNull(definition: $definition, file: $file, visited: $visited);
+    }
+
+    /**
+     * Whether the `allOf` takes null: a member does, every other member does or pins no type (`if`,
+     * `not`, bounds — what JSON Schema lets null through), and nothing beside it pins one.
+     *
+     * @param array<array-key, mixed> $definition
+     * @param list<string> $visited
+     */
+    private function allOfAdmitsNull(array $definition, ?string $file, array $visited): bool
+    {
+        $members = $definition['allOf'] ?? null;
+        if (!is_array($members) || $members === [] || array_intersect_key($definition, ['type' => true, 'enum' => true, 'const' => true]) !== []) {
+            return false;
+        }
+        $named = false;
+        foreach ($members as $member) {
+            if ($member === true) {
+                continue;
+            }
+            if (!is_array($member)) {
+                return false;
+            }
+            $reference = $member['$ref'] ?? null;
+            if (is_string($reference) ? $this->referenceAdmitsNull(ref: $reference, file: $file, visited: $visited) : $this->componentAdmitsNull(definition: $member, file: $file, visited: $visited)) {
+                $named = true;
+            } elseif (array_intersect_key($member, self::TYPE_PINNING_KEYWORDS) !== []) {
+                return false;
+            }
+        }
+
+        return $named;
     }
 
     /**

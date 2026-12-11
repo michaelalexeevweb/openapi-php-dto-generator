@@ -1564,7 +1564,7 @@ final class UnionModel
             if (count($nestedKeywords) === 1 && array_diff($keywords, ['anyOf', 'oneOf', 'nullable']) === []) {
                 $nested = $this->laravelUnionComponentLeaves(
                     schema: $branch,
-                    ownerClassName: $this->inheritance->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index),
+                    ownerClassName: InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index),
                     seen: $seen,
                 );
                 if ($nested === null) {
@@ -1580,7 +1580,7 @@ final class UnionModel
             if (is_string($ref)) {
                 $member = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
             } elseif ($this->inheritance->isObjectUnionMemberOfItsOwn($branch, $ownerClassName)) {
-                $member = $this->inheritance->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
+                $member = InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
             } else {
                 return null;
             }

@@ -1,0 +1,223 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenapiPhpDtoGenerator\Tests\Runtime;
+
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * What the 100 000-schema soaks found after the type soundness pass: a value the schema admits refused
+ * because the generated type was narrower, a null a component admits refused, a 3.0 spelling reading
+ * otherwise than its 3.1 one, and documents the generator could not name. Each case is the smallest
+ * document that showed it.
+ */
+final class TypeSoundnessFindingsTest extends TestCase
+{
+    private string $root;
+
+    protected function setUp(): void
+    {
+        $this->root = sys_get_temp_dir() . '/opg-soundness-' . bin2hex(random_bytes(8));
+        mkdir($this->root);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->remove($this->root);
+    }
+
+    /** An enum holds its own cases only: beside a `true` branch, any integer reaches the property. */
+    public function testAnEnumBranchBesideTrueDoesNotNarrowTheProperty(): void
+    {
+        $class = $this->generate(properties: [
+            'tint' => [
+                'type' => 'integer',
+                'anyOf' => [['enum' => ['amber']], true, ['type' => 'object', 'properties' => ['hue' => ['type' => 'null']], 'required' => ['hue']]],
+            ],
+        ]);
+
+        $this->assertSame(7, $this->deserialize(class: $class, body: '{"tint":7}')->getTint());
+    }
+
+    /** A class reads the objects its schema describes; a `true` branch lets any object through. */
+    public function testAFreeObjectBranchDoesNotNarrowThePropertyToAClass(): void
+    {
+        $class = $this->generate(properties: [
+            'plate' => [
+                'type' => 'object',
+                'oneOf' => [true, ['allOf' => [['type' => 'object', 'properties' => ['rim' => ['type' => 'string']], 'required' => ['rim']]]]],
+            ],
+        ], openapi: '3.1.0');
+
+        $this->assertSame(['dish' => 'x'], (array)$this->deserialize(class: $class, body: '{"plate":{"dish":"x"}}')->toArray()['plate']);
+    }
+
+    /** A union member written as no class (a nested union of a string and an object) holds nothing. */
+    public function testAUnionWhoseObjectMemberIsNotWrittenDoesNotTypeTheProperty(): void
+    {
+        $class = $this->generate(
+            properties: ['swatch' => ['$ref' => '#/components/schemas/Swatch']],
+            components: ['Swatch' => [
+                'type' => 'object',
+                'anyOf' => [
+                    ['anyOf' => [
+                        ['type' => 'string'],
+                        ['type' => 'object', 'properties' => ['rim' => ['type' => 'number']], 'minProperties' => 1],
+                    ]],
+                    ['type' => 'object', 'properties' => ['rim' => ['type' => ['array', 'null']]], 'propertyNames' => ['maxLength' => 3]],
+                ],
+            ]],
+            openapi: '3.1.0',
+        );
+
+        $this->assertSame(['rim' => 7], (array)$this->deserialize(class: $class, body: '{"swatch":{"rim":7}}')->toArray()['swatch']);
+    }
+
+    /** A map value a pattern admits as an object is not read as the list `additionalProperties` names. */
+    public function testAPatternValueObjectIsNotReadAsTheAdditionalList(): void
+    {
+        $class = $this->generate(properties: [
+            'shelf' => [
+                'type' => ['object', 'null'],
+                'patternProperties' => ['^x' => ['type' => ['object', 'null']]],
+                'additionalProperties' => ['allOf' => [
+                    ['not' => ['type' => 'null']],
+                    ['type' => ['integer', 'object', 'null'], 'minProperties' => 1],
+                    ['type' => ['array', 'null'], 'minItems' => 1],
+                ]],
+            ],
+        ], openapi: '3.1.0');
+
+        $this->assertNotNull($this->deserialize(class: $class, body: '{"shelf":{"x1":{"z":"a"}}}')->getShelf());
+    }
+
+    /** `allOf` of an object-or-null and a condition takes null: the condition pins no type. */
+    public function testAComponentAllOfWithAConditionBesideANullableMemberTakesNull(): void
+    {
+        $class = $this->generate(
+            properties: ['lid' => ['$ref' => '#/components/schemas/Lid']],
+            components: ['Lid' => ['allOf' => [
+                ['type' => ['object', 'null'], 'maxProperties' => 3],
+                ['if' => ['type' => 'string'], 'else' => ['type' => ['string', 'array', 'null'], 'pattern' => '^.{2}$']],
+            ]]],
+            openapi: '3.1.0',
+        );
+
+        $this->assertNull($this->deserialize(class: $class, body: '{"lid":null}')->getLid());
+    }
+
+    /**
+     * 3.0 `{$ref, nullable: true}` in an `allOf` is that object or null, no parent: a closed sibling does
+     * not take its keys, as the 3.1 spelling `anyOf: [{$ref}, {type: null}]` does not.
+     */
+    public function testANullableReferenceMemberLendsNoNamesToAClosedSibling(): void
+    {
+        $class = $this->generate(
+            properties: ['crate' => ['allOf' => [
+                ['type' => 'object', 'properties' => ['lid' => ['type' => 'string']], 'additionalProperties' => false],
+                ['$ref' => '#/components/schemas/Fox', 'nullable' => true],
+            ]]],
+            components: ['Fox' => ['type' => 'object', 'required' => ['paw'], 'properties' => ['paw' => ['type' => 'integer']]]],
+        );
+
+        $this->assertRejected(class: $class, body: '{"crate":{"lid":"x","paw":1}}', message: 'additional property "paw"');
+    }
+
+    /** Two branches naming their item alike, one a class, one an enum: the second takes the next name. */
+    public function testAnItemClassAndAnItemEnumOfOneNameBothGenerate(): void
+    {
+        $class = $this->generate(properties: [
+            'rack' => ['oneOf' => [
+                ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['peg' => ['type' => 'string']], 'required' => ['peg']]],
+                ['type' => 'array', 'items' => ['enum' => ['one']], 'minItems' => 2],
+            ]],
+        ]);
+
+        $this->assertSame(['one', 'one'], $this->deserialize(class: $class, body: '{"rack":["one","one"]}')->toArray()['rack']);
+    }
+
+    /** A one-letter component names its inline union members as a reference to them does. */
+    public function testAOneLetterUnionComponentGenerates(): void
+    {
+        $class = $this->generate(
+            properties: ['knob' => ['$ref' => '#/components/schemas/K']],
+            components: ['K' => ['oneOf' => [
+                ['type' => 'object', 'properties' => ['dial' => ['type' => 'string']], 'required' => ['dial']],
+                ['type' => 'object', 'properties' => ['turn' => ['type' => 'integer']], 'required' => ['turn']],
+            ]]],
+        );
+
+        $this->assertSame(['dial' => 'x'], $this->deserialize(class: $class, body: '{"knob":{"dial":"x"}}')->getKnob()?->toArray());
+    }
+
+    /**
+     * @param array<string, mixed> $properties
+     * @param array<string, mixed> $components
+     */
+    private function generate(array $properties, array $components = [], string $openapi = '3.0.3'): string
+    {
+        $namespace = 'Soundness' . bin2hex(random_bytes(8));
+        $directory = $this->root . '/' . $namespace;
+        (new GenerateDtoCommand())->generateFromArray(
+            openApi: [
+                'openapi' => $openapi,
+                'info' => ['title' => 'Soundness', 'version' => '1.0.0'],
+                'paths' => [],
+                'components' => ['schemas' => [...$components, 'Probe' => ['type' => 'object', 'properties' => $properties]]],
+            ],
+            outputDirectory: $directory,
+            namespace: $namespace,
+        );
+        spl_autoload_register(static function (string $class) use ($namespace, $directory): void {
+            $file = $directory . '/' . substr($class, strlen($namespace) + 1) . '.php';
+            if (str_starts_with($class, $namespace . '\\') && is_file($file)) {
+                require_once $file;
+            }
+        });
+
+        return $namespace . '\Probe';
+    }
+
+    private function deserialize(string $class, string $body): mixed
+    {
+        $request = Request::create(
+            uri: '/',
+            method: 'POST',
+            server: ['CONTENT_TYPE' => 'application/json'],
+            content: $body,
+        );
+
+        return (new DtoDeserializer())->deserialize($request, $class);
+    }
+
+    private function assertRejected(string $class, string $body, string $message): void
+    {
+        try {
+            $this->deserialize(class: $class, body: $body);
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString($message, $exception->getMessage());
+
+            return;
+        }
+        $this->fail(sprintf('%s must be rejected.', $body));
+    }
+
+    private function remove(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            unlink($path);
+        } elseif (is_dir($path)) {
+            foreach ((array)scandir($path) as $entry) {
+                if ($entry !== '.' && $entry !== '..') {
+                    $this->remove($path . '/' . $entry);
+                }
+            }
+            rmdir($path);
+        }
+    }
+}

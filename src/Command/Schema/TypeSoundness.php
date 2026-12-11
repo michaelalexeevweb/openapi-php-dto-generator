@@ -26,7 +26,7 @@ use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
  *
  * @phpstan-import-type SchemaMetadata from GenerateDtoCommand
  * @phpstan-import-type SchemaProperty from GenerateDtoCommand
- * @phpstan-type ValueShape array{kinds: list<string>, items: mixed, values: mixed}
+ * @phpstan-type ValueShape array{kinds: list<string>, items: mixed, values: mixed, enum: array<string, list<mixed>>, free: bool}
  *
  * @internal
  */
@@ -38,11 +38,26 @@ final class TypeSoundness
     /** Property keys a widened type no longer carries: they describe the narrower one. */
     private const array NARROW_TYPE_DETAILS = ['isMap', 'isShapeUnion', 'temporalFormat', 'unionTemporalFormats', 'itemsTemporalFormat'];
 
+    /**
+     * The keywords that say what an object's keys hold — or may, through a condition this pass does not
+     * read (a discriminated union is written as `if` / `then` naming its members): an object schema with
+     * none of them is any object.
+     */
+    private const array OBJECT_KEYWORDS = [
+        'properties' => true, 'required' => true, 'additionalProperties' => true, 'patternProperties' => true,
+        'propertyNames' => true, 'minProperties' => true, 'maxProperties' => true, 'dependentRequired' => true,
+        'dependentSchemas' => true, 'unevaluatedProperties' => true, 'dependencies' => true,
+        'if' => true, 'then' => true, 'else' => true, 'not' => true,
+    ];
+
     /** @var array<string, string>|null the class name of each generated class's FQCN */
     private ?array $classNamesByFqcn = null;
 
     /** @var array<string, array<array-key, mixed>|bool> */
     private array $wireSchemas = [];
+
+    /** Whether the item schema of the property being checked lets a JSON object through, see `memberHolds()`. */
+    private bool $itemsTakeAnObject = false;
 
     /** @var array<string, true>|null the classes that are written, see `writes()` */
     private ?array $written = null;
@@ -82,6 +97,9 @@ final class TypeSoundness
             if (self::isParameter($property)) {
                 continue;
             }
+            $constraints = $property['constraints'] ?? [];
+            $itemSchema = $constraints['items'] ?? $constraints['additionalProperties'] ?? null;
+            $this->itemsTakeAnObject = (is_array($itemSchema) || is_bool($itemSchema)) && in_array('object', SchemaKinds::admitted(schema: $itemSchema, convention: false), true);
             $metadata['properties'][$position] = $this->widenedProperty(
                 property: $property,
                 shape: $this->propertyShape(schema: $wire, name: $property['openApiName'], depth: 0),
@@ -127,7 +145,7 @@ final class TypeSoundness
      *
      * @param ValueShape $shape
      */
-    private function holds(string $type, bool $nullable, array $shape): bool
+    private function holds(string $type, bool $nullable, array $shape, bool $nested = false): bool
     {
         $type = trim($type);
         if (str_starts_with($type, '?')) {
@@ -150,7 +168,7 @@ final class TypeSoundness
             }
             $held = false;
             foreach ($members as $member) {
-                if ($this->memberHolds(member: $member, kind: $kind, shape: $shape)) {
+                if ($this->memberHolds(member: $member, kind: $kind, shape: $shape, nested: $nested)) {
                     $held = true;
                     break;
                 }
@@ -166,7 +184,7 @@ final class TypeSoundness
     /**
      * @param ValueShape $shape
      */
-    private function memberHolds(string $member, string $kind, array $shape): bool
+    private function memberHolds(string $member, string $kind, array $shape, bool $nested): bool
     {
         $arguments = null;
         $name = $member;
@@ -176,8 +194,11 @@ final class TypeSoundness
             $arguments = self::topLevelMembers(substr($member, $open + 1, -1), ',');
         }
         $name = ltrim($name, '\\');
-        // `array<mixed>` is the generic container the deserializer reads a JSON array or object into, as `array`.
-        if ($name === 'array' && in_array($arguments, [['mixed'], ['array-key', 'mixed'], ['int|string', 'mixed']], true)) {
+        // `array<mixed>` is the generic container the deserializer reads a JSON array or object into, as `array`
+        // — for the property itself. An item or a map value typed so is read as a list, or as either
+        // container where the item schema the property's constraints give (`items`, else
+        // `additionalProperties`) lets an object through.
+        if ($name === 'array' && in_array($arguments, [['mixed'], ['array-key', 'mixed'], ['int|string', 'mixed']], true) && (!$nested || $arguments !== ['mixed'] || $this->itemsTakeAnObject)) {
             $arguments = null;
         }
 
@@ -186,26 +207,46 @@ final class TypeSoundness
 
         return match ($kind) {
             'boolean' => in_array($name, ['bool', 'true', 'false'], true),
-            'integer' => in_array($name, ['int', 'float'], true) || $this->isEnumClass($name) || $this->isUnknownClass($name),
-            'number' => $name === 'float' || $this->isEnumClass($name) || $this->isUnknownClass($name),
-            'string' => $name === 'string' || $this->isEnumClass($name) || str_contains($name, 'DateTime') || $this->isUnknownClass($name),
+            'integer' => in_array($name, ['int', 'float'], true) || $this->enumHolds(name: $name, kind: $kind, shape: $shape) || $this->isUnknownClass($name),
+            'number' => $name === 'float' || $this->enumHolds(name: $name, kind: $kind, shape: $shape) || $this->isUnknownClass($name),
+            'string' => $name === 'string' || $this->enumHolds(name: $name, kind: $kind, shape: $shape) || str_contains($name, 'DateTime') || $this->isUnknownClass($name),
             'array' => match (true) {
                 $name === 'iterable', $name === 'array' && $arguments === null => true,
-                $name === 'array' && $count === 1, $name === 'list' => $this->holds(type: $valueType, nullable: false, shape: self::shapeOrAll($shape['items'])),
+                $name === 'array' && $count === 1, $name === 'list' => $this->holds(type: $valueType, nullable: false, shape: self::shapeOrAll($shape['items']), nested: true),
                 default => $this->isUnknownClass($name),
             },
             'object' => match (true) {
                 in_array($name, ['object', 'stdClass'], true), $name === 'array' && $arguments === null => true,
-                $name === 'array' && $count === 2 && trim($arguments[0]) === 'string' => $this->holds(type: $valueType, nullable: false, shape: self::shapeOrAll($shape['values'])),
-                default => $this->isObjectClass($name) || $this->isUnknownClass($name),
+                $name === 'array' && $count === 2 && trim($arguments[0]) === 'string' => $this->holds(type: $valueType, nullable: false, shape: self::shapeOrAll($shape['values']), nested: true),
+                // A generated class reads the objects its schema admits, not any object: one a free-form branch
+                // (`true`, `{type: object}`) lets through is not held.
+                default => $this->isUnknownClass($name) || !$shape['free'] && $this->isObjectClass($name),
             },
             default => false,
         };
     }
 
-    private function isEnumClass(string $name): bool
+    /**
+     * Whether the enum class holds every value of the kind the shape admits: only when the shape lists the
+     * values of that kind (`enum` / `const`) and the enum has a case for each one.
+     *
+     * @param ValueShape $shape
+     */
+    private function enumHolds(string $name, string $kind, array $shape): bool
     {
-        return array_key_exists(self::shortName($name), $this->run->enumSchemas);
+        $enum = $this->run->enumSchemas[self::shortName($name)] ?? null;
+        $listed = $shape['enum'][$kind] ?? null;
+        if ($enum === null || $listed === null) {
+            return false;
+        }
+        foreach ($listed as $value) {
+            $case = is_float($value) && floor($value) === $value ? (int)$value : $value;
+            if (!in_array($case, $enum['values'], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function isObjectClass(string $name): bool
@@ -245,9 +286,10 @@ final class TypeSoundness
                 }
             }
         }
+        // A member counts when it is written, and — a nested union — holds an object itself.
         $implementations = 0;
-        foreach ($this->run->unionInterfacesByClass as $interfaces) {
-            if (in_array($interface, $interfaces, true)) {
+        foreach ($this->run->unionInterfacesByClass as $class => $interfaces) {
+            if (in_array($interface, $interfaces, true) && $class !== $interface && $this->isObjectClass($class)) {
                 $implementations++;
             }
         }
@@ -303,13 +345,13 @@ final class TypeSoundness
             return $schema ? self::all() : self::none();
         }
         if (!is_array($schema) || $depth > self::MAX_DEPTH) {
-            return self::all();
+            return self::unknown();
         }
         $target = $schema['x-php-schema-of'] ?? null;
         if (is_string($target)) {
             $className = $this->classNameOf($target);
 
-            return $className === null ? self::all() : $this->propertyShape(schema: $this->wireSchemaOf($className), name: $name, depth: $depth + 1);
+            return $className === null ? self::unknown() : $this->propertyShape(schema: $this->wireSchemaOf($className), name: $name, depth: $depth + 1);
         }
         if (!in_array('object', $this->shapeOf(schema: $schema, depth: $depth)['kinds'], true)) {
             return self::none();
@@ -360,16 +402,20 @@ final class TypeSoundness
             return $schema ? self::all() : self::none();
         }
         if (!is_array($schema) || $depth > self::MAX_DEPTH || array_key_exists('x-php-def', $schema)) {
-            return self::all();
+            return self::unknown();
         }
         $target = $schema['x-php-schema-of'] ?? null;
         if (is_string($target)) {
             $className = $this->classNameOf($target);
 
-            return $className === null ? self::all() : $this->shapeOf(schema: $this->wireSchemaOf($className), depth: $depth + 1);
+            // An object reaching through a class is one that class reads.
+            return ['free' => false] + ($className === null ? self::unknown() : $this->shapeOf(schema: $this->wireSchemaOf($className), depth: $depth + 1));
         }
 
         $shape = self::all();
+        // An object only a schema that says nothing of its keys lets through is any object; one whose keys
+        // it describes is the object a class built from it reads.
+        $shape['free'] = array_intersect_key($schema, self::OBJECT_KEYWORDS) === [];
         $type = $schema['type'] ?? null;
         if (is_string($type) || is_array($type)) {
             $types = is_string($type) ? [$type] : array_values(array_filter($type, is_string(...)));
@@ -381,6 +427,7 @@ final class TypeSoundness
         foreach (['enum' => $schema['enum'] ?? null, 'const' => array_key_exists('const', $schema) ? [$schema['const']] : null] as $values) {
             if (is_array($values)) {
                 $shape['kinds'] = SchemaKinds::intersect($shape['kinds'], SchemaKinds::ofValues($values));
+                $shape['enum'] = self::intersectValues($shape['enum'], self::listedByKind(array_values($values)));
             }
         }
         if (array_key_exists('prefixItems', $schema) && is_array($schema['prefixItems'])) {
@@ -493,7 +540,17 @@ final class TypeSoundness
      */
     private static function all(): array
     {
-        return ['kinds' => SchemaKinds::ALL, 'items' => null, 'values' => null];
+        return ['kinds' => SchemaKinds::ALL, 'items' => null, 'values' => null, 'enum' => [], 'free' => true];
+    }
+
+    /**
+     * A node this pass does not read (too deep, a `$defs` cycle): any value, an object of it trusted.
+     *
+     * @return ValueShape
+     */
+    private static function unknown(): array
+    {
+        return ['free' => false] + self::all();
     }
 
     /**
@@ -501,7 +558,7 @@ final class TypeSoundness
      */
     private static function none(): array
     {
-        return ['kinds' => [], 'items' => null, 'values' => null];
+        return ['kinds' => [], 'items' => null, 'values' => null, 'enum' => array_fill_keys(SchemaKinds::ALL, []), 'free' => false];
     }
 
     /**
@@ -527,7 +584,44 @@ final class TypeSoundness
             'kinds' => SchemaKinds::intersect($left['kinds'], $right['kinds']),
             'items' => $left['items'] === null ? $right['items'] : ($right['items'] === null ? $left['items'] : self::intersect(self::shapeOrAll($left['items']), self::shapeOrAll($right['items']))),
             'values' => $left['values'] === null ? $right['values'] : ($right['values'] === null ? $left['values'] : self::intersect(self::shapeOrAll($left['values']), self::shapeOrAll($right['values']))),
+            'enum' => self::intersectValues($left['enum'], $right['enum']),
+            'free' => $left['free'] && $right['free'],
         ];
+    }
+
+    /**
+     * The values of each kind both sides list; a kind a side does not list is any value of it.
+     *
+     * @param array<string, list<mixed>> $left
+     * @param array<string, list<mixed>> $right
+     * @return array<string, list<mixed>>
+     */
+    private static function intersectValues(array $left, array $right): array
+    {
+        $listed = $left + $right;
+        foreach (array_intersect_key($left, $right) as $kind => $values) {
+            $listed[$kind] = array_values(array_filter($values, static fn(mixed $value): bool => in_array($value, $right[$kind], true)));
+        }
+
+        return $listed;
+    }
+
+    /**
+     * The listed values, by every kind they count as; a kind no value is of lists none.
+     *
+     * @param list<mixed> $values
+     * @return array<string, list<mixed>>
+     */
+    private static function listedByKind(array $values): array
+    {
+        $listed = array_fill_keys(SchemaKinds::ALL, []);
+        foreach ($values as $value) {
+            foreach (SchemaKinds::ofValues([$value]) as $kind) {
+                $listed[$kind][] = $value;
+            }
+        }
+
+        return $listed;
     }
 
     /**
@@ -544,7 +638,33 @@ final class TypeSoundness
             'kinds' => array_values(array_filter(SchemaKinds::ALL, static fn(string $kind): bool => in_array($kind, $left['kinds'], true) || in_array($kind, $right['kinds'], true))),
             'items' => self::unionPart(left: $left, right: $right, part: 'items', kind: 'array'),
             'values' => self::unionPart(left: $left, right: $right, part: 'values', kind: 'object'),
+            'enum' => self::unionValues($left, $right),
+            'free' => in_array('object', $left['kinds'], true) && $left['free'] || in_array('object', $right['kinds'], true) && $right['free'],
         ];
+    }
+
+    /**
+     * The values of each kind either side lists: a side that admits no value of the kind adds none, one that
+     * admits any value of it lists them all.
+     *
+     * @param ValueShape $left
+     * @param ValueShape $right
+     * @return array<string, list<mixed>>
+     */
+    private static function unionValues(array $left, array $right): array
+    {
+        $listed = [];
+        foreach (SchemaKinds::ALL as $kind) {
+            $leftCounts = in_array($kind, $left['kinds'], true);
+            $rightCounts = in_array($kind, $right['kinds'], true);
+            $leftValues = $leftCounts ? $left['enum'][$kind] ?? null : [];
+            $rightValues = $rightCounts ? $right['enum'][$kind] ?? null : [];
+            if ($leftValues !== null && $rightValues !== null) {
+                $listed[$kind] = [...$leftValues, ...$rightValues];
+            }
+        }
+
+        return $listed;
     }
 
     /**

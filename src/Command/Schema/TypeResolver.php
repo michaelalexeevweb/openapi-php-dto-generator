@@ -786,7 +786,7 @@ final class TypeResolver
             $type = $this->enums->resolveEnumBackingType($propertySchema);
             /** @var array<int, string|int> $values */
             $values = $this->enums->enumClassSpelling($propertySchema)['enum'];
-            $this->enums->registerEnum(
+            $enumName = $this->enums->registerSynthesizedEnum(
                 enumName: $enumName,
                 type: $type,
                 values: $values,
@@ -943,7 +943,7 @@ final class TypeResolver
                     $enumType = $this->enums->resolveEnumBackingType($items);
                     /** @var array<int, string|int> $values */
                     $values = $this->enums->enumClassSpelling($items)['enum'];
-                    $this->enums->registerEnum(
+                    $enumName = $this->enums->registerSynthesizedEnum(
                         enumName: $enumName,
                         type: $enumType,
                         values: $values,

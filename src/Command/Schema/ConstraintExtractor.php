@@ -313,7 +313,7 @@ final class ConstraintExtractor
         foreach (array_values(is_array($target[$unionKeyword] ?? null) ? $target[$unionKeyword] : []) as $index => $variant) {
             $names = is_array($variant) && !array_key_exists('$ref', $variant) ? $this->unions->undeclaredRequiredNames($variant) : [];
             if ($names !== []) {
-                $undeclaredByMember[$interface . ($unionKeyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1)] = $names;
+                $undeclaredByMember[InheritanceModel::inlineUnionMemberClassName(ownerClassName: $interface, keyword: $unionKeyword, index: $index)] = $names;
             }
             if (is_array($variant) && is_string($variant['$ref'] ?? null) && $this->schemaClassifier->honoursNullable($variant)) {
                 $nullableMembers[] = $this->registry->schemaRefToClassName($variant['$ref'], $this->shapes->getSchemaSourceFile($interface) ?? $this->run->rootSpecFile);

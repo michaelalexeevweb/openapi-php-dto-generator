@@ -220,6 +220,43 @@ final class EnumRegistry
     }
 
     /**
+     * Registers an enum the generator names itself (a property's, an item's) under the first free name:
+     * `$enumName`, else `$enumName` 2, 3, … — a name a class or a different enum already holds is taken
+     * by that one, and the same enum under it is this one.
+     *
+     * @param array<int, string|int> $values
+     * @param array<int, string>|null $varnames
+     * @param array<int, ?string>|null $descriptions
+     * @return string the name it is registered under
+     */
+    public function registerSynthesizedEnum(
+        string $enumName,
+        string $type,
+        array $values,
+        ?string $sourceFile,
+        ?array $varnames = null,
+        ?array $descriptions = null,
+    ): string {
+        $distinct = [];
+        foreach ($values as $value) {
+            $distinct[(is_int($value) ? 'i:' : 's:') . $value] = $value;
+        }
+        $distinct = array_values($distinct);
+        $candidate = $enumName;
+        $suffix = 1;
+        while (
+            array_key_exists($candidate, $this->run->dtoSchemas)
+            || array_key_exists($candidate, $this->run->enumSchemas) && ($this->run->enumSchemas[$candidate]['type'] !== $type || $this->run->enumSchemas[$candidate]['values'] !== $distinct)
+        ) {
+            $suffix++;
+            $candidate = $enumName . $suffix;
+        }
+        $this->registerEnum(enumName: $candidate, type: $type, values: $values, sourceFile: $sourceFile, varnames: $varnames, descriptions: $descriptions);
+
+        return $candidate;
+    }
+
+    /**
      * @param array<int, string|int> $values
      * @param array<int, string>|null $varnames mapped positionally onto $values (x-enum-varnames)
      * @param array<int, ?string>|null $descriptions mapped positionally onto $values (x-enum-descriptions)

@@ -718,7 +718,7 @@ final class InheritanceModel
                 (array_key_exists('oneOf', $variant) && is_array($variant['oneOf']))
                 || (array_key_exists('anyOf', $variant) && is_array($variant['anyOf']))
             ) {
-                $nestedUnionName = $this->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
+                $nestedUnionName = self::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
                 $this->registry->registerSchema(
                     className: $nestedUnionName,
                     schemaDefinition: $variant,
@@ -735,7 +735,7 @@ final class InheritanceModel
                 continue;
             }
 
-            $variantClassName = $this->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
+            $variantClassName = self::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
             $this->registry->registerSchema(
                 className: $variantClassName,
                 schemaDefinition: $variant,
@@ -910,11 +910,12 @@ final class InheritanceModel
     /**
      * The class `collectUnionTypes()` registers an inline branch of a union under — an object, an
      * `allOf` object or a nested union: the owner's name, `OneOf` / `AnyOf`, and the branch's 1-based
-     * position (`RedAnyOf2`).
+     * position (`RedAnyOf2`) — normalized as a component name is, since the members are named by a
+     * `$ref` to it: `S` + `OneOf1` is `SoneOf1`, the class such a reference names.
      */
-    public function inlineUnionMemberClassName(string $ownerClassName, string $keyword, int $index): string
+    public static function inlineUnionMemberClassName(string $ownerClassName, string $keyword, int $index): string
     {
-        return $ownerClassName . ($keyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1);
+        return SchemaNames::normalizeClassName($ownerClassName . ($keyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1));
     }
 
     /**

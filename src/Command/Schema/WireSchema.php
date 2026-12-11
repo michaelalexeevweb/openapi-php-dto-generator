@@ -592,17 +592,21 @@ final class WireSchema
                 }
             }
         }
-        // An `allOf` takes null when every member does and nothing beside it pins a type: an annotated
-        // reference, `{description: …, allOf: [<the reference>]}`, is the reference.
+        // An `allOf` takes null when a member does, every other member does or pins no type (`if`, `not`,
+        // bounds), and nothing beside it pins one: an annotated reference, `{description: …, allOf:
+        // [<the reference>]}`, is the reference.
         $members = $schema['allOf'] ?? null;
         if (is_array($members) && $members !== [] && !array_key_exists('type', $schema) && !array_key_exists('enum', $schema) && !array_key_exists('const', $schema)) {
+            $named = false;
             foreach ($members as $member) {
-                if (!self::admitsNull($member)) {
+                if (self::admitsNull($member)) {
+                    $named = true;
+                } elseif (!is_array($member) || array_intersect_key($member, SchemaClassifier::TYPE_PINNING_KEYWORDS) !== []) {
                     return false;
                 }
             }
 
-            return true;
+            return $named;
         }
 
         return false;
@@ -668,16 +672,21 @@ final class WireSchema
         if (!is_array($members) || !array_is_list($members)) {
             return $schema;
         }
+        // A 3.0 nullable member (`{$ref, nullable: true}`, as the normalizer writes it `{allOf: [{$ref}],
+        // nullable: true}`) is that object or null, no parent: the class is not built from it, so the names
+        // it declares are not the class's own.
+        $isNullable = fn(mixed $member): bool => is_array($member) && ($member['nullable'] ?? false) === true && $this->schemaClassifier->honoursNullable($member);
+        $isParent = static fn(mixed $member): bool => is_array($member) && is_string($member['$ref'] ?? null) && !$isNullable($member);
         $namesByMember = [];
         foreach ($members as $index => $member) {
-            $namesByMember[$index] = $this->declaredNames(schema: $member, sourceFile: $sourceFile, visited: []);
+            $namesByMember[$index] = $isNullable($member) ? [] : $this->declaredNames(schema: $member, sourceFile: $sourceFile, visited: []);
         }
         // On the object itself, where it extends a parent (a `$ref` member): the class is built from every
         // member, so what any of them declares is its own. With no parent, JSON Schema's reading stands — the
         // keys an inline member declares are additional to the object's own `properties`.
         $extendsAParent = false;
         foreach ($members as $member) {
-            $extendsAParent = $extendsAParent || (is_array($member) && is_string($member['$ref'] ?? null));
+            $extendsAParent = $extendsAParent || $isParent($member);
         }
         if ($extendsAParent && array_key_exists('additionalProperties', $schema) && $schema['additionalProperties'] !== true) {
             $schema = self::withNamesAdmitted($schema, array_merge(...array_values($namesByMember)));

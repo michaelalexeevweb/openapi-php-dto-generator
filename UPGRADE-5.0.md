@@ -273,10 +273,17 @@ The wire schema still checks the value. In practice:
   holds objects only (README.support-matrix). The same schema written inline means what JSON Schema says,
   so an inline `allOf` of such members is `mixed` now, no longer a class: `{allOf: [{maxItems: 3}],
   unevaluatedProperties: false}` accepts `[]`.
+- **A typed property also widens** where an `enum` member stands beside a branch that admits other values
+  of its type, where a class stands for a union with a free-form branch (`true`, `{type: object}`), and
+  where a union interface lists a member that is not written (a nested union of a string and an object).
 - **A class name the generator makes up may get a number.** When two different inline schemas would get
-  the same class name, the second one is called `…2`. Examples: the item classes of two array members of
-  one union (`OwnerPropItem`, `OwnerPropItem2`), or one property that two `allOf` members declare as
-  different inline objects. In 4.x generation stopped with "DTO schema name collision".
+  the same class or enum name, the second one is called `…2`. Examples: the item classes of two array
+  members of one union (`OwnerPropItem`, `OwnerPropItem2`), an item class and an item enum of two such
+  members, or one property that two `allOf` members declare as different inline objects. In 4.x
+  generation stopped with "DTO schema name collision" or "Enum/DTO name collision".
+- **A one-letter union component generates.** The classes for the inline members of `K: {oneOf: […]}` are
+  `KoneOf1`, `KoneOf2`, the names a reference to them resolves to. In 4.x generation stopped with
+  "Unresolvable reference".
 - **A union interface is built as the member the value fits.** The member is picked from all the classes
   the interface lists, not only those the property names. `{"a": 1}` for `oneOf: [{type: object},
   {properties: {a: {type: string}}}]` is built as the first member; in 4.x it was refused.
@@ -287,6 +294,8 @@ The wire schema still checks the value. In practice:
   {type: number, nullable: true}]` the `oneOf` still refuses `null`. So do `{allOf: [{type: string,
   nullable: true}, {$ref: Fox, nullable: true}]}` items. In 4.x a folding step spread the `nullable` over
   the whole schema and `null` passed.
+- **A component `allOf` takes null** when one member admits it and the others pin no type (`if`, `not`,
+  bounds): `{allOf: [{type: [object, null]}, {if: …, else: …}]}`. In 4.x it was read as an object only.
 - **`{anyOf: [{$ref: Count}, {type: "null"}], type: integer}` refuses `null`**, as its `type` says. The
   same holds below a list's `items`.
 - **"X or null" is judged as two branches.** For the 3.1 pair `oneOf: [{type: null}, X]`, null takes the
@@ -300,6 +309,11 @@ The wire schema still checks the value. In practice:
 - **A concrete discriminated base is built as the subtype its tag names.** If a class that is itself an
   object (not abstract) carries a `discriminator`, it is built as the mapped subtype, the same way an
   abstract base is. 4.x built the base and lost the subtype's own fields.
+- **A 3.0 `{$ref, nullable: true}` member of an `allOf` is no parent.** The class is not built from it, so
+  a sibling member with `additionalProperties: false` no longer takes its property names:
+  `allOf: [{properties: {lid}, additionalProperties: false}, {$ref: Fox, nullable: true}]` refuses Fox's
+  keys, as JSON Schema and the 3.1 spelling do. A plain `$ref` member is still a parent and lends its names
+  (README.support-matrix).
 - **`readOnly` properties stay in `required` for responses.** A request may leave a `readOnly` property
   out. A response must still write it if the schema requires it, and `DtoNormalizer::validate()` now
   checks that.
