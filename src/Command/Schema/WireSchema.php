@@ -471,7 +471,7 @@ final class WireSchema
             // A target that takes null by its own type decides about null itself: the normalizer marks a
             // reference to such a component as "or null", but the component may still refuse it (a
             // 3.1 `type: [object, "null"]` beside an `allOf` of objects does).
-            $targetDecidesNull = self::admitsNull($target) || (is_array($target) && ($target['x-php-nullable'] ?? false) === true);
+            $targetDecidesNull = self::admitsNull(schema: $target, judgedByNot: false) || (is_array($target) && ($target['x-php-nullable'] ?? false) === true);
             $nullableReference = $nullableReference && !$targetDecidesNull;
             if (($node[SchemaNormalizer::HONOURED_NULLABLE] ?? null) === true && !$targetDecidesNull) {
                 $target = ['anyOf' => [['type' => 'null'], $target]];
@@ -533,12 +533,12 @@ final class WireSchema
         if (!is_array($schema)) {
             return false;
         }
-        // What stands beside still judges null: a `type` without it, or a `not` that may match it.
+        // What stands beside still judges null: a `type` without it, or a `not` whose schema takes it.
         $types = $schema['type'] ?? null;
         if ($types !== null && !in_array('null', is_array($types) ? $types : [$types], true)) {
             return false;
         }
-        if (array_key_exists('not', $schema) && in_array('null', SchemaKinds::admitted(schema: $schema['not'], convention: false), true)) {
+        if (array_key_exists('not', $schema) && self::admitsNull($schema['not'])) {
             return false;
         }
         if (($schema['x-php-nullable'] ?? false) === true) {
@@ -579,12 +579,17 @@ final class WireSchema
      * Whether a resolved subschema takes null by itself: a `type` naming it, an `enum` listing it, a null
      * branch of its union.
      */
-    private static function admitsNull(mixed $schema): bool
+    private static function admitsNull(mixed $schema, bool $judgedByNot = true): bool
     {
         if ($schema === true) {
             return true;
         }
         if (!is_array($schema)) {
+            return false;
+        }
+        // A `not` whose schema takes null refuses it, whatever else says null — unless the question is whether
+        // the schema speaks of null itself (`$judgedByNot` false), as a reference's target does.
+        if ($judgedByNot && array_key_exists('not', $schema) && self::admitsNull($schema['not'])) {
             return false;
         }
         if (($schema['x-php-admits-null'] ?? false) === true) {

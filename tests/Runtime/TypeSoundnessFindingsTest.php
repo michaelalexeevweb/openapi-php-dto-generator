@@ -232,6 +232,28 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertRejected(class: $class, body: '{"tint":null}', message: 'tint');
     }
 
+    /** A `not` naming an object, or refusing null itself, leaves a 3.0 `nullable` branch taking null. */
+    public function testANullableBranchWhoseNotTakesNoNullStillTakesIt(): void
+    {
+        $class = $this->generate(
+            properties: [
+                'tint' => ['oneOf' => [
+                    ['type' => 'integer', 'nullable' => true, 'not' => ['$ref' => '#/components/schemas/Fox']],
+                    ['type' => 'number', 'nullable' => true, 'maximum' => 5, 'exclusiveMaximum' => true],
+                ]],
+                'hue' => ['oneOf' => [
+                    ['type' => 'integer', 'nullable' => true, 'minimum' => 0],
+                    ['type' => 'integer', 'nullable' => true, 'not' => ['type' => 'object', 'nullable' => true, 'not' => ['type' => 'integer', 'nullable' => true]]],
+                ]],
+            ],
+            components: ['Fox' => ['type' => 'object', 'required' => ['paw'], 'properties' => ['paw' => ['type' => 'integer']]]],
+        );
+
+        $dto = $this->deserialize(class: $class, body: '{"tint":null,"hue":null}');
+        $this->assertNull($dto->getTint());
+        $this->assertNull($dto->getHue());
+    }
+
     /** A map whose pattern values are strings is not typed by the lists `additionalProperties` names. */
     public function testAPatternValueStringIsNotTypedAsTheAdditionalList(): void
     {
