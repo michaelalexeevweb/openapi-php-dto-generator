@@ -301,26 +301,6 @@ final class VersionSpellingSoakTest extends TestCase
     }
 
     /**
-     * Whether the modelled schema takes null through a 3.0 `nullable`: on itself, through a union member, or
-     * through every member of an `allOf` (`WireSchema::admitsNullAsNullable()`).
-     *
-     * @param array<string, mixed> $model
-     */
-    private static function takesNullThroughNullable(array $model): bool
-    {
-        if ((bool)($model['nullable'] ?? false)) {
-            return true;
-        }
-        $members = is_array($model['members'] ?? null) ? $model['members'] : [];
-
-        return match ($model['kind']) {
-            'anyOf', 'oneOf' => array_filter($members, self::takesNullThroughNullable(...)) !== [],
-            'allOf' => $members !== [] && array_filter($members, static fn(array $member): bool => !self::takesNullThroughNullable($member)) === [],
-            default => false,
-        };
-    }
-
-    /**
      * Whether a branch takes null through `nullable` and in fact — its `not`, its `type` still judge null,
      * as the generator reads it ({@see NullStance}).
      *
@@ -328,11 +308,11 @@ final class VersionSpellingSoakTest extends TestCase
      */
     private static function takesNullAsNullable(array $model): bool
     {
-        return self::takesNullThroughNullable($model) && NullStance::of(
+        return NullStance::takesNullThroughNullable(
             schema: self::render(model: $model, version: '3.0'),
             target: static fn(string $ref): ?array => self::HELPERS[substr($ref, strlen(SoakHarness::REF_PREFIX))] ?? null,
             honoursNullable: static fn(array $node): bool => ($node['nullable'] ?? null) === true,
-        ) === true;
+        );
     }
 
     /**

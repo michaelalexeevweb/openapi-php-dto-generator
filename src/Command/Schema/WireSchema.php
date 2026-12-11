@@ -531,36 +531,7 @@ final class WireSchema
      */
     private static function admitsNullAsNullable(mixed $schema): bool
     {
-        return self::marksNullable($schema) && NullStance::of(schema: $schema) === true;
-    }
-
-    private static function marksNullable(mixed $schema): bool
-    {
-        if (!is_array($schema)) {
-            return false;
-        }
-        if (($schema['x-php-nullable'] ?? false) === true) {
-            return true;
-        }
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
-                if (self::marksNullable($branch)) {
-                    return true;
-                }
-            }
-        }
-        $members = $schema['allOf'] ?? null;
-        if (is_array($members) && $members !== [] && !array_key_exists('type', $schema)) {
-            foreach ($members as $member) {
-                if (!self::marksNullable($member)) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return false;
+        return NullStance::takesNullThroughNullable(schema: $schema);
     }
 
     /**

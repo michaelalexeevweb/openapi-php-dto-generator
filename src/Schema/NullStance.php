@@ -113,9 +113,7 @@ final class NullStance
                 // (README.validation) — marked `x-php-nullable` in a wire schema.
                 $throughNullable = 0;
                 foreach ($oneOf as $index => $branch) {
-                    $marked = is_array($branch) && (($branch['x-php-nullable'] ?? false) === true
-                        || $honoursNullable !== null && $honoursNullable($branch));
-                    $throughNullable += $marked && $branchStances[$index] === true ? 1 : 0;
+                    $throughNullable += $branchStances[$index] === true && self::marksNullable(schema: $branch, honoursNullable: $honoursNullable) ? 1 : 0;
                 }
                 $stances[] = $throughNullable >= 2 ? true : self::exactlyOne($branchStances);
             }
@@ -138,6 +136,54 @@ final class NullStance
         }
 
         return self::all($stances);
+    }
+
+    /**
+     * Whether the schema takes null through OpenAPI's `nullable` and in fact: the mark at its top, on a
+     * branch of its union, or on every member of its `allOf` — and nothing beside refusing it.
+     *
+     * @param (Closure(string): (array<array-key, mixed>|bool|null))|null $target
+     * @param (Closure(array<array-key, mixed>): bool)|null $honoursNullable
+     */
+    public static function takesNullThroughNullable(mixed $schema, ?Closure $target = null, ?Closure $honoursNullable = null): bool
+    {
+        return self::marksNullable(schema: $schema, honoursNullable: $honoursNullable)
+            && self::of(schema: $schema, target: $target, honoursNullable: $honoursNullable) === true;
+    }
+
+    /**
+     * Whether `nullable` (`x-php-nullable` in a wire schema) stands at the schema's top, on a branch of its
+     * union, or on every member of its `allOf`.
+     *
+     * @param (Closure(array<array-key, mixed>): bool)|null $honoursNullable
+     */
+    private static function marksNullable(mixed $schema, ?Closure $honoursNullable, int $depth = 0): bool
+    {
+        if (!is_array($schema) || $depth > SchemaKinds::MAX_DEPTH) {
+            return false;
+        }
+        if (($schema['x-php-nullable'] ?? false) === true || $honoursNullable !== null && $honoursNullable($schema)) {
+            return true;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
+                if (self::marksNullable(schema: $branch, honoursNullable: $honoursNullable, depth: $depth + 1)) {
+                    return true;
+                }
+            }
+        }
+        $members = $schema['allOf'] ?? null;
+        if (is_array($members) && $members !== [] && !array_key_exists('type', $schema)) {
+            foreach ($members as $member) {
+                if (!self::marksNullable(schema: $member, honoursNullable: $honoursNullable, depth: $depth + 1)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
