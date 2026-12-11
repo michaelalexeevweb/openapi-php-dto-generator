@@ -533,6 +533,14 @@ final class WireSchema
         if (!is_array($schema)) {
             return false;
         }
+        // What stands beside still judges null: a `type` without it, or a `not` that may match it.
+        $types = $schema['type'] ?? null;
+        if ($types !== null && !in_array('null', is_array($types) ? $types : [$types], true)) {
+            return false;
+        }
+        if (array_key_exists('not', $schema) && in_array('null', SchemaKinds::admitted(schema: $schema['not'], convention: false), true)) {
+            return false;
+        }
         if (($schema['x-php-nullable'] ?? false) === true) {
             return true;
         }

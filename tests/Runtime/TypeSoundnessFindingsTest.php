@@ -216,6 +216,53 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertSame('teal', $this->deserialize(class: $class, body: '{"stamp":"teal"}')->getStamp());
     }
 
+    /** A 3.0 `nullable` branch whose `not` refuses null is no match for null, and lends `oneOf` none. */
+    public function testANullableBranchWhoseNotRefusesNullDoesNotTakeIt(): void
+    {
+        $class = $this->generate(properties: [
+            'tint' => ['oneOf' => [
+                ['type' => 'string', 'nullable' => true, 'not' => ['type' => 'integer', 'nullable' => true, 'maximum' => 4]],
+                ['allOf' => [
+                    ['anyOf' => [['type' => 'number', 'nullable' => true], ['type' => 'string', 'nullable' => true]]],
+                    ['type' => 'integer', 'minimum' => 1, 'maximum' => 5, 'exclusiveMaximum' => true],
+                ]],
+            ]],
+        ]);
+
+        $this->assertRejected(class: $class, body: '{"tint":null}', message: 'tint');
+    }
+
+    /** A map whose pattern values are strings is not typed by the lists `additionalProperties` names. */
+    public function testAPatternValueStringIsNotTypedAsTheAdditionalList(): void
+    {
+        $class = $this->generate(properties: [
+            'shelf' => [
+                'type' => ['object', 'null'],
+                'patternProperties' => ['^x' => ['const' => 'a']],
+                'additionalProperties' => ['not' => ['not' => ['enum' => [1]], 'type' => ['string', 'null']], 'type' => 'array'],
+            ],
+        ], openapi: '3.1.0');
+
+        $this->assertSame(['x1' => 'a'], (array)$this->deserialize(class: $class, body: '{"shelf":{"x1":"a"}}')->getShelf());
+    }
+
+    /** Keys said beside a union with a `true` branch make no class of their own: any object reaches. */
+    public function testObjectKeysBesideAFreeUnionDoNotNarrowToTheBranchClass(): void
+    {
+        $class = $this->generate(properties: [
+            'plate' => [
+                'anyOf' => [
+                    ['type' => 'object', 'properties' => ['rim' => ['type' => ['object', 'null'], 'properties' => ['hue' => ['type' => 'null']], 'minProperties' => 2]], 'required' => ['rim'], 'minProperties' => 1],
+                    true,
+                ],
+                'type' => 'object',
+                'unevaluatedProperties' => false,
+            ],
+        ], openapi: '3.1.0');
+
+        $this->assertNotNull($this->deserialize(class: $class, body: '{"plate":{}}'));
+    }
+
     /** Two branches naming their item alike, one a class, one an enum: the second takes the next name. */
     public function testAnItemClassAndAnItemEnumOfOneNameBothGenerate(): void
     {

@@ -255,7 +255,8 @@ final class TypeSoundness
      */
     private function memberHoldsStrings(string $member, array $strings): bool
     {
-        $name = ltrim($member, '\\');
+        $open = strpos($member, '<');
+        $name = ltrim($open === false ? $member : substr($member, 0, $open), '\\');
         if ($name === 'string' || $this->isUnknownClass($name)) {
             return true;
         }
@@ -463,8 +464,11 @@ final class TypeSoundness
 
         $shape = self::all();
         // An object only a schema that says nothing of its keys lets through is any object; one whose keys
-        // it describes is the object a class built from it reads.
-        $shape['free'] = array_intersect_key($schema, self::OBJECT_KEYWORDS) === [];
+        // it describes is the object a class built from it reads. Beside a union the class is a branch's,
+        // and the keys said here are no class of their own: the branches decide.
+        $shape['free'] = array_intersect_key($schema, self::OBJECT_KEYWORDS) === []
+            || is_array($schema['anyOf'] ?? null) && $schema['anyOf'] !== []
+            || is_array($schema['oneOf'] ?? null) && $schema['oneOf'] !== [];
         $shape['strings'] = [[
             // The formats a string is read as a date in (`PropertyDetails::mapStringFormatType()`).
             'dates' => in_array($schema['format'] ?? null, ['date', 'date-time', 'datetime'], true),
