@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
+use OpenapiPhpDtoGenerator\Schema\NullStance;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -320,6 +321,21 @@ final class VersionSpellingSoakTest extends TestCase
     }
 
     /**
+     * Whether a branch takes null through `nullable` and in fact — its `not`, its `type` still judge null,
+     * as the generator reads it ({@see NullStance}).
+     *
+     * @param array<string, mixed> $model
+     */
+    private static function takesNullAsNullable(array $model): bool
+    {
+        return self::takesNullThroughNullable($model) && NullStance::of(
+            schema: self::render(model: $model, version: '3.0'),
+            target: static fn(string $ref): ?array => self::HELPERS[substr($ref, strlen(SoakHarness::REF_PREFIX))] ?? null,
+            honoursNullable: static fn(array $node): bool => ($node['nullable'] ?? null) === true,
+        ) === true;
+    }
+
+    /**
      * The model as the given OpenAPI version spells it.
      *
      * @param array<string, mixed> $model
@@ -342,7 +358,7 @@ final class VersionSpellingSoakTest extends TestCase
             $members = array_map(static fn(array $member): array => self::render(model: $member, version: $version), $model['members']);
             // In 3.0 null is ONE match of a `oneOf`, however many of its branches take it through `nullable`
             // (README.validation); 3.1 says the same thing as "null, or one of these".
-            if ($kind === 'oneOf' && !$older && count(array_filter($model['members'], self::takesNullThroughNullable(...))) >= 2) {
+            if ($kind === 'oneOf' && !$older && count(array_filter($model['members'], self::takesNullAsNullable(...))) >= 2) {
                 return ['anyOf' => [['type' => 'null'], ['oneOf' => $members]]];
             }
 
