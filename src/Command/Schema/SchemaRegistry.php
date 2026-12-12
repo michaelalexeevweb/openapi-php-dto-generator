@@ -538,6 +538,20 @@ final class SchemaRegistry
     }
 
     /**
+     * Whether a class is written for the schema registered under `$className`: an alias of another component,
+     * of a list or of a scalar is a value its references resolve to, and gets no class of its own.
+     */
+    public function writesAClass(string $className): bool
+    {
+        $schema = $this->run->dtoSchemas[$className] ?? null;
+
+        return is_array($schema)
+            && !$this->isAliasComponent($schema)
+            && !$this->isArrayAliasComponent($schema)
+            && !$this->isScalarAliasSchema($schema);
+    }
+
+    /**
      * A schema that describes a scalar VALUE rather than an object: a plain top-level scalar `type`
      * and no object shape. A backed-enum schema is excluded — it has a generated class of its own —
      * and so is anything carrying `properties` or a composition keyword, which would make the

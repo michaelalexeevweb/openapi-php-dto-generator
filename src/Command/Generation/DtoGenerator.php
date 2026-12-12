@@ -1062,11 +1062,7 @@ final class DtoGenerator
             // against the document that declares it — whether it is an alias at all included.
             $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
-                if (
-                    $this->registry->isAliasComponent($schemaDefinition)
-                    || $this->registry->isArrayAliasComponent($schemaDefinition)
-                    || $this->registry->isScalarAliasSchema($schemaDefinition)
-                ) {
+                if (!$this->registry->writesAClass($className)) {
                     continue;
                 }
                 $analysedClasses[$className] = $this->types->analyzeSchema(className: $className, schemaDefinition: $schemaDefinition);

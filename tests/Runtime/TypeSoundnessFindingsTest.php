@@ -405,6 +405,27 @@ final class TypeSoundnessFindingsTest extends TestCase
         $this->assertSame(['dial' => 'x'], $this->deserialize(class: $class, body: '{"knob":{"dial":"x"}}')->getKnob()?->toArray());
     }
 
+    /** A class never extends a component no class is written for: a scalar `$ref` in an `allOf` is merged. */
+    public function testAnItemClassDoesNotExtendAScalarComponent(): void
+    {
+        $class = $this->generate(
+            properties: ['tray' => ['$ref' => '#/components/schemas/Shelf']],
+            components: [
+                'Hue' => ['type' => 'string', 'enum' => ['red', 'teal']],
+                'Count' => ['type' => 'integer', 'maximum' => 5],
+                'Shelf' => ['allOf' => [
+                    ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['rim' => ['type' => 'integer']]]],
+                    ['type' => 'array', 'items' => ['allOf' => [['$ref' => '#/components/schemas/Hue', 'nullable' => true], ['$ref' => '#/components/schemas/Count']]]],
+                ]],
+            ],
+        );
+
+        $this->assertSame([], $this->deserialize(class: $class, body: '{"tray":[]}')->getTray());
+        $item = (new ReflectionClass($class))->getNamespaceName() . '\ProbeTrayItem';
+        $this->assertTrue(class_exists($item));
+        $this->assertFalse((new ReflectionClass($item))->getParentClass());
+    }
+
     /**
      * Of two members that hold the same keys, the one built is one the value passed through: a map of objects
      * that holds `rim` refuses the list `[1]`, the member that declares `rim` a list takes it.

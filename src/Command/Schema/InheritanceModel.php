@@ -87,8 +87,14 @@ final class InheritanceModel
      */
     public function singleRefParent(array $refClassNames): ?string
     {
-        // Nor can it extend an enum: `allOf: [$ref Hue, {type: integer}]` names a value, merged like any other.
-        if (count($refClassNames) !== 1 || $this->rendersAsUnionInterface($refClassNames[0]) || array_key_exists($refClassNames[0], $this->run->enumSchemas)) {
+        // Nor can it extend a value — an enum, a scalar component — no class is written for: `allOf: [$ref Hue,
+        // {type: integer}]` names a value, merged like any other.
+        if (
+            count($refClassNames) !== 1
+            || $this->rendersAsUnionInterface($refClassNames[0])
+            || array_key_exists($refClassNames[0], $this->run->enumSchemas)
+            || !$this->registry->writesAClass($refClassNames[0])
+        ) {
             return null;
         }
 
