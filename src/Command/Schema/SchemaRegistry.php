@@ -64,7 +64,7 @@ final class SchemaRegistry
                 if (!SchemaBranches::isAnnotatedReference($this->schemaClassifier, $branch)) {
                     continue;
                 }
-                if ($this->arrayAliasAllowsNull($branch['$ref']) || $this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($branch['$ref']) ?? [])) {
+                if ($this->schemaClassifier->referenceAdmitsNull($branch['$ref'])) {
                     return true;
                 }
             }
@@ -233,7 +233,7 @@ final class SchemaRegistry
                 return true;
             }
             /** @var array<string, mixed> $branch */
-            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch) || ($branch['type'] ?? null) === ['null']) {
+            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch)) {
                 continue;
             }
             // An object the union holds as the decoded array — no properties of its own, only keys it

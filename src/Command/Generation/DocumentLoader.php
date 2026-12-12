@@ -292,7 +292,7 @@ final class DocumentLoader
                 return true;
             }
             $definition = $components[SchemaNames::componentNameInPointer($ref)] ?? null;
-            if (!is_array($definition) || $this->schemaClassifier->declaresNull($definition)) {
+            if (!is_array($definition) || $this->schemaClassifier->componentAdmitsNull($definition)) {
                 return true;
             }
         }

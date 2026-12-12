@@ -1206,7 +1206,10 @@ final class TypeResolver
                 ? $propertyName . ($keyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ((int)$index + 1)
                 : $propertyName;
 
-            if (($variant['type'] ?? null) === 'null') {
+            // The null schema, or the OpenAPI 3.0 idiom for "X or null" — a bare `{nullable: true}` branch (no
+            // type/$ref/composition): it just adds null to the union, instead of resolving to `mixed` and
+            // collapsing the whole union to mixed.
+            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $variant)) {
                 $nullable = true;
                 continue;
             }
@@ -1215,14 +1218,6 @@ final class TypeResolver
             // nothing: a class built from the object inside it stood for no value, and was taken for the
             // class of another branch.
             if (SchemaKinds::intersect($ownKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false)) === []) {
-                continue;
-            }
-
-            // OpenAPI 3.0 idiom for "X or null": a bare `{nullable: true}` branch (no type/$ref/
-            // composition) just adds null to the union. Treat it as the null branch instead of
-            // letting it resolve to `mixed` and collapse the whole union to mixed.
-            if ($this->schemaClassifier->honoursNullable($variant) && SchemaBranches::isNullOnlyBranch($variant)) {
-                $nullable = true;
                 continue;
             }
 
@@ -1235,7 +1230,7 @@ final class TypeResolver
             // the `{}` and read as not nullable, so Symfony's `NotNull` refused the null it allows.
             // Under `oneOf` the null matching twice is the `oneOf`'s to refuse, which it checks itself.
             if ($variantType === 'mixed') {
-                return ['mixed', $nullable || $this->unions->unionListsANullBranch($variants)];
+                return ['mixed', $nullable || SchemaBranches::listsANullBranch($this->schemaClassifier, $variants)];
             }
 
             if (str_contains($variantType, '<')) {

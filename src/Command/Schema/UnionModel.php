@@ -1279,22 +1279,6 @@ final class UnionModel
     }
 
     /**
-     * Whether a `oneOf`/`anyOf` branch list has a branch that is the null schema and nothing else.
-     *
-     * @param array<mixed> $branches
-     */
-    public function unionListsANullBranch(array $branches): bool
-    {
-        foreach ($branches as $branch) {
-            if (is_array($branch) && in_array($branch['type'] ?? null, ['null', ['null']], true) && count($branch) === 1) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Whether a union's branches already have one that accepts null, so it is not added twice.
      *
      * @param array<int, array<string, mixed>|bool> $branches

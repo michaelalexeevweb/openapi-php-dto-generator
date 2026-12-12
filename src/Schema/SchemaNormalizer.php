@@ -1377,7 +1377,7 @@ final class SchemaNormalizer
             }
         }
         // `oneOf` takes null only where X cannot: X admitting null too, the pair refuses it.
-        if (array_key_exists('nullable', $siblings) || ($pair['op'] === 'oneOf' && !$this->cannotBeNull(schema: $other, file: $this->currentFile, unions: true))) {
+        if (array_key_exists('nullable', $siblings) || ($pair['op'] === 'oneOf' && !$this->cannotBeNull(schema: $other))) {
             return null;
         }
 
@@ -1447,7 +1447,7 @@ final class SchemaNormalizer
         // Each member on its own: a keyword beside the union (`type: object`) refusing null says nothing
         // about a member that admits it, where `oneOf` and `anyOf` differ.
         foreach ($members as $member) {
-            if (!is_array($member) || !$this->cannotBeNull(schema: $member, file: $this->currentFile, unions: true)) {
+            if (!is_array($member) || !$this->cannotBeNull(schema: $member)) {
                 return false;
             }
         }
@@ -1861,7 +1861,7 @@ final class SchemaNormalizer
         $pair = $this->openApi30 ? null : $this->nullPair($schema);
         if ($pair !== null) {
             // The null member matches null alone, so where it stands decides nothing: it stands last.
-            $op = $pair['op'] === 'oneOf' && $this->cannotBeNull(schema: $pair['other'], file: $this->currentFile) ? 'anyOf' : $pair['op'];
+            $op = $pair['op'] === 'oneOf' && $this->cannotBeNull(schema: $pair['other']) ? 'anyOf' : $pair['op'];
             $renamed = [];
             foreach ($schema as $keyword => $value) {
                 $renamed[$keyword === $pair['op'] ? $op : $keyword] = $keyword === $pair['op'] ? [$pair['other'], ['type' => 'null']] : $value;
@@ -2253,76 +2253,29 @@ final class SchemaNormalizer
     }
 
     /**
-     * Whether no value of the schema is null: a non-null `type` (and no 3.0 `nullable`), an `enum` or
-     * `const` without null, an `allOf` member that cannot be null, or a `$ref` to such a schema — with
-     * `$unions`, also a union no member of which can be null.
+     * Whether no value of the schema is null — {@see NullStance}, the one answer: its `type`, `enum`, `const`,
+     * union, `allOf`, `not`, `if`, and a `$ref` by the component it names. A `nullable: true` (or the mark
+     * this normalizer leaves for it) says "or null" where 3.0 has it say so. False where it cannot be known.
      *
      * @param array<array-key, mixed> $schema
      */
-    private function cannotBeNull(array $schema, string $file = '', int $hops = 0, bool $unions = false): bool
+    private function cannotBeNull(array $schema): bool
     {
-        if ($hops > self::MAX_ALIAS_HOPS || ($schema['nullable'] ?? null) === true) {
-            return false;
-        }
-        $type = $schema['type'] ?? null;
-        if ((is_string($type) && $type !== 'null') || (is_array($type) && $type !== [] && !in_array('null', $type, true))) {
-            return true;
-        }
-        if ($this->refusesNull($schema)) {
-            return true;
-        }
-        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
-            if (is_array($member) && $this->cannotBeNull(schema: $member, file: $file, hops: $hops + 1, unions: $unions)) {
-                return true;
-            }
-        }
-        if ($unions) {
-            foreach (self::UNIONS as $keyword) {
-                $members = $schema[$keyword] ?? null;
-                if (!is_array($members) || $members === []) {
-                    continue;
-                }
-                // A union no member of which can be null cannot be null either.
-                $nullFree = true;
-                foreach ($members as $member) {
-                    $nullFree = $nullFree && is_array($member) && $this->cannotBeNull(schema: $member, file: $file, hops: $hops + 1, unions: true);
-                }
-                if ($nullFree) {
-                    return true;
-                }
-            }
-        }
-        $ref = $schema['$ref'] ?? null;
-        if (!is_string($ref)) {
-            return false;
-        }
-        $hash = strpos($ref, '#');
-        if ($hash === false || !str_starts_with(substr($ref, $hash), self::LOCAL_PREFIX)) {
-            return false;
-        }
-        $target = $hash === 0 ? $file : substr($ref, 0, $hash);
-        $name = substr($ref, $hash + strlen(self::LOCAL_PREFIX));
-        $body = $this->documents[$target]['components']['schemas'][$name] ?? null;
-
-        return is_array($body) && $this->cannotBeNull(schema: $body, file: $target, hops: $hops + 1, unions: $unions);
+        return NullStance::of(
+            schema: $schema,
+            target: $this->componentBody(...),
+            honoursNullable: static fn(array $node): bool => ($node['nullable'] ?? null) === true || ($node[self::HONOURED_NULLABLE] ?? null) === true,
+        ) === false;
     }
 
     /**
+     * Whether the schema's `enum` or `const` leaves null out.
+     *
      * @param array<array-key, mixed> $schema
      */
     private function refusesNull(array $schema): bool
     {
-        foreach (['enum', 'const'] as $keyword) {
-            if (!array_key_exists($keyword, $schema)) {
-                continue;
-            }
-            $value = $schema[$keyword];
-            if ($keyword === 'const' ? $value !== null : (!is_array($value) || !in_array(null, $value, true))) {
-                return true;
-            }
-        }
-
-        return false;
+        return NullStance::of(schema: array_intersect_key($schema, ['enum' => true, 'const' => true])) === false;
     }
 
     /**
