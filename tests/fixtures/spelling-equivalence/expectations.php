@@ -351,15 +351,12 @@ return [
             'component item' => [
                 '{"y":1}' => [
                     'symfony' => 'accepts -> refuses',
-                    'yii3' => 'accepts -> refuses',
                 ],
                 '{"a":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
-                    'yii3' => 'accepts -> refuses',
                 ],
                 '{"a":1,"b":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
-                    'yii3' => 'accepts -> refuses',
                 ],
             ],
             'nested component' => [

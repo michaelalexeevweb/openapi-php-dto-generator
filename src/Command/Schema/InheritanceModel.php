@@ -9,6 +9,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use RuntimeException;
 
@@ -78,15 +79,16 @@ final class InheritanceModel
 
     /**
      * The parent of an `allOf` with exactly one `$ref` — the historical inheritance rule — unless that
-     * `$ref` names a union INTERFACE: a class cannot extend one, and `final class Sepia extends Plum`
-     * was a fatal at load. Such a member is merged instead (it declares no property), and its union is
+     * `$ref` names a union INTERFACE or an enum: a class cannot extend either, and `final class Sepia
+     * extends Plum` was a fatal at load. Such a member is merged instead (it declares no property), and its union is
      * normally lifted beside the `allOf` before this runs (`hoistUnionMembersOfComponentAllOf()`).
      *
      * @param array<int, string> $refClassNames
      */
     public function singleRefParent(array $refClassNames): ?string
     {
-        if (count($refClassNames) !== 1 || $this->rendersAsUnionInterface($refClassNames[0])) {
+        // Nor can it extend an enum: `allOf: [$ref Hue, {type: integer}]` names a value, merged like any other.
+        if (count($refClassNames) !== 1 || $this->rendersAsUnionInterface($refClassNames[0]) || array_key_exists($refClassNames[0], $this->run->enumSchemas)) {
             return null;
         }
 
@@ -651,6 +653,7 @@ final class InheritanceModel
                         ownerClassName: $className,
                         variants: $schemaDefinition['oneOf'] ?? [],
                         keyword: 'oneOf',
+                        owner: $schemaDefinition,
                     ) as $unionClass
                 ) {
                     $this->run->unionInterfacesByClass[$unionClass][] = $className;
@@ -661,6 +664,7 @@ final class InheritanceModel
                         ownerClassName: $className,
                         variants: $schemaDefinition['anyOf'] ?? [],
                         keyword: 'anyOf',
+                        owner: $schemaDefinition,
                     ) as $unionClass
                 ) {
                     $this->run->unionInterfacesByClass[$unionClass][] = $className;
@@ -670,18 +674,29 @@ final class InheritanceModel
     }
 
     /**
+     * @param array<array-key, mixed> $owner the union's own schema: what it says beside the branches narrows them
      * @return array<int, string>
      */
-    public function collectUnionTypes(string $ownerClassName, mixed $variants, string $keyword): array
+    public function collectUnionTypes(string $ownerClassName, mixed $variants, string $keyword, array $owner = []): array
     {
         if (!is_array($variants)) {
             return [];
         }
 
         $result = [];
+        $ownerKinds = SchemaKinds::admitted(schema: array_diff_key($owner, ['oneOf' => true, 'anyOf' => true]), convention: false);
 
         foreach (array_values($variants) as $index => $variant) {
             if (!is_array($variant)) {
+                continue;
+            }
+            // An inline branch that holds no object where it stands — no value at all, or none beside the
+            // union's own `type: object` — is no member class: built, it stood for no value and was taken
+            // for the class of another branch.
+            if (
+                !array_key_exists('$ref', $variant)
+                && !in_array('object', SchemaKinds::intersect($ownerKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false)), true)
+            ) {
                 continue;
             }
 

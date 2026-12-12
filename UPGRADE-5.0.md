@@ -294,6 +294,9 @@ The wire schema still checks the value. In practice:
   {type: number, nullable: true}]` the `oneOf` still refuses `null`. So do `{allOf: [{type: string,
   nullable: true}, {$ref: Fox, nullable: true}]}` items. In 4.x a folding step spread the `nullable` over
   the whole schema and `null` passed.
+- **A 3.1 enum component refuses null its `enum` does not list.** `{type: [string, "null"], enum: [red,
+  green]}` refuses `null`, as the same schema inline always did and JSON Schema says (README.validation);
+  list `null` among the members to allow it. 4.x read the component as the 3.0 `nullable` enum and took it.
 - **A component `allOf` takes null** when one member admits it and the others pin no type (`if`, `not`,
   bounds): `{allOf: [{type: [object, null]}, {if: …, else: …}]}`. In 4.x it was read as an object only.
 - **`{anyOf: [{$ref: Count}, {type: "null"}], type: integer}` refuses `null`**, as its `type` says. The

@@ -57,21 +57,16 @@ final class NullStance
         // Whether the node says "or null" by OpenAPI's `nullable`, or by the mark the normalizer leaves beside a
         // `$ref` for it — `$honoursNullable` decides both.
         $nullable = $honoursNullable !== null && $honoursNullable($schema);
+        // The convention reads a component — the schema asked about, or one a `$ref` names — not the members
+        // it is made of nor a condition about it: below it a schema means what JSON Schema says.
         $next = static fn(mixed $member, bool $asAComponent = false): ?bool => self::of(
             schema: $member,
             target: $target,
             honoursNullable: $honoursNullable,
-            convention: $convention || $asAComponent,
+            convention: $asAComponent,
             depth: $depth + 1,
         );
-        // Below `not` and `if` / `then` / `else` a schema means what JSON Schema says: the convention reads a
-        // component and the members it is made of, not a condition about it.
-        $inline = static fn(mixed $member): ?bool => self::of(
-            schema: $member,
-            target: $target,
-            honoursNullable: $honoursNullable,
-            depth: $depth + 1,
-        );
+        $inline = $next;
         $stances = [];
 
         $type = $schema['type'] ?? null;

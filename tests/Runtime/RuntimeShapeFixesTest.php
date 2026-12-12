@@ -51,7 +51,9 @@ final class RuntimeShapeFixesTest extends TestCase
         $this->assertSame('red', $dto->getTone()?->value);
         $this->assertSame('dark', $dto->getShade()?->value);
         $this->assertSame(2, $dto->getSize()?->value);
-        $this->assertNull($this->deserialize(class: $class, body: '{"tone":null}')->getTone());
+        // `type: [string, "null"]` lets null past the type check, and `enum` still refuses it: null is
+        // listed among the members to allow it (README.validation).
+        $this->assertRejected(class: $class, body: '{"tone":null}', message: 'must be one of: "red", "green"');
         $this->assertRejected(class: $class, body: '{"tone":"blue"}', message: 'must be one of: "red", "green"');
     }
 

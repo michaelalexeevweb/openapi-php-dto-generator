@@ -273,6 +273,7 @@ final class TypeResolver
                 ownerClassName: $className,
                 variants: $schemaDefinition['oneOf'],
                 keyword: 'oneOf',
+                owner: $schemaDefinition,
             );
 
             return [
@@ -292,6 +293,7 @@ final class TypeResolver
                 ownerClassName: $className,
                 variants: $schemaDefinition['anyOf'],
                 keyword: 'anyOf',
+                owner: $schemaDefinition,
             );
 
             return [
@@ -1176,6 +1178,8 @@ final class TypeResolver
         }
 
         $nullable = $this->schemaClassifier->honoursNullable($propertySchema);
+        // What the property says beside its union narrows every branch (`type: object` beside them).
+        $ownKinds = SchemaKinds::admitted(schema: array_diff_key($propertySchema, ['oneOf' => true, 'anyOf' => true]), convention: false);
         $types = [];
         $membersByBranch = [];
         $branchKinds = [];
@@ -1210,7 +1214,7 @@ final class TypeResolver
             // A branch no value satisfies (`{type: string, oneOf: [{type: integer}, {type: object}]}`) holds
             // nothing: a class built from the object inside it stood for no value, and was taken for the
             // class of another branch.
-            if (SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false) === []) {
+            if (SchemaKinds::intersect($ownKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false)) === []) {
                 continue;
             }
 

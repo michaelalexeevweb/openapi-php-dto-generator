@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -287,6 +288,63 @@ final class TypeSoundnessFindingsTest extends TestCase
         $class = $this->generate(properties: ['tint' => ['anyOf' => [['anyOf' => [['type' => 'object', 'patternProperties' => ['^x' => ['type' => 'integer', 'maximum' => 4, 'multipleOf' => 3]], 'unevaluatedProperties' => ['type' => 'string', 'minLength' => 2]], ['type' => 'object', 'properties' => ['a' => ['type' => 'string'], 'b' => ['type' => ['string', 'number', 'null'], 'maxLength' => 2, 'exclusiveMinimum' => 1, 'exclusiveMaximum' => 7], 'c' => ['enum' => ['one']]], 'required' => ['b', 'c']]], 'type' => 'object'], ['enum' => ['one']], ['type' => ['array', 'null'], 'items' => ['not' => ['type' => 'boolean'], 'type' => 'integer']]]]], openapi: '3.1.0');
 
         $this->assertNotNull($this->deserialize(class: $class, body: '{"tint":{}}'));
+    }
+
+    /** A 3.1 enum component whose `type` lists null but whose `enum` does not refuses null. */
+    public function testA31EnumComponentWhoseEnumLeavesNullOutRefusesNull(): void
+    {
+        $class = $this->generate(
+            properties: ['tint' => ['$ref' => '#/components/schemas/Tint']],
+            components: ['Tint' => ['allOf' => [['enum' => [1]], ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 6]]]],
+            openapi: '3.1.0',
+        );
+
+        $this->assertRejected(class: $class, body: '{"tint":null}', message: 'tint');
+    }
+
+    /** The component convention reads the component, not a branch of it: a branch with keys still takes null. */
+    public function testTheConventionDoesNotReadAComponentsBranches(): void
+    {
+        $class = $this->generate(
+            properties: ['tint' => ['$ref' => '#/components/schemas/Tint']],
+            components: ['Tint' => ['oneOf' => [
+                ['type' => 'string'],
+                ['anyOf' => [['if' => ['type' => 'string', 'maxLength' => 4], 'then' => ['enum' => [true]], 'else' => true], ['type' => 'number']], 'unevaluatedProperties' => false],
+                ['not' => ['type' => ['string', 'array'], 'format' => 'date']],
+            ]]],
+            openapi: '3.1.0',
+        );
+
+        $this->assertRejected(class: $class, body: '{"tint":null}', message: 'tint');
+    }
+
+    /** A component branch that holds no object beside the union's `type: object` gets no member class. */
+    public function testAComponentBranchWithNoObjectBesideTheUnionsTypeGetsNoClass(): void
+    {
+        $class = $this->generate(
+            properties: ['tint' => ['$ref' => '#/components/schemas/Tint']],
+            components: ['Tint' => ['oneOf' => [['allOf' => [['type' => ['object', 'null'], 'properties' => ['a' => false, 'c' => ['type' => 'string', 'minLength' => 0, 'format' => 'date']], 'required' => ['c'], 'unevaluatedProperties' => ['enum' => [[1, 2]]]], ['enum' => [null, 'one', [1, 2]]]], 'type' => 'object'], ['if' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 2, 'format' => 'email'], 'then' => ['type' => ['string', 'null'], 'minLength' => 0, 'maxLength' => 4, 'format' => 'date-time']]], 'type' => 'object']],
+            openapi: '3.1.0',
+        );
+
+        $this->assertNotNull($this->deserialize(class: $class, body: '{"tint":{"a":1}}')->getTint());
+    }
+
+    /** A class never extends an enum an `allOf` names: the enum is merged as a value. */
+    public function testAnItemAllOfNamingAnEnumGenerates(): void
+    {
+        $class = $this->generate(
+            properties: ['rack' => ['allOf' => [
+                ['type' => 'array', 'items' => ['type' => 'object', 'nullable' => true, 'required' => ['c'], 'properties' => ['c' => ['type' => 'integer']]]],
+                ['type' => 'array', 'items' => ['allOf' => [['$ref' => '#/components/schemas/Hue'], ['type' => 'integer']]]],
+            ]]],
+            components: ['Hue' => ['type' => 'string', 'enum' => ['red', 'teal']]],
+        );
+
+        $this->assertSame([], $this->deserialize(class: $class, body: '{"rack":[]}')->toArray()['rack']);
+        foreach (glob(dirname((string)(new ReflectionClass($class))->getFileName()) . '/*.php') ?: [] as $file) {
+            $this->assertDoesNotMatchRegularExpression('/^final class \w+ extends Hue\b/m', (string)file_get_contents($file), basename($file));
+        }
     }
 
     /** A map whose pattern values are strings is not typed by the lists `additionalProperties` names. */

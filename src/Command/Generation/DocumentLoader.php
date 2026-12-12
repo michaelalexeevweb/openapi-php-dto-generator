@@ -11,6 +11,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\YamlParserProbe;
+use OpenapiPhpDtoGenerator\Schema\NullStance;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use OpenapiPhpDtoGenerator\Schema\SpecDiagnostics;
@@ -1533,7 +1534,9 @@ final class DocumentLoader
             return $schema;
         }
         $members = array_values(array_filter($schema['enum'], static fn(mixed $member): bool => $member !== null));
-        $nullable = count($members) !== count($schema['enum']);
+        // Whether null passes the schema as written — its `type`, its `enum`, a `const` or `not` beside them
+        // ({@see NullStance}); `nullable` then says the same in the one spelling a backed enum is read from.
+        $nullable = NullStance::of(schema: $schema) === true;
 
         $type = $schema['type'] ?? null;
         if (is_string($type)) {
@@ -1544,7 +1547,6 @@ final class DocumentLoader
             if (count($nonNullTypes) !== 1 || !in_array($nonNullTypes[0], ['string', 'integer'], true)) {
                 return $schema;
             }
-            $nullable = $nullable || in_array('null', $type, true);
             $type = $nonNullTypes[0];
         } elseif ($members !== [] && array_filter($members, 'is_string') === $members) {
             $type = 'string';
