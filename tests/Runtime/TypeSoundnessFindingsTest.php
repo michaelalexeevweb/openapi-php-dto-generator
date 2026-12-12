@@ -406,6 +406,22 @@ final class TypeSoundnessFindingsTest extends TestCase
     }
 
     /**
+     * Of two members that hold the same keys, the one built is one the value passed through: a map of objects
+     * that holds `rim` refuses the list `[1]`, the member that declares `rim` a list takes it.
+     */
+    public function testAJudgedUnionValueIsBuiltAsTheMemberThatAcceptsIt(): void
+    {
+        $class = $this->generate(properties: [
+            'tray' => ['anyOf' => [
+                ['type' => 'object', 'properties' => ['dial' => ['type' => 'object']], 'additionalProperties' => ['type' => 'object', 'required' => ['dial']]],
+                ['type' => 'object', 'properties' => ['rim' => ['type' => 'array']], 'required' => ['rim']],
+            ]],
+        ], openapi: '3.1.0');
+
+        $this->assertSame('{"tray":{"rim":[1]}}', $this->deserialize(class: $class, body: '{"tray":{"rim":[1]}}')->toJson());
+    }
+
+    /**
      * @param array<string, mixed> $properties
      * @param array<string, mixed> $components
      */

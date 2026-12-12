@@ -3413,8 +3413,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $matched = false;
         $match = null;
         $matchedBranch = null;
-        $best = null;
-        $bestHeld = null;
+        $candidates = [];
         $textFallback = null;
         // Builds one member from the raw value: the member, or the message it was refused with.
         $attempt = function (string $typeName) use (
@@ -3517,10 +3516,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 if ($held === null) {
                     return $cast;
                 }
-                if ($bestHeld === null || $held > $bestHeld) {
-                    $best = $cast;
-                    $bestHeld = $held;
-                }
+                $candidates[] = ['cast' => $cast, 'held' => $held, 'type' => $typeName];
 
                 continue;
             }
@@ -3555,8 +3551,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($matched) {
             return $match;
         }
-        if ($bestHeld !== null) {
-            return $best;
+        if ($candidates !== []) {
+            return $this->memberTheJudgeTook(candidates: $candidates, rawValue: $rawValue, rawSource: $rawSource);
         }
         if ($textFallback !== null) {
             return $textFallback[0];
@@ -3602,6 +3598,33 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private function unionReadsTextAsScalar(array $typeNames): bool
     {
         return array_intersect(array_map(static fn(string $name): string => ltrim($name, '\\'), $typeNames), ['int', 'float', 'bool']) !== [];
+    }
+
+    /**
+     * Of the members that built a judged value, the one to keep: the one that declares the most keys the value
+     * sent, and of those, the first whose own wire schema accepts the value — the union passed through it.
+     * Keys alone took the first of equals, maybe one that refuses the value: `{"a": [1]}` for `anyOf:
+     * [{properties: {b: …}, additionalProperties: {type: object}}, {properties: {a: {type: array}}}]` was built
+     * as the first, its map turning `[1]` into `{"0": 1}`. Keys still come first: a member's own schema may
+     * be stricter than the union it was flattened from, and one that keeps fewer keys loses what the value sent.
+     *
+     * @param non-empty-list<array{cast: object, held: int, type: string}> $candidates
+     */
+    private function memberTheJudgeTook(array $candidates, mixed $rawValue, string $rawSource): object
+    {
+        $most = max(array_column($candidates, 'held'));
+        $equals = array_values(array_filter($candidates, static fn(array $candidate): bool => $candidate['held'] === $most));
+        if (count($equals) === 1) {
+            return $equals[0]['cast'];
+        }
+        foreach ($equals as $candidate) {
+            $verdict = $this->wireVerdictOfValue(value: $rawValue, type: $candidate['type'], subject: 'value', nullable: false, decodedHere: $rawSource === 'json');
+            if ($verdict === null || $verdict === []) {
+                return $candidate['cast'];
+            }
+        }
+
+        return $equals[0]['cast'];
     }
 
     /**
