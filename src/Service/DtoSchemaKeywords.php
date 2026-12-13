@@ -15,6 +15,7 @@ use stdClass;
 use function abs;
 use function array_filter;
 use function array_is_list;
+use function array_key_exists;
 use function base64_decode;
 use function base64_encode;
 use function bin2hex;
@@ -792,13 +793,12 @@ final class DtoSchemaKeywords
         if ($fingerprint === null) {
             return [sprintf(ValidationError::EqualityLimit->template(), $subject)];
         }
-        foreach ($enum as $candidate) {
-            if ($fingerprint === self::jsonValueFingerprint($candidate)) {
-                return [];
-            }
-        }
         $allowed = [];
         foreach ($enum as $candidate) {
+            if (self::equalsSchemaValue(fingerprint: $fingerprint, value: $value, schemaValue: $candidate)) {
+                return [];
+            }
+            $candidate = self::schemaValue($candidate);
             $json = json_encode($candidate);
             $allowed[] = $json !== false ? $json : var_export($candidate, true);
         }
@@ -817,12 +817,58 @@ final class DtoSchemaKeywords
         if ($fingerprint === null) {
             return [sprintf(ValidationError::EqualityLimit->template(), $subject)];
         }
-        if ($fingerprint === self::jsonValueFingerprint($const)) {
+        if (self::equalsSchemaValue(fingerprint: $fingerprint, value: $value, schemaValue: $const)) {
             return [];
         }
+        $const = self::schemaValue($const);
         $expected = json_encode($const);
 
         return [sprintf(ValidationError::NotConst->template(), $subject, $expected !== false ? $expected : var_export($const, true))];
+    }
+
+    /**
+     * Whether a value (its fingerprint given) equals a `const` or an `enum` item. Where the host holds
+     * objects as PHP arrays ({@see listStandsForObject()}), an object whose keys read as a list
+     * (`{"0": "a"}`) arrived as the list, and the list is compared too.
+     */
+    public static function equalsSchemaValue(string $fingerprint, mixed $value, mixed $schemaValue): bool
+    {
+        $decoded = self::schemaValue($schemaValue);
+        if ($fingerprint === self::jsonValueFingerprint($decoded)) {
+            return true;
+        }
+
+        return self::listStandsForObject($value)
+            && $decoded !== self::schemaValue(value: $schemaValue, objectsAsArrays: true)
+            && $fingerprint === self::jsonValueFingerprint(self::schemaValue(value: $schemaValue, objectsAsArrays: true));
+    }
+
+    /**
+     * HOOK — whether a PHP list may be an object the host decoded into an array. Never in the runtime
+     * services, which keep objects as `stdClass`.
+     */
+    public static function listStandsForObject(mixed $value): bool
+    {
+        return false;
+    }
+
+    /**
+     * A value written in a schema — a `const`, an `enum` item, a `default` — as JSON reads it. A schema
+     * is PHP arrays, where `{}` and `{"0": "a"}` would be lists; the generator writes such an object as
+     * `['x-php-object' => <members>]`, and here it is the object again.
+     */
+    public static function schemaValue(mixed $value, bool $objectsAsArrays = false): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $marked = count($value) === 1 && array_key_exists('x-php-object', $value) && is_array($value['x-php-object']);
+        $members = [];
+        foreach ($marked ? $value['x-php-object'] : $value as $key => $item) {
+            $members[$key] = self::schemaValue(value: $item, objectsAsArrays: $objectsAsArrays);
+        }
+
+        return $marked && !$objectsAsArrays ? (object)$members : $members;
     }
 
     /**

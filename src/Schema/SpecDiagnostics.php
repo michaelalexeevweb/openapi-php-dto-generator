@@ -6,6 +6,7 @@ namespace OpenapiPhpDtoGenerator\Schema;
 
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
+use stdClass;
 
 /**
  * What a document says that the generator cannot read as written, found on the document AS WRITTEN so
@@ -766,6 +767,8 @@ final class SpecDiagnostics
      */
     private function typed(string $keyword, mixed $value, array $schema, string $pointer): array
     {
+        // `{}` and `{"0": "a"}` read as objects, as the document wrote them (`DocumentValues`).
+        $value = DtoSchemaKeywords::schemaValue($value);
         $types = $this->types($schema);
         if ($types === null || self::hasType(value: $value, types: $types)) {
             return ['ok' => true, 'value' => $value];
@@ -849,7 +852,7 @@ final class SpecDiagnostics
                 'boolean' => is_bool($value),
                 'null' => $value === null,
                 'array' => is_array($value) && array_is_list($value),
-                default => is_array($value) && ($value === [] || !array_is_list($value)),
+                default => $value instanceof stdClass || (is_array($value) && ($value === [] || !array_is_list($value))),
             };
             if ($matches) {
                 return true;
@@ -942,7 +945,7 @@ final class SpecDiagnostics
     /** A value as JSON spells it. */
     private static function shown(mixed $value): string
     {
-        $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+        $encoded = json_encode(DtoSchemaKeywords::schemaValue($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
 
         return is_string($encoded) ? $encoded : get_debug_type($value);
     }

@@ -2487,6 +2487,10 @@ PHP;
         if ($hasConst || $hasEnum || $hasUniqueItems) {
             $sections[] = $this->kernel->methods('jsonValueFingerprint');
         }
+        if ($hasConst || $hasEnum) {
+            $sections[] = $this->kernel->methods('equalsSchemaValue', 'schemaValue');
+            $sections[] = $this->renderOpenApiListStandsForObjectMethod();
+        }
 
         if ($needsGeneratedDtoSkip) {
             $sections[] = <<<'PHP'
@@ -3294,6 +3298,26 @@ PHP;
         }
 
         return false;
+    }
+
+    /**
+     * The trait's side of the `DtoSchemaKeywords::listStandsForObject()` hook. symfony and yii3 judge a
+     * DTO's values as PHP built them, where `{"0": "a"}` is the list `["a"]` — the same reason they take
+     * a list for a `type: object` (README.support-matrix). The Laravel modes judge the body as decoded.
+     */
+    private function renderOpenApiListStandsForObjectMethod(): string
+    {
+        $answer = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
+            ? 'is_array($value) && array_is_list($value)'
+            : 'false';
+
+        return <<<PHP
+
+    private function openApiListStandsForObject(mixed \$value): bool
+    {
+        return {$answer};
+    }
+PHP;
     }
 
     /**

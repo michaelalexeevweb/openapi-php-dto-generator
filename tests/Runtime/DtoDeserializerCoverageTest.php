@@ -345,7 +345,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         $request->attributes->set('value', 12345);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "value" expects a date string, got int');
+        // A number in a path attribute is read as the text HTTP would carry, so the date is judged as "12345".
+        $this->expectExceptionMessage('param "value" expects a valid date-time (e.g. 2026-03-10T12:00:00+00:00), got "12345".');
 
         $this->deserializer->deserialize($request, CovDateTimeOnlyDto::class);
     }
@@ -679,13 +680,13 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testIntErrorFromNonJsonFloatFormatsActualTypeFloat(): void
     {
-        // Float for int field from a path attribute → expectsTypeMessage → getTypeString 'float'.
+        // Float for int field from a path attribute: read as the text "3.5", as HTTP would carry it.
         $request = new Request();
         $request->attributes->set('id', 3.5);
         $request->attributes->set('name', 'x');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "id" expects int, got float');
+        $this->expectExceptionMessage('param "id" expects int, got string.');
 
         $this->deserializer->deserialize($request, CovSimpleDto::class);
     }

@@ -3,6 +3,24 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.1.1 — 2026-12-13
+
+- numbers in parameters read as text
+- `{}`, `{"0": …}` in const, enum: objects
+
+**Parameters.** A number put into a request by PHP — `Request::create(parameters: ['flag' => 0])` in a test, a
+sub-request — is read as the text HTTP would have carried: `0` and `1` are `false` and `true` to a `boolean`
+(5.0 refused them, while `"0"` passed), `7` is `"7"` to a `string`, and `2` is still refused for a `boolean`,
+as `"2"` is. Query, path, header, cookie and form values alike; a JSON body keeps its numbers.
+
+**Objects whose keys read as a list.** In a `const`, an `enum`, a `default` or an example, `{}` and
+`{"0": "alpha", "1": "beta"}` are objects. The document was read into PHP arrays, where both are lists, so
+generation stopped ("which the schema itself refuses") on a `const` or an `enum` of `type: object`, and an
+example drew a warning. A document is now read as objects, and such a value is carried in the schema as
+`['x-php-object' => <members>]` — a class constant cannot hold an object — which every mode reads back as
+the object. symfony and yii3 judge the values the DTO was built from, where `{"0": "a"}` is the list
+`["a"]`: there the list matches it too, as a list already passes for a `type: object` (README.support-matrix).
+
 ## 5.1.0 — 2026-12-13
 
 - query, path, form values: 5.0 regression fixed

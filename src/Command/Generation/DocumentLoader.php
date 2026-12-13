@@ -16,6 +16,7 @@ use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use OpenapiPhpDtoGenerator\Schema\SpecDiagnostics;
 use RuntimeException;
+use stdClass;
 use Symfony\Component\Yaml\Exception\ParseException;
 use Symfony\Component\Yaml\Yaml;
 
@@ -1801,7 +1802,9 @@ final class DocumentLoader
             try {
                 // Depth well above JSON's default 512: deeply nested (but valid) specs must
                 // not be misreported as malformed JSON.
-                return json_decode($contents, associative: true, depth: 4096, flags: JSON_THROW_ON_ERROR);
+                // Read as objects: in a `const` or an `enum`, `{}` and `{"0": "a"}` are objects, and only
+                // the objects tell them from a list (`DocumentValues`).
+                return DocumentValues::fromObjects(json_decode($contents, associative: false, depth: 4096, flags: JSON_THROW_ON_ERROR));
             } catch (JsonException $e) {
                 throw new RuntimeException(
                     message: sprintf('Invalid JSON in %s: %s', $filePath, $e->getMessage()),
@@ -1824,7 +1827,7 @@ final class DocumentLoader
                 ));
             }
 
-            $parsed = Yaml::parseFile($filePath);
+            $parsed = Yaml::parseFile($filePath, Yaml::PARSE_OBJECT_FOR_MAP);
         } catch (ParseException $e) {
             // symfony/yaml from 7.4.14 / 8.0.x counts alias expansion itself and stops the bomb before
             // the budget below sees it. Same refusal, same words, whichever release did the counting.
@@ -1860,7 +1863,7 @@ final class DocumentLoader
             ));
         }
 
-        return $parsed;
+        return DocumentValues::fromObjects($parsed);
     }
 
     /**
@@ -1871,6 +1874,9 @@ final class DocumentLoader
      */
     private function fitsNodeBudget(mixed $node, int &$budget): bool
     {
+        if ($node instanceof stdClass) {
+            $node = get_object_vars($node);
+        }
         if (!is_array($node)) {
             return true;
         }
@@ -1879,7 +1885,7 @@ final class DocumentLoader
             return false;
         }
         foreach ($node as $child) {
-            if (is_array($child) && !$this->fitsNodeBudget(node: $child, budget: $budget)) {
+            if ((is_array($child) || $child instanceof stdClass) && !$this->fitsNodeBudget(node: $child, budget: $budget)) {
                 return false;
             }
         }

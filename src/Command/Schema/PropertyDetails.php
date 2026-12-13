@@ -9,11 +9,14 @@ use Exception;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
+use OpenapiPhpDtoGenerator\Command\Generation\DocumentValues;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
+use stdClass;
 
 /**
  * Everything about a property besides its PHP type: the docblock type of a nested container, the
@@ -1393,7 +1396,7 @@ final class PropertyDetails
             return null;
         }
 
-        return $propertySchema['default'];
+        return DocumentValues::plain($propertySchema['default']);
     }
 
     /**
@@ -1458,7 +1461,7 @@ final class PropertyDetails
         [$node, $nodeSourceFile] = $resolved;
 
         if (array_key_exists('default', $node)) {
-            return $node['default'];
+            return DocumentValues::plain($node['default']);
         }
 
         $nestedRef = $this->singleRefOf($node);
@@ -1537,7 +1540,8 @@ final class PropertyDetails
             return null;
         }
 
-        $example = $propertySchema[$exampleKey];
+        // `{"0": "a"}` shown as the object it is, not as the mark the loader gave it (`DocumentValues`).
+        $example = DtoSchemaKeywords::schemaValue($propertySchema[$exampleKey]);
 
         if (is_string($example)) {
             $normalized = trim($example);
@@ -1548,7 +1552,7 @@ final class PropertyDetails
             return str_replace('*/', '* /', preg_replace('/\s+/', ' ', $normalized) ?? $normalized);
         }
 
-        if (is_int($example) || is_float($example) || is_bool($example) || is_array($example)) {
+        if (is_int($example) || is_float($example) || is_bool($example) || is_array($example) || $example instanceof stdClass) {
             $encoded = json_encode($example, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             return is_string($encoded) ? str_replace('*/', '* /', $encoded) : null;
         }

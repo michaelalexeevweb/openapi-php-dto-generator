@@ -117,6 +117,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     private const array BUILTIN_DOC_TYPES = ['int', 'float', 'string', 'bool', 'array', 'list', 'mixed', 'object', 'iterable', 'callable', 'true', 'false', 'null', 'void', 'never', 'self', 'static'];
 
+    /** The sources that carry a value as text: what a number put there by PHP is read as. */
+    private const array TEXT_SOURCES = ['path', 'query', 'querystring', 'header', 'cookie', 'form'];
+
     /**
      * The characters PHP's request parser turns into `_` in a top-level name, for `$_GET`, `$_POST`
      * and `$_COOKIE` alike: `page.size` arrives as `page_size`.
@@ -1545,6 +1548,13 @@ final class DtoDeserializer implements DtoDeserializerInterface
             // source would accept `"42"` for an integer. `$rawSource` keeps the provenance flags.
             $castSource = $rawSource;
 
+            // A number put into the request by PHP — `Request::create(parameters: ['flag' => 0])`, a sub-request —
+            // is read as the text HTTP would have carried: `0` is `"0"`, so it is `false` to a boolean and
+            // `"7"` to a string, as on the wire. Only JSON keeps its numbers.
+            if ($rawWasProvided && in_array($castSource, self::TEXT_SOURCES, true)) {
+                $rawValue = self::spelledAsText($rawValue);
+            }
+
             // Every branch in here is gated on a parameter source, a serialization style or a
             // delimiter. `plainBodyOnly` means the class declares none of those, so not one of
             // them can fire — skipping the group is a tautology, not an assumption.
@@ -2812,6 +2822,27 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $required = $this->resolveNormalizationMetadata($reflection)[$paramName]['required'] ?? null;
 
         return is_bool($required) ? $required : null;
+    }
+
+    /**
+     * The value with every number in it as its text spelling, the way a URL, a header or a form carries
+     * it; anything else is left as it is.
+     */
+    private static function spelledAsText(mixed $value): mixed
+    {
+        if (is_int($value)) {
+            return (string)$value;
+        }
+        if (is_float($value)) {
+            $text = json_encode($value);
+
+            return $text === false ? $value : $text;
+        }
+        if (is_array($value)) {
+            return array_map(self::spelledAsText(...), $value);
+        }
+
+        return $value;
     }
 
     /**

@@ -76,6 +76,8 @@ final class KernelSource
         'notError' => 'openApiNotError',
         'contentDocument' => 'openApiContentDocument',
         'jsonValueFingerprint' => 'openApiJsonValueFingerprint',
+        'schemaValue' => 'openApiSchemaValue',
+        'equalsSchemaValue' => 'openApiEqualsSchemaValue',
         'decodeContent' => 'decodeOpenApiContent',
         'isJsonMediaType' => 'isOpenApiJsonMediaType',
         'contentShapeErrors' => 'openApiContentShapeErrors',
@@ -92,6 +94,7 @@ final class KernelSource
         'isValidDateTimeFormat' => 'isValidOpenApiDateTimeFormat',
         'objectPayload' => 'normalizeOpenApiStructuralValue',
         'unicodePropertyName' => 'openApiUnicodePropertyName',
+        'listStandsForObject' => 'openApiListStandsForObject',
     ];
 
     /**

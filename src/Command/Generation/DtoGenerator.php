@@ -45,7 +45,6 @@ use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
-use stdClass;
 use Twig\Environment;
 
 /**
@@ -549,21 +548,6 @@ final class DtoGenerator
     }
 
     /**
-     * A document read from a file is all arrays — `{}` decodes to `[]` — so one handed over as an array
-     * is read the same way: a `\stdClass` in it (`'anything' => new \stdClass()`, the PHP spelling of
-     * an empty schema) is the array it encodes. Every check of the generator asks `is_array()`, and the
-     * property such an object stood for was dropped from the class in every mode.
-     */
-    private static function withObjectsAsArrays(mixed $node): mixed
-    {
-        if ($node instanceof stdClass) {
-            $node = get_object_vars($node);
-        }
-
-        return is_array($node) ? array_map(self::withObjectsAsArrays(...), $node) : $node;
-    }
-
-    /**
      * Generates a document handed over as an array: the run of this generator.
      *
      * @param array<mixed> $openApi
@@ -571,7 +555,7 @@ final class DtoGenerator
     public function generateFromArray(array $openApi, string $outputDirectory, string $namespace): int
     {
         /** @var array<mixed> $openApi */
-        $openApi = self::withObjectsAsArrays($openApi);
+        $openApi = DocumentValues::fromObjects($openApi);
         $this->initializeGeneration(outputDirectory: $outputDirectory, namespace: $namespace, rootSpecFile: null);
         $this->readDocumentLevelFields($openApi);
         $openApi = (new SchemaResourceResolver())->resolve(document: $openApi, documentBase: SchemaResourceResolver::ARRAY_DOCUMENT_BASE);

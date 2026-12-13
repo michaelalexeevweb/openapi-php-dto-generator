@@ -1,4 +1,4 @@
-# yii3 mode — 38 files, 7592 lines
+# yii3 mode — 38 files, 7633 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -4707,9 +4707,10 @@ trait OpenApiYii3Validation
         if ($fingerprint === null) {
             return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
         }
-        if ($fingerprint === $this->openApiJsonValueFingerprint($const)) {
+        if ($this->openApiEqualsSchemaValue(fingerprint: $fingerprint, value: $value, schemaValue: $const)) {
             return [];
         }
+        $const = $this->openApiSchemaValue($const);
         $expected = json_encode($const);
 
         return [sprintf('%s must equal %s', $subject, $expected !== false ? $expected : var_export($const, true))];
@@ -4728,13 +4729,12 @@ trait OpenApiYii3Validation
         if ($fingerprint === null) {
             return [sprintf('%s: JSON equality traversal exceeds its limits', $subject)];
         }
-        foreach ($enum as $candidate) {
-            if ($fingerprint === $this->openApiJsonValueFingerprint($candidate)) {
-                return [];
-            }
-        }
         $allowed = [];
         foreach ($enum as $candidate) {
+            if ($this->openApiEqualsSchemaValue(fingerprint: $fingerprint, value: $value, schemaValue: $candidate)) {
+                return [];
+            }
+            $candidate = $this->openApiSchemaValue($candidate);
             $json = json_encode($candidate);
             $allowed[] = $json !== false ? $json : var_export($candidate, true);
         }
@@ -5169,6 +5169,47 @@ trait OpenApiYii3Validation
         }
 
         return ($isObject ? 'object:' : 'array:') . serialize($members);
+    }
+
+    /**
+     * Whether a value (its fingerprint given) equals a `const` or an `enum` item. Where the host holds
+     * objects as PHP arrays ({@see listStandsForObject()}), an object whose keys read as a list
+     * (`{"0": "a"}`) arrived as the list, and the list is compared too.
+     */
+    private function openApiEqualsSchemaValue(string $fingerprint, mixed $value, mixed $schemaValue): bool
+    {
+        $decoded = $this->openApiSchemaValue($schemaValue);
+        if ($fingerprint === $this->openApiJsonValueFingerprint($decoded)) {
+            return true;
+        }
+
+        return $this->openApiListStandsForObject($value)
+            && $decoded !== $this->openApiSchemaValue(value: $schemaValue, objectsAsArrays: true)
+            && $fingerprint === $this->openApiJsonValueFingerprint($this->openApiSchemaValue(value: $schemaValue, objectsAsArrays: true));
+    }
+
+    /**
+     * A value written in a schema — a `const`, an `enum` item, a `default` — as JSON reads it. A schema
+     * is PHP arrays, where `{}` and `{"0": "a"}` would be lists; the generator writes such an object as
+     * `['x-php-object' => <members>]`, and here it is the object again.
+     */
+    private function openApiSchemaValue(mixed $value, bool $objectsAsArrays = false): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $marked = count($value) === 1 && array_key_exists('x-php-object', $value) && is_array($value['x-php-object']);
+        $members = [];
+        foreach ($marked ? $value['x-php-object'] : $value as $key => $item) {
+            $members[$key] = $this->openApiSchemaValue(value: $item, objectsAsArrays: $objectsAsArrays);
+        }
+
+        return $marked && !$objectsAsArrays ? (object)$members : $members;
+    }
+
+    private function openApiListStandsForObject(mixed $value): bool
+    {
+        return is_array($value) && array_is_list($value);
     }
 
     private function isGeneratedOpenApiDtoObject(mixed $value): bool

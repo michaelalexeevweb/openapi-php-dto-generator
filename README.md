@@ -15,7 +15,8 @@ enforces the schema, not just the types** — `oneOf`, `minimum`, `pattern`, `fo
 
 Generate DTOs from OpenAPI, deserialize a Symfony `Request` or any PSR-7 request straight into them,
 validate incoming HTTP requests against the OpenAPI schema, and normalize back to arrays or JSON — one
-package, and no spec parsing at runtime.
+package, and no spec parsing at runtime. **[How it works](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.pipeline.md)**
+draws it: read, judged by one schema, then built.
 
 - **In:** an OpenAPI 3.0 / 3.1 document, YAML or JSON.
 - **Out:** one PHP class per schema — from `components.schemas` **and** from each operation's request
