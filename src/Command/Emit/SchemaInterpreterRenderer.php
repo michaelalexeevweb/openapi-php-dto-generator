@@ -409,6 +409,10 @@ PHP,
      */
     public function wireValidationMembers(array|bool $wireSchema, bool $isRequestBody): string
     {
+        // Without `--wire-validation` nothing calls it: no schema, no trait (5.3).
+        if (!$this->config->wireValidation) {
+            return '';
+        }
         $wireLiteral = is_array($wireSchema)
             ? $this->renderPhpArrayLiteral($this->expandBooleanSubschemasForInterpreter($wireSchema), 1)
             : ($wireSchema ? 'true' : 'false');
@@ -447,11 +451,12 @@ PHP,
         return [sprintf(
             'Request bodies %s%s use keywords that judge the keys the client sent, which %s drops before any '
             . 'constraint runs: they are not enforced unless each body is judged first by the generated '
-            . 'validateOpenApiBody() (%s).',
+            . 'validateOpenApiBody() (%s%s).',
             implode(', ', $named),
             $more,
             $buildsFirst,
             $recipe,
+            $this->config->wireValidation ? '' : '; generate with --wire-validation to have it',
         )];
     }
 
@@ -597,17 +602,18 @@ PHP;
 
                     continue;
                 }
-                $key = str_starts_with($rest, '.') ? self::openApiLongestKeyAhead(node: $node, rest: substr($rest, 1), ends: ['', '.', '[', ' ']) : null;
-                if ($key === null) {
-                    // A key the object lacks — `field "f".x is required.` — is named up to the sentence.
-                    if (preg_match('/^\.(.+) is required\.?$/s', $rest, $missing) === 1) {
-                        $path[] = $missing[1];
-                    }
+                // A member: `.name`, or `."a.b"` for a name holding a dot, a bracket, a space or a quote —
+                // read off the sentence as written, never matched against the keys the body happens to have.
+                if (preg_match('/^\."((?:[^"\\\\]|\\\\.)*)"/s', $rest, $member) === 1) {
+                    $key = (string)preg_replace('/\\\\(.)/s', '$1', $member[1]);
+                } elseif (preg_match('/^\.([^.\[\s]+)/', $rest, $member) === 1) {
+                    $key = $member[1];
+                } else {
                     break;
                 }
                 $path[] = $key;
-                $node = $node instanceof \stdClass ? $node->{$key} : null;
-                $rest = substr($rest, strlen($key) + 1);
+                $node = $node instanceof \stdClass && property_exists($node, $key) ? $node->{$key} : null;
+                $rest = substr($rest, strlen($member[0]));
             }
         }
         if (preg_match('/ has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $extra) === 1) {
@@ -2203,7 +2209,7 @@ PHP;
                     $propertyName = (string)$propertyName;
 %s                    $errors = [
                         ...$errors,
-                        ...$this->validateOpenApiNode($propertyValue, $unevaluatedProperties, $path . '.' . $propertyName, $depth + 1),
+                        ...$this->validateOpenApiNode($propertyValue, $unevaluatedProperties, $this->openApiChildPath($path, $propertyName), $depth + 1),
                     ];
                 }
             }
@@ -2211,7 +2217,7 @@ PHP,
                     $skipNestedDto(
                         accessor: '$propertyValue',
                         schemaAccessor: '$unevaluatedProperties',
-                        pathExpression: "\$path . '.' . \$propertyName",
+                        pathExpression: '$this->openApiChildPath($path, $propertyName)',
                         indent: '                    ',
                     ),
                 );
@@ -2617,16 +2623,17 @@ PHP;
 PHP;
         }
 
-        if ($hasProperties || $hasPatternProperties || $hasAdditionalProperties || $hasRequired || $hasDependentRequired) {
+        if ($hasProperties || $hasPatternProperties || $hasAdditionalProperties || $hasUnevaluatedProperties || $hasRequired || $hasDependentRequired) {
             $sections[] = <<<'PHP'
 
     private function openApiChildPath(string $path, string $propertyName): string
     {
         // The first level names the field the way the runtime validator's caller does, so both
-        // modes report the same subject: `field "tags" must ...`.
+        // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
+        // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
             ? sprintf('field "%s"', $propertyName)
-            : $path . '.' . $propertyName;
+            : $this->openApiMemberSubject($path, $propertyName);
     }
 PHP;
         }
@@ -2893,6 +2900,10 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
 
         if ($hasContentSchema) {
             $sections[] = $this->kernel->methods('contentShapeErrors');
+        }
+        // A member's subject, once for both readers: the child path and the content shape check.
+        if ($hasProperties || $hasPatternProperties || $hasAdditionalProperties || $hasUnevaluatedProperties || $hasRequired || $hasDependentRequired || $hasContentSchema) {
+            $sections[] = $this->kernel->methods('memberSubject');
         }
 
         // Sections are separated by exactly one blank line: some carry their own leading newline

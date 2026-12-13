@@ -957,7 +957,7 @@ final class JsonSchemaTestSuiteTest extends TestCase
         ob_start();
 
         try {
-            (new GenerateDtoCommand())->generateFromArray($spec, $target, $namespace, $mode);
+            (new GenerateDtoCommand())->withWireValidation()->generateFromArray($spec, $target, $namespace, $mode);
         } finally {
             ob_end_clean();
             restore_error_handler();

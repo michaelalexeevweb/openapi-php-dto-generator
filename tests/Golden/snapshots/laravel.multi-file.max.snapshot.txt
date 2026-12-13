@@ -1,4 +1,4 @@
-# laravel mode — 16 files, 7809 lines
+# laravel mode — 16 files, 7845 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -1647,6 +1647,7 @@ use function str_split;
 use function str_starts_with;
 use function stripslashes;
 use function strlen;
+use function strpbrk;
 use function strpos;
 use function strrpos;
 use function strtolower;
@@ -2576,7 +2577,7 @@ trait OpenApiLaravelValidation
                     $propertyName = (string)$propertyName;
                     $errors = [
                         ...$errors,
-                        ...self::validateOpenApiNode($propertyValue, $unevaluatedProperties, $path . '.' . $propertyName, $depth + 1),
+                        ...self::validateOpenApiNode($propertyValue, $unevaluatedProperties, self::openApiChildPath($path, $propertyName), $depth + 1),
                     ];
                 }
             }
@@ -3089,10 +3090,11 @@ trait OpenApiLaravelValidation
     private static function openApiChildPath(string $path, string $propertyName): string
     {
         // The first level names the field the way the runtime validator's caller does, so both
-        // modes report the same subject: `field "tags" must ...`.
+        // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
+        // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
             ? sprintf('field "%s"', $propertyName)
-            : $path . '.' . $propertyName;
+            : self::openApiMemberSubject($path, $propertyName);
     }
 
     /**
@@ -3905,7 +3907,7 @@ trait OpenApiLaravelValidation
             $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
             $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
             foreach (get_object_vars($value) as $name => $member) {
-                $errors = [...$errors, ...self::openApiContentShapeErrors("{$subject}.{$name}", $member, $properties[$name] ?? $extra, $depth + 1)];
+                $errors = [...$errors, ...self::openApiContentShapeErrors(self::openApiMemberSubject($subject, $name), $member, $properties[$name] ?? $extra, $depth + 1)];
             }
         } elseif (is_array($value)) {
             $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
@@ -3915,6 +3917,22 @@ trait OpenApiLaravelValidation
         }
 
         return $errors;
+    }
+
+    /**
+     * The subject of a member of an object: `<subject>.<name>`, the name in double quotes where it holds what
+     * a path is read by — a dot, a bracket, a space, a quote or a backslash (escaped) — or is empty. Read back,
+     * `."pc.comment"` is the member named `pc.comment` and `.pc.comment` the member `comment` of `pc`: before
+     * 5.3 both were `.pc.comment`, and a refusal of one was reported under the name of the other.
+     */
+    private static function openApiMemberSubject(string $subject, string|int $name): string
+    {
+        $name = (string)$name;
+        if ($name !== '' && strpbrk($name, '.[ "\\') === false) {
+            return $subject . '.' . $name;
+        }
+
+        return $subject . '."' . str_replace(['\\', '"'], ['\\\\', '\"'], $name) . '"';
     }
 
     /**
@@ -4697,6 +4715,7 @@ use function str_split;
 use function str_starts_with;
 use function stripslashes;
 use function strlen;
+use function strpbrk;
 use function strpos;
 use function strrpos;
 use function strtolower;
@@ -5626,7 +5645,7 @@ trait OpenApiLaravelValidation
                     $propertyName = (string)$propertyName;
                     $errors = [
                         ...$errors,
-                        ...self::validateOpenApiNode($propertyValue, $unevaluatedProperties, $path . '.' . $propertyName, $depth + 1),
+                        ...self::validateOpenApiNode($propertyValue, $unevaluatedProperties, self::openApiChildPath($path, $propertyName), $depth + 1),
                     ];
                 }
             }
@@ -6139,10 +6158,11 @@ trait OpenApiLaravelValidation
     private static function openApiChildPath(string $path, string $propertyName): string
     {
         // The first level names the field the way the runtime validator's caller does, so both
-        // modes report the same subject: `field "tags" must ...`.
+        // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
+        // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
             ? sprintf('field "%s"', $propertyName)
-            : $path . '.' . $propertyName;
+            : self::openApiMemberSubject($path, $propertyName);
     }
 
     /**
@@ -6955,7 +6975,7 @@ trait OpenApiLaravelValidation
             $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
             $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
             foreach (get_object_vars($value) as $name => $member) {
-                $errors = [...$errors, ...self::openApiContentShapeErrors("{$subject}.{$name}", $member, $properties[$name] ?? $extra, $depth + 1)];
+                $errors = [...$errors, ...self::openApiContentShapeErrors(self::openApiMemberSubject($subject, $name), $member, $properties[$name] ?? $extra, $depth + 1)];
             }
         } elseif (is_array($value)) {
             $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
@@ -6965,6 +6985,22 @@ trait OpenApiLaravelValidation
         }
 
         return $errors;
+    }
+
+    /**
+     * The subject of a member of an object: `<subject>.<name>`, the name in double quotes where it holds what
+     * a path is read by — a dot, a bracket, a space, a quote or a backslash (escaped) — or is empty. Read back,
+     * `."pc.comment"` is the member named `pc.comment` and `.pc.comment` the member `comment` of `pc`: before
+     * 5.3 both were `.pc.comment`, and a refusal of one was reported under the name of the other.
+     */
+    private static function openApiMemberSubject(string $subject, string|int $name): string
+    {
+        $name = (string)$name;
+        if ($name !== '' && strpbrk($name, '.[ "\\') === false) {
+            return $subject . '.' . $name;
+        }
+
+        return $subject . '."' . str_replace(['\\', '"'], ['\\\\', '\"'], $name) . '"';
     }
 
     /**

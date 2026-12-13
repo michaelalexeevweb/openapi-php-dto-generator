@@ -67,9 +67,25 @@ final class RetiredWireValidatorClassTest extends TestCase
         $this->assertSame($own, file_get_contents($this->root . '/traits/OpenApiWireValidator.php'));
     }
 
-    private function generate(string $mode, string $traitsNamespace): void
+    /**
+     * Without `--wire-validation` (5.3) no DTO uses the wire validation trait: a copy an earlier run wrote goes.
+     * With it the trait stays even where a run writes none — a document of no JSON body beside others that have.
+     */
+    public function testTheWireTraitGoesWithoutTheOptionAndStaysWithIt(): void
     {
-        $generator = new GenerateDtoCommand();
+        $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: true);
+        $this->assertFileExists($this->root . '/traits/OpenApiWireValidation.php');
+
+        $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: true, withBody: false);
+        $this->assertFileExists($this->root . '/traits/OpenApiWireValidation.php');
+
+        $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: false);
+        $this->assertNotContains('OpenApiWireValidation.php', scandir($this->root . '/traits') ?: []);
+    }
+
+    private function generate(string $mode, string $traitsNamespace, bool $wireValidation = true, bool $withBody = true): void
+    {
+        $generator = (new GenerateDtoCommand())->withWireValidation($wireValidation);
         $generator->useSharedTraits(directory: $this->root . '/traits', namespace: $traitsNamespace);
         ob_start();
         try {
@@ -78,7 +94,7 @@ final class RetiredWireValidatorClassTest extends TestCase
                     'openapi' => '3.1.0',
                     'info' => ['title' => 'T', 'version' => '1.0.0'],
                     'paths' => ['/api/test/widgets' => ['post' => [
-                        'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Widget']]]],
+                        ...($withBody ? ['requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Widget']]]]] : []),
                         'responses' => ['204' => ['description' => 'none']],
                     ]]],
                     'components' => ['schemas' => ['Widget' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]]]],

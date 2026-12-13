@@ -278,6 +278,25 @@ final class DtoServiceSupport
     }
 
     /**
+     * The first member of a path as the validator writes it (`DtoSchemaKeywords::memberSubject()`): `name` or,
+     * for a name holding a dot, a bracket, a space, a quote or a backslash, `"na.me"` with `\"` and `\\`
+     * escaped. The name and how it was spelled, or null where the path starts with neither.
+     *
+     * @return array{name: string, spelled: string}|null
+     */
+    public static function firstMemberOf(string $path): ?array
+    {
+        if (preg_match('/^"((?:[^"\\\]|\\\.)*)"/s', $path, $quoted) === 1) {
+            return ['name' => (string)preg_replace('/\\\(.)/s', '$1', $quoted[1]), 'spelled' => $quoted[0]];
+        }
+        if (preg_match('/^[^.\[\s]+/', $path, $plain) === 1) {
+            return ['name' => $plain[0], 'spelled' => $plain[0]];
+        }
+
+        return null;
+    }
+
+    /**
      * PHP property name => wire name, for every property whose two names differ: read off the
      * `openApiName` of each `getNormalizationMap()` row, which states it for every property already.
      * A class that still declares `getAliases()` — generated before 5.1, or written by hand without a

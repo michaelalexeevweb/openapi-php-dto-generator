@@ -632,6 +632,8 @@ final class GoldenCorpusTest extends TestCase
             $versions = $target === null ? [] : [
                 '--php' => $target->php->toString(),
                 '--mode' => $target->framework === null ? $mode : $mode . ':' . $target->framework->toString(),
+                // The maximum profile turns every option on: the wire validation recipe of symfony and yii3 too.
+                ...(in_array($mode, ['symfony', 'yii3'], true) ? ['--wire-validation' => true] : []),
             ];
             $exitCode = $command->execute([
                 '--file' => $specFile,
@@ -651,6 +653,7 @@ final class GoldenCorpusTest extends TestCase
         $generator = new GenerateDtoCommand();
         if ($target !== null) {
             $generator->useTarget($target);
+            $generator->withWireValidation();
         }
         // The return value is the number of generated classes, not an exit code.
         $generatedCount = $generator->generateFromArray(

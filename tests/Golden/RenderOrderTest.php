@@ -85,6 +85,7 @@ final class RenderOrderTest extends TestCase
                 refOutputDirectoryMap: [],
                 refNamespaceMap: [],
                 symfonyPathParams: false,
+                wireValidation: false,
                 laravelFormRequest: true,
                 traitsPlacement: null,
                 extraOutputRoots: [],

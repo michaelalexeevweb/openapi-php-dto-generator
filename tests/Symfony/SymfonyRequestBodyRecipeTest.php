@@ -50,7 +50,7 @@ final class SymfonyRequestBodyRecipeTest extends TestCase
     {
         $this->outputDirectory = __DIR__ . '/output-request-body-recipe';
         if (!class_exists(self::NAMESPACE . '\Pet')) {
-            (new GenerateDtoCommand())->generateFromArray(
+            (new GenerateDtoCommand())->withWireValidation()->generateFromArray(
                 openApi: [
                     'openapi' => '3.1.0',
                     'info' => ['title' => 'T', 'version' => '1.0.0'],

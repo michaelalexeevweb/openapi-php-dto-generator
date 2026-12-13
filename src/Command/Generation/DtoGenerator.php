@@ -448,6 +448,7 @@ final class DtoGenerator
                 refOutputDirectoryMap: $config->refOutputDirectoryMap,
                 refNamespaceMap: $config->refNamespaceMap,
                 symfonyPathParams: $config->symfonyPathParams,
+                wireValidation: $config->wireValidation,
                 laravelFormRequest: $config->laravelFormRequest,
                 traitsPlacement: $traitsPlacement,
                 extraOutputRoots: $extraOutputRoots,
@@ -849,20 +850,42 @@ final class DtoGenerator
     }
 
     /**
-     * Up to 5.1 the wire validation of symfony and yii3 was a generated class, `OpenApiWireValidator`, written
-     * where the traits go; it is a trait now. A copy this generator wrote, found where a trait of this run
-     * goes, is removed with the run's output: left behind, it is code nothing calls. Anything else of that
-     * name is the consumer's and stays.
+     * Wire validation files this generator wrote and this run does not: removed with the run's output where a
+     * trait of the run goes (and in `--traits-directory`), as code nothing calls if left behind.
+     *
+     * - `OpenApiWireValidator`, the class the wire validation of symfony and yii3 was up to 5.1;
+     * - `OpenApiWireValidation`, the trait, in symfony and yii3 generated without `--wire-validation` (5.3): no
+     *   DTO of such a run uses it. With the option it stays even where this run writes none — another
+     *   document's DTOs in the same `--traits-directory` may use it.
+     *
+     * Only a copy of the generator's own, in the namespace of the directory, goes; anything else of that name
+     * is the consumer's and stays.
      *
      * @param array<string, array<string, string>> $traitPlacements trait name => namespace => directory
      * @return list<string>
      */
     private function retiredWireValidatorCopies(array $traitPlacements): array
     {
-        $stale = [];
+        $names = [SchemaInterpreterRenderer::RETIRED_WIRE_VALIDATOR_CLASS];
+        if (
+            !$this->config->wireValidation
+            && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
+        ) {
+            $names[] = SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME;
+        }
+        $directories = [];
         foreach ($traitPlacements as $placements) {
             foreach ($placements as $namespace => $directory) {
-                $path = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . SchemaInterpreterRenderer::RETIRED_WIRE_VALIDATOR_CLASS . '.php';
+                $directories[$directory] = $namespace;
+            }
+        }
+        if ($this->config->traitsPlacement !== null) {
+            $directories[$this->config->traitsPlacement['directory']] = $this->config->traitsPlacement['namespace'];
+        }
+        $stale = [];
+        foreach ($directories as $directory => $namespace) {
+            foreach ($names as $name) {
+                $path = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $name . '.php';
                 $content = is_file($path) ? file_get_contents($path) : false;
                 if (
                     is_string($content)

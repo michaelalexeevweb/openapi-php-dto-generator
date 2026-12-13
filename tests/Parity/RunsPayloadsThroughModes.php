@@ -485,7 +485,8 @@ trait RunsPayloadsThroughModes
         if ($mode === 'laravel' && !class_exists(FormRequest::class)) {
             require_once dirname(__DIR__) . '/Laravel/Stub/form-request.php';
         }
-        $generator = new GenerateDtoCommand();
+        // The recipe that judges a body as sent is part of what symfony and yii3 are compared on.
+        $generator = (new GenerateDtoCommand())->withWireValidation();
         if ($profileTarget !== null) {
             $generator->useTarget($profileTarget);
         }

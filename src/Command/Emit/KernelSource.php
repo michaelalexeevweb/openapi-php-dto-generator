@@ -77,6 +77,7 @@ final class KernelSource
         'contentDocument' => 'openApiContentDocument',
         'jsonValueFingerprint' => 'openApiJsonValueFingerprint',
         'schemaValue' => 'openApiSchemaValue',
+        'memberSubject' => 'openApiMemberSubject',
         'equalsSchemaValue' => 'openApiEqualsSchemaValue',
         'decodeContent' => 'decodeOpenApiContent',
         'isJsonMediaType' => 'isOpenApiJsonMediaType',

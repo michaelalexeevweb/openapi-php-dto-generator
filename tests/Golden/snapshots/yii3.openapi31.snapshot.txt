@@ -1,4 +1,4 @@
-# yii3 mode — 38 files, 7657 lines
+# yii3 mode — 38 files, 6584 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -70,30 +70,6 @@ final class Badge extends AbstractInput implements DataSetInterface, RulesProvid
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'allOf' => [
-            [
-                'x-php-schema-of' => 'GoldenCorpus\\Plate',
-            ],
-            [
-                'type' => 'object',
-                'required' => [
-                    'label',
-                ],
-                'properties' => [
-                    'label' => [
-                        'type' => 'string',
-                    ],
-                ],
-            ],
-        ],
-        'type' => 'object',
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -234,33 +210,6 @@ final class Brush extends AbstractInput implements DataSetInterface, RulesProvid
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'width' => [
-                'type' => 'integer',
-            ],
-            'unit' => [
-                'type' => 'string',
-                'enum' => [
-                    'mm',
-                    'px',
-                ],
-            ],
-        ],
-        'dependentSchemas' => [
-            'width' => [
-                'required' => [
-                    'unit',
-                ],
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -405,27 +354,6 @@ final class Crate extends AbstractInput implements DataSetInterface, RulesProvid
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'hood' => [
-                'allOf' => [
-                    [
-                        'x-php-schema-of' => 'GoldenCorpus\\Hood',
-                    ],
-                ],
-                'required' => [
-                    'fin',
-                    'tail-tip',
-                ],
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'hood' => 'hood',
@@ -514,28 +442,6 @@ final class Cube extends AbstractInput implements DataSetInterface, RulesProvide
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'kind',
-        ],
-        'properties' => [
-            'kind' => [
-                'type' => 'string',
-                'enum' => [
-                    'Cube',
-                ],
-            ],
-            'edge' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -672,28 +578,6 @@ final class Disc extends AbstractInput implements DataSetInterface, RulesProvide
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'kind',
-        ],
-        'properties' => [
-            'kind' => [
-                'type' => 'string',
-                'enum' => [
-                    'Disc',
-                ],
-            ],
-            'radius' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'kind' => 'kind',
@@ -824,37 +708,6 @@ final class Easel extends AbstractInput implements DataSetInterface, RulesProvid
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'description' => 'A class whose undeclared keys are each a swatch or null.',
-        'type' => 'object',
-        'properties' => [
-            'label' => [
-                'type' => 'string',
-            ],
-        ],
-        'additionalProperties' => [
-            'anyOf' => [
-                [
-                    'type' => 'null',
-                ],
-                [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                        ],
-                    ],
-                ],
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'label' => 'label',
@@ -971,164 +824,6 @@ final class Frame extends AbstractInput implements DataSetInterface, RulesProvid
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'tally' => [
-                'x-php-schema-of' => 'GoldenCorpus\\ShortTally',
-            ],
-            'badge' => [
-                'anyOf' => [
-                    [
-                        'x-php-schema-of' => 'GoldenCorpus\\Badge',
-                    ],
-                    [
-                        'type' => 'boolean',
-                    ],
-                ],
-            ],
-            'figureOrNothing' => [
-                'anyOf' => [
-                    [
-                        'type' => 'null',
-                    ],
-                    [
-                        'anyOf' => [
-                            [
-                                'type' => 'null',
-                            ],
-                            [
-                                'type' => 'object',
-                                'allOf' => [
-                                    [
-                                        'if' => [
-                                            'type' => 'object',
-                                        ],
-                                        'then' => [
-                                            'type' => 'object',
-                                            'required' => [
-                                                'kind',
-                                            ],
-                                            'properties' => [
-                                                'kind' => [
-                                                    'enum' => [
-                                                        'Disc',
-                                                        'Cube',
-                                                    ],
-                                                    'x-php-inline-enum' => true,
-                                                ],
-                                            ],
-                                        ],
-                                    ],
-                                    [
-                                        'if' => [
-                                            'type' => 'object',
-                                            'required' => [
-                                                'kind',
-                                            ],
-                                            'properties' => [
-                                                'kind' => [
-                                                    'const' => 'Disc',
-                                                ],
-                                            ],
-                                        ],
-                                        'then' => [
-                                            'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                                        ],
-                                    ],
-                                    [
-                                        'if' => [
-                                            'type' => 'object',
-                                            'required' => [
-                                                'kind',
-                                            ],
-                                            'properties' => [
-                                                'kind' => [
-                                                    'const' => 'Cube',
-                                                ],
-                                            ],
-                                        ],
-                                        'then' => [
-                                            'x-php-schema-of' => 'GoldenCorpus\\Cube',
-                                        ],
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'figureOrPlate' => [
-                'anyOf' => [
-                    [
-                        'type' => 'object',
-                        'allOf' => [
-                            [
-                                'if' => [
-                                    'type' => 'object',
-                                ],
-                                'then' => [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'kind',
-                                    ],
-                                    'properties' => [
-                                        'kind' => [
-                                            'enum' => [
-                                                'Disc',
-                                                'Cube',
-                                            ],
-                                            'x-php-inline-enum' => true,
-                                        ],
-                                    ],
-                                ],
-                            ],
-                            [
-                                'if' => [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'kind',
-                                    ],
-                                    'properties' => [
-                                        'kind' => [
-                                            'const' => 'Disc',
-                                        ],
-                                    ],
-                                ],
-                                'then' => [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                                ],
-                            ],
-                            [
-                                'if' => [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'kind',
-                                    ],
-                                    'properties' => [
-                                        'kind' => [
-                                            'const' => 'Cube',
-                                        ],
-                                    ],
-                                ],
-                                'then' => [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Cube',
-                                ],
-                            ],
-                        ],
-                    ],
-                    [
-                        'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                    ],
-                ],
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -1516,128 +1211,6 @@ final class Gauge extends AbstractInput implements DataSetInterface, RulesProvid
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'reading' => [
-                'anyOf' => [
-                    [
-                        'type' => 'number',
-                    ],
-                    [
-                        'type' => 'string',
-                    ],
-                ],
-            ],
-            'readings' => [
-                'type' => 'array',
-                'items' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'number',
-                        ],
-                        [
-                            'type' => 'string',
-                        ],
-                    ],
-                ],
-            ],
-            'dial' => [
-                'anyOf' => [
-                    [
-                        'oneOf' => [
-                            [
-                                'type' => 'object',
-                                'properties' => [
-                                    'size' => [
-                                        'type' => 'integer',
-                                    ],
-                                ],
-                            ],
-                            [
-                                'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                            ],
-                        ],
-                    ],
-                    [
-                        'type' => 'null',
-                    ],
-                    [
-                        'type' => 'boolean',
-                    ],
-                ],
-            ],
-            'vane' => [
-                'oneOf' => [
-                    [
-                        'anyOf' => [
-                            [
-                                'type' => 'object',
-                                'required' => [
-                                    'lit',
-                                    'notch',
-                                ],
-                                'additionalProperties' => false,
-                                'properties' => [
-                                    'lit' => [
-                                        'type' => 'boolean',
-                                    ],
-                                    'notch' => [
-                                        'anyOf' => [
-                                            [
-                                                'multipleOf' => 2,
-                                                'allOf' => [
-                                                    [
-                                                        'type' => 'integer',
-                                                        'enum' => [
-                                                            -10,
-                                                            4,
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                            [
-                                                'type' => 'string',
-                                            ],
-                                        ],
-                                    ],
-                                ],
-                            ],
-                            [
-                                'x-php-schema-of' => 'GoldenCorpus\\Lantern',
-                            ],
-                        ],
-                    ],
-                    [
-                        'type' => 'array',
-                        'items' => [
-                            'type' => 'boolean',
-                        ],
-                    ],
-                ],
-            ],
-            'beacon' => [
-                'anyOf' => [
-                    [
-                        'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                    ],
-                    [
-                        'description' => 'The outer word.',
-                        'allOf' => [
-                            [
-                                'x-php-schema-of' => 'GoldenCorpus\\Lantern',
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'reading' => 'reading',
@@ -1963,19 +1536,6 @@ final class GaugeDial extends AbstractInput implements DataSetInterface, RulesPr
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'size' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'size' => 'size',
@@ -2075,43 +1635,6 @@ final class GaugeVane extends AbstractInput implements DataSetInterface, RulesPr
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'lit',
-            'notch',
-        ],
-        'additionalProperties' => false,
-        'properties' => [
-            'lit' => [
-                'type' => 'boolean',
-            ],
-            'notch' => [
-                'anyOf' => [
-                    [
-                        'multipleOf' => 2,
-                        'allOf' => [
-                            [
-                                'type' => 'integer',
-                                'enum' => [
-                                    -10,
-                                    4,
-                                ],
-                            ],
-                        ],
-                    ],
-                    [
-                        'type' => 'string',
-                    ],
-                ],
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -2233,60 +1756,6 @@ final class Gradient extends AbstractInput implements DataSetInterface, RulesPro
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'start',
-        ],
-        'properties' => [
-            'start' => [
-                'description' => 'The first stop of the gradient.',
-                'allOf' => [
-                    [
-                        'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                    ],
-                ],
-            ],
-            'shade' => [
-                'description' => 'How dark the gradient runs.',
-                'deprecated' => true,
-                'allOf' => [
-                    [
-                        'type' => 'string',
-                        'enum' => [
-                            'light',
-                            'dark',
-                        ],
-                    ],
-                ],
-            ],
-            'tint' => [
-                'type' => 'string',
-                'description' => 'Deprecated, use shade instead.',
-                'deprecated' => true,
-            ],
-            'stops' => [
-                'type' => 'array',
-                'prefixItems' => [
-                    [
-                        'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                    ],
-                    [
-                        'type' => [
-                            'number',
-                            'null',
-                        ],
-                    ],
-                ],
-                'items' => false,
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -2457,19 +1926,6 @@ final class Hood extends AbstractInput implements DataSetInterface, RulesProvide
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'hue' => [
-                'type' => 'string',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'hue' => 'hue',
@@ -2561,23 +2017,6 @@ final class Lantern extends AbstractInput implements Beacon, DataSetInterface, R
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'lit',
-        ],
-        'additionalProperties' => false,
-        'properties' => [
-            'lit' => [
-                'type' => 'boolean',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'lit' => 'lit',
@@ -2663,25 +2102,6 @@ final class Mosaic extends AbstractInput implements DataSetInterface, RulesProvi
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'title' => [
-                'type' => 'string',
-            ],
-        ],
-        'patternProperties' => [
-            '^tile[0-9]+$' => [
-                'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-            ],
-        ],
-        'unevaluatedProperties' => false,
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -2788,191 +2208,6 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'properties' => [
-            'figure' => [
-                'oneOf' => [
-                    [
-                        'type' => 'object',
-                        'allOf' => [
-                            [
-                                'if' => [
-                                    'type' => 'object',
-                                ],
-                                'then' => [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'kind',
-                                    ],
-                                    'properties' => [
-                                        'kind' => [
-                                            'enum' => [
-                                                'Disc',
-                                                'Cube',
-                                            ],
-                                            'x-php-inline-enum' => true,
-                                        ],
-                                    ],
-                                ],
-                            ],
-                            [
-                                'if' => [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'kind',
-                                    ],
-                                    'properties' => [
-                                        'kind' => [
-                                            'const' => 'Disc',
-                                        ],
-                                    ],
-                                ],
-                                'then' => [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                                ],
-                            ],
-                            [
-                                'if' => [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'kind',
-                                    ],
-                                    'properties' => [
-                                        'kind' => [
-                                            'const' => 'Cube',
-                                        ],
-                                    ],
-                                ],
-                                'then' => [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Cube',
-                                ],
-                            ],
-                        ],
-                    ],
-                    [
-                        'type' => 'null',
-                    ],
-                ],
-            ],
-            'pieces' => [
-                'type' => 'array',
-                'items' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'anyOf' => [
-                                [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                                ],
-                                [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'marks' => [
-                'type' => 'object',
-                'additionalProperties' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'oneOf' => [
-                                [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'width',
-                                    ],
-                                    'properties' => [
-                                        'width' => [
-                                            'type' => 'integer',
-                                        ],
-                                    ],
-                                ],
-                                [
-                                    'type' => 'object',
-                                    'required' => [
-                                        'depth',
-                                    ],
-                                    'properties' => [
-                                        'depth' => [
-                                            'type' => 'integer',
-                                        ],
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'tile' => [
-                'anyOf' => [
-                    [
-                        'type' => 'null',
-                    ],
-                    [
-                        'oneOf' => [
-                            [
-                                'type' => 'object',
-                                'required' => [
-                                    'width',
-                                ],
-                                'properties' => [
-                                    'width' => [
-                                        'type' => 'integer',
-                                    ],
-                                ],
-                            ],
-                            [
-                                'type' => 'object',
-                                'required' => [
-                                    'depth',
-                                ],
-                                'properties' => [
-                                    'depth' => [
-                                        'type' => 'integer',
-                                    ],
-                                ],
-                            ],
-                        ],
-                        'minProperties' => 2,
-                    ],
-                ],
-            ],
-            'slabs' => [
-                'type' => 'array',
-                'items' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'anyOf' => [
-                                [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Disc',
-                                ],
-                                [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Plate',
-                                ],
-                            ],
-                            'maxProperties' => 2,
-                        ],
-                    ],
-                ],
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -3406,22 +2641,6 @@ final class MountMarksValueOneOf1 extends AbstractInput implements DataSetInterf
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'width',
-        ],
-        'properties' => [
-            'width' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'width' => 'width',
@@ -3514,22 +2733,6 @@ final class MountMarksValueOneOf2 extends AbstractInput implements DataSetInterf
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'depth',
-        ],
-        'properties' => [
-            'depth' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -3624,22 +2827,6 @@ final class MountTileOneOf1 extends AbstractInput implements DataSetInterface, R
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'width',
-        ],
-        'properties' => [
-            'width' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'width' => 'width',
@@ -3732,22 +2919,6 @@ final class MountTileOneOf2 extends AbstractInput implements DataSetInterface, R
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'depth',
-        ],
-        'properties' => [
-            'depth' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -3890,6 +3061,7 @@ use function str_replace;
 use function str_split;
 use function str_starts_with;
 use function strlen;
+use function strpbrk;
 use function strpos;
 use function strrpos;
 use function strtolower;
@@ -4681,7 +3853,7 @@ trait OpenApiYii3Validation
                     }
                     $errors = [
                         ...$errors,
-                        ...$this->validateOpenApiNode($propertyValue, $unevaluatedProperties, $path . '.' . $propertyName, $depth + 1),
+                        ...$this->validateOpenApiNode($propertyValue, $unevaluatedProperties, $this->openApiChildPath($path, $propertyName), $depth + 1),
                     ];
                 }
             }
@@ -5283,10 +4455,11 @@ trait OpenApiYii3Validation
     private function openApiChildPath(string $path, string $propertyName): string
     {
         // The first level names the field the way the runtime validator's caller does, so both
-        // modes report the same subject: `field "tags" must ...`.
+        // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
+        // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
             ? sprintf('field "%s"', $propertyName)
-            : $path . '.' . $propertyName;
+            : $this->openApiMemberSubject($path, $propertyName);
     }
 
     /**
@@ -6105,7 +5278,7 @@ trait OpenApiYii3Validation
             $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
             $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
             foreach (get_object_vars($value) as $name => $member) {
-                $errors = [...$errors, ...$this->openApiContentShapeErrors("{$subject}.{$name}", $member, $properties[$name] ?? $extra, $depth + 1)];
+                $errors = [...$errors, ...$this->openApiContentShapeErrors($this->openApiMemberSubject($subject, $name), $member, $properties[$name] ?? $extra, $depth + 1)];
             }
         } elseif (is_array($value)) {
             $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
@@ -6115,6 +5288,22 @@ trait OpenApiYii3Validation
         }
 
         return $errors;
+    }
+
+    /**
+     * The subject of a member of an object: `<subject>.<name>`, the name in double quotes where it holds what
+     * a path is read by — a dot, a bracket, a space, a quote or a backslash (escaped) — or is empty. Read back,
+     * `."pc.comment"` is the member named `pc.comment` and `.pc.comment` the member `comment` of `pc`: before
+     * 5.3 both were `.pc.comment`, and a refusal of one was reported under the name of the other.
+     */
+    private function openApiMemberSubject(string $subject, string|int $name): string
+    {
+        $name = (string)$name;
+        if ($name !== '' && strpbrk($name, '.[ "\\') === false) {
+            return $subject . '.' . $name;
+        }
+
+        return $subject . '."' . str_replace(['\\', '"'], ['\\\\', '\"'], $name) . '"';
     }
 
     /**
@@ -6636,119 +5825,6 @@ final class Palette extends AbstractInput implements DataSetInterface, RulesProv
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'primary',
-        ],
-        'properties' => [
-            'primary' => [
-                'anyOf' => [
-                    [
-                        'type' => 'null',
-                    ],
-                    [
-                        'anyOf' => [
-                            [
-                                'type' => 'null',
-                            ],
-                            [
-                                'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'accent' => [
-                'anyOf' => [
-                    [
-                        'type' => 'null',
-                    ],
-                    [
-                        'description' => 'An accent, or none.',
-                        'allOf' => [
-                            [
-                                'anyOf' => [
-                                    [
-                                        'type' => 'null',
-                                    ],
-                                    [
-                                        'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'shade' => [
-                'anyOf' => [
-                    [
-                        'type' => 'null',
-                    ],
-                    [
-                        'anyOf' => [
-                            [
-                                'type' => 'null',
-                            ],
-                            [
-                                'type' => 'string',
-                                'enum' => [
-                                    'light',
-                                    'dark',
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'swatches' => [
-                'type' => 'array',
-                'items' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'anyOf' => [
-                                [
-                                    'type' => 'null',
-                                ],
-                                [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'byName' => [
-                'type' => 'object',
-                'additionalProperties' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'anyOf' => [
-                                [
-                                    'type' => 'null',
-                                ],
-                                [
-                                    'x-php-schema-of' => 'GoldenCorpus\\Swatch',
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'primary' => 'primary',
@@ -6976,22 +6052,6 @@ final class Plate extends AbstractInput implements Beacon, DataSetInterface, Rul
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'size',
-        ],
-        'properties' => [
-            'size' => [
-                'type' => 'integer',
-            ],
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
         'size' => 'size',
@@ -7078,36 +6138,6 @@ final class Podium extends AbstractInput implements DataSetInterface, RulesProvi
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'description' => 'A tuple whose first slot names a nullable enum, which admits null where it is inlined.',
-        'type' => 'object',
-        'properties' => [
-            'places' => [
-                'type' => 'array',
-                'prefixItems' => [
-                    [
-                        'type' => [
-                            'integer',
-                            'null',
-                        ],
-                        'enum' => [
-                            1,
-                            2,
-                            NULL,
-                        ],
-                    ],
-                ],
-                'items' => [
-                    'type' => 'string',
-                ],
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -7242,19 +6272,6 @@ final class ShortTally extends AbstractInput implements DataSetInterface, RulesP
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'maxProperties' => 2,
-        'type' => 'object',
-        'additionalProperties' => [
-            'type' => 'integer',
-            'minimum' => 0,
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
     ];
@@ -7308,22 +6325,6 @@ final class Swatch extends AbstractInput implements DataSetInterface, RulesProvi
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'hue',
-        ],
-        'properties' => [
-            'hue' => [
-                'type' => 'string',
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
@@ -7407,18 +6408,6 @@ final class Tally extends AbstractInput implements DataSetInterface, RulesProvid
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
 
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'additionalProperties' => [
-            'type' => 'integer',
-            'minimum' => 0,
-        ],
-    ];
-
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [
     ];
@@ -7496,68 +6485,6 @@ final class Tint extends AbstractInput implements DataSetInterface, RulesProvide
 {
     use OpenApiYii3Validation;
     use OpenApiYii3WireFormat;
-
-    /**
-     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to
-     * another generated class is `x-php-schema-of` that class, read off its own constant.
-     */
-    public const array|bool OPENAPI_WIRE_SCHEMA = [
-        'type' => 'object',
-        'required' => [
-            'kind',
-            'label',
-        ],
-        'properties' => [
-            'kind' => [
-                'const' => 'tint',
-            ],
-            'label' => [
-                'type' => [
-                    'string',
-                    'null',
-                ],
-                'minLength' => 2,
-                'examples' => [
-                    'crimson',
-                    NULL,
-                ],
-            ],
-            'opacity' => [
-                'type' => 'number',
-                'exclusiveMinimum' => 0,
-                'exclusiveMaximum' => 1,
-                'examples' => [
-                    0.5,
-                    0.25,
-                ],
-            ],
-            'layers' => [
-                'type' => [
-                    'integer',
-                    'null',
-                ],
-                'minimum' => 1,
-            ],
-            'finish' => [
-                'description' => 'A nullable enum written inline, the type list beside an enum that lists null.',
-                'type' => [
-                    'string',
-                    'null',
-                ],
-                'enum' => [
-                    'matte',
-                    'gloss',
-                    NULL,
-                ],
-            ],
-            'depth' => [
-                'type' => [
-                    'integer',
-                    'null',
-                ],
-            ],
-        ],
-    ];
 
     /** OpenAPI name => PHP property name. */
     private const array OPENAPI_PROPERTY_NAMES = [

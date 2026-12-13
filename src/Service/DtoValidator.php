@@ -1486,7 +1486,7 @@ final class DtoValidator implements DtoValidatorInterface
                 && $payload[$wireName] === null
                 && !in_array($wireName, $rules['nullable'], true)
             ) {
-                $nullRefusals[] = $this->violation(ValidationError::NotNull, $subject . '.' . $wireName);
+                $nullRefusals[] = $this->violation(ValidationError::NotNull, DtoSchemaKeywords::memberSubject($subject, $wireName));
             }
         }
         $refusals = [...$nullRefusals, ...$this->validateConstraints(
@@ -1500,7 +1500,7 @@ final class DtoValidator implements DtoValidatorInterface
             if ($member === null) {
                 continue;
             }
-            $memberSubject = sprintf('%s.%s', $subject, $wireName);
+            $memberSubject = DtoSchemaKeywords::memberSubject($subject, $wireName);
             if ($typed['container'] === null) {
                 $members = [$memberSubject => $member];
             } elseif (
@@ -1979,7 +1979,7 @@ final class DtoValidator implements DtoValidatorInterface
                 array_push(
                     $errors,
                     ...$this->validateConstraints(
-                        subject: sprintf('%s.%s', $subject, $propName),
+                        subject: DtoSchemaKeywords::memberSubject($subject, $propName),
                         value: $value[$propName],
                         constraints: $propSchema,
                         depth: $depth + 1,
@@ -2005,7 +2005,7 @@ final class DtoValidator implements DtoValidatorInterface
                     continue;
                 }
                 if (!array_key_exists($requiredProp, $value) && !array_key_exists($requiredProp, $undeclaredKeysSent)) {
-                    $errors[] = $this->violation(ValidationError::Required, $subject . '.' . $requiredProp);
+                    $errors[] = $this->violation(ValidationError::Required, DtoSchemaKeywords::memberSubject($subject, $requiredProp));
                 }
             }
         }
@@ -2039,7 +2039,7 @@ final class DtoValidator implements DtoValidatorInterface
                     }
                     $patternMatchedKeys[(string)$key] = true;
                     $keyErrors = $this->validateConstraints(
-                        subject: sprintf('%s.%s', $subject, (string)$key),
+                        subject: DtoSchemaKeywords::memberSubject($subject, (string)$key),
                         value: $itemValue,
                         constraints: $schema,
                         depth: $depth + 1,
@@ -2090,7 +2090,7 @@ final class DtoValidator implements DtoValidatorInterface
                     continue;
                 }
                 $keyErrors = $this->validateConstraints(
-                    subject: sprintf('%s.%s', $subject, (string)$key),
+                    subject: DtoSchemaKeywords::memberSubject($subject, (string)$key),
                     value: $itemValue,
                     constraints: $additionalProperties,
                     depth: $depth + 1,
@@ -2112,7 +2112,7 @@ final class DtoValidator implements DtoValidatorInterface
                 }
                 foreach ($deps as $dep) {
                     if (is_string($dep) && !array_key_exists($dep, $value) && !array_key_exists($dep, $undeclaredKeysSent)) {
-                        $errors[] = $this->violation(ValidationError::DependentRequired, $subject . '.' . $dep, [$ifProp]);
+                        $errors[] = $this->violation(ValidationError::DependentRequired, DtoSchemaKeywords::memberSubject($subject, $dep), [$ifProp]);
                     }
                 }
             }
@@ -2145,7 +2145,7 @@ final class DtoValidator implements DtoValidatorInterface
                     $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, [$keyStr]);
                 } elseif (is_array($unevaluated) && $unevaluated !== []) {
                     $keyErrors = $this->validateConstraints(
-                        subject: sprintf('%s.%s', $subject, $keyStr),
+                        subject: DtoSchemaKeywords::memberSubject($subject, $keyStr),
                         value: $itemValue,
                         constraints: $unevaluated,
                         depth: $depth + 1,

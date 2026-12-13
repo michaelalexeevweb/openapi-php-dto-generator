@@ -241,10 +241,9 @@ final class DtoNormalizer implements DtoNormalizerInterface
 
     /**
      * `$error` with its subject `body.<name>` renamed to `<label> "<display>"`, the rest kept. The validator
-     * joins a path with `.` and leaves a name as the document spells it, so `body.first name …` and
-     * `body.a.b …` cannot be split by a pattern: the subject is matched against the names the object can
-     * hold — the longest one followed by the end, a space, a `.` or a `[` — and a name none of them is
-     * stays as the validator wrote it.
+     * writes a name holding a dot, a bracket or a space in quotes (`DtoSchemaKeywords::memberSubject()`), so
+     * the name is read off the path, never guessed — before 5.3 the longest name the object could hold won,
+     * and a member of `a` was named after a property `a.b`. A name the object cannot hold stays as written.
      *
      * @param array<array-key, string> $names the display name by the name the validator sees; a name spelled
      *                                        as digits is an int key
@@ -255,21 +254,16 @@ final class DtoNormalizer implements DtoNormalizerInterface
             return $error;
         }
         $rest = substr($error, strlen('body.'));
-        $matched = null;
-        foreach ($names as $name => $unused) {
-            $name = (string)$name;
-            if ($name === '' || !str_starts_with($rest, $name) || !in_array(substr($rest, strlen($name), 1), ['', ' ', '.', '['], true)) {
-                continue;
-            }
-            if ($matched === null || strlen($name) > strlen($matched)) {
-                $matched = $name;
-            }
+        $member = DtoServiceSupport::firstMemberOf($rest);
+        if ($member === null) {
+            return $error;
         }
-        if ($matched === null) {
+        ['name' => $name, 'spelled' => $spelled] = $member;
+        if (!array_key_exists($name, $names)) {
             return $error;
         }
 
-        return sprintf('%s "%s"', $label, $names[$matched]) . substr($rest, strlen($matched));
+        return sprintf('%s "%s"', $label, $names[$name]) . substr($rest, strlen($spelled));
     }
 
     private static function finalized(string $message): string

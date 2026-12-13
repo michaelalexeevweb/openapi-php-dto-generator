@@ -3,6 +3,26 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.0 — 2026-12-14
+
+- symfony, yii3: `--wire-validation` opts in to `validateOpenApiBody()`
+- a name holding a dot is quoted in refusals
+
+**Upgrading:** symfony and yii3 generate the wire schema (`OPENAPI_WIRE_SCHEMA`) and `validateOpenApiBody()`
+only with `--wire-validation` now (`withWireValidation()` in the PHP API). An application that runs the
+recipe "Judging the body as the client sent it" adds the option to its generate command; the others lose
+code nothing called (some 20 000 lines in a large document). Without the option, the `OpenApiWireValidation`
+trait an earlier run wrote is removed where the traits go.
+
+**Names holding a dot.** A property named `pc.comment` beside a property `pc` with a member `comment`: the
+validator joined a path with dots, and runtime mode guessed the property back from the longest name the
+body knew, so `{"pc": {"comment": 1}}` was refused as `param "pc.comment"`, and with both wrong one of the
+two sentences was lost. A name holding a dot, a bracket, a space, a quote or a backslash is now written in
+quotes wherever a path names it: `param "pc".comment` and `param "pc.comment"`, `field "outer"."a.b"` in the
+framework modes, and the same in the keys of Laravel's error bag (`line.items.0."unit.price"`).
+`validateOpenApiBody()` and the response check read the path off the sentence the same way, never off the
+keys the body happens to carry.
+
 ## 5.2.0 — 2026-12-13
 
 - symfony, yii3: wire validator class is a trait

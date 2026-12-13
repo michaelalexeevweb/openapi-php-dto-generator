@@ -853,6 +853,22 @@ final class DtoSchemaKeywords
     }
 
     /**
+     * The subject of a member of an object: `<subject>.<name>`, the name in double quotes where it holds what
+     * a path is read by — a dot, a bracket, a space, a quote or a backslash (escaped) — or is empty. Read back,
+     * `."pc.comment"` is the member named `pc.comment` and `.pc.comment` the member `comment` of `pc`: before
+     * 5.3 both were `.pc.comment`, and a refusal of one was reported under the name of the other.
+     */
+    public static function memberSubject(string $subject, string|int $name): string
+    {
+        $name = (string)$name;
+        if ($name !== '' && strpbrk($name, '.[ "\\') === false) {
+            return $subject . '.' . $name;
+        }
+
+        return $subject . '."' . str_replace(['\\', '"'], ['\\\\', '\"'], $name) . '"';
+    }
+
+    /**
      * A value written in a schema — a `const`, an `enum` item, a `default` — as JSON reads it. A schema
      * is PHP arrays, where `{}` and `{"0": "a"}` would be lists; the generator writes such an object as
      * `['x-php-object' => <members>]`, and here it is the object again.
@@ -1256,7 +1272,7 @@ final class DtoSchemaKeywords
             $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
             $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
             foreach (get_object_vars($value) as $name => $member) {
-                $errors = [...$errors, ...self::contentShapeErrors("{$subject}.{$name}", $member, $properties[$name] ?? $extra, $depth + 1)];
+                $errors = [...$errors, ...self::contentShapeErrors(self::memberSubject($subject, $name), $member, $properties[$name] ?? $extra, $depth + 1)];
             }
         } elseif (is_array($value)) {
             $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];

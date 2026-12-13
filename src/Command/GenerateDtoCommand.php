@@ -282,6 +282,14 @@ final class GenerateDtoCommand extends Command
     public bool $symfonyPathParams = false;
 
     /**
+     * symfony and yii3: also give each JSON request body class its wire schema, `OPENAPI_WIRE_SCHEMA`, and the
+     * `OpenApiWireValidation` trait with `validateOpenApiBody()` — the recipe that judges a body as the client
+     * sent it, before the framework builds the DTO (README.symfony.md, README.yii3.md). Off by default since
+     * 5.3: without the recipe it is code nothing calls.
+     */
+    public bool $wireValidation = false;
+
+    /**
      * Laravel mode: whether every request payload DTO gets its `<Dto>FormRequest`. Off for a project with
      * `illuminate/validation` but no `laravel/framework`, where `FormRequest` does not exist and the DTO's
      * `rules()`, `withValidator()` and `fromValidated()` are driven by the project's own code.
@@ -303,6 +311,16 @@ final class GenerateDtoCommand extends Command
     {
         $this->capabilities = Capabilities::of($target);
         $this->emitterProfile = EmitterProfileFactory::create($this->capabilities);
+    }
+
+    /**
+     * `--wire-validation`: symfony and yii3 also write `validateOpenApiBody()` for each JSON request body class.
+     */
+    public function withWireValidation(bool $enabled = true): static
+    {
+        $this->wireValidation = $enabled;
+
+        return $this;
     }
 
     /**
@@ -394,6 +412,11 @@ final class GenerateDtoCommand extends Command
             name: 'symfony-path-params',
             mode: InputOption::VALUE_NONE,
             description: 'With --mode=symfony: also generate <Operation>PathParams DTOs of the path parameters, for a value resolver of your own (see README.symfony.md).',
+        );
+        $this->addOption(
+            name: 'wire-validation',
+            mode: InputOption::VALUE_NONE,
+            description: 'With --mode=symfony or --mode=yii3: also generate validateOpenApiBody() for each JSON request body class, to judge a body as the client sent it before the framework builds the DTO (see README.symfony.md).',
         );
         $this->addOption(
             name: 'laravel-form-request',
@@ -531,6 +554,7 @@ final class GenerateDtoCommand extends Command
 
         $withPsr7 = $input->getOption('with-psr7') === true;
         $this->symfonyPathParams = $input->getOption('symfony-path-params') === true;
+        $this->wireValidation = $input->getOption('wire-validation') === true;
         $formRequestOption = $input->getOption('laravel-form-request');
         $this->laravelFormRequest = $formRequestOption !== false;
 
@@ -569,6 +593,12 @@ final class GenerateDtoCommand extends Command
         if ($this->symfonyPathParams && $mode !== self::ATTRIBUTE_MODE_SYMFONY) {
             $warnings[] = sprintf(
                 'Option --symfony-path-params is ignored with --mode=%s: path parameters are already part of its DTO.',
+                $mode,
+            );
+        }
+        if ($this->wireValidation && !in_array($mode, [self::ATTRIBUTE_MODE_SYMFONY, self::ATTRIBUTE_MODE_YII3], true)) {
+            $warnings[] = sprintf(
+                'Option --wire-validation is ignored with --mode=%s: it judges the body as sent itself.',
                 $mode,
             );
         }
@@ -724,6 +754,7 @@ final class GenerateDtoCommand extends Command
             refOutputDirectoryMap: $this->refOutputDirectoryMap,
             refNamespaceMap: $this->refNamespaceMap,
             symfonyPathParams: $this->symfonyPathParams,
+            wireValidation: $this->wireValidation,
             laravelFormRequest: $this->laravelFormRequest,
             traitsPlacement: $this->traitsPlacement,
             extraOutputRoots: [],

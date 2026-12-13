@@ -451,7 +451,8 @@ final class EmissionEdgeCasesTest extends TestCase
         return [
             'a dotted key fails its pattern' => [
                 '{"m":{"a.b":"ok","x.y":"BAD"}}',
-                ['m.x.y' => ['field "m".x.y must match pattern ^[a-z]+$.']],
+                // quoted below the first level (5.3): the key `x.y`, not `x` with a `y`
+                ['m."x.y"' => ['field "m"."x.y" must match pattern ^[a-z]+$.']],
             ],
             'a plain key fails its pattern' => [
                 '{"m":{"a.b":"ok","xy":"BAD"}}',
@@ -460,7 +461,7 @@ final class EmissionEdgeCasesTest extends TestCase
             'a dotted key passes' => ['{"m":{"a.b":"ok","x.y":"good"}}', null],
             'a dotted key of a $ref map fails a property pattern' => [
                 '{"w":{"r.s":{"name":"BAD"}}}',
-                ['w.r.s.name' => ['field "w".r.s.name must match pattern ^[a-z]+$.']],
+                ['w."r.s".name' => ['field "w"."r.s".name must match pattern ^[a-z]+$.']],
             ],
         ];
     }

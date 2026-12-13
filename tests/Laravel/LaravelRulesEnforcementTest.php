@@ -1491,15 +1491,16 @@ final class LaravelRulesEnforcementTest extends TestCase
             actual: $errors('{"invoice.note":"abc","line.items":[]}'),
         );
         $this->assertSame(
-            expected: ['line.items.0.unit.price' => ['field "line.items"[0].unit.price is required.']],
+            // A member named `unit.price` is quoted below the first level (5.3): not `unit` with a `price`.
+            expected: ['line.items.0."unit.price"' => ['field "line.items"[0]."unit.price" is required.']],
             actual: $errors('{"invoice.note":"abc","currency":"EUR","line.items":[{}]}'),
         );
         $this->assertSame(
-            expected: ['line.items.0.unit.price' => ['field "line.items"[0].unit.price must be of type integer.']],
+            expected: ['line.items.0."unit.price"' => ['field "line.items"[0]."unit.price" must be of type integer.']],
             actual: $errors('{"invoice.note":"abc","currency":"EUR","line.items":[{"unit.price":"x"}]}'),
         );
         // `[]` is the empty object here (a PHP client's `json_encode([])`), so what fails is the key it lacks.
-        $this->assertArrayHasKey('main.line.unit.price', $errors('{"invoice.note":"abc","currency":"EUR","line.items":[],"main.line":[]}'));
+        $this->assertArrayHasKey('main.line."unit.price"', $errors('{"invoice.note":"abc","currency":"EUR","line.items":[],"main.line":[]}'));
     }
 
     /**

@@ -511,7 +511,7 @@ final class SpellingEquivalenceTest extends TestCase
         self::throwOnWarnings();
         ob_start();
         try {
-            (new GenerateDtoCommand())->generateFromFile($documents . '/spec.json', $target, $namespace, $mode->value);
+            (new GenerateDtoCommand())->withWireValidation()->generateFromFile($documents . '/spec.json', $target, $namespace, $mode->value);
         } catch (Throwable $throwable) {
             return self::STATUS_GENERATION_FAILS . ': ' . self::describe($throwable);
         } finally {

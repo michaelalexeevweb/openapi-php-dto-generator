@@ -456,8 +456,8 @@ final class PathAwareCollectionResolver implements ParameterAttributeResolverInt
 ## Judging the body as the client sent it
 
 The hydrator reads a body before any rule runs, and some of what the client sent is gone by then: a key
-the class does not declare, whether `[]` was an array or an object. Since 5.0 every class a JSON body is
-read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`, and a static method that
+the class does not declare, whether `[]` was an array or an object. Generated with `--wire-validation`
+(since 5.3; before, always), every class a JSON body is read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`, and a static method that
 judges a body against it as the client SENT it: `validateOpenApiBody()`, which comes with the generated
 `OpenApiWireValidation` trait beside the DTOs (a class, `OpenApiWireValidator`, up to 5.1). It answers what [runtime](README.runtime.md) mode answers — the same
 judge, the same sentences — and `[]` when the body is valid:

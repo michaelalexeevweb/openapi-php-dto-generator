@@ -454,50 +454,23 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * `param "name"`, what lies below it follows the name; the body as a whole stays `body`. The words are
      * the validator's own — the one source of messages, whichever spelling of the schema refused.
      *
-     * @param list<string> $names the names the body and its schema know at the top, see `namesOf()`
+     * The validator writes a name holding a dot, a bracket or a space in quotes
+     * (`DtoSchemaKeywords::memberSubject()`), so the property is read off the path, never guessed: before
+     * 5.3 the longest name the body knew won, and `{"pc": {"comment": 1}}` beside a property named
+     * `pc.comment` was refused as `param "pc.comment"`.
      */
-    private function namedAsAField(string $error, array $names = []): string
+    private function namedAsAField(string $error): string
     {
         if (!str_starts_with($error, 'body.')) {
             return $error;
         }
-        // The validator joins a path with dots, so a name that holds a dot or a space would be cut at it: the
-        // longest name the body or its schema knows that the path starts with is the property.
         $rest = substr($error, strlen('body.'));
-        $property = null;
-        foreach ($names as $name) {
-            $after = substr($rest, strlen($name), 1);
-            if (
-                $name !== '' && str_starts_with($rest, $name) && in_array($after, ['', '.', '[', ' '], true)
-                && ($property === null || strlen($name) > strlen($property))
-            ) {
-                $property = $name;
-            }
-        }
-        if ($property === null) {
-            return (string)preg_replace('/^body\.([^.\[\s]+)/', 'param "$1"', $error);
+        $member = DtoServiceSupport::firstMemberOf($rest);
+        if ($member === null) {
+            return $error;
         }
 
-        return 'param "' . $property . '"' . substr($rest, strlen($property));
-    }
-
-    /**
-     * The names a property of `$value` may be refused under: its own keys and those its schema names.
-     *
-     * @return list<string>
-     */
-    private static function namesOf(mixed $value, mixed $schema): array
-    {
-        $names = $value instanceof stdClass ? array_keys(get_object_vars($value)) : (is_array($value) ? array_keys($value) : []);
-        if (is_array($schema)) {
-            $names = [
-                ...$names,
-                ...array_keys(is_array($schema['properties'] ?? null) ? $schema['properties'] : []),
-                ...(is_array($schema['required'] ?? null) ? $schema['required'] : []),
-            ];
-        }
-
-        return array_values(array_unique(array_map(strval(...), array_filter($names, static fn(mixed $name): bool => is_string($name) || is_int($name)))));
+        return 'param "' . $member['name'] . '"' . substr($rest, strlen($member['spelled']));
     }
 
     /**
@@ -545,11 +518,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
         }
         if ($errors !== []) {
-            $names = self::namesOf(value: $body, schema: $wire);
             throw self::refusal(self::renamedRefusals(
                 messages: $errors,
                 violations: $violations,
-                rename: fn(string $subject): string => $this->namedAsAField(error: $subject, names: $names),
+                rename: fn(string $subject): string => $this->namedAsAField(error: $subject),
             ));
         }
 
@@ -700,11 +672,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
         try {
             $refusals = $this->wireRefusalsOfValue(value: $decoded, type: $unionClass, subject: 'body', nullable: false, decodedHere: true);
             if ($refusals !== null && $refusals !== []) {
-                $names = self::namesOf(value: $decoded, schema: null);
                 throw self::refusal(self::renamedRefusals(
                     messages: array_column($refusals, 'message'),
                     violations: array_column($refusals, 'violation'),
-                    rename: fn(string $subject): string => $this->namedAsAField(error: $subject, names: $names),
+                    rename: fn(string $subject): string => $this->namedAsAField(error: $subject),
                 ));
             }
             $verdict = $refusals === null ? null : [];
@@ -1937,7 +1908,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($verdict['engineGaveUp']) {
             $this->engineGaveUpCount++;
         }
-        $names = self::namesOf(value: $values, schema: $wire);
         $refusals = self::renamedRefusals(
             messages: $verdict['errors'],
             violations: $verdict['violations'],
@@ -1947,7 +1917,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     callback: static fn(array $match): string => 'param "' . ($wireNames[$match[1]] ?? $match[1]) . '"',
                     subject: $subject,
                 )
-                : $this->namedAsAField(error: $subject, names: $names),
+                : $this->namedAsAField(error: $subject),
         );
 
         return array_values(array_filter(

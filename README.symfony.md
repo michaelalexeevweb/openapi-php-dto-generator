@@ -365,8 +365,8 @@ To apply the `write` group described above in a controller:
 ## Judging the body as the client sent it
 
 The table above is what `#[MapRequestPayload]` decides on its own, before a generated constraint runs:
-an unknown key is dropped, a JSON array is read as an object, a `null` builds an empty object. Since 5.0
-every class a JSON body is read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`,
+an unknown key is dropped, a JSON array is read as an object, a `null` builds an empty object. Generated
+with `--wire-validation` (since 5.3; before, always), every class a JSON body is read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`,
 and a static method that judges a body against it as the client SENT it: `validateOpenApiBody()`, which
 comes with the generated `OpenApiWireValidation` trait beside the DTOs (a class, `OpenApiWireValidator`, up to 5.1). It answers what [runtime](README.runtime.md) mode answers —
 the same judge, the same sentences — and `[]` when the body is valid:

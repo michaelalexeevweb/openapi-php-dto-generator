@@ -35,7 +35,7 @@ draws it: read, judged by one schema, then built.
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^5.2
+composer require michaelalexeevweb/openapi-php-dto-generator:^5.3
 ```
 
 ---
@@ -231,7 +231,7 @@ All five round trips are within ~2.5× of each other.
 All five enforce the same **schema validation** vocabulary, except where a framework's serializer or
 hydrator decides first — a closed object in symfony and yii3, a loose `date-time` in symfony; the
 [support matrix](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.support-matrix.md#what-each-framework-decides-first)
-lists each one. Since 5.0 symfony and yii3 generate `validateOpenApiBody()`, the runtime judge for a JSON
+lists each one. With `--wire-validation` symfony and yii3 generate `validateOpenApiBody()`, the runtime judge for a JSON
 body as sent, which an application runs before the framework builds anything and which closes most of
 those rows — `42.0` refused by Symfony's serializer is one it cannot.
 What differs is everything around it: who validates, what the errors look like, what you install, and

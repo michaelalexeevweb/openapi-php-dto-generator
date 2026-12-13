@@ -343,8 +343,13 @@ final class InterpreterOracleTest extends TestCase
      */
     private static function canonicalTraitMessage(string $message): string
     {
-        // The name may hold a quote itself (`foo"bar`): it ends at the quote the sentence goes on after.
-        $message = (string)preg_replace('/^field "(.*?)"(?=[ :.\[]|$)/s', 'payload.$1', $message);
+        // The name may hold a quote itself (`foo"bar`): it ends at the quote the sentence goes on after. The
+        // runtime writes the member as every member below the first level, quoted where it must be (5.3).
+        $message = (string)preg_replace_callback(
+            '/^field "(.*?)"(?=[ :.\[]|$)/s',
+            static fn(array $field): string => DtoSchemaKeywords::memberSubject('payload', $field[1]),
+            $message,
+        );
         // A list index in the subject: `payload[1].a[0]` → `payload.1.a.0`. Only the leading subject,
         // not a JSON value quoted later in the sentence.
         $message = (string)preg_replace_callback(
@@ -493,7 +498,7 @@ final class InterpreterOracleTest extends TestCase
         $trait = $mode === 'wire' ? 'OpenApiWireValidation' : self::TRAITS[$generationMode];
         $namespace = 'InterpreterOracle' . str_replace(' ', '', ucwords(str_replace('-', ' ', $mode)));
         $directory = self::OUTPUT_DIRECTORY . '/' . $mode;
-        (new GenerateDtoCommand())->generateFromArray(
+        (new GenerateDtoCommand())->withWireValidation()->generateFromArray(
             openApi: [
                 'openapi' => '3.1.0',
                 'info' => ['title' => 'T', 'version' => '1'],

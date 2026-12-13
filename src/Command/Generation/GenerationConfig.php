@@ -27,6 +27,7 @@ final readonly class GenerationConfig
      * @param string $mode the generation mode, one of `GenerateDtoCommand::ATTRIBUTE_MODES`
      * @param array<string, string> $refOutputDirectoryMap `--ref` output directory per canonical ref file
      * @param array<string, string> $refNamespaceMap `--ref` namespace per canonical ref file
+     * @param bool $wireValidation `--wire-validation`: symfony and yii3 write `validateOpenApiBody()` for JSON bodies
      * @param array{directory: string, namespace: string}|null $traitsPlacement `--traits-directory`, null: a copy per namespace
      * @param list<string> $extraOutputRoots directories the user chose besides `--directory` and the `--ref` targets
      * @param Closure(string): bool $classExists whether a class or interface is loadable where the output runs
@@ -39,6 +40,7 @@ final readonly class GenerationConfig
         public array $refOutputDirectoryMap,
         public array $refNamespaceMap,
         public bool $symfonyPathParams,
+        public bool $wireValidation,
         public bool $laravelFormRequest,
         public ?array $traitsPlacement,
         public array $extraOutputRoots,
