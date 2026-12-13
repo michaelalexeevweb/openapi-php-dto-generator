@@ -40,8 +40,9 @@ final class StaticStateGuardTest extends TestCase
         'src/Service/DtoValidator.php::$schemaRegexCache' => 'document-pattern-keyed delimited regex, never a validated value, no request data',
         'src/Service/DtoServiceSupport.php::$noteProperties' => 'class-and-member-keyed ReflectionProperty of the note slot, no request data',
         'src/Service/DtoServiceSupport.php::$sorted' => 'the ValidationError cases, longest template first: a constant of the enum, no request data',
-        'generated::$openApiRootClass' => 'the wire validator\'s DTO being judged, set only inside one pure-CPU block of validate() and reset in a finally',
-        'generated::$openApiJsonShapesKnown' => 'laravel(-data) and wire-validator flag, up only inside one pure-CPU block of withValidator() or validate() and lowered in a finally',
+        'generated::$openApiWireRootClass' => 'the wire validation trait\'s DTO being judged, set only inside one pure-CPU block of validateOpenApiBody() and reset in a finally',
+        'generated::$openApiWireJsonShapesKnown' => 'wire validation trait flag, up only inside one pure-CPU block of validateOpenApiBody() and lowered in a finally',
+        'generated::$openApiJsonShapesKnown' => 'laravel(-data) flag, up only inside one pure-CPU block of withValidator() and lowered in a finally',
         'generated::$openApiScalarsFromStrings' => 'laravel(-data) flag beside it, raised and lowered by openApiJudgeWire() around the same pure-CPU judging, in a finally',
     ];
 

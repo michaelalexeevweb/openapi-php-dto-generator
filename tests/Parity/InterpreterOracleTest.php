@@ -490,7 +490,7 @@ final class InterpreterOracleTest extends TestCase
             'wire' => 'symfony',
             default => $mode,
         };
-        $trait = $mode === 'wire' ? 'OpenApiWireValidator' : self::TRAITS[$generationMode];
+        $trait = $mode === 'wire' ? 'OpenApiWireValidation' : self::TRAITS[$generationMode];
         $namespace = 'InterpreterOracle' . str_replace(' ', '', ucwords(str_replace('-', ' ', $mode)));
         $directory = self::OUTPUT_DIRECTORY . '/' . $mode;
         (new GenerateDtoCommand())->generateFromArray(
@@ -519,16 +519,17 @@ final class InterpreterOracleTest extends TestCase
         $call = $static ? 'self::validateOpenApiNode' : '$this->validateOpenApiNode';
         $shapes = $mode === 'laravel-raw' ? "    private static bool \$openApiJsonShapesKnown = true;\n" : '';
         if ($mode === 'wire') {
-            // A class, not a trait: its walk is private, entered here with the flag `validate()` raises.
-            $validator = $namespace . '\OpenApiWireValidator';
+            // The body class that uses the trait: its walk is private, entered here with the flag
+            // `validateOpenApiBody()` raises — every member of the trait named with `Wire` in it.
+            require_once $directory . '/Toy.php';
             $walk = Closure::bind(
                 static function (mixed $value, array $schema): array {
-                    self::$openApiJsonShapesKnown = true;
+                    self::$openApiWireJsonShapesKnown = true;
 
-                    return self::validateOpenApiNode($value, $schema, 'payload', 0);
+                    return self::validateOpenApiWireNode($value, $schema, 'payload', 0);
                 },
                 null,
-                $validator,
+                $namespace . '\Toy',
             );
 
             return self::$walkers[$mode] = new class ($walk) {

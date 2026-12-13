@@ -111,10 +111,8 @@ final class GenerationHandOffTest extends TestCase
     private function traitsUsedIn(string $code): array
     {
         preg_match_all('/^    use (OpenApi\w+);$/m', $code, $matches);
-        // The wire validator is a class the DTO calls, not a trait it uses: written beside it all the same.
-        $calls = preg_match('/\bOpenApiWireValidator::validate\(/', $code) === 1 ? ['OpenApiWireValidator'] : [];
 
-        return $this->sorted([...$matches[1], ...$calls]);
+        return $this->sorted($matches[1]);
     }
 
     /**

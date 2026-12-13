@@ -505,8 +505,8 @@ carries the notes along now.
 
 **The generated classes.** A DTO of any mode declares no static property — with these exceptions: a
 Laravel or laravel-data DTO has `private static bool $openApiJsonShapesKnown` and (5.0)
-`$openApiScalarsFromStrings`, and the symfony / yii3 `OpenApiWireValidator` class has
-`$openApiJsonShapesKnown` and `$openApiRootClass`. Each is set only around the judge's pure-CPU pass — no I/O, no callback
+`$openApiScalarsFromStrings`, and a symfony / yii3 JSON request body class, through its `OpenApiWireValidation` trait, has
+`$openApiWireJsonShapesKnown` and `$openApiWireRootClass`. Each is set only around the judge's pure-CPU pass — no I/O, no callback
 — lowered in a `finally`, and the errors are reported after it is down (reporting reaches the
 translator, which may load a file). Before 3.0 it stayed up while the errors were reported, so a
 coroutine switch there let another request lower it and the first one judge the rest of its payload with

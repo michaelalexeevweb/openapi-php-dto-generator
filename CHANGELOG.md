@@ -3,6 +3,16 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.2.0 — 2026-12-13
+
+- symfony, yii3: wire validator class is a trait
+
+**Only DTOs and traits beside the DTOs.** 5.0 wrote a class, `OpenApiWireValidator`, next to the symfony and
+yii3 DTOs, the one generated class there that was not a DTO. It is the trait `OpenApiWireValidation` now,
+which a JSON request body class uses; `validateOpenApiBody()` is unchanged. Every member of the trait
+carries `Wire` in its name, so it never meets the validation trait's. A copy of the old class this
+generator wrote is removed where the traits go: beside the DTOs or in `--traits-directory`.
+
 ## 5.1.2 — 2026-12-13
 
 - runtime: patternProperties keys kept

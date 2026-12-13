@@ -69,6 +69,8 @@ final class DtoGenerator
     private const array GENERATED_TRAIT_NAMES = [
         'OpenApiSymfonyValidation', 'OpenApiLaravelValidation', 'OpenApiYii3Validation',
         'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat',
+        'OpenApiWireValidation',
+        // the wire validation up to 5.1, a class: a copy left behind is still one of these files
         'OpenApiWireValidator',
     ];
 
@@ -847,6 +849,35 @@ final class DtoGenerator
     }
 
     /**
+     * Up to 5.1 the wire validation of symfony and yii3 was a generated class, `OpenApiWireValidator`, written
+     * where the traits go; it is a trait now. A copy this generator wrote, found where a trait of this run
+     * goes, is removed with the run's output: left behind, it is code nothing calls. Anything else of that
+     * name is the consumer's and stays.
+     *
+     * @param array<string, array<string, string>> $traitPlacements trait name => namespace => directory
+     * @return list<string>
+     */
+    private function retiredWireValidatorCopies(array $traitPlacements): array
+    {
+        $stale = [];
+        foreach ($traitPlacements as $placements) {
+            foreach ($placements as $namespace => $directory) {
+                $path = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . SchemaInterpreterRenderer::RETIRED_WIRE_VALIDATOR_CLASS . '.php';
+                $content = is_file($path) ? file_get_contents($path) : false;
+                if (
+                    is_string($content)
+                    && str_contains($content, 'auto-generated from an OpenAPI schema')
+                    && $this->isVendoredServiceCopy(path: $path, targetNamespace: trim($namespace, '\\'))
+                ) {
+                    $stale[$path] = true;
+                }
+            }
+        }
+
+        return array_keys($stale);
+    }
+
+    /**
      * Whether the file is a runtime service this generator vendored into `$targetNamespace`: it sits in
      * that namespace and declares the class its file is named after. Anything else in the directory is
      * the consumer's.
@@ -1154,6 +1185,7 @@ final class DtoGenerator
             }
         }
         ksort($traitPlacements);
+        $retired = $this->retiredWireValidatorCopies($traitPlacements);
         foreach ($traitPlacements as $traitName => $placements) {
             foreach ($placements as $namespace => $outputDirectory) {
                 $fqcn = strtolower(trim($namespace, '\\') . '\\' . $traitName);
@@ -1165,7 +1197,7 @@ final class DtoGenerator
                         trim($namespace, '\\'),
                         match ($traitName) {
                             $this->interpreter->interpreterTraitName() => 'validation trait',
-                            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => 'wire validator class',
+                            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => 'wire validation trait',
                             default => 'wire-format trait',
                         },
                     ));
@@ -1194,6 +1226,11 @@ final class DtoGenerator
         }
 
         $this->publishGeneratedFiles($pendingFiles, [$this->run->baseOutputDirectory]);
+        if ($this->deferOutputPublication) {
+            $this->run->staleOutputFiles = [...$this->run->staleOutputFiles, ...$retired];
+        } else {
+            self::removeStaleOutputFiles($retired);
+        }
 
         return $generatedCount;
     }

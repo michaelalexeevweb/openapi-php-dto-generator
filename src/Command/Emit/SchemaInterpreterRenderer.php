@@ -386,15 +386,21 @@ PHP,
     }
 
     /**
-     * The generated class a symfony- or yii3-mode DTO judges its JSON body with, as sent, before the framework
-     * builds it. A class, not a trait: its walk is a hundred methods, which a trait would copy into every DTO.
+     * The generated trait a symfony- or yii3-mode JSON request body class judges its body with, as sent, before
+     * the framework builds it. A trait, as everything a framework mode generates beside its DTOs is: up to 5.1
+     * it was a class, `OpenApiWireValidator` ({@see RETIRED_WIRE_VALIDATOR_CLASS}). Only a class that IS a JSON
+     * request body uses it. Every member it declares carries `Wire` in its name (`wireNamed()`), so it never
+     * meets the validation trait the same class uses.
      */
-    public const string WIRE_VALIDATOR_NAME = 'OpenApiWireValidator';
+    public const string WIRE_VALIDATOR_NAME = 'OpenApiWireValidation';
+
+    /** The class the wire validation was up to 5.1: removed where this generator finds its own copy. */
+    public const string RETIRED_WIRE_VALIDATOR_CLASS = 'OpenApiWireValidator';
 
     /**
-     * A JSON body class's half of the wire check: its schema, `OPENAPI_WIRE_SCHEMA`, and `validateOpenApiBody()`,
-     * which hands both to the namespace's `OpenApiWireValidator` — recorded for the class being rendered, so
-     * the validator is written beside it (or once into `--traits-directory`).
+     * A JSON body class's half of the wire check: its schema, `OPENAPI_WIRE_SCHEMA`, and the wire validation
+     * trait, which brings `validateOpenApiBody()` — recorded for the class being rendered, so the trait is
+     * written beside it (or once into `--traits-directory`).
      *
      * A class no operation takes as its JSON request body — a nested object, a response — keeps the constant
      * alone: another schema names it there (`x-php-schema-of`), and nothing judges it as a body.
@@ -406,9 +412,6 @@ PHP,
         $wireLiteral = is_array($wireSchema)
             ? $this->renderPhpArrayLiteral($this->expandBooleanSubschemasForInterpreter($wireSchema), 1)
             : ($wireSchema ? 'true' : 'false');
-        $validator = $this->config->traitsPlacement === null
-            ? self::WIRE_VALIDATOR_NAME
-            : '\\' . $this->config->traitsPlacement['namespace'] . '\\' . self::WIRE_VALIDATOR_NAME;
 
         $constant = "    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
             . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
@@ -416,16 +419,8 @@ PHP,
         if (!$isRequestBody) {
             return $constant;
         }
-        $this->renderedClassTraits[self::WIRE_VALIDATOR_NAME] = true;
 
-        return $constant . "\n\n"
-            . "    /**\n     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check\n"
-            . "     * to run BEFORE the framework builds this class (README: \"Judging the body as the client sent it\").\n"
-            . "     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.\n     *\n"
-            . "     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to\n"
-            . "     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)\n     */\n"
-            . "    public static function validateOpenApiBody(string \$json): array\n    {\n"
-            . '        return ' . $validator . "::validate(self::class, \$json);\n    }";
+        return $constant . "\n\n" . $this->generatedTraitUse(self::WIRE_VALIDATOR_NAME);
     }
 
     /**
@@ -523,12 +518,14 @@ PHP,
     private static string $openApiRootClass = '';
 
     /**
-     * @internal called by a generated DTO's `validateOpenApiBody()`
+     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check
+     * to run BEFORE the framework builds this class (README: "Judging the body as the client sent it").
+     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.
      *
-     * @param class-string $dtoClass the DTO whose `OPENAPI_WIRE_SCHEMA` judges the body
-     * @return list<array{path: list<int|string>, message: string, code: string}>
+     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to
+     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)
      */
-    public static function validate(string $dtoClass, string $json): array
+    public static function validateOpenApiBody(string $json): array
     {
         try {
             $body = json_decode($json, false, 512, \JSON_THROW_ON_ERROR);
@@ -536,9 +533,9 @@ PHP,
             return [];
         }
         /** @var array<string, mixed>|bool $schema */
-        $schema = constant($dtoClass . '::OPENAPI_WIRE_SCHEMA');
+        $schema = self::OPENAPI_WIRE_SCHEMA;
         self::$openApiJsonShapesKnown = true;
-        self::$openApiRootClass = $dtoClass;
+        self::$openApiRootClass = self::class;
         try {
             $errors = match (true) {
                 is_array($schema) => self::validateOpenApiNode($body, $schema, 'payload', 0),
@@ -642,12 +639,50 @@ PHP;
         return $this->renderGeneratedTraitFile(
             namespace: $namespace,
             traitName: self::WIRE_VALIDATOR_NAME,
-            purpose: ' * The wire validator of the symfony- and yii3-mode DTOs: a JSON body, as the client sent it, judged'
-                . "\n * against the DTO's `OPENAPI_WIRE_SCHEMA` — what the DTO's `validateOpenApiBody()` asks, the check"
+            purpose: ' * The wire validation of the symfony- and yii3-mode JSON request body classes: a body, as the client'
+                . "\n * sent it, judged against the class's `OPENAPI_WIRE_SCHEMA` by `validateOpenApiBody()` — the check"
                 . "\n * to run before the framework builds the DTO (README recipe).",
-            body: $entry . "\n\n" . $this->staticForm($walk) . "\n\n"
-                . (new MessageCatalog($this->config->messageTemplates))->traitSection() . "\n\n" . $helpers,
-            declaration: 'final class',
+            body: self::wireNamed($entry . "\n\n" . $this->staticForm($walk) . "\n\n"
+                . (new MessageCatalog($this->config->messageTemplates))->traitSection() . "\n\n" . $helpers),
+        );
+    }
+
+    /**
+     * The wire validation trait's members renamed with `Wire` in them — `validateOpenApiNode()` is
+     * `validateOpenApiWireNode()`, `OPENAPI_MAX_VALIDATION_DEPTH` is `OPENAPI_WIRE_MAX_VALIDATION_DEPTH` — so they
+     * never meet the validation trait's members of the same name in the class that uses both. Only what the
+     * code declares is renamed (and the static the walk asks after by name), never a constant of another
+     * class it reads, such as `OPENAPI_WIRE_SCHEMA`; `validateOpenApiBody()` keeps its name, it is the API.
+     */
+    private static function wireNamed(string $code): string
+    {
+        $renames = [];
+        preg_match_all('/\bstatic function (\w+)\(/', $code, $methods);
+        foreach ($methods[1] as $method) {
+            if ($method !== 'validateOpenApiBody') {
+                $renames[$method] = str_starts_with($method, 'openApi')
+                    ? 'openApiWire' . substr($method, strlen('openApi'))
+                    : (string)preg_replace('/OpenApi/', 'OpenApiWire', $method, 1);
+            }
+        }
+        preg_match_all('/\bconst (?:\w+ )?(OPENAPI_[A-Z0-9_]+) =/', $code, $constants);
+        foreach ($constants[1] as $constant) {
+            $renames[$constant] = 'OPENAPI_WIRE_' . substr($constant, strlen('OPENAPI_'));
+        }
+        preg_match_all('/\bstatic \??\w+ \$(openApi\w+)/', $code, $statics);
+        foreach ([...$statics[1], 'openApiScalarsFromStrings'] as $static) {
+            $renames[$static] = 'openApiWire' . substr($static, strlen('openApi'));
+        }
+        foreach ($renames as $from => $to) {
+            if ($from === $to || !str_contains($to, 'Wire') && !str_contains($to, 'WIRE')) {
+                throw new RuntimeException(sprintf('The wire validation trait cannot rename %s.', $from));
+            }
+        }
+
+        return (string)preg_replace_callback(
+            pattern: '/\b(?:' . implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), array_keys($renames))) . ')\b/',
+            callback: static fn(array $match): string => $renames[$match[0]],
+            subject: $code,
         );
     }
 
