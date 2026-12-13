@@ -137,7 +137,7 @@ final class DefaultedOptionalTypeTest extends TestCase
         $namespace = 'Defaulted' . bin2hex(random_bytes(6));
         $directory = $this->root . '/' . $namespace;
         (new GenerateDtoCommand())->generateFromArray(
-            [
+            openApi: [
                 'openapi' => '3.0.3',
                 'info' => ['title' => 'T', 'version' => '1.0.0'],
                 'paths' => [
@@ -163,8 +163,8 @@ final class DefaultedOptionalTypeTest extends TestCase
                     ],
                 ]]],
             ],
-            $directory,
-            $namespace,
+            outputDirectory: $directory,
+            namespace: $namespace,
         );
         spl_autoload_register(static function (string $class) use ($namespace, $directory): void {
             if (str_starts_with($class, $namespace . '\\')) {

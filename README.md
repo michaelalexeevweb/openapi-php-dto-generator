@@ -34,7 +34,7 @@ package, and no spec parsing at runtime.
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^4.0.4
+composer require michaelalexeevweb/openapi-php-dto-generator:^5.0
 ```
 
 ---
@@ -96,8 +96,8 @@ if ($input->isNicknameProvided()) {
     $user->setNickname($input->getNickname()); // may be null, and that is the point
 }
 
-// OUT — the response DTO is checked against its own schema before it is serialized, so a broken
-// response fails here rather than at the client.
+// OUT — the JSON the response DTO writes is checked against its own schema before it is returned, so
+// a broken response fails here rather than at the client.
 $responseBody = (new DtoNormalizer())->validateAndNormalizeToArray(
     new UserResponse(email: $user->getEmail(), nickname: $user->getNickname()),
 );
@@ -116,7 +116,7 @@ cannot express. And when the document is not satisfied:
 
 | request body | error |
 |---|---|
-| `{"age":30}` | `Required parameter "email" not found in request.` |
+| `{"age":30}` | `param "email" is required.` |
 | `{"email":"nope","age":12}` | `param "email" must match format email.`<br>`param "age" must be greater than or equal to 18.` |
 
 `format: email` and `minimum: 18` are enforced by code the generator wrote, and both problems are
@@ -192,7 +192,7 @@ malformed `uri-template` is refused here and accepted by both Jane and league; a
 ### Three things that only fall out of generating the checks
 
 - **Nothing is parsed at boot.** The spec is compiled into PHP array literals inside the generated
-  class — `getConstraints()` in runtime, a `private const` in the framework modes.
+  class — `getOpenApiSchema()` and `getConstraints()` in runtime, constants in the framework modes.
   `league` re-reads the YAML in every PHP process — **21.8 ms** before it answers the first request. Here
   that cost does not exist.
   [Performance →](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.performance.md)
@@ -206,21 +206,21 @@ malformed `uri-template` is refused here and accepted by both Jane and league; a
 
 ### Fast, because the checks are emitted code
 
-`bin/benchmark` with 3.0.0, PHP 8.4, opcache off, 20 000 iterations, median of six runs, same schema and
+`bin/benchmark` with 5.0.0, PHP 8.5, opcache off, 20 000 iterations, median of six runs, same schema and
 payload in every mode (round trip = bind + validate + normalize):
 
 | | bind | validate | normalize | round trip |
 |---|---:|---:|---:|---:|
-| runtime | 0.0605 ms | **0.0320 ms** | 0.0039 ms | **0.0964 ms** |
-| symfony | 0.1180 ms | 0.0328 ms | 0.0376 ms | 0.1884 ms |
-| laravel (`FormRequest`) | **0.0015 ms** | 0.6822 ms | **0.0010 ms** | 0.6847 ms |
-| laravel-data | 0.0436 ms | 0.8214 ms | 0.0181 ms | 0.8832 ms |
-| yii3 | 0.0661 ms | 0.0902 ms | 0.0050 ms | 0.1612 ms |
+| runtime | 0.0660 ms | **0.0431 ms** | 0.0051 ms | **0.1142 ms** |
+| symfony | 0.1244 ms | 0.0476 ms | 0.0437 ms | 0.2157 ms |
+| laravel (`FormRequest`) | **0.0018 ms** | 0.1211 ms | **0.0011 ms** | 0.1240 ms |
+| laravel-data | 0.0483 ms | 0.2070 ms | 0.0202 ms | 0.2755 ms |
+| yii3 | 0.0757 ms | 0.1211 ms | 0.0073 ms | 0.2041 ms |
 
-Most of the time in both Laravel modes is `illuminate/validation` walking the rule array: the generated
-interpreter — the part this library actually writes — is **4%** of the Laravel validate step. Runtime,
-symfony and yii3 stay within ~2× of each other, and the same ordering held on seven request bodies of a
-production application.
+Up to 4.x most of the time in both Laravel modes was `illuminate/validation` walking the rule array. 5.0
+writes no Laravel rules for a component any more — one generated judge — and validates 4–6× faster there
+than 4.0.4 on the same machine ([5.0 vs 4.0.4](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.performance.md#50-vs-404)).
+All five round trips are within ~2.5× of each other.
 [Full numbers, and the benchmark to re-run them →](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.performance.md)
 
 ---
@@ -229,8 +229,10 @@ production application.
 
 All five enforce the same **schema validation** vocabulary, except where a framework's serializer or
 hydrator decides first — a closed object in symfony and yii3, a loose `date-time` in symfony; the
-[support matrix](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.support-matrix.md)
-lists each one.
+[support matrix](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.support-matrix.md#what-each-framework-decides-first)
+lists each one. Since 5.0 symfony and yii3 generate `validateOpenApiBody()`, the runtime judge for a JSON
+body as sent, which an application runs before the framework builds anything and which closes most of
+those rows — `42.0` refused by Symfony's serializer is one it cannot.
 What differs is everything around it: who validates, what the errors look like, what you install, and
 **how much of the REQUEST the document still governs**.
 
@@ -274,6 +276,7 @@ from the parity test suites, so a row that stops being true fails a test.
 | [Support matrix](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.support-matrix.md) | every keyword per mode, every divergence, what is out of scope |
 | [Performance](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.performance.md) | bind / validate / normalize per mode, measured, with the benchmark |
 | [Validation notes](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.validation.md) | where a careless reading of the spec and a correct one disagree |
+| [How it works](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.pipeline.md) | the pipeline in diagrams: one reference schema, judged before built, types never narrower, how the soaks check it |
 | [CLI reference](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.cli.md) | every option, vendoring the runtime, external `$ref` mapping, what the document is refused or warned for |
 | [runtime](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.runtime.md) · [symfony](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.symfony.md) · [laravel](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.laravel.md) · [laravel-data](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.laravel-data.md) · [yii3](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.yii3.md) | one guide per mode: what it does, how to wire it, where it stops |
 | [CHANGELOG](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/CHANGELOG.md) | every release, what it breaks, and what to do about it |
@@ -320,6 +323,11 @@ rename the property or use Laravel mode for that document. Other modes keep such
 
 `composer update`, then regenerate. Every release says what changed in the emitted code, what breaks and
 what to do about it: **[CHANGELOG.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/CHANGELOG.md)**.
+
+**From 4.x to 5.0:** validation is separated from building — one wire schema per class judges the payload
+as sent, every message is the validator's sentence, runtime responses are judged as written, and
+symfony / yii3 get a recipe that judges the body first. Regenerate everything, then follow
+**[UPGRADE-5.0.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/UPGRADE-5.0.md)**.
 
 **From 3.x to 4.0:** one method more on `DtoDeserializerInterface` — see
 **[UPGRADE-4.0.md](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/UPGRADE-4.0.md)**.

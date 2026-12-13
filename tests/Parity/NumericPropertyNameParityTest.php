@@ -111,8 +111,16 @@ final class NumericPropertyNameParityTest extends TestCase
         foreach (['numeric', 'snake'] as $spelling) {
             if ($spelling === 'numeric' && self::laravelRenumbersIntegerRuleKeys($generationMode)) {
                 // Laravel 11 merges the rules with `array_merge_recursive()`: the rules of `7` land on `0`,
-                // and every payload is refused (README.laravel). Pinned, so the day it passes this goes.
-                $this->assertSame(PayloadVerdict::Refused->name, $this->report($generationMode, $spelling)['minimal']['verdict']);
+                // `validated()` comes without the key, and the DTO cannot be built from it (README.laravel).
+                // Pinned, so the day it passes this goes.
+                // The key it lacks is read first: the "Undefined array key" warning is part of the same failure.
+                set_error_handler(static fn(int $level, string $message): bool => str_starts_with($message, 'Undefined array key'), E_WARNING);
+                try {
+                    $verdict = $this->report($generationMode, $spelling)['minimal']['verdict'];
+                } finally {
+                    restore_error_handler();
+                }
+                $this->assertSame(PayloadVerdict::Crashed->name, $verdict);
 
                 continue;
             }
@@ -138,7 +146,8 @@ final class NumericPropertyNameParityTest extends TestCase
     {
         $version = InstalledVersions::getVersion('illuminate/validation');
 
-        return in_array($mode, [GenerationMode::Laravel, GenerationMode::LaravelData], true)
+        // laravel-data is not on the list: since 5.0 it reads such a name on Laravel 11 as on 12.
+        return $mode === GenerationMode::Laravel
             && $version !== null
             && version_compare($version, '12.0.0', '<');
     }
@@ -205,13 +214,13 @@ final class NumericPropertyNameParityTest extends TestCase
     private function runtimeDto(string $fqcn, string $json): object
     {
         return (new DtoDeserializer())->deserialize(
-            Request::create(
+            request: Request::create(
                 uri: '/',
                 method: 'POST',
                 server: ['CONTENT_TYPE' => 'application/json'],
                 content: $json,
             ),
-            $fqcn,
+            dtoClass: $fqcn,
         );
     }
 
@@ -350,11 +359,11 @@ final class NumericPropertyNameParityTest extends TestCase
         }
 
         return array_map(
-            static fn(array $entry): array => array_map(
-                static fn(?string $value): ?string => $value === null ? null : str_replace($search, $replace, $value),
-                $entry,
+            callback: static fn(array $entry): array => array_map(
+                callback: static fn(?string $value): ?string => $value === null ? null : str_replace($search, $replace, $value),
+                array: $entry,
             ),
-            $report,
+            array: $report,
         );
     }
 

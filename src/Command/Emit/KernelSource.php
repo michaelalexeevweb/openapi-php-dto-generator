@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Emit;
 
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use ReflectionClass;
 use ReflectionMethod;
@@ -63,6 +64,17 @@ final class KernelSource
         'numericErrors' => 'openApiNumericErrors',
         'significantDigits' => 'openApiSignificantDigits',
         'lengthErrors' => 'openApiLengthErrors',
+        'itemCountErrors' => 'openApiItemCountErrors',
+        'propertyCountErrors' => 'openApiPropertyCountErrors',
+        'containsCountErrors' => 'openApiContainsCountErrors',
+        'uniqueItemsErrors' => 'openApiUniqueItemsErrors',
+        'enumErrors' => 'openApiEnumErrors',
+        'constErrors' => 'openApiConstErrors',
+        'typeError' => 'openApiTypeError',
+        'jsonTypeName' => 'openApiJsonTypeName',
+        'unionMismatchError' => 'openApiUnionMismatchError',
+        'notError' => 'openApiNotError',
+        'contentDocument' => 'openApiContentDocument',
         'jsonValueFingerprint' => 'openApiJsonValueFingerprint',
         'decodeContent' => 'decodeOpenApiContent',
         'isJsonMediaType' => 'isOpenApiJsonMediaType',
@@ -142,7 +154,8 @@ final class KernelSource
 
         $copied = ($docComment === false ? '' : '    ' . $docComment . "\n") . $this->rewrite(source: rtrim($source, "\n"), method: $method);
 
-        return $this->rendered[$method] = $copied;
+        // A message template is written in as its text: the copy names no class of this package.
+        return $this->rendered[$method] = ValidationError::inline($copied);
     }
 
     private function rewrite(string $source, string $method): string
@@ -197,7 +210,10 @@ final class KernelSource
                 throw new RuntimeException(sprintf('DtoSchemaKeywords::%s() uses static::; use self::.', $method));
             }
             $globalImport = $id === T_STRING && array_key_exists($text, $imports) && !str_contains($imports[$text], '\\');
-            if (($id === T_STRING || $id === T_NAME_QUALIFIED) && is_array($next) && $next[0] === T_DOUBLE_COLON && $text !== 'self' && !$globalImport) {
+            // A message format is written in as its text when the trait file is (`ValidationError::inline()`) —
+            // the `ValidationError::Case->template()` it replaces, and no other use of the class.
+            $messageFormat = $id === T_STRING && $text === 'ValidationError' && self::readsATemplate(tokens: $tokens, significant: $significant, position: $position);
+            if (($id === T_STRING || $id === T_NAME_QUALIFIED) && is_array($next) && $next[0] === T_DOUBLE_COLON && $text !== 'self' && !$globalImport && !$messageFormat) {
                 throw new RuntimeException(sprintf('DtoSchemaKeywords::%s() refers to %s, which the trait cannot see.', $method, $text));
             }
             if ($id === T_STRING && $text === 'self' && is_array($next) && $next[0] === T_DOUBLE_COLON) {
@@ -231,7 +247,9 @@ final class KernelSource
                 && !(is_array($previous) && in_array($previous[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION, T_CONST], true))
             ) {
                 $fullyQualified = $imports[$text];
-                if (str_contains($fullyQualified, '\\')) {
+                // `ValidationError` only as the template `inline()` writes out: a type or an `instanceof` would name
+                // a class the trait cannot see.
+                if (str_contains($fullyQualified, '\\') && ($fullyQualified !== ValidationError::class || !$messageFormat)) {
                     throw new RuntimeException(sprintf('DtoSchemaKeywords::%s() uses %s, which the trait cannot see.', $method, $fullyQualified));
                 }
                 $out .= '\\' . $fullyQualified;
@@ -241,6 +259,36 @@ final class KernelSource
         }
 
         return $out;
+    }
+
+    /**
+     * Whether the class name at `$position` opens `ValidationError::Case->template()`, the one use of it
+     * `ValidationError::inline()` writes out; any other (`::from()`, `::Case->value`) would name a class the
+     * trait cannot see, and fail only when that path runs.
+     *
+     * @param array<int, array{0: int, 1: string, 2: int}|string> $tokens
+     * @param list<int> $significant
+     */
+    private static function readsATemplate(array $tokens, array $significant, ?int $position): bool
+    {
+        if ($position === null) {
+            return false;
+        }
+        $at = static function (int $offset) use ($tokens, $significant, $position): array|string|null {
+            $index = $significant[$position + $offset] ?? null;
+
+            return $index === null ? null : $tokens[$index];
+        };
+        $colons = $at(1);
+        $case = $at(2);
+        $arrow = $at(3);
+        $member = $at(4);
+
+        return is_array($colons) && $colons[0] === T_DOUBLE_COLON
+            && is_array($case) && $case[0] === T_STRING
+            && is_array($arrow) && $arrow[0] === T_OBJECT_OPERATOR
+            && is_array($member) && $member[1] === 'template'
+            && $at(5) === '(';
     }
 
     /**

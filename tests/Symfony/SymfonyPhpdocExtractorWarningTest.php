@@ -147,8 +147,8 @@ final class SymfonyPhpdocExtractorWarningTest extends TestCase
         );
 
         return array_values(array_filter(
-            $command->getGenerationWarnings(),
-            static fn(string $warning): bool => str_contains($warning, 'phpdoc'),
+            array: $command->getGenerationWarnings(),
+            callback: static fn(string $warning): bool => str_contains($warning, 'phpdoc'),
         ));
     }
 }

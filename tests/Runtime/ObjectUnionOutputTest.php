@@ -59,8 +59,8 @@ final class ObjectUnionOutputTest extends TestCase
         require_once $this->root . '/Stamp.php';
         require_once $this->root . '/Probe.php';
         $dto = (new DtoDeserializer())->deserialize(
-            Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: '{"last":{"at":"x"},"free":{}}'),
-            'ObjectUnionOutput\Probe',
+            request: Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: '{"last":{"at":"x"},"free":{}}'),
+            dtoClass: 'ObjectUnionOutput\Probe',
         );
         $this->assertSame('{"last":{"at":"x"},"free":{}}', (new DtoNormalizer())->validateAndNormalizeToJson($dto));
     }

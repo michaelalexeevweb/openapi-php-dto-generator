@@ -34,7 +34,9 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\TypeSoundness;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\Target\Capabilities;
 use OpenapiPhpDtoGenerator\Command\Target\Version;
@@ -68,6 +70,7 @@ final class DtoGenerator
     private const array GENERATED_TRAIT_NAMES = [
         'OpenApiSymfonyValidation', 'OpenApiLaravelValidation', 'OpenApiYii3Validation',
         'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat',
+        'OpenApiWireValidator',
     ];
 
     /** A PHP namespace name: identifier segments joined by single backslashes. */
@@ -122,6 +125,9 @@ final class DtoGenerator
     private PropertyDetails $details;
 
     private TypeResolver $types;
+
+    /** Widens a property type that holds less than its wire schema admits — see `TypeSoundness`. */
+    private TypeSoundness $soundness;
 
     /** The Laravel validator rules laravel and laravel-data share: what the property rules leave to the interpreter. */
     private LaravelValidationRules $laravelRules;
@@ -447,6 +453,7 @@ final class DtoGenerator
                 generatedDtoInterfaceImportFqcn: $contractNamespace . '\GeneratedDtoInterface',
                 unsetValueImportFqcn: $contractNamespace . '\UnsetValue',
                 classExists: $config->classExists,
+                messageTemplates: $config->messageTemplates,
             ),
             capabilities: $capabilities,
             deferOutputPublication: true,
@@ -767,6 +774,10 @@ final class DtoGenerator
             'Contract/DtoNormalizerInterface.php',
             'Contract/DtoValidatorInterface.php',
             'Contract/DtoDeserializerInterface.php',
+            'Contract/ValidationError.php',
+            'Contract/Violation.php',
+            'Contract/ValidationFailedException.php',
+            'Contract/ValidationMessageTemplatesInterface.php',
             'Service/DtoNormalizer.php',
             'Service/DtoValidator.php',
             'Service/DtoDeserializer.php',
@@ -933,12 +944,15 @@ final class DtoGenerator
         $this->parts = new DtoParts(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types);
         $this->propertyRules = new LaravelPropertyRules(config: $this->config, run: $this->run, emission: $this->emission, registry: $this->registry, unions: $this->unions, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts);
         $this->laravelRules = new LaravelValidationRules(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, propertyRules: $this->propertyRules);
+        // The schema a class's JSON is judged by before anything is built — one for every mode that judges it.
+        $wire = new WireSchema(run: $this->run, shapes: $this->shapes, registry: $this->registry, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
+        $this->soundness = new TypeSoundness(run: $this->run, wire: $wire, shapes: $this->shapes, registry: $this->registry);
         $this->modeEmitter = match ($this->config->mode) {
-            GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => new RuntimeEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts),
-            GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => new SymfonyEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts, decisions: new SymfonySchemaDecisions(run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts)),
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => new LaravelEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules),
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => new LaravelDataEmitter(run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, inheritance: $this->inheritance, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules),
-            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => new Yii3Emitter(run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts),
+            GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => new RuntimeEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts, wire: $wire),
+            GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => new SymfonyEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, wire: $wire, parts: $this->parts, decisions: new SymfonySchemaDecisions(run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts)),
+            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => new LaravelEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules, wire: $wire),
+            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => new LaravelDataEmitter(run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, inheritance: $this->inheritance, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules, wire: $wire),
+            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => new Yii3Emitter(run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, wire: $wire, parts: $this->parts),
             default => throw new LogicException(sprintf('No emitter for mode %s.', $this->config->mode)),
         };
         $this->constraints->useModeEmitter($this->modeEmitter);
@@ -1048,11 +1062,7 @@ final class DtoGenerator
             // against the document that declares it — whether it is an alias at all included.
             $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
-                if (
-                    $this->registry->isAliasComponent($schemaDefinition)
-                    || $this->registry->isArrayAliasComponent($schemaDefinition)
-                    || $this->registry->isScalarAliasSchema($schemaDefinition)
-                ) {
+                if (!$this->registry->writesAClass($className)) {
                     continue;
                 }
                 $analysedClasses[$className] = $this->types->analyzeSchema(className: $className, schemaDefinition: $schemaDefinition);
@@ -1061,6 +1071,17 @@ final class DtoGenerator
             }
         }
         $this->run->registryComplete = true;
+        // A type may be wider than its schema, never narrower: the wire schema judged the value before it is
+        // built, so a value it admits must land in the type (`TypeSoundness`).
+        $this->soundness->writes(array_map(strval(...), array_keys($analysedClasses)));
+        foreach ($analysedClasses as $className => $schemaMetadata) {
+            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+            try {
+                $analysedClasses[$className] = $this->soundness->widened(className: $className, metadata: $schemaMetadata);
+            } finally {
+                $this->run->constraintSourceFile = null;
+            }
+        }
 
         if ($this->renderInReverseOrder) {
             $analysedClasses = array_reverse($analysedClasses, true);
@@ -1154,11 +1175,15 @@ final class DtoGenerator
                 $fqcn = strtolower(trim($namespace, '\\') . '\\' . $traitName);
                 if (array_key_exists($fqcn, $generatedClasses)) {
                     throw new RuntimeException(sprintf(
-                        'A generated class is named %s in namespace %s, which is the name of the %s trait '
+                        'A generated class is named %s in namespace %s, which is the name of the %s '
                         . 'the generated DTOs there use. Rename the schema (or move it with --ref).',
                         $traitName,
                         trim($namespace, '\\'),
-                        $traitName === $this->interpreter->interpreterTraitName() ? 'validation' : 'wire-format',
+                        match ($traitName) {
+                            $this->interpreter->interpreterTraitName() => 'validation trait',
+                            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => 'wire validator class',
+                            default => 'wire-format trait',
+                        },
                     ));
                 }
                 $this->queueGeneratedClass(
@@ -1649,7 +1674,10 @@ final class DtoGenerator
             return;
         }
 
-        $hasMemberList = $this->parts->undiscriminatedUnionMemberList($className, $this->parts->unionInterfaceMembers($className)) !== null;
+        // Runtime always has one since 5.0: the interface names every class the value can be built as
+        // (`RuntimeEmitter::runtimeUnionInterfaceBuildableMembers()`) where it names no plain member list.
+        $hasMemberList = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME
+            || $this->parts->undiscriminatedUnionMemberList($className, $this->parts->unionInterfaceMembers($className)) !== null;
         $recipe = match ($this->config->mode) {
             GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => null,
             GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => 'README.yii3.md, "A body that is a union"',
@@ -2335,10 +2363,10 @@ final class DtoGenerator
                 $this->run->componentNames[$className] ?? $className,
                 $className,
                 $this->shapes->getSchemaSourceFile($className) ?? 'the in-memory document',
-                implode(', ', array_map(
+                implode(separator: ', ', array: array_map(
                     // A name spelled with a lookalike letter of a declared one is said to be that: the
                     // message alone shows two identical words.
-                    static function (string $name) use ($declared): string {
+                    callback: static function (string $name) use ($declared): string {
                         $like = ConfusableNames::lookalikeOf($name, $declared);
                         if ($like === null) {
                             return '"' . $name . '"';
@@ -2347,7 +2375,7 @@ final class DtoGenerator
 
                         return sprintf('"%s" (reads like the declared "%s"%s)', $name, $like, $letters === '' ? '' : ': ' . $letters);
                     },
-                    $names,
+                    array: $names,
                 )),
             );
         }

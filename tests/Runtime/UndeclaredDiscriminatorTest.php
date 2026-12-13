@@ -68,10 +68,10 @@ final class UndeclaredDiscriminatorTest extends TestCase
             array: $generator->getGenerationWarnings(),
             callback: static fn(string $warning): bool => str_contains($warning, '/discriminator/propertyName'),
         ));
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"propertyName" at #/components/schemas/Shape/discriminator/propertyName is "kind", which is not declared by Square, Circle; it is required on input and written back on output — declare it.',
             '"propertyName" at #/components/schemas/Bird/discriminator/propertyName is "family", which is not declared by Bird; it is required on input and written back on output — declare it.',
-        ], $reported);
+        ], actual: $reported);
         // The modes whose serializer does not write the discriminator itself give the member a field
         // to keep it in; Symfony's `DiscriminatorMap` and laravel-data's morph base write it already.
         $square = (string)file_get_contents($this->root . '/' . $mode->tag() . '/Square.php');
@@ -98,7 +98,7 @@ final class UndeclaredDiscriminatorTest extends TestCase
         $generator = new GenerateDtoCommand();
         $generator->generateFromArray(openApi: $document, outputDirectory: $this->root . '/declared', namespace: 'DeclaredDiscriminator');
 
-        $this->assertSame([], array_values(array_filter(
+        $this->assertSame(expected: [], actual: array_values(array_filter(
             array: $generator->getGenerationWarnings(),
             callback: static fn(string $warning): bool => str_contains($warning, 'discriminator'),
         )));

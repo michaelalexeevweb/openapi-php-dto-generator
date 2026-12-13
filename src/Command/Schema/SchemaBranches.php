@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Schema;
 
+use OpenapiPhpDtoGenerator\Schema\NullStance;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 
 /**
@@ -51,11 +52,30 @@ final class SchemaBranches
      */
     public static function isNullUnionBranch(SchemaClassifier $schemaClassifier, array $variant): bool
     {
-        if (($variant['type'] ?? null) === 'null') {
-            return true;
+        // The null schema: `type: null` (or `[null]`) that nothing beside it takes back (`const: "a"` beside it
+        // admits nothing).
+        $type = $variant['type'] ?? null;
+        if ($type === 'null' || $type === ['null']) {
+            return NullStance::of(schema: $variant) === true;
         }
 
         return $schemaClassifier->honoursNullable($variant) && self::isNullOnlyBranch($variant);
+    }
+
+    /**
+     * Whether one of a union's branches only adds null to it ({@see isNullUnionBranch()}).
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    public static function listsANullBranch(SchemaClassifier $schemaClassifier, array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            if (is_array($branch) && self::isNullUnionBranch($schemaClassifier, $branch)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

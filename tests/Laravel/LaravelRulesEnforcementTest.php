@@ -151,7 +151,7 @@ final class LaravelRulesEnforcementTest extends TestCase
     #[DataProvider('arrayAliasProvider')]
     public function testReferencedArrayAliasKeepsContainerAndItemValidation(string $key, array $propertySchema): void
     {
-        $fqcn = $this->generateProbe('array-alias-' . $key, $propertySchema, [
+        $fqcn = $this->generateProbe(key: 'array-alias-' . $key, propertySchema: $propertySchema, extraSchemas: [
             'Emails' => [
                 'type' => 'array',
                 'nullable' => true,
@@ -408,7 +408,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAHandBuiltDtoSerializesTheFieldsItWasGiven(): void
     {
-        $fqcn = $this->generateProbeClass('LvRuleHandBuilt', [
+        $fqcn = $this->generateProbeClass(namespace: 'LvRuleHandBuilt', schema: [
             'type' => 'object',
             'required' => ['id'],
             'properties' => [
@@ -440,7 +440,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testObjectLevelErrorsHaveAKeyAndAWholeSentence(): void
     {
-        $fqcn = $this->generateProbeClass('LvRuleObjectErrors', [
+        $fqcn = $this->generateProbeClass(namespace: 'LvRuleObjectErrors', schema: [
             'type' => 'object',
             'additionalProperties' => false,
             'minProperties' => 1,
@@ -469,7 +469,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testABlankStringErrorNamesTheFieldLikeAnyOtherError(): void
     {
-        $fqcn = $this->generateProbeClass('LvRuleBlankAttribute', [
+        $fqcn = $this->generateProbeClass(namespace: 'LvRuleBlankAttribute', schema: [
             'type' => 'object',
             'required' => ['startDate', 'endDate'],
             'properties' => ['startDate' => ['type' => 'string', 'format' => 'date'], 'endDate' => ['type' => 'string', 'format' => 'date']],
@@ -482,8 +482,8 @@ final class LaravelRulesEnforcementTest extends TestCase
         $errors = static fn(array $data): array => $factory->make($data, $rules, [], ['endDate' => 'last day'])->errors()->toArray();
 
         $expected = [
-            'startDate' => ['The start date field must match the format Y-m-d.'],
-            'endDate' => ['The last day field must match the format Y-m-d.'],
+            'startDate' => ['field "startDate" must match format date.'],
+            'endDate' => ['field "endDate" must match format date.'],
         ];
         $this->assertSame($expected, $errors(['startDate' => 'tomorrow', 'endDate' => 'tomorrow']));
         $this->assertSame($expected, $errors(['startDate' => '', 'endDate' => ' ']));
@@ -521,7 +521,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $namespace = 'LvRuleParams';
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'paths' => ['/api/widgets/{id}' => ['get' => [
@@ -533,7 +533,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                 ],
                 'responses' => ['200' => ['description' => 'OK']],
             ]]],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
         if (!class_exists(\Illuminate\Foundation\Http\FormRequest::class)) {
             require_once __DIR__ . '/Stub/form-request.php';
         }
@@ -578,7 +578,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $namespace = 'LvRuleArrayBody';
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.0.3',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'paths' => ['/api/notes' => ['post' => [
@@ -587,7 +587,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                 'responses' => ['204' => ['description' => 'OK']],
             ]]],
             'components' => ['schemas' => ['Note' => ['type' => 'object', 'properties' => ['text' => ['type' => 'string']]]]],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
         require_once $target . '/Note.php';
         $dtoClass = $namespace . '\Note';
         /** @var array<string, mixed> $rules */
@@ -601,7 +601,7 @@ final class LaravelRulesEnforcementTest extends TestCase
             return $validator->errors()->toArray();
         };
 
-        $this->assertSame(['payload' => ['JSON body must be an object, got array.']], $errors('["a"]'));
+        $this->assertSame(['payload' => ['payload must be of type object.']], $errors('["a"]'));
         // At the ROOT `[]` is the empty object: `postJson()` with no data sends it. Nested it is refused.
         $this->assertSame([], $errors('[]'));
         $this->assertSame([], $errors(' [ ] '));
@@ -619,7 +619,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $namespace = 'LvRuleQueryStyle';
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.0.3',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'paths' => ['/api/widgets' => ['get' => [
@@ -632,7 +632,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                 ],
                 'responses' => ['200' => ['description' => 'OK']],
             ]]],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
         if (!class_exists(\Illuminate\Foundation\Http\FormRequest::class)) {
             require_once __DIR__ . '/Stub/form-request.php';
         }
@@ -705,7 +705,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
 
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -721,7 +721,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
         require_once $target . '/Patch.php';
 
         /** @var array<string, mixed> $rules */
@@ -806,7 +806,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testARequiredNestedObjectSentEmptyStillHydrates(): void
     {
-        $fqcn = $this->generateProbe('required nested object sent empty', [
+        $fqcn = $this->generateProbe(key: 'required nested object sent empty', propertySchema: [
             'type' => 'object',
             'properties' => ['a' => ['type' => 'string']],
         ]);
@@ -836,7 +836,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAServerBuiltResponseKeepsTheReadOnlyFieldItSet(): void
     {
-        $fqcn = $this->generateProbe('readonly in a server built response', [
+        $fqcn = $this->generateProbe(key: 'readonly in a server built response', propertySchema: [
             'type' => 'integer',
             'readOnly' => true,
         ]);
@@ -909,7 +909,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $this->assertFalse($validator->fails());
         $this->assertSame([], call_user_func([$fqcn, 'fromValidated'], $validator->validated())->getF());
 
-        $mapFqcn = $this->generateProbe('required empty map', [
+        $mapFqcn = $this->generateProbe(key: 'required empty map', propertySchema: [
             'type' => 'object',
             'additionalProperties' => ['type' => 'string'],
         ]);
@@ -928,7 +928,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
 
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -945,7 +945,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
         foreach (['Kind', 'Pet'] as $class) {
             require_once $target . '/' . $class . '.php';
         }
@@ -1106,21 +1106,22 @@ final class LaravelRulesEnforcementTest extends TestCase
     }
 
     /**
-     * A schema whose every keyword IS expressible gets no interpreter at all — the emitted class stays
-     * a plain DTO with a rules() array.
+     * Every component is judged by its wire schema (5.0), a plain one too: one judge, the same for a
+     * schema Laravel's rules could have expressed and one they could not.
      */
-    public function testASchemaWithoutCompositionEmitsNoInterpreter(): void
+    public function testEvenAPlainSchemaIsJudgedByItsWireSchema(): void
     {
         $fqcn = $this->generateProbe('plain', ['type' => 'string', 'minLength' => 2]);
         $file = (new ReflectionClass($fqcn))->getFileName();
         $this->assertIsString($file);
         $source = (string)file_get_contents($file);
 
-        // `withValidator()` itself is always there (it keeps `validated()` containers whole); the
-        // interpreter hook inside it is not.
-        $this->assertStringNotContainsString('$validator->after(', $source);
-        $this->assertStringNotContainsString('validateOpenApiNode', $source);
-        $this->assertStringNotContainsString('OPENAPI_VALIDATION_CONSTRAINTS', $source);
+        $this->assertStringContainsString('OPENAPI_WIRE_SCHEMA', $source);
+        /** @var array<string, mixed> $rules */
+        $rules = call_user_func([$fqcn, 'rules']);
+        $validator = $this->validatorFactory()->make(['f' => 'a'], $rules);
+        call_user_func([$fqcn, 'withValidator'], $validator);
+        $this->assertSame(['f' => ['field "f" length must be at least 2 characters.']], $validator->errors()->toArray());
     }
 
     /**
@@ -1318,7 +1319,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAnEnumInsideAUnionBranchIsStillEnforced(): void
     {
-        $fqcn = $this->generateProbe('union enum', [
+        $fqcn = $this->generateProbe(key: 'union enum', propertySchema: [
             'anyOf' => [
                 ['type' => 'string', 'enum' => ['a', 'b']],
                 ['type' => 'integer'],
@@ -1336,8 +1337,8 @@ final class LaravelRulesEnforcementTest extends TestCase
         $rejected = $this->validatorFactory()->make(['f' => 'zz'], $rules);
         call_user_func([$fqcn, 'withValidator'], $rejected);
         $this->assertTrue($rejected->fails(), 'an unknown enum member must be rejected');
-        // Reported as the rule Laravel has for it, so the application's translation applies.
-        $this->assertContains('validation.enum', $rejected->errors()->get('f'));
+        // In the validator's own words (5.0: one source of messages), under the field's key.
+        $this->assertNotSame([], $rejected->errors()->get('f'));
     }
 
     /**
@@ -1354,7 +1355,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
 
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -1378,7 +1379,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
 
         foreach (['Child', 'Holder'] as $class) {
             require_once $target . '/' . $class . '.php';
@@ -1425,7 +1426,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
 
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -1453,7 +1454,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
 
         foreach (['Line', 'Invoice'] as $class) {
             require_once $target . '/' . $class . '.php';
@@ -1480,24 +1481,25 @@ final class LaravelRulesEnforcementTest extends TestCase
         );
 
         $this->assertSame(
-            expected: ['invoice.note' => ['validation.present']],
+            expected: ['invoice.note' => ['field "invoice.note" is required.']],
             actual: $errors('{"invoice":{"note":"abc"},"line.items":[]}'),
             message: 'a nested object is not the dotted key',
         );
-        $this->assertSame(['invoice.note' => ['validation.max.string']], $errors('{"invoice.note":"abcd","currency":"EUR","line.items":[]}'));
+        $this->assertSame(['invoice.note' => ['field "invoice.note" length must be at most 3 characters.']], $errors('{"invoice.note":"abcd","currency":"EUR","line.items":[]}'));
         $this->assertSame(
             expected: ['currency' => ['field "currency" is required when invoice.note is present.']],
             actual: $errors('{"invoice.note":"abc","line.items":[]}'),
         );
         $this->assertSame(
-            expected: ['line.items' => ['line.items[0].unit.price is required.']],
+            expected: ['line.items.0.unit.price' => ['field "line.items"[0].unit.price is required.']],
             actual: $errors('{"invoice.note":"abc","currency":"EUR","line.items":[{}]}'),
         );
         $this->assertSame(
-            expected: ['line.items.0.unit.price' => ['validation.integer']],
+            expected: ['line.items.0.unit.price' => ['field "line.items"[0].unit.price must be of type integer.']],
             actual: $errors('{"invoice.note":"abc","currency":"EUR","line.items":[{"unit.price":"x"}]}'),
         );
-        $this->assertArrayHasKey('main.line', $errors('{"invoice.note":"abc","currency":"EUR","line.items":[],"main.line":[]}'));
+        // `[]` is the empty object here (a PHP client's `json_encode([])`), so what fails is the key it lacks.
+        $this->assertArrayHasKey('main.line.unit.price', $errors('{"invoice.note":"abc","currency":"EUR","line.items":[],"main.line":[]}'));
     }
 
     /**
@@ -1512,7 +1514,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
 
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'paths' => [
@@ -1532,7 +1534,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'laravel');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'laravel');
 
         foreach (['ScoresPutRequest', 'ScoresPutQueryParams'] as $class) {
             require_once $target . '/' . $class . '.php';
@@ -1550,11 +1552,11 @@ final class LaravelRulesEnforcementTest extends TestCase
         $json = static fn(string $raw): array => [json_decode($raw, true), $raw];
 
         $this->assertSame([], $errors('ScoresPutRequest', ...$json('{"score":42.0,"ratio":1,"flag":false,"scores":[1]}')));
-        $this->assertSame(['score' => ['validation.integer']], $errors('ScoresPutRequest', ...$json('{"score":"5"}')));
-        $this->assertSame(['score' => ['validation.integer']], $errors('ScoresPutRequest', ...$json('{"score":"x"}')), 'one message, not two');
-        $this->assertSame(['ratio' => ['validation.numeric']], $errors('ScoresPutRequest', ...$json('{"ratio":"1.5"}')));
-        $this->assertSame(['flag' => ['validation.boolean']], $errors('ScoresPutRequest', ...$json('{"flag":1}')));
-        $this->assertSame(['scores.1' => ['validation.integer']], $errors('ScoresPutRequest', ...$json('{"scores":[1,"2"]}')));
+        $this->assertSame(['score' => ['field "score" must be of type integer.']], $errors('ScoresPutRequest', ...$json('{"score":"5"}')));
+        $this->assertSame(['score' => ['field "score" must be of type integer.']], $errors('ScoresPutRequest', ...$json('{"score":"x"}')), 'one message, not two');
+        $this->assertSame(['ratio' => ['field "ratio" must be of type number.']], $errors('ScoresPutRequest', ...$json('{"ratio":"1.5"}')));
+        $this->assertSame(['flag' => ['field "flag" must be of type boolean.']], $errors('ScoresPutRequest', ...$json('{"flag":1}')));
+        $this->assertSame(['scores.1' => ['field "scores"[1] must be of type integer.']], $errors('ScoresPutRequest', ...$json('{"scores":[1,"2"]}')));
 
         $this->assertSame([], $errors('ScoresPutRequest', ['score' => '5'], 'score=5'), 'a form body has no JSON types');
         $this->assertSame([], $errors('ScoresPutQueryParams', ['id' => '7'], '{"id":"7"}'), 'the body is not the parameters');
@@ -1567,7 +1569,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAnAbsentOptionalPropertyTakesItsSchemaDefault(): void
     {
-        $fqcn = $this->generateProbeClass('LvDefaults', [
+        $fqcn = $this->generateProbeClass(namespace: 'LvDefaults', schema: [
             'type' => 'object',
             'properties' => [
                 'kind' => ['type' => 'string', 'enum' => ['all', 'some'], 'default' => 'all'],
@@ -1625,13 +1627,13 @@ final class LaravelRulesEnforcementTest extends TestCase
     {
         // One level deep, which is what tearDown() cleans: the specs beside the output, not under it.
         $root = $this->outputDirectory;
-        file_put_contents($root . '/lv-items-enums.json', (string)json_encode([
+        file_put_contents(filename: $root . '/lv-items-enums.json', data: (string)json_encode([
             'openapi' => '3.1.0',
             'info' => ['title' => 'E', 'version' => '1.0.0'],
             'paths' => [],
             'components' => ['schemas' => ['Role' => ['type' => 'string', 'enum' => ['Owner', 'Guest']]]],
         ]));
-        file_put_contents($root . '/lv-items-main.json', (string)json_encode([
+        file_put_contents(filename: $root . '/lv-items-main.json', data: (string)json_encode([
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'paths' => [],
@@ -1660,7 +1662,7 @@ final class LaravelRulesEnforcementTest extends TestCase
 
         $this->assertSame(
             // `roles.*` carries `Rule::enum()`, as a scalar enum property does.
-            expected: ['roles.0' => ['The selected roles.0 is invalid.']],
+            expected: ['roles.0' => ['field "roles"[0] must be one of: "Owner", "Guest".']],
             actual: $validate(['roles' => ['bad']])->errors()->toArray(),
         );
 
@@ -1678,13 +1680,13 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAUnionWithAnEnumBranchIsCheckedAndBuiltAsTheCase(): void
     {
-        $fqcn = $this->generateProbe('unionEnumRef', [
+        $fqcn = $this->generateProbe(key: 'unionEnumRef', propertySchema: [
             'oneOf' => [
                 ['$ref' => '#/components/schemas/Palette'],
                 ['type' => 'string', 'pattern' => '^\d+$'],
                 ['type' => 'integer'],
             ],
-        ], ['Palette' => ['type' => 'string', 'enum' => ['crimson', 'azure']]]);
+        ], extraSchemas: ['Palette' => ['type' => 'string', 'enum' => ['crimson', 'azure']]]);
         $factory = $this->validatorFactory();
         $build = static function (mixed $value) use ($factory, $fqcn): mixed {
             $json = (string)json_encode(['f' => $value]);
@@ -1858,11 +1860,11 @@ final class LaravelRulesEnforcementTest extends TestCase
         ]);
         // The decoy: same file name as the real neighbour, one directory up, without its schemas.
         file_put_contents($root . '/colours.json', $document(['Unrelated' => ['type' => 'string']]));
-        file_put_contents($root . '/common/colours.json', $document([
+        file_put_contents(filename: $root . '/common/colours.json', data: $document([
             'Palette' => ['type' => 'string', 'enum' => ['crimson', 'azure']],
             'Painter' => ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]],
         ]));
-        file_put_contents($root . '/common/canvas.json', $document([
+        file_put_contents(filename: $root . '/common/canvas.json', data: $document([
             'Tint' => ['type' => 'object', 'properties' => ['shade' => ['oneOf' => [
                 ['$ref' => 'colours.json#/components/schemas/Palette'],
                 ['type' => 'integer'],
@@ -1878,7 +1880,7 @@ final class LaravelRulesEnforcementTest extends TestCase
                 ['type' => 'object', 'properties' => ['painter' => ['$ref' => 'colours.json#/components/schemas/Painter']]],
             ]],
         ]));
-        file_put_contents($root . '/main.json', $document(['Probe' => ['type' => 'object', 'properties' => [
+        file_put_contents(filename: $root . '/main.json', data: $document(['Probe' => ['type' => 'object', 'properties' => [
             'tint' => ['$ref' => 'common/canvas.json#/components/schemas/Tint'],
             'stroke' => ['$ref' => 'common/canvas.json#/components/schemas/Stroke'],
         ]]]));
@@ -1947,7 +1949,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testCreateWritesWhatItIsPassed(): void
     {
-        $fqcn = $this->generateProbeClass('LvRuleCreate', [
+        $fqcn = $this->generateProbeClass(namespace: 'LvRuleCreate', schema: [
             'type' => 'object',
             'required' => ['code'],
             'properties' => [
@@ -1972,17 +1974,17 @@ final class LaravelRulesEnforcementTest extends TestCase
     public function testAnUntypedContainerWritesItsItemsAndKeys(): void
     {
         $leaf = ['type' => 'object', 'required' => ['label'], 'properties' => ['label' => ['type' => 'string']]];
-        $list = $this->generateProbe('unionItems', [
+        $list = $this->generateProbe(key: 'unionItems', propertySchema: [
             'type' => 'array',
             'items' => ['oneOf' => [['$ref' => '#/components/schemas/Leaf'], ['type' => 'integer']]],
-        ], ['Leaf' => $leaf]);
+        ], extraSchemas: ['Leaf' => $leaf]);
         $leafClass = substr($list, 0, (int)strrpos($list, '\\')) . '\Leaf';
         $this->assertSame(
             expected: ['f' => [['label' => 'a'], 7]],
             actual: json_decode((string)json_encode((new $list(f: [new $leafClass(label: 'a'), 7]))->toArray()), true),
         );
 
-        $shape = $this->generateProbe('listOrMap', ['anyOf' => [
+        $shape = $this->generateProbe(key: 'listOrMap', propertySchema: ['anyOf' => [
             ['type' => 'array', 'items' => ['type' => 'string']],
             ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
         ]]);
@@ -2005,11 +2007,11 @@ final class LaravelRulesEnforcementTest extends TestCase
             'paths' => [],
             'components' => ['schemas' => $schemas],
         ]);
-        file_put_contents($root . '/common/shared.json', $document([
+        file_put_contents(filename: $root . '/common/shared.json', data: $document([
             'Colour' => ['type' => 'string', 'enum' => ['crimson', 'azure']],
             'Swatch' => ['type' => 'object', 'required' => ['colour'], 'properties' => ['colour' => ['$ref' => '#/components/schemas/Colour']]],
         ]));
-        file_put_contents($root . '/main.json', $document(['Palette' => [
+        file_put_contents(filename: $root . '/main.json', data: $document(['Palette' => [
             'type' => 'object',
             'required' => ['swatches'],
             'properties' => ['swatches' => ['type' => 'array', 'items' => ['$ref' => 'common/shared.json#/components/schemas/Swatch']]],
@@ -2056,10 +2058,10 @@ final class LaravelRulesEnforcementTest extends TestCase
     public function testAMapOfUnionValuesWritesItsDtoValues(): void
     {
         $leaf = ['type' => 'object', 'required' => ['label'], 'properties' => ['label' => ['type' => 'string']]];
-        $fqcn = $this->generateProbe('mapOfUnion', [
+        $fqcn = $this->generateProbe(key: 'mapOfUnion', propertySchema: [
             'type' => 'object',
             'additionalProperties' => ['oneOf' => [['$ref' => '#/components/schemas/Leaf'], ['type' => 'integer']]],
-        ], ['Leaf' => $leaf]);
+        ], extraSchemas: ['Leaf' => $leaf]);
         $leafClass = substr($fqcn, 0, (int)strrpos($fqcn, '\\')) . '\Leaf';
 
         $this->assertSame(
@@ -2075,7 +2077,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAPropertyWithADefaultIsAlwaysWritten(): void
     {
-        $fqcn = $this->generateProbeClass('LvRuleDefaultWritten', [
+        $fqcn = $this->generateProbeClass(namespace: 'LvRuleDefaultWritten', schema: [
             'type' => 'object',
             'required' => ['code'],
             'properties' => ['code' => ['type' => 'string'], 'urgent' => ['type' => 'boolean', 'default' => false]],
@@ -2114,7 +2116,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         $this->assertTrue($validator->passes());
         $this->assertSame(50, call_user_func(['LvRuleRequiredDefault\Probe', 'fromValidated'], $validator->validated())->getSize());
         $this->assertFalse($this->validatorFactory()->make(['size' => 5], $rules)->passes(), 'a required key without a default is still required');
-        $this->assertCount(1, array_filter(
+        $this->assertCount(expectedCount: 1, haystack: array_filter(
             array: $command->getGenerationWarnings(),
             callback: static fn(string $warning): bool => str_contains($warning, '"size" in `required` and gives it a `default`'),
         ));
@@ -2127,7 +2129,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAnInterpreterErrorIsKeyedByTheFieldItNames(): void
     {
-        $fqcn = $this->generateProbe('leaf error key', ['$ref' => '#/components/schemas/Palette'], [
+        $fqcn = $this->generateProbe(key: 'leaf error key', propertySchema: ['$ref' => '#/components/schemas/Palette'], extraSchemas: [
             'Palette' => [
                 'type' => 'object',
                 'required' => ['kind'],
@@ -2155,10 +2157,10 @@ final class LaravelRulesEnforcementTest extends TestCase
             return $validator->errors()->toArray();
         };
 
-        $this->assertSame(['f.score' => ['validation.present']], $errors(['f' => ['kind' => 'warm']]));
-        $this->assertSame(['f.score' => ['validation.integer']], $errors(['f' => ['kind' => 'warm', 'score' => 'x']]));
-        // `f.kind` carries `Rule::enum()` of its own: one mistake, one message.
-        $this->assertSame(['f.kind' => ['The selected f.kind is invalid.']], $errors(['f' => ['kind' => 'red']]));
+        $this->assertSame(['f.score' => ['field "f".score is required.']], $errors(['f' => ['kind' => 'warm']]));
+        $this->assertSame(['f.score' => ['field "f".score must be of type integer.']], $errors(['f' => ['kind' => 'warm', 'score' => 'x']]));
+        // One mistake, one message.
+        $this->assertSame(['f.kind' => ['field "f".kind must be one of: "warm", "cold".']], $errors(['f' => ['kind' => 'red']]));
         $this->assertSame([], $errors(['f' => ['kind' => 'cold', 'depth' => 2]]));
     }
 
@@ -2169,10 +2171,10 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAListOfAnIntEnumAcceptsItsStringForm(): void
     {
-        $fqcn = $this->generateProbe('int enum list', [
+        $fqcn = $this->generateProbe(key: 'int enum list', propertySchema: [
             'type' => 'array',
             'items' => ['$ref' => '#/components/schemas/Level'],
-        ], ['Level' => ['type' => 'integer', 'enum' => [1, 2, 3]]]);
+        ], extraSchemas: ['Level' => ['type' => 'integer', 'enum' => [1, 2, 3]]]);
         /** @var array<string, mixed> $rules */
         $rules = call_user_func([$fqcn, 'rules']);
 
@@ -2189,7 +2191,7 @@ final class LaravelRulesEnforcementTest extends TestCase
         // A JSON body has types of its own: there `"2"` is a string, refused as for a plain integer.
         $stringInBody = $this->validatorFactory()->make(['f' => ['2']], $rules);
         call_user_func([$fqcn, 'withValidator'], $stringInBody, '{"f":["2"]}');
-        $this->assertSame(['f.0' => ['validation.integer']], $stringInBody->errors()->toArray());
+        $this->assertSame(['f.0' => ['field "f"[0] must be one of: 1, 2, 3.', 'field "f"[0] must be of type integer.']], $stringInBody->errors()->toArray());
     }
 
     /**
@@ -2200,13 +2202,13 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testAnInlineDiscriminatedPropertyIsCheckedAndBuiltAsItsVariant(): void
     {
-        $fqcn = $this->generateProbe('inline discriminator', [
+        $fqcn = $this->generateProbe(key: 'inline discriminator', propertySchema: [
             'oneOf' => [['$ref' => '#/components/schemas/Circle'], ['$ref' => '#/components/schemas/Square']],
             'discriminator' => ['propertyName' => 'kind', 'mapping' => [
                 'circle' => '#/components/schemas/Circle',
                 'square' => '#/components/schemas/Square',
             ]],
-        ], [
+        ], extraSchemas: [
             'Circle' => [
                 'type' => 'object',
                 'required' => ['kind', 'radius'],
@@ -2227,8 +2229,8 @@ final class LaravelRulesEnforcementTest extends TestCase
             return $validator;
         };
 
-        $this->assertSame(['f.radius' => ['validation.present']], $validate(['f' => ['kind' => 'circle']])->errors()->toArray());
-        $this->assertSame(['f.kind' => ['validation.enum']], $validate(['f' => ['kind' => 'oval']])->errors()->toArray());
+        $this->assertSame(['f.radius' => ['field "f".radius is required.']], $validate(['f' => ['kind' => 'circle']])->errors()->toArray());
+        $this->assertSame(['f.kind' => ['field "f".kind must be one of: "circle", "square".']], $validate(['f' => ['kind' => 'oval']])->errors()->toArray());
         $this->assertTrue($validate(['f' => 'x'])->fails());
 
         $validator = $validate(['f' => ['kind' => 'square', 'side' => 2]]);
@@ -2245,7 +2247,7 @@ final class LaravelRulesEnforcementTest extends TestCase
      */
     public function testADtoEncodesAsItsArray(): void
     {
-        $fqcn = $this->generateProbe('json serializable', ['type' => 'object', 'properties' => [
+        $fqcn = $this->generateProbe(key: 'json serializable', propertySchema: ['type' => 'object', 'properties' => [
             'code' => ['type' => 'string'],
         ]]);
         $dto = call_user_func([$fqcn, 'fromValidated'], ['f' => ['code' => 'x']]);

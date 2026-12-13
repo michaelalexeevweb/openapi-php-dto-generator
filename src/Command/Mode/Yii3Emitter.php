@@ -24,6 +24,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 
@@ -258,6 +259,7 @@ final class Yii3Emitter implements ModeEmitter
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly WireSchema $wire,
         private readonly DtoParts $parts,
     ) {
     }
@@ -296,14 +298,20 @@ final class Yii3Emitter implements ModeEmitter
 
     public function renderTrait(string $traitName, string $namespace): string
     {
-        return $traitName === $this->interpreter->wireFormatTraitName()
-            ? $this->renderYii3WireFormatTrait($namespace)
-            : $this->renderYii3ValidationTrait($namespace);
+        return match ($traitName) {
+            $this->interpreter->wireFormatTraitName() => $this->renderYii3WireFormatTrait($namespace),
+            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => $this->interpreter->renderWireValidatorFile($namespace),
+            default => $this->renderYii3ValidationTrait($namespace),
+        };
     }
 
     public function endRendering(): array
     {
-        return [];
+        return $this->interpreter->wireRecipeWarnings(
+            keywordsByClass: $this->wire->keyKeywordsOfJsonBodies(),
+            buildsFirst: 'the hydrator',
+            recipe: 'README.yii3.md, "Judging the body as the client sent it"',
+        );
     }
 
     /**
@@ -503,7 +511,7 @@ final class Yii3Emitter implements ModeEmitter
 
         $listShapeBlock = $this->yii3ListShapeMethod($parameters, $ruleImports);
 
-        return $this->emission->renderPhpTemplate('dto.yii3.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.yii3.php.twig', context: [
             'namespace' => $namespace,
             'className' => $className,
             'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
@@ -521,6 +529,9 @@ final class Yii3Emitter implements ModeEmitter
             'shapedParams' => $shapedParams,
             'interpreterTraitUse' => $this->interpreter->generatedTraitUses(interpreterConstants: $interpreter['consts'], usesWireFormat: true),
             'interpreterConstsBlock' => $interpreter['entered'] ? rtrim($interpreter['consts'], "\n") : '',
+            'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
+                ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
+                : '',
             'payloadReadsBlock' => $payloadReads,
             'listShapeBlock' => $listShapeBlock,
             'libStdClass' => $this->yii3Lib('stdClass', 'stdClass'),
@@ -2618,7 +2629,7 @@ final class Yii3Emitter implements ModeEmitter
         );
         sort($imports);
 
-        return $this->emission->renderPhpTemplate('dto.yii3.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.yii3.php.twig', context: [
             'imports' => array_values(array_unique($imports)),
             'interfaceExtends' => $extends,
             'interfaceGetters' => $interfaceGetters,
@@ -2791,8 +2802,11 @@ final class Yii3Emitter implements ModeEmitter
             // The sentence is final text: it quotes the schema (`must equal {"a":1}`, a `^a{2}$`) and
             // the payload's own keys, and the validator's formatters read every `{…}` as a placeholder
             // — the one picked without ext-intl threw on it, mid-validation.
+            $failure = self::openApiViolation($error);
+            // `code` is the failure's (`type`, `required`, …), for an application that maps its own words.
             $result->addErrorWithoutPostProcessing(
-                message: str_ends_with($error, '.') ? $error : $error . '.',
+                message: $failure['message'],
+                parameters: ['code' => $failure['code']],
                 valuePath: $path === null ? [] : array_map(
                     callback: static fn (string $key): int|string => ctype_digit($key) ? (int)$key : $key,
                     array: preg_split('/[.\[\]]+/', $path, -1, \PREG_SPLIT_NO_EMPTY) ?: [],
@@ -2932,7 +2946,7 @@ PHP;
         $this->yii3LibFullyQualified = true;
         try {
             $methods = rtrim($this->emission->renderTwig('trait.yii3.wire-format.php.twig', []))
-                . "\n\n" . implode("\n\n", [
+                . "\n\n" . implode(separator: "\n\n", array: [
                     $this->yii3ListShapeMethodBody(),
                     $this->yii3ObjectItemMethodBody(),
                     $this->yii3JsonNumberMethodBody(),

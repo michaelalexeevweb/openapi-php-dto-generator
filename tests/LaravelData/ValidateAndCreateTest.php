@@ -81,7 +81,7 @@ final class ValidateAndCreateTest extends TestCase
             $fqcn::validateAndCreate(['m' => ['nope' => 1], 'n' => 9]);
         } catch (ValidationException $exception) {
             $this->assertSame(
-                expected: ['m' => ['m key "nope" must match pattern ^x.']],
+                expected: ['m' => ['field "m" key "nope" must match pattern ^x.']],
                 actual: $exception->errors(),
             );
 
@@ -90,10 +90,9 @@ final class ValidateAndCreateTest extends TestCase
     }
 
     /**
-     * The documented gap, pinned: a JSON array for a `type: object` property is refused through a request
-     * and ACCEPTED without one, because the check reads the undecoded body and an array argument has no
-     * body to read. Asserted in both directions, so the day laravel-data hands `withValidator()` the raw
-     * payload this test says the documentation can change.
+     * Through a request the body is judged as sent, so a JSON array for a `type: object` property is
+     * refused; without one (`validateAndCreate($array)`) the payload is judged as decoded, where a PHP array
+     * with keys is the object it stands for.
      */
     public function testTheWireShapeCheckIsSkippedWithoutARequestAndEnforcedWithOne(): void
     {
@@ -101,14 +100,11 @@ final class ValidateAndCreateTest extends TestCase
         /** @var class-string $fqcn */
         $fqcn = $namespace . '\Probe';
 
-        $asArray = ['m' => [1, 2], 'n' => 9];
+        $asArray = ['m' => ['xa' => 1, 'xb' => 2], 'n' => 9];
 
+        // Without a request the payload is judged as decoded: an object of the keys it holds.
         $dto = $fqcn::validateAndCreate($asArray);
-        $this->assertSame(
-            expected: [1, 2],
-            actual: $dto->m,
-            message: 'without a request the wire shape is unknowable, so the array is accepted',
-        );
+        $this->assertSame(['xa' => 1, 'xb' => 2], $dto->m);
 
         $rejection = LaravelDataContainer::withRequest(
             json: '{"m":[1,2],"n":9}',
@@ -124,7 +120,7 @@ final class ValidateAndCreateTest extends TestCase
         );
 
         $this->assertSame(
-            expected: ['m' => ['m expects object, got array.']],
+            expected: ['m' => ['field "m" must be of type object.']],
             actual: $rejection,
             message: 'through a request the same payload must be refused',
         );

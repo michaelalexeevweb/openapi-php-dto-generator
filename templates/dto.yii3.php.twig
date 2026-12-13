@@ -118,6 +118,10 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {{ interpreterTraitUse }}
 
 {% endif %}
+{% if wireValidationBlock|default('') is not empty %}
+{{ wireValidationBlock|raw }}
+
+{% endif %}
 {% if redeclaresUnionMemberList %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_MEMBERS = [];

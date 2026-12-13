@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Parity;
 
+use Closure;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
@@ -204,6 +205,21 @@ final class InterpreterOracleTest extends TestCase
         $this->assertNoUndeclaredDivergence(
             pass: 'raw',
             modes: ['laravel-raw'],
+            runtime: static fn(mixed $value, array $schema): array => $validator->validate('payload', $value, $schema),
+            decode: static fn(string $json): mixed => json_decode($json, false),
+        );
+    }
+
+    /**
+     * The wire-validation trait of symfony and yii3 (`validateOpenApiBody()`) and runtime's wire judge are ONE
+     * judge of a body as sent: objects as `\stdClass`, `[]` the JSON array it was.
+     */
+    public function testTheWireTraitAgreesWithTheRuntimeWireJudge(): void
+    {
+        $validator = (new DtoValidator())->judgingTheWire();
+        $this->assertNoUndeclaredDivergence(
+            pass: 'wire',
+            modes: ['wire'],
             runtime: static fn(mixed $value, array $schema): array => $validator->validate('payload', $value, $schema),
             decode: static fn(string $json): mixed => json_decode($json, false),
         );
@@ -469,15 +485,25 @@ final class InterpreterOracleTest extends TestCase
         if (array_key_exists($mode, self::$walkers)) {
             return self::$walkers[$mode];
         }
-        $generationMode = $mode === 'laravel-raw' ? 'laravel' : $mode;
-        $trait = self::TRAITS[$generationMode];
+        $generationMode = match ($mode) {
+            'laravel-raw' => 'laravel',
+            'wire' => 'symfony',
+            default => $mode,
+        };
+        $trait = $mode === 'wire' ? 'OpenApiWireValidator' : self::TRAITS[$generationMode];
         $namespace = 'InterpreterOracle' . str_replace(' ', '', ucwords(str_replace('-', ' ', $mode)));
         $directory = self::OUTPUT_DIRECTORY . '/' . $mode;
         (new GenerateDtoCommand())->generateFromArray(
             openApi: [
                 'openapi' => '3.1.0',
                 'info' => ['title' => 'T', 'version' => '1'],
-                'paths' => [],
+                // The wire validator is written for a JSON request body only.
+                'paths' => $mode === 'wire'
+                    ? ['/toys' => ['post' => [
+                        'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Toy']]]],
+                        'responses' => ['200' => ['description' => 'ok']],
+                    ]]]
+                    : [],
                 'components' => ['schemas' => [
                     // A union of scalars: no framework spells `oneOf`, so the class needs the trait.
                     'Toy' => ['type' => 'object', 'properties' => ['size' => ['oneOf' => [['type' => 'string'], ['type' => 'integer']]]]],
@@ -492,7 +518,36 @@ final class InterpreterOracleTest extends TestCase
         $static = in_array($generationMode, ['laravel', 'laravel-data'], true);
         $call = $static ? 'self::validateOpenApiNode' : '$this->validateOpenApiNode';
         $shapes = $mode === 'laravel-raw' ? "    private static bool \$openApiJsonShapesKnown = true;\n" : '';
-        file_put_contents($directory . '/OracleWalker.php', <<<PHP
+        if ($mode === 'wire') {
+            // A class, not a trait: its walk is private, entered here with the flag `validate()` raises.
+            $validator = $namespace . '\OpenApiWireValidator';
+            $walk = Closure::bind(
+                static function (mixed $value, array $schema): array {
+                    self::$openApiJsonShapesKnown = true;
+
+                    return self::validateOpenApiNode($value, $schema, 'payload', 0);
+                },
+                null,
+                $validator,
+            );
+
+            return self::$walkers[$mode] = new class ($walk) {
+                public function __construct(
+                    private readonly Closure $walk,
+                ) {
+                }
+
+                /**
+                 * @param array<string, mixed> $schema
+                 * @return array<int, string>
+                 */
+                public function walk(mixed $value, array $schema): array
+                {
+                    return ($this->walk)($value, $schema);
+                }
+            };
+        }
+        file_put_contents(filename: $directory . '/OracleWalker.php', data: <<<PHP
             <?php
 
             declare(strict_types=1);

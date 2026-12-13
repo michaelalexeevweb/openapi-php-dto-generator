@@ -20,8 +20,8 @@ final class KeywordCoverageTest extends TestCase
         $schema = ['type' => 'string', 'minLength' => 2, 'contentEncoding' => 'base64'];
 
         $this->assertSame(
-            ['type' => 'string', 'contentEncoding' => 'base64'],
-            KeywordCoverage::withoutCovered(mode: KeywordCoverage::SYMFONY, schema: $schema, covered: ['minLength']),
+            expected: ['type' => 'string', 'contentEncoding' => 'base64'],
+            actual: KeywordCoverage::withoutCovered(mode: KeywordCoverage::SYMFONY, schema: $schema, covered: ['minLength']),
         );
     }
 

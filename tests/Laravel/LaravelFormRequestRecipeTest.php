@@ -36,7 +36,7 @@ final class LaravelFormRequestRecipeTest extends TestCase
 
     public function testAPlainBodyIsValidatedAndBuilt(): void
     {
-        $namespace = $this->generate('RecipePlain', [
+        $namespace = $this->generate(namespace: 'RecipePlain', body: [
             'type' => 'object',
             'required' => ['title'],
             'properties' => [
@@ -58,14 +58,14 @@ final class LaravelFormRequestRecipeTest extends TestCase
         $this->assertSame(['title'], array_keys(FormRequestRecipe::validator(FormRequestRecipe::request(dtoClass: $dtoClass, json: '{"title":"a"}'))->errors()->toArray()));
         // The raw body reaches `withValidator()`: a JSON array where the schema says object is refused.
         $this->assertSame(
-            expected: ['flags expects object, got array.'],
+            expected: ['field "flags" must be of type object.'],
             actual: FormRequestRecipe::validator(FormRequestRecipe::request(dtoClass: $dtoClass, json: '{"title":"abc","flags":[1]}'))->errors()->all(),
         );
     }
 
     public function testABodyWithADiscriminatorIsBuiltAsTheVariantItNames(): void
     {
-        $namespace = $this->generate('RecipeTagged', ['$ref' => '#/components/schemas/Shape'], [
+        $namespace = $this->generate(namespace: 'RecipeTagged', body: ['$ref' => '#/components/schemas/Shape'], schemas: [
             'Circle' => ['type' => 'object', 'required' => ['kind', 'radius'], 'properties' => ['kind' => ['type' => 'string'], 'radius' => ['type' => 'integer', 'minimum' => 1]]],
             'Square' => ['type' => 'object', 'required' => ['kind', 'side'], 'properties' => ['kind' => ['type' => 'string'], 'side' => ['type' => 'integer']]],
             'Shape' => [
@@ -84,7 +84,7 @@ final class LaravelFormRequestRecipeTest extends TestCase
 
     public function testABodyThatIsAOneOfWithoutADiscriminatorTakesTheOneMemberItPasses(): void
     {
-        $namespace = $this->generate('RecipeOneOf', ['$ref' => '#/components/schemas/Shape'], [
+        $namespace = $this->generate(namespace: 'RecipeOneOf', body: ['$ref' => '#/components/schemas/Shape'], schemas: [
             'Circle' => ['type' => 'object', 'required' => ['radius'], 'properties' => ['radius' => ['type' => 'integer']]],
             'Square' => ['type' => 'object', 'required' => ['side'], 'properties' => ['side' => ['type' => 'integer']]],
             'Shape' => ['oneOf' => [['$ref' => '#/components/schemas/Circle'], ['$ref' => '#/components/schemas/Square']]],
@@ -110,7 +110,7 @@ final class LaravelFormRequestRecipeTest extends TestCase
 
     public function testABodyThatIsAnAnyOfTakesTheFirstMemberItPasses(): void
     {
-        $namespace = $this->generate('RecipeAnyOf', ['$ref' => '#/components/schemas/Shape'], [
+        $namespace = $this->generate(namespace: 'RecipeAnyOf', body: ['$ref' => '#/components/schemas/Shape'], schemas: [
             'Circle' => ['type' => 'object', 'required' => ['radius'], 'properties' => ['radius' => ['type' => 'integer']]],
             'Square' => ['type' => 'object', 'required' => ['side'], 'properties' => ['side' => ['type' => 'integer']]],
             'Shape' => ['anyOf' => [['$ref' => '#/components/schemas/Circle'], ['$ref' => '#/components/schemas/Square']]],

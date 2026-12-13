@@ -40,7 +40,7 @@ final class LaravelValidationRules
      * so a namespace whose classes need no interpreter does not compile one.
      */
     public const array LARAVEL_SHARED_TRAIT_HELPERS = [
-        'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
+        'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'openApiJudgedData', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
     ];
 
     /**
@@ -348,6 +348,25 @@ final class LaravelValidationRules
     }
 
     /**
+     * The members a class judged by its wire schema carries for the interpreter trait's
+     * `openApiJudgeWire()` (5.0): the schema as a constant and the two flags the judge raises while it runs.
+     *
+     * @param array<array-key, mixed>|bool $wireSchema
+     */
+    public function renderLaravelWireSchemaMembers(array|bool $wireSchema, bool $declaresShapesFlag): string
+    {
+        $wireLiteral = is_array($wireSchema)
+            ? $this->interpreter->renderPhpArrayLiteral($this->interpreter->expandBooleanSubschemasForInterpreter($wireSchema), 1)
+            : ($wireSchema ? 'true' : 'false');
+
+        return "\n\n    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
+            . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
+            . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ';'
+            . ($declaresShapesFlag ? '' : "\n\n    /** Whether the JSON objects of the body being judged are `\\stdClass`. Set by `openApiJudgeWire()`. */\n    private static bool \$openApiJsonShapesKnown = false;")
+            . "\n\n    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */\n    private static bool \$openApiScalarsFromStrings = false;";
+    }
+
+    /**
      * The emitted OpenAPI interpreter, packaged for this mode: everything no rule vocabulary can express
      * — `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `contains`, `prefixItems`, `unevaluated*`,
      * `content*`, `propertyNames`, `patternProperties`, `dependentSchemas`, `discriminator`.
@@ -433,7 +452,7 @@ PHP;
             purpose: ' * The OpenAPI schema interpreter of the laravel- and laravel-data-mode DTOs: it checks what Laravel\'s'
                 . "\n * rule vocabulary cannot express — composition, conditionals, `contains`, `unevaluated*`,"
                 . "\n * `content*`, `propertyNames`, `discriminator` — from the DTO's `withValidator()`.",
-            methods: $this->laravelStaticizeEmittedInterpreter($this->interpreter->renderEveryInterpreterBranch(
+            methods: $this->interpreter->staticForm($this->interpreter->renderEveryInterpreterBranch(
                 valueKinds: ['enum' => false, 'temporal' => false],
                 // No `#[Assert\Callback]`, and no object-payload view for it to feed.
                 payloadIsHydratedObject: false,
@@ -442,23 +461,6 @@ PHP;
                 readsDateTimeLeniently: false,
                 readsRawJsonShapes: true,
             )),
-        );
-    }
-
-    /**
-     * Rewrites the emitted interpreter into static form.
-     *
-     * Safe because the emitted code is pure: every method takes what it needs as arguments and reads only
-     * `self::`-scoped constants. The sole instance-bound helper, `toOpenApiValidationPayload()`, is
-     * suppressed at emission — a Laravel payload is already an array, so nothing has to be unwrapped from
-     * an object first.
-     */
-    private function laravelStaticizeEmittedInterpreter(string $code): string
-    {
-        return str_replace(
-            search: ['    private function ', '$this->'],
-            replace: ['    private static function ', 'self::'],
-            subject: $code,
         );
     }
 

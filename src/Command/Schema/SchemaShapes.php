@@ -249,7 +249,12 @@ final class SchemaShapes
                         $rest[$keyword] = $member;
                     }
                 }
-                $value = ['$ref' => $nullPair['ref'], 'nullable' => true] + $rest;
+                // `nullable` beside the reference scopes everything beside it: an asserting keyword there
+                // (`{anyOf: [{$ref: Count}, {type: null}], type: integer}`, whose `type` refuses null) would be
+                // read as "or null" too. Such an item stays as written.
+                if (self::onlyAnnotates($rest)) {
+                    $value = ['$ref' => $nullPair['ref'], 'nullable' => true] + $rest;
+                }
             }
             // A bare `$ref` item or value to a component that admits null — `nullable: true` on it,
             // `null` in its 3.1 `type`, a null branch, or any of those at the end of an alias chain —
@@ -263,6 +268,26 @@ final class SchemaShapes
         }
 
         return $schema;
+    }
+
+    /**
+     * Whether every keyword only annotates — nothing in it refuses a value.
+     *
+     * @param array<array-key, mixed> $keywords
+     */
+    private static function onlyAnnotates(array $keywords): bool
+    {
+        foreach (array_keys($keywords) as $keyword) {
+            if (
+                !in_array($keyword, SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, true)
+                && !in_array($keyword, SchemaBranches::NON_ASSERTING_KEYWORDS, true)
+                && !str_starts_with((string)$keyword, 'x-')
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

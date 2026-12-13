@@ -130,6 +130,8 @@ final class NestedContainerValidation
      * @param bool $belowMaterialization whether no class is generated for anything from here down
      * @param int $refInlineBudget how many more `$ref`s may be inlined on this path — see below
      * @param array<string, int> $seenRefs how often each `$ref` is already inlined on THIS path
+     * @param bool $memberOfAnAllOf whether this schema is a member of an `allOf`: the value it judges is the
+     *                              object the `allOf` builds, not a class of its own
      * @return array<string, mixed>
      */
     public function inlineNestedContainerValidation(
@@ -138,6 +140,7 @@ final class NestedContainerValidation
         bool $belowMaterialization = false,
         int $refInlineBudget = self::REF_INLINE_BUDGET,
         array $seenRefs = [],
+        bool $memberOfAnAllOf = false,
     ): array {
         // Two containers down, nothing is materialized any more — and that stays true for everything
         // INSIDE what gets inlined here, however many `properties` hops away it is. A depth counter
@@ -333,7 +336,10 @@ final class NestedContainerValidation
         // oneOf: [{$ref: Two}, …]}` refused `{"a": 1, "x": 1}` as "must be Two".
         // A discriminated union picks its branch by the tag, not by the branch's keys: spelled out, its
         // members overlapped and "matched more than one branch".
-        $unionJudgesItsObject = is_array($schema['allOf'] ?? null) && $schema['allOf'] !== [] && !array_key_exists('discriminator', $schema);
+        // So is a union INSIDE an `allOf` member: `{allOf: [{oneOf: [{$ref: One}, …]}, {anyOf: […]}]}` builds
+        // one class of its own, and "is One" refused every object it built.
+        $unionJudgesItsObject = ($memberOfAnAllOf || (is_array($schema['allOf'] ?? null) && $schema['allOf'] !== []))
+            && !array_key_exists('discriminator', $schema);
         foreach (['oneOf', 'anyOf', 'allOf'] as $unionKey) {
             if (!is_array($schema[$unionKey] ?? null)) {
                 continue;
@@ -352,6 +358,7 @@ final class NestedContainerValidation
                             || ($unionKey !== 'allOf' && $this->laravelValidatesInlineBranch($branch)),
                         refInlineBudget: $refInlineBudget,
                         seenRefs: $seenRefs,
+                        memberOfAnAllOf: $unionKey === 'allOf',
                     );
                 }
             }
@@ -536,7 +543,7 @@ final class NestedContainerValidation
      * @param array<string, mixed> $schema
      * @return array<string, mixed>
      */
-    private function discriminatedUnionAsTagDispatch(array $schema): array
+    public function discriminatedUnionAsTagDispatch(array $schema): array
     {
         $tag = $schema['discriminator']['propertyName'] ?? null;
         $keywords = array_values(array_intersect(['oneOf', 'anyOf'], array_keys($schema)));

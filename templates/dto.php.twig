@@ -46,6 +46,11 @@ interface {{ className }}
     /** The union as a property typed by it carries it — what `DtoDeserializer` builds a body that IS the union from. */
     public const array OPENAPI_UNION_CONSTRAINTS = {{ unionConstraints|raw }};
 {% endif %}
+{% if unionWireSchema is defined and unionWireSchema is not null %}
+
+    /** The schema a value of this union is judged by before anything is built — see `getOpenApiSchema()` of a class. */
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = {{ unionWireSchema|raw }};
+{% endif %}
 }
 {% else %}
 /**
@@ -81,6 +86,7 @@ interface {{ className }}
 {% if redeclaresUnionConstraints|default(false) %}
     /** Declared by more than one union this class belongs to; its own keeps it from inheriting both. */
     public const array OPENAPI_UNION_CONSTRAINTS = [];
+    public const array|bool OPENAPI_UNION_WIRE_SCHEMA = true;
 
 {% endif %}
 {% if extends is null %}
@@ -677,6 +683,39 @@ interface {{ className }}
 {% endfor %}
 
         return $constraints;
+    }
+
+{% endif %}
+{% if wireSchema is defined and wireSchema is not null %}
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return {{ wireSchema|raw }};
+    }
+
+{% endif %}
+{% if requestWireSchema is defined and requestWireSchema is not null %}
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return {{ requestWireSchema|raw }};
     }
 
 {% endif %}

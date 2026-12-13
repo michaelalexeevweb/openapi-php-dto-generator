@@ -69,9 +69,9 @@ final class SupportMatrixTest extends TestCase
         $this->assertSame(
             expected: 1,
             actual: preg_match(
-                '/^(?<total>[A-Z][a-z-]+), all pinned by a test that names the cause\. (?<deliberate>[A-Z][a-z-]+) are deliberate; the (?<limits>[a-z-]+) rows/m',
-                $section,
-                $counts,
+                pattern: '/^(?<total>[A-Z][a-z-]+), all pinned by a test that names the cause\. (?<deliberate>[A-Z][a-z-]+) are deliberate; the (?<limits>[a-z-]+) rows/m',
+                subject: $section,
+                matches: $counts,
             ),
             message: 'the Divergences section still opens with its count',
         );

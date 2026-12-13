@@ -8,6 +8,7 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -70,9 +71,17 @@ final class ReceivedShapeNotesTest extends TestCase
         $dto = (new DtoDeserializer())->deserialize(request: self::jsonRequest('{"lid":{"tail":"a","ear":1}}'), dtoClass: $class);
         $normalizer = new DtoNormalizer();
 
-        $this->assertSame([], $normalizer->validate(dto: $dto));
-        // The box rebuilt around a copy of the lid it was sent.
-        $this->assertSame([], $normalizer->validate(dto: new $class(lid: clone $dto->getLid())));
+        // 5.0: a response is judged as it is sent, and the lid cannot hold `ear`: what it writes lacks it. The
+        // box passed as a request; as a response it is judged again, and refused like any other.
+        $this->assertSame(['field "lid".ear is required.'], $normalizer->validate(dto: $dto));
+        try {
+            $normalizer->validateAndNormalizeToJson(dto: $dto);
+            $this->fail('A response missing a required key must be refused.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('field "lid".ear is required', $exception->getMessage());
+        }
+        // The box rebuilt around a copy of the lid it was sent is a response of its own.
+        $this->assertSame(['field "lid".ear is required.'], $normalizer->validate(dto: new $class(lid: clone $dto->getLid())));
         // A lid built by hand was never sent the key: refused as before.
         $lidClass = $namespace . '\Lid';
         $this->assertNotSame([], $normalizer->validate(dto: new $class(lid: new $lidClass(tail: 'a'))));

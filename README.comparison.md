@@ -175,7 +175,7 @@ and do name the property and the reason — `Value for code must not be smaller 
 
 | tool | message |
 |---|---|
-| this library | `param "name" expects string, got null.` |
+| this library | `param "name" must be of type string.` (5.0; the run recorded `param "name" expects string, got null.`) |
 | league | `Keyword validation failed: Value cannot be null` |
 | Jane | `This value should not be null.` |
 
@@ -232,7 +232,7 @@ interpretation is the 21.8 ms: it is paid on every process start because the doc
 Here the document is compiled into PHP array literals in the generated class (`getConstraints()` in
 runtime, a `private const` in the framework modes), so the cost does not exist.
 
-Current per-step numbers for all five modes, measured with 3.0.0, are in
+Current per-step numbers for all five modes, measured with 5.0.0, are in
 [README.performance.md](README.performance.md); the figures above are historical — this library's rows are
 a 2.x release, kept as measured on the day beside the competitors rather than refreshed.
 

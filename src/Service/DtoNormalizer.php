@@ -13,6 +13,8 @@ use LogicException;
 use OpenapiPhpDtoGenerator\Contract\DtoNormalizerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
+use OpenapiPhpDtoGenerator\Contract\Violation;
 use ReflectionMethod;
 use RuntimeException;
 use stdClass;
@@ -25,7 +27,6 @@ use function array_diff_key;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
-use function array_map;
 use function array_push;
 use function array_unique;
 use function array_values;
@@ -37,16 +38,12 @@ use function enum_exists;
 use function explode;
 use function get_class;
 use function get_class_methods;
-use function get_debug_type;
-use function gettype;
 use function implode;
 use function in_array;
 use function interface_exists;
 use function is_array;
 use function is_bool;
 use function is_callable;
-use function is_float;
-use function is_int;
 use function is_object;
 use function is_string;
 use function json_encode;
@@ -59,7 +56,6 @@ use function sprintf;
 use function str_contains;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -85,15 +81,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
     ];
 
     private DtoValidatorInterface $constraintValidator;
-
-    /**
-     * The validator a FIELD is checked with: an empty array there is written as the JSON array `[]`,
-     * so it is judged as one — no object, and no object keyword applies to it. A JSON object a field
-     * holds untyped is the `stdClass` the deserializer kept, and a typed map's empty array is still an
-     * object where `type` pins it. Built on first use; another validator than this package's is used
-     * as it is.
-     */
-    private ?DtoValidatorInterface $fieldValidator = null;
 
     /**
      * @var array<class-string, array{
@@ -126,19 +113,248 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private static array $objectConstraintsCache = [];
 
+    /** The validator a response is judged with: the configured one, reading the JSON as it will be sent. */
+    private ?DtoValidatorInterface $responseValidator = null;
+
+    /** The validator the values a parameter class holds are judged with: the configured one, reading JSON values. */
+    private ?DtoValidatorInterface $requestValuesValidator = null;
+
     public function __construct(
         ?DtoValidatorInterface $constraintValidator = null,
     ) {
         $this->constraintValidator = $constraintValidator ?? new DtoValidator();
     }
 
-    private function fieldValidator(): DtoValidatorInterface
+    /**
+     * The response as it will be sent — the JSON {@see toJson()} writes — judged by the class's wire schema
+     * (`getOpenApiSchema()`), the one schema a request of the class is judged by too. A DTO that cannot be
+     * written (a cycle, a required field never set) is refused with what stops it. A class that reads
+     * parameters has the request's wire schema instead, and is judged by it: {@see requestVerdictOf()}. A
+     * class that declares rules but no wire schema was generated before 5.0 or written by hand, and is refused; a plain class
+     * with no rules has nothing to check.
+     *
+     * @return list<string>
+     */
+    private function wireVerdictOf(GeneratedDtoInterface $dto): array
     {
-        return $this->fieldValidator ??= $this->constraintValidator->readingEmptyArraysAsJsonArrays();
+        $class = $dto::class;
+        if (!is_callable([$class, 'getOpenApiSchema'])) {
+            if (is_callable([$class, 'getOpenApiRequestSchema'])) {
+                return $this->requestVerdictOf($dto);
+            }
+            if ($this->resolveOpenApiConstraintsByClass($class) === [] && $this->resolveOpenApiObjectConstraintsByClass($class) === []) {
+                return $this->unwritable($dto);
+            }
+
+            return [sprintf(
+                'DTO %s declares validation rules but no wire schema (getOpenApiSchema()): it was generated before 5.0 or written by hand. Regenerate the DTOs with openapi-php-dto-generator 5.0 (see UPGRADE-5.0.md).',
+                $class,
+            )];
+        }
+        try {
+            $sent = json_decode($this->toJson($dto), false, 512, JSON_THROW_ON_ERROR);
+        } catch (LogicException | RuntimeException | JsonException) {
+            // A DTO that cannot be written (a cycle, a required field never set) is refused with what stops it.
+            return $this->unwritable($dto);
+        }
+        $this->responseValidator ??= $this->constraintValidator->judgingAResponse();
+        // The names a message can open with: the keys written, and every name the schema states.
+        $names = [];
+        foreach ($sent instanceof stdClass ? (array)$sent : [] as $key => $unused) {
+            $names[$key] = (string)$key;
+        }
+        $visitedClasses = [];
+        foreach ($this->namesStatedBy(schema: ['x-php-schema-of' => $class], visitedClasses: $visitedClasses) as $name) {
+            $names[$name] = $name;
+        }
+        $errors = [];
+        foreach ($this->responseValidator->validate('body', $sent, ['x-php-schema-of' => $class]) as $error) {
+            // Each field named as every other message of this class names one: `field "name"`.
+            $errors[] = self::finalized(self::namedAs(error: $error, names: $names, label: 'field'));
+        }
+
+        return $errors;
     }
 
     /**
+     * A class that reads parameters (path, query, headers, cookies) has the request's wire schema only
+     * (`getOpenApiRequestSchema()`), keyed by PHP name. It is never a response — what it writes holds no
+     * parameter, `{}` for a parameters-only class — so the values it HOLDS are judged by that schema, as a
+     * request of it is: each provided property under its PHP name, a `readOnly` one left out as a request
+     * leaves it out, and a refusal names the parameter as the deserializer does, `param "X-Name"`.
+     *
+     * @return list<string>
+     */
+    private function requestVerdictOf(GeneratedDtoInterface $dto): array
+    {
+        $requestSchema = [$dto::class, 'getOpenApiRequestSchema'];
+        $schema = is_callable($requestSchema) ? call_user_func($requestSchema) : true;
+        if ($schema === true || (!is_array($schema) && $schema !== false)) {
+            return [];
+        }
+        if ($schema === false) {
+            return [self::finalized((string)new Violation(error: ValidationError::FalseSchema, subject: 'body'))];
+        }
+        $readOnly = [];
+        foreach ($dto::getNormalizationMap() as $propertyName => $row) {
+            $readOnly[$propertyName] = ($row['metadata']['readOnly'] ?? false) === true;
+        }
+        $meta = $this->getClassMeta($dto);
+        $values = [];
+        $names = [];
+        try {
+            foreach ($meta['getters'] as $getterMeta) {
+                $propertyName = $getterMeta['propertyName'];
+                $names[$propertyName] = $getterMeta['outputName'];
+                if (($readOnly[$propertyName] ?? false) || !$this->fieldWasProvided($dto, $getterMeta)) {
+                    continue;
+                }
+                try {
+                    $value = $this->invokeGetter($dto, $getterMeta['methodName']);
+                } catch (LogicException $exception) {
+                    if (!str_contains($exception->getMessage(), GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE)) {
+                        throw $exception;
+                    }
+                    continue;
+                }
+                $normalized = $this->normalizeValue(
+                    value: $this->coerceEmptyStringToNull($value, $getterMeta, $meta),
+                    visited: [spl_object_id($dto) => true],
+                );
+                if ($getterMeta['isMap'] && is_array($normalized)) {
+                    $normalized = $this->mapAsObject(value: $normalized, schema: $meta['constraintsByField'][$propertyName] ?? []);
+                }
+                $values[$propertyName] = $normalized;
+            }
+            $held = json_decode($this->encode($values), false, 512, JSON_THROW_ON_ERROR);
+        } catch (LogicException | RuntimeException | JsonException $exception) {
+            return [DtoServiceSupport::finalizeMessage($exception->getMessage())];
+        }
+        $this->requestValuesValidator ??= $this->constraintValidator->judgingTheWire();
+        $errors = [];
+        foreach ($this->requestValuesValidator->validate('body', $held, $schema) as $error) {
+            $errors[] = self::finalized(self::namedAs(error: $error, names: $names, label: 'param'));
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `$error` with its subject `body.<name>` renamed to `<label> "<display>"`, the rest kept. The validator
+     * joins a path with `.` and leaves a name as the document spells it, so `body.first name …` and
+     * `body.a.b …` cannot be split by a pattern: the subject is matched against the names the object can
+     * hold — the longest one followed by the end, a space, a `.` or a `[` — and a name none of them is
+     * stays as the validator wrote it.
+     *
+     * @param array<array-key, string> $names the display name by the name the validator sees; a name spelled
+     *                                        as digits is an int key
+     */
+    private static function namedAs(string $error, array $names, string $label): string
+    {
+        if (!str_starts_with($error, 'body.')) {
+            return $error;
+        }
+        $rest = substr($error, strlen('body.'));
+        $matched = null;
+        foreach ($names as $name => $unused) {
+            $name = (string)$name;
+            if ($name === '' || !str_starts_with($rest, $name) || !in_array(substr($rest, strlen($name), 1), ['', ' ', '.', '['], true)) {
+                continue;
+            }
+            if ($matched === null || strlen($name) > strlen($matched)) {
+                $matched = $name;
+            }
+        }
+        if ($matched === null) {
+            return $error;
+        }
+
+        return sprintf('%s "%s"', $label, $names[$matched]) . substr($rest, strlen($matched));
+    }
+
+    private static function finalized(string $message): string
+    {
+        foreach (['field "', 'param "'] as $label) {
+            if (str_starts_with($message, $label)) {
+                return DtoServiceSupport::finalizeMessage($message, $label);
+            }
+        }
+
+        return DtoServiceSupport::finalizeMessage($message);
+    }
+
+    /**
+     * Every property name a wire schema states at its own level — `properties`, `required`,
+     * `dependentRequired` — through its composition keywords and the generated classes it names
+     * (`x-php-schema-of`), each class read once.
+     *
+     * @param array<array-key, mixed>|bool $schema
+     * @param array<string, true> $visitedClasses
+     * @return list<string>
+     */
+    private function namesStatedBy(array|bool $schema, array &$visitedClasses): array
+    {
+        if (!is_array($schema)) {
+            return [];
+        }
+        $names = [];
+        $referenced = $schema['x-php-schema-of'] ?? null;
+        if (is_string($referenced) && !array_key_exists($referenced, $visitedClasses) && is_callable([$referenced, 'getOpenApiSchema'])) {
+            $visitedClasses[$referenced] = true;
+            /** @var array<string, mixed>|bool $referencedSchema */
+            $referencedSchema = [$referenced, 'getOpenApiSchema']();
+            array_push($names, ...$this->namesStatedBy(schema: $referencedSchema, visitedClasses: $visitedClasses));
+        }
+        foreach (is_array($schema['properties'] ?? null) ? $schema['properties'] : [] as $name => $unused) {
+            $names[] = (string)$name;
+        }
+        foreach (is_array($schema['required'] ?? null) ? $schema['required'] : [] as $name) {
+            if (is_string($name)) {
+                $names[] = $name;
+            }
+        }
+        foreach (is_array($schema['dependentRequired'] ?? null) ? $schema['dependentRequired'] : [] as $name => $dependents) {
+            $names[] = (string)$name;
+            foreach (is_array($dependents) ? $dependents : [] as $dependent) {
+                if (is_string($dependent)) {
+                    $names[] = $dependent;
+                }
+            }
+        }
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $member) {
+                array_push($names, ...$this->namesStatedBy(schema: is_array($member) || is_bool($member) ? $member : [], visitedClasses: $visitedClasses));
+            }
+        }
+        foreach (['if', 'then', 'else', 'not'] as $keyword) {
+            $member = $schema[$keyword] ?? null;
+            if (is_array($member)) {
+                array_push($names, ...$this->namesStatedBy(schema: $member, visitedClasses: $visitedClasses));
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * What stops `$dto` from being written, as its one failure — none when it can be.
+     *
+     * @return list<string>
+     */
+    private function unwritable(GeneratedDtoInterface $dto): array
+    {
+        try {
+            $this->toJson($dto);
+        } catch (LogicException | RuntimeException | JsonException $exception) {
+            return [DtoServiceSupport::finalizeMessage($exception->getMessage())];
+        }
+
+        return [];
+    }
+    /**
      * @return array<string, mixed>
+     * @throws LogicException a value that cannot be written: an object with nothing to read
+     * @throws RuntimeException a cycle in the graph
      */
     public function toArray(GeneratedDtoInterface $dto): array
     {
@@ -171,6 +387,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
      * change; the decoded value is identical either way.
      *
      * @throws JsonException
+     * @throws LogicException a value that cannot be written: an object with nothing to read
+     * @throws RuntimeException a cycle in the graph
      */
     public function toJson(GeneratedDtoInterface $dto): string
     {
@@ -228,6 +446,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private function validateOrThrow(GeneratedDtoInterface $dto): void
     {
+        // No shortcut for an object the deserializer built: it passed as a REQUEST, a note that survives
+        // `clone` and `with…()`, and says nothing of the response it writes — judged as sent, always.
         $errors = $this->validate($dto);
         if ($errors !== []) {
             throw new RuntimeException('DTO validation failed: ' . implode(', ', $errors));
@@ -332,194 +552,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     public function validate(GeneratedDtoInterface $dto): array
     {
-        $visited = [];
-
-        // Finalised HERE, at the one exit, rather than at the dozen places that build a message.
-        // A message this class writes either opens with `field "…"` — the subject label, a name the
-        // document owns — or with an English word; `DtoServiceSupport::finalizeMessage()` capitalises only the second
-        // kind, and ends both with a full stop. Anything the constraint validator already finalised
-        // passes through unchanged, because the operation is idempotent.
-        return array_map(
-            callback: static fn(string $message): string => str_starts_with($message, 'field "')
-                ? DtoServiceSupport::finalizeMessage($message, 'field "')
-                : DtoServiceSupport::finalizeMessage($message),
-            array: $this->validateDtoRecursive(
-                dto: $dto,
-                pathPrefix: '',
-                visited: $visited,
-            ),
-        );
-    }
-
-    /**
-     * Returns a list of validation error messages (empty array = valid).
-     *
-     * @param array<int, true> $visited
-     * @return array<string>
-     */
-    private function validateDtoRecursive(GeneratedDtoInterface $dto, string $pathPrefix, array &$visited): array
-    {
-        $dtoId = spl_object_id($dto);
-        if (array_key_exists($dtoId, $visited)) {
-            // Re-visiting an ancestor = a true cycle. $visited is shared by reference and
-            // backtracked (unset on ascent, see end of method), so siblings/DAG reuse still
-            // start clean — only genuine ancestors remain marked during a descent. Report it
-            // so validate() and serialization stay aligned: both fail on circular references
-            // instead of producing partial/corrupted output.
-            $subject = $pathPrefix === '' ? 'root' : $pathPrefix;
-            return ["{$subject} contains a circular reference"];
-        }
-        $visited[$dtoId] = true;
-
-        $errors = [];
-        $meta = $this->getClassMeta($dto);
-
-        // What the document says about the OBJECT rather than about one property — `minProperties`,
-        // `dependentRequired`, `not`, a top-level conditional. The deserializer asks the same question
-        // of the RAW body; a DTO built by hand never passed through it, so it is asked again here of
-        // the payload the object reports. `properties` and `required` are not in this set by
-        // construction, so nothing is reported twice. The one `required` the set does carry names keys
-        // the class does not declare: the object cannot hold them, so only the raw body the
-        // deserializer read can answer, and a DTO built by hand is not asked.
-        $objectConstraints = array_filter(
-            array: $this->resolveOpenApiObjectConstraintsByClass($dto::class),
-            callback: static fn(string|int $keyword): bool => !in_array($keyword, ['additionalProperties', 'required'], true),
-            mode: ARRAY_FILTER_USE_KEY,
-        );
-        if ($objectConstraints !== []) {
-            // Named for the same reason the deserializer names it: an empty subject leaves the
-            // message starting with its own separator. At the root there is no property name to use,
-            // so `body` stands in — the same word on the way out as on the way in.
-            $subject = $pathPrefix === '' ? 'body' : $pathPrefix;
-            foreach ($this->constraintValidator->validate($subject, $this->toArray($dto), $objectConstraints) as $objectError) {
-                $errors[] = $objectError;
-            }
-        }
-
-        foreach ($meta['getters'] as $getterMeta) {
-            $methodName = $getterMeta['methodName'];
-            $propertyName = $getterMeta['propertyName'];
-            $fieldName = $getterMeta['outputName'];
-            $scopedFieldName = $pathPrefix === '' ? $fieldName : $pathPrefix . '.' . $fieldName;
-
-            // Skip optional fields that were never provided in the request. Their getter
-            // returns null (sentinel → null), which would otherwise be checked against a
-            // non-nullable type constraint and produce a false "must be of type X" error.
-            // Required fields are always validated so genuinely missing data is reported.
-            if (!$getterMeta['required'] && !$this->fieldWasProvided($dto, $getterMeta)) {
-                continue;
-            }
-
-            try {
-                $value = $this->invokeGetter($dto, $methodName);
-                $value = $this->coerceEmptyStringToNull($value, $getterMeta, $meta);
-
-                $error = $this->validateValueAgainstTypes(
-                    value: $value,
-                    nonNullTypes: $getterMeta['nonNullTypeNames'],
-                    allowsNull: $getterMeta['allowsNull'],
-                    methodName: $methodName,
-                );
-                if ($error !== null) {
-                    $errors[] = $error;
-                }
-
-                if (is_array($value) && $getterMeta['arrayItemTypeNames'] !== []) {
-                    array_push(
-                        $errors,
-                        ...$this->validateArrayItemsAgainstTypes(
-                            value: $value,
-                            fieldName: $scopedFieldName,
-                            expectedItemTypes: $getterMeta['arrayItemTypeNames'],
-                        ),
-                    );
-                }
-
-                // Enum instances are structurally valid by construction (the type check above
-                // already confirmed the right enum class); recursing into their name/value
-                // getters only re-checks always-true invariants. Skip it — cuts validation
-                // cost on enum-heavy DTOs roughly in half.
-                if ($value instanceof GeneratedDtoInterface && !$value instanceof UnitEnum) {
-                    array_push(
-                        $errors,
-                        ...$this->validateDtoRecursive(
-                            dto: $value,
-                            pathPrefix: $scopedFieldName,
-                            visited: $visited,
-                        ),
-                    );
-                } elseif (is_array($value)) {
-                    foreach ($value as $index => $itemValue) {
-                        // Same enum short-circuit as the scalar branch. Invalid (non-enum) array
-                        // items are already reported by validateArrayItemsAgainstTypes above.
-                        if (!$itemValue instanceof GeneratedDtoInterface || $itemValue instanceof UnitEnum) {
-                            continue;
-                        }
-
-                        array_push(
-                            $errors,
-                            ...$this->validateDtoRecursive(
-                                dto: $itemValue,
-                                pathPrefix: $scopedFieldName . '.' . (string)$index,
-                                visited: $visited,
-                            ),
-                        );
-                    }
-                }
-
-                $constraints = $meta['constraintsByField'][$propertyName] ?? null;
-                if (is_array($constraints) && $constraints !== []) {
-                    // A union whose only container is an object goes out as one (see the emitted
-                    // `toArray()`), so its `[]` is judged as the `{}` it will be written as.
-                    if (
-                        is_array($value)
-                        && array_is_list($value)
-                        && !array_key_exists('type', $constraints)
-                        && DtoServiceSupport::admitsObjectContainerOnly($constraints)
-                    ) {
-                        $value = (object)$value;
-                    }
-                    // A JSON object the deserializer put into an `array`-typed union field as a list is
-                    // judged as the object it arrived as and is written back as (see
-                    // withJsonObjectsRestored()), not as the list an `array` member with `minItems`
-                    // would refuse.
-                    if (is_array($value) && array_is_list($value) && array_key_exists($propertyName, DtoServiceSupport::jsonObjectsOf($dto))) {
-                        $value = (object)$value;
-                    }
-                    array_push(
-                        $errors,
-                        ...$this->fieldValidator()->validate(
-                            subject: sprintf('field "%s"', $scopedFieldName),
-                            value: $value,
-                            constraints: $constraints,
-                        ),
-                    );
-                }
-            } catch (LogicException $exception) {
-                if (str_contains($exception->getMessage(), GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE)) {
-                    continue;
-                }
-                $errors[] = "Failed to call {$methodName}(): " . $exception->getMessage();
-            } catch (Error $error) {
-                // A genuine programming error (TypeError, undefined method, etc.) — most
-                // likely a broken hand-written getter. Let it bubble instead of disguising
-                // it as a corrupt output, which would hide the real fault.
-                throw $error;
-            } catch (Throwable $exception) {
-                // Infrastructure exceptions must propagate instead of being converted into
-                // validation messages, otherwise runtime failures are silently masked.
-                throw new RuntimeException(
-                    message: sprintf('Getter %s() threw infrastructure exception: %s', $methodName, $exception::class),
-                    previous: $exception,
-                );
-            }
-        }
-
-        // Backtrack: this node is no longer an ancestor once its subtree is done, so a
-        // sibling reusing the same DTO instance (DAG) is not misreported as a cycle.
-        $visited = array_diff_key($visited, [$dtoId => true]);
-
-        return $errors;
+        return $this->wireVerdictOf($dto);
     }
 
     /**
@@ -884,140 +917,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
         return $result;
     }
 
-    /**
-     * @param list<string> $nonNullTypes type names with 'null' already stripped by the caller
-     */
-    private function validateValueAgainstTypes(
-        mixed $value,
-        array $nonNullTypes,
-        bool $allowsNull,
-        string $methodName,
-    ): ?string {
-        if ($value === null) {
-            if ($allowsNull) {
-                return null;
-            }
-
-            return sprintf(
-                'Method %s() returned null but type is non-nullable %s.',
-                $methodName,
-                implode('|', $nonNullTypes),
-            );
-        }
-
-        if ($nonNullTypes === []) {
-            return null;
-        }
-
-        $errors = [];
-        foreach ($nonNullTypes as $type) {
-            $error = $this->validateValue($value, $type, $methodName);
-            if ($error === null) {
-                return null;
-            }
-            $errors[] = $error;
-        }
-
-        return implode(' | ', $errors);
-    }
-
-    private function validateValue(mixed $value, string $expectedType, string $methodName): ?string
-    {
-        return match ($expectedType) {
-            'int' => is_int($value) ? null : "Method {$methodName}() must return int, got " . gettype($value),
-            'float' => (is_float($value) || is_int(
-                value: $value,
-            )) ? null : "Method {$methodName}() must return float, got " . gettype($value),
-            'string' => is_string($value) ? null : "Method {$methodName}() must return string, got " . gettype($value),
-            'bool' => is_bool($value) ? null : "Method {$methodName}() must return bool, got " . gettype($value),
-            'array' => is_array($value) ? null : "Method {$methodName}() must return array, got " . gettype($value),
-            'mixed' => null,
-            default => $this->validateObject($value, $expectedType, $methodName),
-        };
-    }
-
-    /**
-     * @param array<array-key, mixed> $value
-     * @param list<string> $expectedItemTypes
-     * @return list<string>
-     */
-    private function validateArrayItemsAgainstTypes(array $value, string $fieldName, array $expectedItemTypes): array
-    {
-        $errors = [];
-        $allowsNull = in_array('null', $expectedItemTypes, true);
-        // Strip 'null' once, not per item.
-        $nonNullItemTypes = array_values(array_filter($expectedItemTypes, static fn(string $t): bool => $t !== 'null'));
-
-        foreach ($value as $index => $itemValue) {
-            // The item's name only appears in a message, so it is spelled out only when there is one:
-            // a `sprintf()` per element of a list that passes was most of what this loop cost.
-            if ($this->validateValueAgainstTypes($itemValue, $nonNullItemTypes, $allowsNull, $fieldName) === null) {
-                continue;
-            }
-
-            $error = $this->validateValueAgainstTypes(
-                value: $itemValue,
-                nonNullTypes: $nonNullItemTypes,
-                allowsNull: $allowsNull,
-                methodName: sprintf('%s.%s', $fieldName, (string)$index),
-            );
-
-            if ($error !== null) {
-                $errors[] = sprintf('field "%s".%s %s', $fieldName, (string)$index, $this->normalizeItemTypeError($error));
-            }
-        }
-
-        return $errors;
-    }
-
-    private function normalizeItemTypeError(string $error): string
-    {
-        $mustPos = strpos($error, ' must ');
-        if ($mustPos !== false) {
-            return substr($error, $mustPos + 1);
-        }
-
-        $returnedPos = strpos($error, ' returned ');
-        if ($returnedPos !== false) {
-            return substr($error, $returnedPos + 1);
-        }
-
-        return $error;
-    }
-
-    private function validateObject(mixed $value, string $expectedType, string $methodName): ?string
-    {
-        if ($value instanceof $expectedType) {
-            return null;
-        }
-
-        if (!class_exists($expectedType) && !enum_exists($expectedType)) {
-            return null;
-        }
-
-        // A list item of a discriminated union may be a member two such unions share, which extends
-        // neither base (see `DtoDeserializer::resolveDiscriminatorTargetClass()`): the mapping names it.
-        if (is_object($value) && $this->isMappedMemberOf($value, $expectedType)) {
-            return null;
-        }
-
-        if (enum_exists($expectedType)) {
-            return "Method {$methodName}() must return enum {$expectedType}, got " . get_debug_type($value);
-        }
-
-        return "Method {$methodName}() must return instance of {$expectedType}, got " . get_debug_type($value);
-    }
-
-    /**
-     * Whether `$baseClass` is a discriminated union whose own mapping names the class of `$value`.
-     */
-    private function isMappedMemberOf(object $value, string $baseClass): bool
-    {
-        $mapping = method_exists($baseClass, 'getDiscriminatorMapping') ? $baseClass::getDiscriminatorMapping() : null;
-
-        return is_array($mapping) && in_array($value::class, $mapping, true);
-    }
-
     private function isSerializableGetterName(string $name): bool
     {
         if (!str_starts_with($name, 'get') || $name === 'get') {
@@ -1287,7 +1186,9 @@ final class DtoNormalizer implements DtoNormalizerInterface
         $getters = [];
 
         foreach ($methods as $methodName) {
-            if (!$this->isSerializableGetterName($methodName)) {
+            // A static `get…()` is the class's metadata (`getOpenApiSchema()`, `getObjectConstraints()`, …),
+            // never a value of the object.
+            if (!$this->isSerializableGetterName($methodName) || (new ReflectionMethod($className, $methodName))->isStatic()) {
                 continue;
             }
 

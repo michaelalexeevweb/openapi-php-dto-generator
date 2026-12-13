@@ -67,9 +67,9 @@ final class GeneratorReuseTest extends TestCase
             foreach ($specNames as $specName) {
                 $output = $this->generate(generator: $shared, specName: $specName, mode: $mode);
                 self::assertSame(
-                    $fresh[$specName][$mode],
-                    $output,
-                    sprintf('Run %d (%s, %s mode) on a reused instance differs from a fresh instance.', $runs, $specName, $mode),
+                    expected: $fresh[$specName][$mode],
+                    actual: $output,
+                    message: sprintf('Run %d (%s, %s mode) on a reused instance differs from a fresh instance.', $runs, $specName, $mode),
                 );
                 $runs++;
             }

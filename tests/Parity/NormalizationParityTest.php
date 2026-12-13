@@ -748,10 +748,10 @@ final class NormalizationParityTest extends TestCase
                 'symfony' => ['widths' => null],
             ],
             'empty map of maps and an empty inner map' => [
-                'schema' => self::object([
+                'schema' => self::object(properties: [
                     'grid' => ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']]],
                     'none' => ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']]],
-                ], ['grid', 'none']),
+                ], required: ['grid', 'none']),
                 'json' => '{"grid":{"row":{}},"none":{}}',
                 'runtime' => ['grid' => ['#object' => ['row' => ['#object' => []]]], 'none' => ['#object' => []]],
                 'symfony' => ['grid' => ['row' => ['#object' => []]], 'none' => ['#object' => []]],

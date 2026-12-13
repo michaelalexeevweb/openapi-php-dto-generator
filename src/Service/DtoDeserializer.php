@@ -13,6 +13,9 @@ use JsonException;
 use JsonSerializable;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
+use OpenapiPhpDtoGenerator\Contract\ValidationFailedException;
+use OpenapiPhpDtoGenerator\Contract\Violation;
 use PhpToken;
 use ReflectionClass;
 use ReflectionMethod;
@@ -163,6 +166,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *     defaultValue: mixed,
      *     schemaAllowsNull: bool,
      *     arrayItemType: string|null,
+     *     untypedListItems: array<string, mixed>|null,
      *     nestedArrayItemType: string|null,
      *     openApiFormat: string|null,
      *     allowsAssociativeArray: bool,
@@ -217,6 +221,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
     /** @var array<class-string, array<string, string>> */
     private static array $aliasesCache = [];
+
+    /** @var array<string, array<string, true>> JSON names each generated class declares, see `keysHeldBy()` */
+    private static array $declaredWireNamesCache = [];
 
     /**
      * Maps a declared type name to its cast "kind", computed once per type name per
@@ -301,9 +308,16 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private bool $jsonShapesKnown = false;
 
     /**
-     * {@see $constraintValidator} reading an empty array as `[]`, built on first use.
+     * Set while a body the class's wire schema accepted is being built: the verdict is in, so no
+     * constraint is asked of a built value again — see {@see judgeByWireSchema()}.
      */
-    private ?DtoValidatorInterface $jsonShapesValidator = null;
+    private bool $judgedByWireSchema = false;
+
+    /** The validator a request's values are judged with: the configured one, reading parameter text as scalars. */
+    private ?DtoValidatorInterface $requestValidator = null;
+
+    /** The validator a wire schema judges the decoded body with: the decoded-body reading of the configured one. */
+    private ?DtoValidatorInterface $wireValidator = null;
 
     /**
      * Whether this is the copy one public call runs on — see {@see forOneCall()}.
@@ -331,8 +345,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($this->servingOneCall) {
             return $this;
         }
-        // Built once on the shared instance, so every copy shares it and the rule caches it keeps.
-        $this->jsonShapesValidator ??= $this->constraintValidator->readingEmptyArraysAsJsonArrays();
+        // Built once on the shared instance, so every copy shares them and the rule caches they keep.
+        $this->wireValidator ??= $this->constraintValidator->judgingTheWire();
+        $this->requestValidator ??= $this->constraintValidator->readingScalarsFromStrings();
         $call = clone $this;
         $call->servingOneCall = true;
 
@@ -375,13 +390,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // The body is decoded here, its JSON objects kept as `stdClass`: an empty array in it can only
         // be `[]` — see `$jsonShapesKnown`.
         $outerShapesKnown = $this->jsonShapesKnown;
+        $outerJudged = $this->judgedByWireSchema;
         $this->jsonShapesKnown = true;
         try {
+            // A class that reads nothing from the body leaves it alone, whatever its shape.
+            $bodyData = self::$dtoMetaCache[$dtoClass]['readsBody'] ? $this->getBodyData($request) : [];
+            // Only a JSON body: a form or multipart body arrives as strings the building walk reads by
+            // each field's encoding, which the wire schema does not describe.
+            $this->judgedByWireSchema = $this->isJsonMediaType((string)$request->headers->get('Content-Type', ''))
+                && $this->judgeByWireSchema(dtoClass: $dtoClass, bodyData: $bodyData, otherSources: [...$request->query->all(), ...$request->request->all()]);
             /** @var T $dto */
             $dto = $this->deserializeInternal(
-                dtoClass: $dtoClass,
-                // A class that reads nothing from the body leaves it alone, whatever its shape.
-                bodyData: self::$dtoMetaCache[$dtoClass]['readsBody'] ? $this->getBodyData($request) : [],
+                // A concrete base is judged as the subtype its tag names, and built as it: none of the
+                // subtype's fields the judge accepted is dropped.
+                dtoClass: $this->subtypeTheTagNames(dtoClass: $dtoClass, bodyData: $bodyData),
+                bodyData: $bodyData,
                 queryData: $request->query->all(),
                 rawQueryProvider: $rawQueryProvider,
                 formData: $request->request->all(),
@@ -390,9 +413,218 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         } finally {
             $this->jsonShapesKnown = $outerShapesKnown;
+            $this->judgedByWireSchema = $outerJudged;
         }
 
         return $dto;
+    }
+
+    /**
+     * The class a body of `$dtoClass` is built as: a concrete discriminated base (`Vehicle`, with
+     * `discriminator.mapping` to `Car`) is the subclass its tag names, as its wire schema judged the body —
+     * the class a property typed with the base is built as too. A tag that names no subclass leaves the
+     * class as it is.
+     *
+     * @param class-string $dtoClass
+     * @param array<string, mixed> $bodyData
+     * @return class-string
+     */
+    private function subtypeTheTagNames(string $dtoClass, array $bodyData): string
+    {
+        if (!is_callable([$dtoClass, 'getDiscriminatorPropertyName']) || !is_callable([$dtoClass, 'getDiscriminatorMapping'])) {
+            return $dtoClass;
+        }
+        $tag = $dtoClass::getDiscriminatorPropertyName();
+        $mapping = $dtoClass::getDiscriminatorMapping();
+        $value = is_string($tag) ? ($bodyData[$tag] ?? null) : null;
+        $subtype = is_array($mapping) && (is_string($value) || is_int($value)) ? ($mapping[(string)$value] ?? null) : null;
+
+        if (!is_string($subtype) || !class_exists($subtype) || !is_subclass_of($subtype, $dtoClass)) {
+            return $dtoClass;
+        }
+
+        return $subtype;
+    }
+
+    /**
+     * A wire schema's refusal, its subject named as every other message names a field: a property is
+     * `param "name"`, what lies below it follows the name; the body as a whole stays `body`. The words are
+     * the validator's own — the one source of messages, whichever spelling of the schema refused.
+     *
+     * @param list<string> $names the names the body and its schema know at the top, see `namesOf()`
+     */
+    private function namedAsAField(string $error, array $names = []): string
+    {
+        if (!str_starts_with($error, 'body.')) {
+            return $error;
+        }
+        // The validator joins a path with dots, so a name that holds a dot or a space would be cut at it: the
+        // longest name the body or its schema knows that the path starts with is the property.
+        $rest = substr($error, strlen('body.'));
+        $property = null;
+        foreach ($names as $name) {
+            $after = substr($rest, strlen($name), 1);
+            if (
+                $name !== '' && str_starts_with($rest, $name) && in_array($after, ['', '.', '[', ' '], true)
+                && ($property === null || strlen($name) > strlen($property))
+            ) {
+                $property = $name;
+            }
+        }
+        if ($property === null) {
+            return (string)preg_replace('/^body\.([^.\[\s]+)/', 'param "$1"', $error);
+        }
+
+        return 'param "' . $property . '"' . substr($rest, strlen($property));
+    }
+
+    /**
+     * The names a property of `$value` may be refused under: its own keys and those its schema names.
+     *
+     * @return list<string>
+     */
+    private static function namesOf(mixed $value, mixed $schema): array
+    {
+        $names = $value instanceof stdClass ? array_keys(get_object_vars($value)) : (is_array($value) ? array_keys($value) : []);
+        if (is_array($schema)) {
+            $names = [
+                ...$names,
+                ...array_keys(is_array($schema['properties'] ?? null) ? $schema['properties'] : []),
+                ...(is_array($schema['required'] ?? null) ? $schema['required'] : []),
+            ];
+        }
+
+        return array_values(array_unique(array_map(strval(...), array_filter($names, static fn(mixed $name): bool => is_string($name) || is_int($name)))));
+    }
+
+    /**
+     * Judges the body by the class's wire schema (`getOpenApiSchema()`) before anything is built, and
+     * refuses it there. True when the class has one and the body passed: the building that follows only
+     * holds the value. False for a class without one, which is judged as it is built, as before.
+     *
+     * A property the JSON body leaves out may still be read from the query string or the form fields — the
+     * source precedence a class without `getRequestBodyMediaTypes()` keeps — and the wire schema describes
+     * the JSON body alone: such a request is judged as it is built, as before.
+     *
+     * @param array<string, mixed> $bodyData
+     * @param array<array-key, mixed> $otherSources the query and form values of the request
+     */
+    private function judgeByWireSchema(string $dtoClass, array $bodyData, array $otherSources = []): bool
+    {
+        if (!is_callable([$dtoClass, 'getOpenApiSchema'])) {
+            return false;
+        }
+        /** @var array<string, mixed>|bool $wire */
+        $wire = $dtoClass::getOpenApiSchema();
+        if ($otherSources !== [] && is_array($wire) && is_array($wire['properties'] ?? null) && !is_callable([$dtoClass, 'getRequestBodyMediaTypes'])) {
+            foreach (array_keys($wire['properties']) as $name) {
+                if (!array_key_exists($name, $bodyData) && array_key_exists($name, $otherSources)) {
+                    return false;
+                }
+            }
+        }
+        // The body as the object it was sent as: keyed by names, an empty one `{}`.
+        $body = (object)$bodyData;
+        // The reading of a body decoded here and not built yet.
+        $wireValidator = $this->wireValidator ??= $this->constraintValidator->judgingTheWire();
+        $errors = [];
+        $violations = [];
+        if ($wire === false) {
+            $violations = [new Violation(error: ValidationError::FalseSchema, subject: 'body')];
+            $errors = [(string)$violations[0]];
+        } elseif ($wire !== true) {
+            // The engine's verdict counts here as everywhere: a pattern it gave up on is a refusal.
+            $verdict = $wireValidator->validateReportingViolations(subject: 'body', value: $body, constraints: $wire);
+            $violations = $verdict['violations'];
+            $errors = $verdict['errors'];
+            if ($verdict['engineGaveUp']) {
+                $this->engineGaveUpCount++;
+            }
+        }
+        if ($errors !== []) {
+            $names = self::namesOf(value: $body, schema: $wire);
+            throw self::refusal(self::renamedRefusals(
+                messages: $errors,
+                violations: $violations,
+                rename: fn(string $subject): string => $this->namedAsAField(error: $subject, names: $names),
+            ));
+        }
+
+        return true;
+    }
+
+    /**
+     * A judge's refusals, each subject renamed by `$rename` — in the violation and in its sentence alike, so a
+     * template of the application's that does not open with the subject names the field as the violation
+     * does. A sentence no violation was recorded for is {@see unreadable()}.
+     *
+     * @param array<string> $messages the sentences, in the application's words where it gave its own
+     * @param list<Violation> $violations one per sentence, in the same order, where they were recorded
+     * @param Closure(string): string $rename
+     * @return list<array{message: string, violation: Violation}>
+     */
+    private static function renamedRefusals(array $messages, array $violations, Closure $rename): array
+    {
+        $refusals = [];
+        foreach (array_values($messages) as $index => $message) {
+            $violation = $violations[$index] ?? self::unreadable($message)[0]['violation'];
+            $subject = $rename($violation->subject);
+            $at = $violation->subject === '' ? false : strpos($message, $violation->subject);
+            $refusals[] = [
+                'message' => $at === false ? $rename($message) : substr_replace($message, $subject, $at, strlen($violation->subject)),
+                'violation' => new Violation(error: $violation->error, subject: $subject, params: $violation->params),
+            ];
+        }
+
+        return $refusals;
+    }
+
+    /**
+     * Refusals for values a parameter style or an encoding could not decode — the request's own sentences, not a
+     * schema's: one per line, each `ValidationError::Unreadable` with the sentence whole, its subject the
+     * parameter it names (`body` where it names none).
+     *
+     * @return list<array{message: string, violation: Violation}>
+     */
+    private static function unreadable(string ...$messages): array
+    {
+        $refusals = [];
+        foreach ($messages as $message) {
+            foreach (explode("\n", $message) as $line) {
+                if (trim($line) === '') {
+                    continue;
+                }
+                $subject = preg_match('/^(?:param|parameter) "([^"]*)"/i', $line, $named) === 1 ? 'param "' . $named[1] . '"' : 'body';
+                $refusals[] = [
+                    'message' => $line,
+                    'violation' => new Violation(error: ValidationError::Unreadable, subject: $subject, params: [rtrim($line)]),
+                ];
+            }
+        }
+
+        return $refusals;
+    }
+
+    /**
+     * The exception a judged request is refused with: every sentence on a line of its own, once, and its
+     * violation beside it — the message and `violations()` stay one per failure, in the same order.
+     *
+     * @param list<array{message: string, violation: Violation}> $refusals
+     */
+    private static function refusal(array $refusals): ValidationFailedException
+    {
+        $lines = [];
+        $violations = [];
+        foreach ($refusals as $refusal) {
+            $line = DtoServiceSupport::finalizeMessage($refusal['message'], 'param "');
+            if ($line === '' || in_array($line, $lines, true)) {
+                continue;
+            }
+            $lines[] = $line;
+            $violations[] = $refusal['violation'];
+        }
+
+        return new ValidationFailedException(message: implode("\n", $lines), violations: $violations);
     }
 
     /**
@@ -463,13 +695,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $outerShapesKnown = $this->jsonShapesKnown;
         $this->jsonShapesKnown = true;
         try {
-            $member = $this->castArrayItemValue(
-                itemValue: $decoded,
-                arrayItemType: $unionClass,
-                itemPath: 'body',
-                source: 'json',
-                itemConstraints: $constraints,
+            $refusals = $this->wireRefusalsOfValue(value: $decoded, type: $unionClass, subject: 'body', nullable: false, decodedHere: true);
+            if ($refusals !== null && $refusals !== []) {
+                $names = self::namesOf(value: $decoded, schema: null);
+                throw self::refusal(self::renamedRefusals(
+                    messages: array_column($refusals, 'message'),
+                    violations: array_column($refusals, 'violation'),
+                    rename: fn(string $subject): string => $this->namedAsAField(error: $subject, names: $names),
+                ));
+            }
+            $verdict = $refusals === null ? null : [];
+            $member = $this->builtAfterVerdict(
+                judged: $verdict === [],
+                build: fn(): mixed => $this->castArrayItemValue(
+                    itemValue: $decoded,
+                    arrayItemType: $unionClass,
+                    itemPath: 'body',
+                    source: 'json',
+                    itemConstraints: $constraints,
+                ),
             );
+        } catch (ValidationFailedException $refused) {
+            throw $refused;
         } catch (RuntimeException $e) {
             throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages(explode("\n", $e->getMessage()), 'param "'))), previous: $e);
         } finally {
@@ -624,14 +871,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 try {
                     // Reuse the array-item caster so scalars, enums, datetimes and DTOs
                     // (with discriminator support) all behave like nested array elements.
-                    $result[] = $this->castArrayItemValue(
-                        itemValue: $element,
-                        arrayItemType: $itemType,
-                        itemPath: (string)$index,
-                        source: 'json',
-                        itemsNullable: $itemsNullable,
-                        arrayItemTemporalFormat: $itemTemporalFormat,
-                        itemConstraints: $itemConstraints,
+                    $verdict = $this->wireVerdictOfValue(value: $element, type: $itemType, subject: sprintf('param "%d"', $index), nullable: $itemsNullable, decodedHere: true);
+                    if ($verdict !== null && $verdict !== []) {
+                        throw new RuntimeException(implode("\n", $verdict));
+                    }
+                    $result[] = $this->builtAfterVerdict(
+                        judged: $verdict === [],
+                        build: fn(): mixed => $this->castArrayItemValue(
+                            itemValue: $element,
+                            arrayItemType: $itemType,
+                            itemPath: (string)$index,
+                            source: 'json',
+                            itemsNullable: $itemsNullable,
+                            arrayItemTemporalFormat: $itemTemporalFormat,
+                            itemConstraints: $itemConstraints,
+                        ),
                     );
                 } catch (RuntimeException $e) {
                     foreach (explode("\n", $e->getMessage()) as $message) {
@@ -726,14 +980,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $outerShapesKnown = $this->jsonShapesKnown;
             $this->jsonShapesKnown = true;
             try {
-                $item = $this->castArrayItemValue(
-                    itemValue: $decoded,
-                    arrayItemType: $itemType,
-                    itemPath: (string)$position,
-                    source: 'json',
-                    itemsNullable: $itemsNullable,
-                    arrayItemTemporalFormat: $itemTemporalFormat,
-                    itemConstraints: $itemConstraints,
+                $verdict = $this->wireVerdictOfValue(value: $decoded, type: $itemType, subject: sprintf('param "%d"', $position), nullable: $itemsNullable, decodedHere: true);
+                if ($verdict !== null && $verdict !== []) {
+                    throw new RuntimeException(implode("\n", $verdict));
+                }
+                $item = $this->builtAfterVerdict(
+                    judged: $verdict === [],
+                    build: fn(): mixed => $this->castArrayItemValue(
+                        itemValue: $decoded,
+                        arrayItemType: $itemType,
+                        itemPath: (string)$position,
+                        source: 'json',
+                        itemsNullable: $itemsNullable,
+                        arrayItemTemporalFormat: $itemTemporalFormat,
+                        itemConstraints: $itemConstraints,
+                    ),
                 );
             } catch (RuntimeException $e) {
                 $errors = [];
@@ -844,15 +1105,96 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         }
 
-        return $this->castArrayItemValue(
-            itemValue: $data,
-            arrayItemType: $type,
-            itemPath: $path,
-            source: 'json',
-            itemsNullable: $nullable,
-            arrayItemTemporalFormat: $temporalFormat,
-            itemConstraints: $this->unionInterfaceConstraintsOf($type),
+        // Handed in decoded by the caller, maybe associatively: read as the validator reads any payload.
+        $refusals = $this->wireRefusalsOfValue(value: $data, type: $type, subject: sprintf('param "%s"', $path), nullable: $nullable, decodedHere: false);
+        if ($refusals !== null && $refusals !== []) {
+            throw self::refusal($refusals);
+        }
+        $verdict = $refusals === null ? null : [];
+
+        return $this->builtAfterVerdict(
+            judged: $verdict === [],
+            build: fn(): mixed => $this->castArrayItemValue(
+                itemValue: $data,
+                arrayItemType: $type,
+                itemPath: $path,
+                source: 'json',
+                itemsNullable: $nullable,
+                arrayItemTemporalFormat: $temporalFormat,
+                itemConstraints: $this->unionInterfaceConstraintsOf($type),
+            ),
         );
+    }
+
+    /**
+     * The verdict of a value's wire schema, given before it is built: the class's (`getOpenApiSchema()`) or
+     * the union's (`OPENAPI_UNION_WIRE_SCHEMA`). Null where the type has none — a scalar, a class generated
+     * without one, a null the caller allows — and the value is judged as it is built, as before; else the
+     * refusals in the validator's words, none when it passed.
+     *
+     * @param bool $decodedHere whether this service decoded the value itself, its objects `\stdClass`
+     * @return list<string>|null
+     */
+    private function wireVerdictOfValue(mixed $value, string $type, string $subject, bool $nullable, bool $decodedHere): ?array
+    {
+        $refusals = $this->wireRefusalsOfValue(value: $value, type: $type, subject: $subject, nullable: $nullable, decodedHere: $decodedHere);
+
+        return $refusals === null ? null : array_column($refusals, 'message');
+    }
+
+    /**
+     * {@see wireVerdictOfValue()}, each refusal with its violation.
+     *
+     * @return list<array{message: string, violation: Violation}>|null
+     */
+    private function wireRefusalsOfValue(mixed $value, string $type, string $subject, bool $nullable, bool $decodedHere): ?array
+    {
+        if ($nullable && $value === null) {
+            return null;
+        }
+        $wire = match (true) {
+            interface_exists($type) => defined($type . '::OPENAPI_UNION_WIRE_SCHEMA') ? constant($type . '::OPENAPI_UNION_WIRE_SCHEMA') : null,
+            class_exists($type) && is_callable([$type, 'getOpenApiSchema']) => ['x-php-schema-of' => ltrim($type, '\\')],
+            default => null,
+        };
+        if ($wire === null || $wire === true) {
+            return $wire === null ? null : [];
+        }
+        if (!is_array($wire)) {
+            $violation = new Violation(error: ValidationError::FalseSchema, subject: $subject);
+
+            return [['message' => (string)$violation, 'violation' => $violation]];
+        }
+        $validator = $decodedHere
+            ? ($this->wireValidator ??= $this->constraintValidator->judgingTheWire())
+            : $this->constraintValidator;
+        /** @var array<string, mixed> $wire */
+        $verdict = $validator->validateReportingViolations(subject: $subject, value: $value, constraints: $wire);
+        if ($verdict['engineGaveUp']) {
+            $this->engineGaveUpCount++;
+        }
+
+        return self::renamedRefusals(messages: $verdict['errors'], violations: $verdict['violations'], rename: static fn(string $named): string => $named);
+    }
+
+    /**
+     * What `$build` builds, holding the value only where its wire schema already judged it — see
+     * {@see $judgedByWireSchema}.
+     *
+     * @param Closure(): mixed $build
+     */
+    private function builtAfterVerdict(bool $judged, Closure $build): mixed
+    {
+        if (!$judged) {
+            return $build();
+        }
+        $outerJudged = $this->judgedByWireSchema;
+        $this->judgedByWireSchema = true;
+        try {
+            return $build();
+        } finally {
+            $this->judgedByWireSchema = $outerJudged;
+        }
     }
 
     /**
@@ -946,6 +1288,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 message: "DTO {$dtoClass} has no constructor.",
             );
         }
+        self::assertJudgedByAWireSchema(dtoClass: $dtoClass, judged: $this->judgedByWireSchema, declaresRules: $this->resolveOpenApiConstraints($reflection) !== [] || $this->resolveOpenApiObjectConstraints($reflection) !== []);
 
         $args = [];
         $providedParamSources = [];
@@ -1019,43 +1362,13 @@ final class DtoDeserializer implements DtoDeserializerInterface
                         } catch (RuntimeException $extraException) {
                             $errors[] = $extraException->getMessage();
                         }
-                    } else {
-                        foreach ($this->listsWhereObjectsBelong(value: $bodyData[$bodyKey], constraints: $extraPropertySchema, paramPath: "{$bodyKey}") as $extraError) {
-                            $errors[] = $extraError;
-                        }
-                        foreach ($this->validateValue('param "' . $bodyKey . '"', $bodyData[$bodyKey], $extraPropertySchema) as $extraError) {
-                            $errors[] = $extraError;
-                        }
                     }
                     $undeclared[$bodyKey] = $this->keptExtraValue(value: $extraValue ?? $bodyData[$bodyKey], schema: $extraPropertySchema);
                     $extraValue = null;
                     continue;
                 }
 
-                $errors[] = sprintf('Unknown property "%s" is not allowed by the schema.', $bodyKey);
-            }
-        }
-
-        // The rest of what the document says about the OBJECT rather than about one property:
-        // `minProperties`, `dependentRequired`, `not`, a top-level conditional. The RAW body is the
-        // only thing these can be asked about — a per-property rule cannot express any of them — and
-        // until 2.15.16 this mode emitted them nowhere and checked none, while Symfony and yii3
-        // refused the same payloads. `properties` and `required` are not among them by construction
-        // (see `RuntimeEmitter::resolveObjectConstraints()`), so nothing here reports twice — but for
-        // the `required` names the class does not declare, which no property flag asks for.
-        $objectConstraints = $this->resolveOpenApiObjectConstraints($reflection);
-        $objectConstraints = array_diff_key($objectConstraints, ['additionalProperties' => true]);
-        if ($objectConstraints !== []) {
-            // `body`, not an empty subject. These messages are composed as `"{subject}.{name}"` and
-            // `"{subject} is …"`, so an empty one produced `.b is required.` and
-            // ` is not allowed by the schema.` — a stray separator where the name of the thing should
-            // be. The root of a request has no property name of its own, so it needs one given to it,
-            // and `body` is the word the neighbouring messages already use
-            // ("JSON body must be an object").
-            // As an OBJECT: the body is one by construction, and an empty or 0..n-keyed one is a PHP
-            // list once decoded, which the object keywords would read as a JSON array and ignore.
-            foreach ($this->validateValue('body', (object)$bodyData, $objectConstraints) as $objectError) {
-                $errors[] = $objectError;
+                // A key the schema does not allow was refused by the wire schema before building.
             }
         }
 
@@ -1096,6 +1409,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         /** @var array<string, list<string>>|false|null $formValueLists */
         $formValueLists = null;
 
+        $decodedParams = [];
         foreach ($classMeta['params'] as $paramMeta) {
             $requestFieldName = $paramMeta['requestFieldName'];
 
@@ -1200,7 +1514,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 && $rawWasProvided
                 && ($rawSource === 'query' || $rawSource === 'form')
                 && is_string($rawValue)
-                && $paramMeta['arrayItemType'] !== null
+                && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
                 && !$paramMeta['allowsAssociativeArray']
                 && $paramMeta['arrayDelimiter'] === null
                 && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
@@ -1247,7 +1561,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 ) {
                     $errors[] = sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
                     // Keep positional arg alignment; the collected error aborts before use.
-                    $args[] = null;
+                    $decodedParams[] = null;
                     continue;
                 }
 
@@ -1274,7 +1588,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     } catch (JsonException) {
                         $errors[] = sprintf('Parameter "%s" must be valid JSON.', $requestFieldName);
                         // Keep positional arg alignment; the collected error aborts before use.
-                        $args[] = null;
+                        $decodedParams[] = null;
                         continue;
                     }
                 }
@@ -1294,7 +1608,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     } catch (RuntimeException $e) {
                         $errors[] = $e->getMessage();
                         // Keep positional arg alignment; the collected error aborts before use.
-                        $args[] = null;
+                        $decodedParams[] = null;
                         continue;
                     }
                 }
@@ -1326,131 +1640,167 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 }
             }
 
-            if ($paramMeta['readOnly']) {
-                if ($paramMeta['hasDefaultValue']) {
+            if ($paramMeta['untypedListItems'] !== null && $castSource !== 'json' && is_array($rawValue) && array_is_list($rawValue)) {
+                $rawValue = $this->textListItems(items: $rawValue, itemSchema: $paramMeta['untypedListItems']);
+            }
+
+            $decodedParams[] = ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource];
+        }
+
+        // The request judged whole, by the class's wire schema, over the values just decoded — before
+        // anything is built. See {@see judgeRequestByWireSchema()}.
+        $outerJudged = $this->judgedByWireSchema;
+        $judgesTheRequest = $request !== null && is_callable([$dtoClass, 'getOpenApiRequestSchema']);
+        // A body-only class the JSON judgement did not settle: posted as a form or multipart — its fields
+        // arrive as text, as parameters do, an upload as a file — or a JSON body some of whose properties
+        // the query string or the form fields supply. Judged the same way, over the values each source gave.
+        $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema']);
+        if (!$this->judgedByWireSchema && ($judgesTheRequest || $judgesTheForm)) {
+            $wireErrors = $this->judgeRequestByWireSchema(
+                dtoClass: $dtoClass,
+                params: $classMeta['params'],
+                decodedParams: $decodedParams,
+                keyedByPhpName: $judgesTheRequest,
+                // The body's own keys, those the class declares none for among them: `additionalProperties`,
+                // `maxProperties` and the like judge them too. A query key is no part of the body.
+                bodyFields: $bodyData !== [] ? $bodyData : $formData,
+            );
+            if ($wireErrors !== [] || $errors !== []) {
+                // Refused before anything is built — by the schema, or by a value its style could not
+                // decode: building the rest would only judge it again, the old way.
+                throw $this->withUnreadableBodyHint(
+                    exception: self::refusal([
+                        ...self::unreadable(...$errors),
+                        ...$wireErrors,
+                    ]),
+                    request: $request,
+                    bodyData: $bodyData,
+                    queryData: $queryData,
+                    formData: $formData,
+                );
+            }
+            // Building only holds the values now, as for a body the wire schema accepted.
+            $this->judgedByWireSchema = true;
+        }
+
+        try {
+            foreach ($classMeta['params'] as $paramIndex => $paramMeta) {
+                $requestFieldName = $paramMeta['requestFieldName'];
+                $decodedParam = $decodedParams[$paramIndex];
+                if ($decodedParam === null) {
+                    // Keep positional arg alignment; the collected error aborts before use.
+                    $args[] = null;
+                    continue;
+                }
+                ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource] = $decodedParam;
+
+                if ($paramMeta['readOnly']) {
+                    if ($paramMeta['hasDefaultValue']) {
+                        $args[] = $paramMeta['defaultValue'];
+                    } elseif ($paramMeta['allowsNull']) {
+                        $args[] = null;
+                    } else {
+                        $errors[] = sprintf(
+                            'Parameter "%s" is readOnly and non-nullable with no default value.',
+                            $requestFieldName,
+                        );
+                        $args[] = null;
+                    }
+                    continue;
+                }
+
+                if (!$rawWasProvided && $paramMeta['hasDefaultValue']) {
                     $args[] = $paramMeta['defaultValue'];
-                } elseif ($paramMeta['allowsNull']) {
-                    $args[] = null;
-                } else {
-                    $errors[] = sprintf(
-                        'Parameter "%s" is readOnly and non-nullable with no default value.',
-                        $requestFieldName,
-                    );
-                    $args[] = null;
+                    continue;
                 }
-                continue;
-            }
 
-            if (!$rawWasProvided && $paramMeta['hasDefaultValue']) {
-                $args[] = $paramMeta['defaultValue'];
-                continue;
-            }
-
-            // Missing optional parameter should not raise an error.
-            if (!$rawWasProvided && !$paramMeta['isRequired']) {
-                // A non-nullable optional param with no default cannot accept null —
-                // pushing null would make newInstanceArgs() throw an opaque TypeError, so
-                // surface a clear validation error instead.
-                if (!$paramMeta['allowsNull']) {
-                    $errors[] = sprintf(
-                        'Optional parameter "%s" is non-nullable with no default value and was not provided.',
-                        $requestFieldName,
-                    );
-                }
-                $args[] = null;
-                continue;
-            }
-
-            // Cast the pre-resolved raw value to the declared type.
-            try {
-                if (count($paramMeta['typeNames']) === 1) {
-                    // Optional missing params were already handled above, so a missing
-                    // value here always belongs to a required parameter — even when the
-                    // PHP type is nullable (required + nullable means the key must be
-                    // present, its value may be null).
-                    if (!$rawWasProvided) {
-                        throw new RuntimeException(
-                            message: "Required parameter \"{$requestFieldName}\" not found in request.",
+                // Missing optional parameter should not raise an error.
+                if (!$rawWasProvided && !$paramMeta['isRequired']) {
+                    // A non-nullable optional param with no default cannot accept null —
+                    // pushing null would make newInstanceArgs() throw an opaque TypeError, so
+                    // surface a clear validation error instead.
+                    if (!$paramMeta['allowsNull']) {
+                        $errors[] = sprintf(
+                            'Optional parameter "%s" is non-nullable with no default value and was not provided.',
+                            $requestFieldName,
                         );
                     }
-                    $value = $this->castValue(
-                        value: $rawValue,
-                        paramName: $requestFieldName,
-                        typeName: $paramMeta['typeNames'][0],
-                        allowsNull: $paramMeta['allowsNull'],
-                        source: $castSource,
-                        arrayItemType: $paramMeta['arrayItemType'],
-                        paramPath: $requestFieldName,
-                        schemaAllowsNull: $paramMeta['schemaAllowsNull'],
-                        temporalFormat: $paramMeta['temporalFormat'],
-                        openApiFormat: $paramMeta['openApiFormat'],
-                        allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
-                        alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
-                        arrayItemsNullable: $paramMeta['arrayItemsNullable'],
-                        arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
-                        nestedArrayItemType: $paramMeta['nestedArrayItemType'],
-                        nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
-                        constraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
-                    );
-                } else {
-                    $value = $this->castUnionValue(
-                        paramName: $requestFieldName,
-                        typeNames: $this->discriminatedUnionMember(typeNames: $paramMeta['typeNames'], value: $rawValue, constraints: $paramMeta['fieldConstraints']),
-                        rawValue: $rawValue,
-                        rawWasProvided: $rawWasProvided,
-                        exactlyOne: $this->unionMustMatchExactlyOne($paramMeta['fieldConstraints']),
-                        unionConstraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
-                        rawSource: $castSource,
-                        arrayItemType: $paramMeta['arrayItemType'],
-                        schemaAllowsNull: $paramMeta['schemaAllowsNull'],
-                        dtoReflection: $reflection,
-                        openApiFormat: $paramMeta['openApiFormat'],
-                        allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
-                        alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
-                        arrayItemsNullable: $paramMeta['arrayItemsNullable'],
-                        arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
-                        nestedArrayItemType: $paramMeta['nestedArrayItemType'],
-                        nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
-                    );
+                    $args[] = null;
+                    continue;
                 }
-            } catch (RuntimeException $e) {
-                // Collect errors and use null as placeholder so we can continue validating other params.
-                foreach (explode("\n", $e->getMessage()) as $msg) {
-                    $errors[] = $msg;
-                }
-                $args[] = null;
-                continue;
-            }
 
-            $args[] = $value;
-            if ($this->isJsonObjectHeldAsList(cast: $value, raw: $rawValue)) {
-                $jsonObjectFields[$paramMeta['name']] = true;
-            }
+                // Cast the pre-resolved raw value to the declared type.
+                try {
+                    if (count($paramMeta['typeNames']) === 1) {
+                        // Optional missing params were already handled above, so a missing
+                        // value here always belongs to a required parameter — even when the
+                        // PHP type is nullable (required + nullable means the key must be
+                        // present, its value may be null).
+                        if (!$rawWasProvided) {
+                            throw new RuntimeException(
+                                message: "Required parameter \"{$requestFieldName}\" not found in request.",
+                            );
+                        }
+                        $value = $this->castValue(
+                            value: $rawValue,
+                            paramName: $requestFieldName,
+                            typeName: $paramMeta['typeNames'][0],
+                            allowsNull: $paramMeta['allowsNull'],
+                            source: $castSource,
+                            arrayItemType: $paramMeta['arrayItemType'],
+                            paramPath: $requestFieldName,
+                            schemaAllowsNull: $paramMeta['schemaAllowsNull'],
+                            temporalFormat: $paramMeta['temporalFormat'],
+                            openApiFormat: $paramMeta['openApiFormat'],
+                            allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
+                            alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
+                            arrayItemsNullable: $paramMeta['arrayItemsNullable'],
+                            arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
+                            nestedArrayItemType: $paramMeta['nestedArrayItemType'],
+                            nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
+                            constraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
+                        );
+                    } else {
+                        $value = $this->castUnionValue(
+                            paramName: $requestFieldName,
+                            typeNames: $this->discriminatedUnionMember(typeNames: $paramMeta['typeNames'], value: $rawValue, constraints: $paramMeta['fieldConstraints']),
+                            rawValue: $rawValue,
+                            rawWasProvided: $rawWasProvided,
+                            exactlyOne: $this->unionMustMatchExactlyOne($paramMeta['fieldConstraints']),
+                            unionConstraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
+                            rawSource: $castSource,
+                            arrayItemType: $paramMeta['arrayItemType'],
+                            schemaAllowsNull: $paramMeta['schemaAllowsNull'],
+                            dtoReflection: $reflection,
+                            openApiFormat: $paramMeta['openApiFormat'],
+                            allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
+                            alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
+                            arrayItemsNullable: $paramMeta['arrayItemsNullable'],
+                            arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
+                            nestedArrayItemType: $paramMeta['nestedArrayItemType'],
+                            nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
+                        );
+                    }
+                } catch (RuntimeException $e) {
+                    // Collect errors and use null as placeholder so we can continue validating other params.
+                    foreach (explode("\n", $e->getMessage()) as $msg) {
+                        $errors[] = $msg;
+                    }
+                    $args[] = null;
+                    continue;
+                }
 
-            if ($rawWasProvided && $rawSource === 'json' && is_array($paramMeta['fieldConstraints'])) {
-                foreach ($this->listsWhereObjectsBelong(value: $rawValue, constraints: $paramMeta['fieldConstraints'], paramPath: $requestFieldName) as $shapeError) {
-                    $errors[] = $shapeError;
+                $args[] = $value;
+                if ($this->isJsonObjectHeldAsList(cast: $value, raw: $rawValue)) {
+                    $jsonObjectFields[$paramMeta['name']] = true;
+                }
+
+                if ($rawWasProvided) {
+                    $providedParamSources[$paramMeta['name']] = $rawSource;
                 }
             }
-
-            if ($rawWasProvided && is_array($paramMeta['fieldConstraints']) && $paramMeta['fieldConstraints'] !== []) {
-                foreach (
-                    $this->validateValue(
-                        subject: sprintf('param "%s"', $requestFieldName),
-                        value: $this->asTheObjectItArrivedAs(cast: $value, raw: $rawValue),
-                        constraints: $paramMeta['fieldConstraints'],
-                    ) as $constraintError
-                ) {
-                    $errors[] = $constraintError;
-                }
-                foreach ($this->unionSiblingErrors(subject: sprintf('param "%s"', $requestFieldName), raw: $rawValue, constraints: $paramMeta['fieldConstraints']) as $siblingError) {
-                    $errors[] = $siblingError;
-                }
-            }
-
-            if ($rawWasProvided) {
-                $providedParamSources[$paramMeta['name']] = $rawSource;
-            }
+        } finally {
+            $this->judgedByWireSchema = $outerJudged;
         }
 
         if ($errors !== []) {
@@ -1480,6 +1830,123 @@ final class DtoDeserializer implements DtoDeserializerInterface
             bodyData: $bodyData,
             requestFieldNames: $classMeta['requestFieldNames'],
         );
+    }
+
+    /**
+     * A decoded parameter or form value in the shape `json_decode()` gives a body: a keyed array — a
+     * `deepObject`, a bracketed form name — is the object it spells, a list stays a list, at every depth.
+     * The validator then reads it as it reads a body, its verdicts on one object remembered as there.
+     */
+    private static function asJsonShape(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $shaped = array_map(self::asJsonShape(...), $value);
+
+        return $shaped === [] || array_is_list($shaped) ? $shaped : (object)$shaped;
+    }
+
+    /**
+     * 5.0 judges a class's values by its wire schema before building, and building checks nothing. A class
+     * that declares rules (`getConstraints()`, `getObjectConstraints()`) but no wire schema was generated by
+     * an earlier version or written by hand: building it would check none of them, so it is refused. A plain
+     * class with no rules is built as before — there is nothing to check.
+     */
+    private static function assertJudgedByAWireSchema(string $dtoClass, bool $judged, bool $declaresRules): void
+    {
+        if ($judged || !$declaresRules || is_callable([$dtoClass, 'getOpenApiSchema']) || is_callable([$dtoClass, 'getOpenApiRequestSchema'])) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'DTO %s declares validation rules but no wire schema (getOpenApiSchema()): it was generated before 5.0 or written by hand. Regenerate the DTOs with openapi-php-dto-generator 5.0 (see UPGRADE-5.0.md).',
+            $dtoClass,
+        ));
+    }
+
+    /**
+     * Judges the values of a request by the class's wire schema (`getOpenApiRequestSchema()`) before anything
+     * is built: each property under the name the request carries it by, as its source delivered it with its
+     * serialization style undone — a parameter's text read as the scalar its schema asks for, a JSON body
+     * field as decoded. A value that could not be decoded (a style it breaks, JSON it is not) is refused
+     * already, so what the schema says of that name is left unsaid.
+     *
+     * @param list<array<string, mixed>> $params the class's parameter metadata, in constructor order
+     * @param list<array{rawValue: mixed, rawWasProvided: bool, rawSource: string, castSource: string}|null> $decodedParams
+     * @param array<array-key, mixed> $bodyFields the body as sent (JSON or form fields): a key no parameter reads is
+     *                                            judged as the body carried it, for a body-only class
+     * @return list<array{message: string, violation: Violation}> the refusals, in the validator's words; none
+     *         when the request passed
+     */
+    private function judgeRequestByWireSchema(string $dtoClass, array $params, array $decodedParams, bool $keyedByPhpName, array $bodyFields = []): array
+    {
+        /** @var array<string, mixed>|bool $wire */
+        $wire = $keyedByPhpName ? $dtoClass::getOpenApiRequestSchema() : $dtoClass::getOpenApiSchema();
+        if ($wire === true) {
+            return [];
+        }
+        // Keyed by PHP name, as the schema is (`WireSchema::ofRequest()`); refusals name the wire name.
+        $values = new stdClass();
+        $wireNames = [];
+        $undecoded = [];
+        foreach ($params as $index => $paramMeta) {
+            $name = (string)$paramMeta['requestFieldName'];
+            $decoded = $decodedParams[$index] ?? null;
+            if ($decoded === null) {
+                $undecoded[] = 'param "' . $name . '"';
+                continue;
+            }
+            $key = $keyedByPhpName ? (string)$paramMeta['name'] : $name;
+            $wireNames[$key] = $name;
+            if ($decoded['rawWasProvided'] && $paramMeta['readOnly'] !== true) {
+                $values->{$key} = self::asJsonShape($decoded['rawValue']);
+            }
+        }
+        if (!$keyedByPhpName) {
+            foreach ($bodyFields as $field => $value) {
+                $field = (string)$field;
+                if (!array_key_exists($field, $wireNames)) {
+                    $values->{$field} = self::asJsonShape($value);
+                }
+            }
+        }
+        if ($wire === false) {
+            $violation = new Violation(error: ValidationError::FalseSchema, subject: 'body');
+
+            return [['message' => (string)$violation, 'violation' => $violation]];
+        }
+
+        $this->requestValidator ??= $this->constraintValidator->readingScalarsFromStrings();
+        $verdict = $this->requestValidator->validateReportingViolations(subject: 'body', value: $values, constraints: $wire);
+        if ($verdict['engineGaveUp']) {
+            $this->engineGaveUpCount++;
+        }
+        $names = self::namesOf(value: $values, schema: $wire);
+        $refusals = self::renamedRefusals(
+            messages: $verdict['errors'],
+            violations: $verdict['violations'],
+            rename: fn(string $subject): string => $keyedByPhpName
+                ? (string)preg_replace_callback(
+                    pattern: '/^body\.([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)/',
+                    callback: static fn(array $match): string => 'param "' . ($wireNames[$match[1]] ?? $match[1]) . '"',
+                    subject: $subject,
+                )
+                : $this->namedAsAField(error: $subject, names: $names),
+        );
+
+        return array_values(array_filter(
+            array: $refusals,
+            callback: static function (array $refusal) use ($undecoded): bool {
+                foreach ($undecoded as $subject) {
+                    if (str_starts_with($refusal['violation']->subject, $subject)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            },
+        ));
     }
 
     /**
@@ -1539,6 +2006,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *     defaultValue: mixed,
      *     schemaAllowsNull: bool,
      *     arrayItemType: string|null,
+     *     untypedListItems: array<string, mixed>|null,
      *     nestedArrayItemType: string|null,
      *     openApiFormat: string|null,
      *     allowsAssociativeArray: bool,
@@ -1656,10 +2124,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $nestedArrayItemType = in_array($arrayItemType, ['array', 'list', 'container'], true)
                 ? $this->resolveNestedArrayItemType(reflection: $reflection, paramName: $paramName)
                 : null;
-            $arrayItemsNullable = $this->resolveArrayItemsNullable($fieldConstraints);
+            // The declared item type answers as well as the schema: the generator types an item `?X` when
+            // null can reach it, however the schema spells that (`allOf: [{items: {type: [array, "null"]}}, …]`
+            // carries no `items` at its top, and null was refused after the body was judged valid).
+            $arrayItemsNullable = $this->resolveArrayItemsNullable($fieldConstraints)
+                || ($arrayItemType !== null && $this->declaredItemAdmitsNull(reflection: $reflection, paramName: $paramName));
             // One hop further: the `?Node` of `array<array<?Node>>`. Without it the inner null was cast
             // as an object and refused before the constraints, which allow it, were ever read.
-            $itemSchema = $fieldConstraints['items'] ?? $fieldConstraints['additionalProperties'] ?? null;
+            $itemSchema = $this->itemSchemaOf($fieldConstraints);
             // An item the schema lets be EITHER container — `anyOf: [{type: array}, {type: object}]` — is
             // read as either, whichever form the declaration spelled: `array<mixed>` refused the object.
             if (
@@ -1692,7 +2164,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 ? $this->resolveTemporalFormat(
                     reflection: $reflection,
                     paramName: $paramName,
-                    openApiFormat: $this->resolveOpenApiFormat($itemsConstraints),
+                    openApiFormat: $this->resolveOpenApiFormat($itemsConstraints) ?? $this->patternValueFormat($fieldConstraints),
                 )
                 : null;
 
@@ -1703,7 +2175,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
             $sourceConstraint = $parameterSources[$paramName] ?? null;
             $styleEntry = $parameterStyles[$paramName] ?? null;
-            $arrayDelimiter = $arrayItemType !== null && $styleEntry !== null
+            // A list whose item has no PHP type of its own — a union of scalars (`items: {oneOf: [integer, …]}`)
+            // — is still a list on the wire: read like any other, its text items read as the item schema says.
+            $untypedListItems = $arrayItemType === null && $typeNames === ['array'] && !$allowsAssociativeArray && is_array($itemsConstraints)
+                ? $itemsConstraints
+                : null;
+            $arrayDelimiter = ($arrayItemType !== null || $untypedListItems !== null) && $styleEntry !== null
                 ? $this->resolveStyleDelimiter($styleEntry['style'], $styleEntry['explode'])
                 : null;
             // A content:application/json parameter carries the 'json' style sentinel: its raw
@@ -1722,6 +2199,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 'defaultValue' => $hasDefaultValue ? $param->getDefaultValue() : null,
                 'schemaAllowsNull' => $schemaAllowsNull,
                 'arrayItemType' => $arrayItemType,
+                'untypedListItems' => $untypedListItems,
                 'nestedArrayItemType' => $nestedArrayItemType,
                 'openApiFormat' => $openApiFormat,
                 'allowsAssociativeArray' => $allowsAssociativeArray,
@@ -3022,6 +3500,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $matched = false;
         $match = null;
         $matchedBranch = null;
+        $candidates = [];
+        $textFallback = null;
         // Builds one member from the raw value: the member, or the message it was refused with.
         $attempt = function (string $typeName) use (
             $rawValue,
@@ -3103,6 +3583,30 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 continue;
             }
             $cast = $built['cast'];
+            // The wire schema judged the body already: which members match is its question, answered.
+            // Building only needs a member that HOLDS the value: of the classes that build, the one that
+            // declares the most keys the value sent, the first such in order. The first that built lost what
+            // it does not declare — `{"y": 1}` built as `One`, which has no `y`, was written back as `{}`.
+            if ($this->judgedByWireSchema) {
+                // A text value (query, path, header, cookie, form) was judged as the scalar it spells where a
+                // branch takes that scalar (`DtoValidator::validateTextScalar()`): `"7"` for `oneOf: [integer,
+                // string]` is the integer. The string member is the last resort, after every member that reads it.
+                if (is_string($cast) && is_string($rawValue) && $rawSource !== 'json' && $textFallback === null && $this->unionReadsTextAsScalar($typeNames)) {
+                    $textFallback = [$cast];
+
+                    continue;
+                }
+                if (!is_object($cast) || !$this->isObjectUnionMember($typeName)) {
+                    return $cast;
+                }
+                $held = $this->keysHeldBy(dto: $cast, rawValue: $rawValue);
+                if ($held === null) {
+                    return $cast;
+                }
+                $candidates[] = ['cast' => $cast, 'held' => $held, 'type' => $typeName];
+
+                continue;
+            }
             if ($matched) {
                 throw new RuntimeException(
                     message: $this->finalizeParamMessage("param \"{$paramName}\" matches more than one allowed oneOf branch"),
@@ -3134,8 +3638,118 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($matched) {
             return $match;
         }
+        if ($candidates !== []) {
+            return $this->memberTheJudgeTook(candidates: $candidates, rawValue: $rawValue, rawSource: $rawSource);
+        }
+        if ($textFallback !== null) {
+            return $textFallback[0];
+        }
 
         throw new RuntimeException(implode("\n", array_values(array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "')))));
+    }
+
+    /**
+     * The text items of a list whose item has no PHP type (a union of scalars), each as the value the item
+     * schema takes it as: the first of its readings as an integer, a number, a boolean that the schema accepts,
+     * else the text — what the request's judge read it as.
+     *
+     * @param list<mixed> $items
+     * @param array<string, mixed> $itemSchema
+     * @return list<mixed>
+     */
+    private function textListItems(array $items, array $itemSchema): array
+    {
+        return array_map(
+            callback: function (mixed $item) use ($itemSchema): mixed {
+                if (!is_string($item)) {
+                    return $item;
+                }
+                foreach (['integer', 'number', 'boolean'] as $type) {
+                    $read = DtoServiceSupport::scalarFromString($item, $type);
+                    if ($read !== $item && $this->constraintValidator->validate('item', $read, $itemSchema) === []) {
+                        return $read;
+                    }
+                }
+
+                return $item;
+            },
+            array: $items,
+        );
+    }
+
+    /**
+     * Whether a union lists a scalar member a text value can be read as — `int`, `float`, `bool`.
+     *
+     * @param array<int, string> $typeNames
+     */
+    private function unionReadsTextAsScalar(array $typeNames): bool
+    {
+        return array_intersect(array_map(static fn(string $name): string => ltrim($name, '\\'), $typeNames), ['int', 'float', 'bool']) !== [];
+    }
+
+    /**
+     * Of the members that built a judged value, the one to keep: the one that declares the most keys the value
+     * sent, and of those, the first whose own wire schema accepts the value — the union passed through it.
+     * Keys alone took the first of equals, maybe one that refuses the value: `{"a": [1]}` for `anyOf:
+     * [{properties: {b: …}, additionalProperties: {type: object}}, {properties: {a: {type: array}}}]` was built
+     * as the first, its map turning `[1]` into `{"0": 1}`. Keys still come first: a member's own schema may
+     * be stricter than the union it was flattened from, and one that keeps fewer keys loses what the value sent.
+     *
+     * @param non-empty-list<array{cast: object, held: int, type: string}> $candidates
+     */
+    private function memberTheJudgeTook(array $candidates, mixed $rawValue, string $rawSource): object
+    {
+        $most = max(array_column($candidates, 'held'));
+        $equals = array_values(array_filter($candidates, static fn(array $candidate): bool => $candidate['held'] === $most));
+        if (count($equals) === 1) {
+            return $equals[0]['cast'];
+        }
+        foreach ($equals as $candidate) {
+            $verdict = $this->wireVerdictOfValue(value: $rawValue, type: $candidate['type'], subject: 'value', nullable: false, decodedHere: $rawSource === 'json');
+            if ($verdict === null || $verdict === []) {
+                return $candidate['cast'];
+            }
+        }
+
+        return $equals[0]['cast'];
+    }
+
+    /**
+     * How many keys of the raw object `$dto` holds: those its class declares, or every one where it keeps the
+     * keys it does not declare (`withUndeclaredProperties()`). Null where the raw value is no object.
+     */
+    private function keysHeldBy(object $dto, mixed $rawValue): ?int
+    {
+        $fields = $rawValue instanceof stdClass ? get_object_vars($rawValue) : $rawValue;
+        if (!is_array($fields) || ($fields !== [] && array_is_list($fields))) {
+            return null;
+        }
+        if (method_exists($dto, 'withUndeclaredProperties')) {
+            return count($fields);
+        }
+        $declared = self::$declaredWireNamesCache[$dto::class] ??= $this->declaredWireNames($dto::class);
+
+        return count(array_intersect_key($fields, $declared));
+    }
+
+    /**
+     * The JSON names a generated class declares a property for.
+     *
+     * @return array<string, true>
+     */
+    private function declaredWireNames(string $class): array
+    {
+        if (!method_exists($class, 'getNormalizationMap')) {
+            return [];
+        }
+        $names = [];
+        $map = $class::getNormalizationMap();
+        foreach (is_array($map) ? $map : [] as $phpName => $entry) {
+            $openApiName = is_array($entry) && is_array($entry['metadata'] ?? null) ? ($entry['metadata']['openApiName'] ?? null) : null;
+            $names[is_string($openApiName) ? $openApiName : (string)$phpName] = true;
+        }
+
+        return $names;
     }
 
     /**
@@ -3952,7 +4566,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         }
 
-        $union = $this->unionMembersFromConstraints(typeName: $typeName, constraints: $constraints);
+        // Once the wire schema judged the body, building needs a class that HOLDS the value, and the interface
+        // names every class it can be built as. The property's constraints may name fewer — a branch spelled
+        // out inline there (`{type: object}`) is no member class — and `{"a": 1}` for `oneOf: [{type: object},
+        // {properties: {a: {type: string}}}]` was built as the one class it does not fit.
+        $union = $this->judgedByWireSchema && $this->unionInterfaceConstraintsOf($typeName) !== []
+            ? $this->unionMembersFromConstraints(typeName: $typeName, constraints: $this->unionInterfaceConstraintsOf($typeName))
+            : null;
+        $union ??= $this->unionMembersFromConstraints(typeName: $typeName, constraints: $constraints);
         if ($union !== null) {
             return $this->castUnionValue(
                 paramName: $paramPath,
@@ -4193,6 +4814,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         $union = $this->unionMembersFromConstraints(typeName: $arrayItemType, constraints: $itemConstraints);
+        // As for a property (see `castValue()`): an item whose constraints were spelled out names no member
+        // class, and the interface names the classes the item can be built as, once the body was judged.
+        if ($union === null && $this->judgedByWireSchema && $this->unionInterfaceConstraintsOf($arrayItemType) !== []) {
+            $union = $this->unionMembersFromConstraints(typeName: $arrayItemType, constraints: $this->unionInterfaceConstraintsOf($arrayItemType));
+        }
         if ($union !== null) {
             return $this->castUnionValue(
                 paramName: $itemPath,
@@ -4436,6 +5062,51 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
+     * The schema an item of the container answers to: `items`, a map value's `additionalProperties`, or —
+     * a map whose other keys are closed or free — what its `patternProperties` admit, any of them. Read
+     * from `additionalProperties: false` alone, a pattern value's null item was cast as an object and
+     * refused.
+     *
+     * @param array<string, mixed>|null $constraints
+     */
+    private function itemSchemaOf(?array $constraints): mixed
+    {
+        $itemSchema = $constraints['items'] ?? $constraints['additionalProperties'] ?? null;
+        if (is_array($itemSchema)) {
+            return $itemSchema;
+        }
+        $patterns = array_values(array_filter(is_array($constraints['patternProperties'] ?? null) ? $constraints['patternProperties'] : [], 'is_array'));
+
+        return match (count($patterns)) {
+            0 => $itemSchema,
+            1 => $patterns[0],
+            default => ['anyOf' => $patterns],
+        };
+    }
+
+    /**
+     * The format every `patternProperties` value schema of a map agrees on — a map whose values are typed by
+     * their patterns alone (`additionalProperties: false`) carries no value schema of its own, and its
+     * `format: date` values were parsed as date-times.
+     *
+     * @param array<array-key, mixed>|null $constraints
+     */
+    private function patternValueFormat(?array $constraints): ?string
+    {
+        $patterns = $constraints['patternProperties'] ?? null;
+        if (!is_array($patterns) || $patterns === []) {
+            return null;
+        }
+        $formats = [];
+        foreach ($patterns as $valueSchema) {
+            $formats[] = is_array($valueSchema) ? $this->resolveOpenApiFormat($valueSchema) : null;
+        }
+        $formats = array_values(array_unique($formats));
+
+        return count($formats) === 1 ? $formats[0] : null;
+    }
+
+    /**
      * The `date` / `date-time` format a union branch carries, itself or through the members of an
      * `allOf`, `oneOf` or `anyOf` inside it: `oneOf: [{allOf: [{type: string, format: date}]}]` is a
      * date, and read one level deep it was parsed as a date-time and every date refused.
@@ -4480,6 +5151,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         $formats = [];
         foreach ($branches as $branch) {
+            // A `false` branch admits nothing and says nothing about the format.
+            if ($branch === false) {
+                continue;
+            }
             if (!is_array($branch)) {
                 return null;
             }
@@ -4534,13 +5209,50 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // `additionalProperties` as well as `items`: a map's VALUE schema is spelled the other way,
         // and reading only one of them made the two spellings of one schema disagree — a nullable
         // ITEM was accepted, a nullable map VALUE died in the cast with `expects string, got null`.
-        $itemSchema = $fieldConstraints['items'] ?? $fieldConstraints['additionalProperties'] ?? null;
+        $itemSchema = $this->itemSchemaOf($fieldConstraints);
         if (!is_array($itemSchema)) {
             return false;
         }
 
         // Read as a property's null is read, through `allOf` / `oneOf` / `anyOf` members.
         return DtoSchemaKeywords::constraintsAdmitNull($itemSchema) === true;
+    }
+
+    /**
+     * Whether the item (or map value) type the property's docblock declares admits null: `?X`, `X|null`.
+     *
+     * @param ReflectionClass<object> $reflection
+     */
+    private function declaredItemAdmitsNull(ReflectionClass $reflection, string $paramName): bool
+    {
+        $docComment = $this->findPropertyInHierarchy($reflection, $paramName)?->getDocComment();
+        $varType = is_string($docComment) ? $this->docVarType($docComment) : null;
+        $inner = $varType === null ? null : $this->genericValuePart($varType);
+        if ($inner === null) {
+            return false;
+        }
+        if (str_starts_with($inner, '?')) {
+            return true;
+        }
+        $depth = 0;
+        $member = '';
+        foreach (str_split($inner . '|') as $character) {
+            $depth += match ($character) {
+                '<' => 1,
+                '>' => -1,
+                default => 0,
+            };
+            if ($character === '|' && $depth === 0) {
+                if (strtolower(trim($member)) === 'null') {
+                    return true;
+                }
+                $member = '';
+                continue;
+            }
+            $member .= $character;
+        }
+
+        return false;
     }
 
     /**
@@ -5125,128 +5837,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 $jsonObjectFields[$paramMeta['name']] = true;
             }
 
-            if (is_array($paramMeta['fieldConstraints'])) {
-                foreach ($this->listsWhereObjectsBelong(value: $value, constraints: $paramMeta['fieldConstraints'], paramPath: $name) as $shapeError) {
-                    $errors[] = $shapeError;
-                }
-            }
-
-            if (is_array($paramMeta['fieldConstraints']) && $paramMeta['fieldConstraints'] !== []) {
-                foreach (
-                    $this->validateValue(
-                        subject: sprintf('param "%s"', $name),
-                        value: $this->asTheObjectItArrivedAs(cast: $cast, raw: $value),
-                        constraints: $paramMeta['fieldConstraints'],
-                    ) as $constraintError
-                ) {
-                    $errors[] = $constraintError;
-                }
-                foreach ($this->unionSiblingErrors(subject: sprintf('param "%s"', $name), raw: $value, constraints: $paramMeta['fieldConstraints']) as $siblingError) {
-                    $errors[] = $siblingError;
-                }
-            }
-
             return $cast;
         };
-    }
-
-    /**
-     * The keywords a union of classes carries BESIDE its `oneOf` / `anyOf` — `properties: {value:
-     * {type: integer}}` next to `oneOf: [$ref Mail, $ref Crate]` — checked on the raw value, at the
-     * property and in the items or values of a container of such unions.
-     *
-     * JSON Schema applies them to the same value as the union, but the member that is built declares
-     * none of those keys: the validator then saw an object with no `value` at all, and `{"kind":
-     * "mail", "value": "x"}` passed. The raw value still holds the key. `required` is left to the built
-     * member, which already meets it by the keys that were sent; a sibling that names a class itself
-     * cannot be judged on the raw value and stays unchecked here.
-     *
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function unionSiblingErrors(string $subject, mixed $raw, array $constraints, int $depth = 0): array
-    {
-        if ($depth > 64) {
-            return [];
-        }
-        $fields = $raw instanceof stdClass ? get_object_vars($raw) : $raw;
-        if (!is_array($fields)) {
-            return [];
-        }
-        if (array_is_list($fields) && !$raw instanceof stdClass) {
-            $items = $constraints['items'] ?? null;
-            $errors = [];
-            foreach (is_array($items) ? $fields : [] as $index => $item) {
-                $errors = [...$errors, ...$this->unionSiblingErrors(sprintf('%s.%d', $subject, $index), $item, $items, $depth + 1)];
-            }
-
-            return $errors;
-        }
-        $errors = [];
-        $values = $constraints['additionalProperties'] ?? null;
-        if (is_array($values) && !$this->isUnionOfClasses($constraints)) {
-            foreach ($fields as $key => $value) {
-                $errors = [...$errors, ...$this->unionSiblingErrors(sprintf('%s.%s', $subject, (string)$key), $value, $values, $depth + 1)];
-            }
-        }
-        if (!$this->isUnionOfClasses($constraints)) {
-            return $errors;
-        }
-        $siblings = [];
-        foreach (['properties', 'minProperties', 'maxProperties', 'dependentRequired', 'propertyNames', 'patternProperties'] as $keyword) {
-            if (!array_key_exists($keyword, $constraints)) {
-                continue;
-            }
-            $value = $constraints[$keyword];
-            if (in_array($keyword, ['properties', 'patternProperties'], true) && is_array($value)) {
-                $value = array_filter(
-                    array: $value,
-                    callback: static fn(mixed $schema): bool => !str_contains((string)json_encode($schema), 'x-php-instanceof'),
-                );
-            }
-            $siblings[$keyword] = $value;
-        }
-
-        return $siblings === [] ? $errors : [...$errors, ...array_values($this->validateValue(subject: $subject, value: $raw, constraints: $siblings))];
-    }
-
-    /**
-     * Whether constraints are a `oneOf` / `anyOf` with a branch "is that class".
-     *
-     * @param array<array-key, mixed> $constraints
-     */
-    private function isUnionOfClasses(array $constraints): bool
-    {
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            foreach (is_array($constraints[$keyword] ?? null) ? $constraints[$keyword] : [] as $branch) {
-                if (is_array($branch) && is_string($branch['x-php-instanceof'] ?? null)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The validator's errors for one value, counting a validation the regex engine gave up in — see
-     * {@see $engineGaveUpCount}.
-     *
-     * @param array<string, mixed> $constraints
-     * @return array<string>
-     */
-    private function validateValue(string $subject, mixed $value, array $constraints): array
-    {
-        $validator = $this->constraintValidator;
-        if ($this->jsonShapesKnown) {
-            $validator = $this->jsonShapesValidator ??= $validator->readingEmptyArraysAsJsonArrays();
-        }
-        $verdict = $validator->validateReportingEngine(subject: $subject, value: $value, constraints: $constraints);
-        if ($verdict['engineGaveUp']) {
-            $this->engineGaveUpCount++;
-        }
-
-        return $verdict['errors'];
     }
 
     /**
@@ -5288,15 +5880,17 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return $exception;
         }
 
-        return new RuntimeException(
-            message: $exception->getMessage() . "\n" . sprintf(
-                'The request body was not read: Content-Type is %s, and only application/json is '
-                . 'decoded as a JSON body (form and multipart values are read from their own sources).',
-                $contentType === '' ? 'absent' : sprintf('"%s"', $contentType),
-            ),
-            code: $exception->getCode(),
-            previous: $exception,
+        $message = $exception->getMessage() . "\n" . sprintf(
+            'The request body was not read: Content-Type is %s, and only application/json is '
+            . 'decoded as a JSON body (form and multipart values are read from their own sources).',
+            $contentType === '' ? 'absent' : sprintf('"%s"', $contentType),
         );
+        // A refusal stays one, its violations with it: the hint is a line of the message, not a failure.
+        if ($exception instanceof ValidationFailedException) {
+            return new ValidationFailedException(message: $message, violations: $exception->violations());
+        }
+
+        return new RuntimeException(message: $message, code: $exception->getCode(), previous: $exception);
     }
 
     /**
@@ -5412,6 +6006,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 return true;
             }
         }
+        // A `true` (or `{}`) branch takes any value, an object among them: `anyOf: [{type: string}, true]`.
+        if ($this->hasAFreeBranch($constraints, 0)) {
+            return true;
+        }
 
         // An untyped property spelled `allOf: [{type: object}]` is declared `array` as well, and every
         // JSON object was refused as "expects array, got object". Every member constrains, so it takes
@@ -5431,6 +6029,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
 
             return $namesObject;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an `anyOf` / `oneOf` branch, here or in a union nested in one, is `true` or `{}`: a schema
+     * that admits every value.
+     *
+     * @param array<array-key, mixed> $constraints
+     */
+    private function hasAFreeBranch(array $constraints, int $depth): bool
+    {
+        foreach (['anyOf', 'oneOf'] as $keyword) {
+            foreach (is_array($constraints[$keyword] ?? null) ? $constraints[$keyword] : [] as $branch) {
+                if ($branch === true || $branch === []) {
+                    return true;
+                }
+                if (is_array($branch) && $depth < self::MAX_UNION_BRANCH_DEPTH && $this->declaredBranchTypes($branch) === [] && $this->hasAFreeBranch($branch, $depth + 1)) {
+                    return true;
+                }
+            }
         }
 
         return false;
@@ -5545,16 +6165,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
-     * A JSON object cast to a PHP list — `{}`, or `{"0": 1}` — is handed to the validator as the
-     * object it was. Where `type` pins `object` the validator reads a list as one itself; a union
-     * with an object branch pins nothing, so `{}` became `[]` there and matched no branch.
-     */
-    private function asTheObjectItArrivedAs(mixed $cast, mixed $raw): mixed
-    {
-        return $raw instanceof stdClass && is_array($cast) && array_is_list($cast) ? (object)$cast : $cast;
-    }
-
-    /**
      * Whether a JSON object went into a field as a PHP list, which reads as a JSON array from then on —
      * `{}` as `[]`, `{"0": 1}` as `[1]` — noted in {@see DtoServiceSupport::rememberJsonObjects()} so
      * that the write-back says the object again.
@@ -5562,161 +6172,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private function isJsonObjectHeldAsList(mixed $cast, mixed $raw): bool
     {
         return $raw instanceof stdClass && is_array($cast) && array_is_list($cast);
-    }
-
-    /**
-     * A JSON array found where the schema allows only an object, at any depth of a value the request
-     * decoded itself.
-     *
-     * The validator cannot answer this: a typed map is held as a PHP array, and one whose keys are
-     * `0, 1, …` is a list, so it reads any PHP array as a possible object. The cast refuses a JSON
-     * array for the levels it types — a property, the items of a typed list — and nothing looked
-     * deeper: an undeclared key under `additionalProperties: {type: object}`, or the items of a list of
-     * lists, took `[1, 2]` for an object and wrote it back as `{"0":1,"1":2}`. The RAW value still
-     * knows, because a body decoded here keeps every JSON object a `stdClass` (see
-     * `$jsonShapesKnown`); a value handed over already decoded does not, and is left alone. Only
-     * `type` is read, walking `items`, `prefixItems`, `properties` and `additionalProperties`, and
-     * through composition: every `allOf` member applies, and a `oneOf`/`anyOf` refuses only when no
-     * branch takes the raw shape — see {@see compositionListsWhereObjectsBelong()}. Not read, an
-     * object below a union member (`oneOf: [{type: array, items: {type: object}}, {type: null}]`)
-     * took `[[1, 2]]` and wrote it back unchanged. A `$ref` arrives already inlined in the field
-     * constraints, so the walk needs no resolver.
-     *
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function listsWhereObjectsBelong(mixed $value, array $constraints, string $paramPath, int $depth = 0): array
-    {
-        if (!$this->jsonShapesKnown || $depth > 64) {
-            return [];
-        }
-
-        if (is_array($value) && DtoServiceSupport::admitsObjectContainerOnly($constraints)) {
-            return [$this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'object', value: $value)];
-        }
-
-        if (!is_array($value) && !$value instanceof stdClass) {
-            return [];
-        }
-
-        return array_values(array_unique([
-            ...$this->compositionListsWhereObjectsBelong(value: $value, constraints: $constraints, paramPath: $paramPath, depth: $depth),
-            ...$this->containerListsWhereObjectsBelong(value: $value, constraints: $constraints, paramPath: $paramPath, depth: $depth),
-        ]));
-    }
-
-    /**
-     * The composition half of {@see listsWhereObjectsBelong()}: an `allOf` member applies to the
-     * whole value, so each one's errors count. A `oneOf`/`anyOf` is satisfied by one branch: a
-     * branch that admits the raw container (a JSON array for a list, a JSON object for a
-     * `stdClass`; a branch naming no `type` admits both) and finds nothing wrong below it accepts
-     * the value — `[{type: array}, …]` or `[{type: array, items: {type: array}}, …]` takes `[[1, 2]]`.
-     * Only when every admitting branch finds a misplaced list are the first one's errors reported. A
-     * container no branch admits is left to the cast, which names the union mismatch itself.
-     *
-     * @param array<array-key, mixed>|stdClass $value
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function compositionListsWhereObjectsBelong(array|stdClass $value, array $constraints, string $paramPath, int $depth): array
-    {
-        $errors = [];
-        $allOf = $constraints['allOf'] ?? null;
-        if (is_array($allOf)) {
-            foreach ($allOf as $member) {
-                if (is_array($member)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->listsWhereObjectsBelong(value: $value, constraints: $member, paramPath: $paramPath, depth: $depth + 1),
-                    ];
-                }
-            }
-        }
-
-        $container = is_array($value) ? 'array' : 'object';
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $branches = $constraints[$keyword] ?? null;
-            if (!is_array($branches)) {
-                continue;
-            }
-            $refusals = null;
-            foreach ($branches as $branch) {
-                if (!is_array($branch)) {
-                    continue;
-                }
-                $type = $branch['type'] ?? null;
-                $types = is_string($type) ? [$type] : (is_array($type) ? $type : null);
-                if ($types !== null && !in_array($container, $types, true)) {
-                    continue;
-                }
-                $branchErrors = $this->listsWhereObjectsBelong(value: $value, constraints: $branch, paramPath: $paramPath, depth: $depth + 1);
-                if ($branchErrors === []) {
-                    $refusals = null;
-
-                    break;
-                }
-                $refusals ??= $branchErrors;
-            }
-            if ($refusals !== null) {
-                $errors = [...$errors, ...$refusals];
-            }
-        }
-
-        return $errors;
-    }
-
-    /**
-     * The structural half of {@see listsWhereObjectsBelong()}: the items of a list, the members of
-     * an object.
-     *
-     * @param array<array-key, mixed>|stdClass $value
-     * @param array<array-key, mixed> $constraints
-     * @return list<string>
-     */
-    private function containerListsWhereObjectsBelong(array|stdClass $value, array $constraints, string $paramPath, int $depth): array
-    {
-        if (is_array($value)) {
-            $items = $constraints['items'] ?? null;
-            $prefixItems = $constraints['prefixItems'] ?? null;
-            if (!is_array($items) && !is_array($prefixItems)) {
-                return [];
-            }
-
-            $errors = [];
-            foreach ($value as $index => $item) {
-                $itemSchema = is_array($prefixItems) && is_array($prefixItems[$index] ?? null) ? $prefixItems[$index] : $items;
-                if (is_array($itemSchema) && (is_array($item) || $item instanceof stdClass)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->listsWhereObjectsBelong(value: $item, constraints: $itemSchema, paramPath: "{$paramPath}.{$index}", depth: $depth + 1),
-                    ];
-                }
-            }
-
-            return $errors;
-        }
-
-        $properties = $constraints['properties'] ?? null;
-        $additional = $constraints['additionalProperties'] ?? null;
-        if (!is_array($properties) && !is_array($additional)) {
-            return [];
-        }
-
-        $errors = [];
-        foreach (get_object_vars($value) as $key => $member) {
-            if (!is_array($member) && !$member instanceof stdClass) {
-                continue;
-            }
-            $memberSchema = is_array($properties) && is_array($properties[$key] ?? null) ? $properties[$key] : $additional;
-            if (is_array($memberSchema)) {
-                $errors = [
-                    ...$errors,
-                    ...$this->listsWhereObjectsBelong(value: $member, constraints: $memberSchema, paramPath: "{$paramPath}.{$key}", depth: $depth + 1),
-                ];
-            }
-        }
-
-        return $errors;
     }
 
     /**

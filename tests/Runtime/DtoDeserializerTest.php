@@ -23,7 +23,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeSimpleDto(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 123,
             'name' => 'Test User',
         ]));
@@ -38,7 +38,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeJsonBodyWithCharsetInContentType(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'name' => 'héllo wörld 🌍',
         ]));
@@ -52,7 +52,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeWithQueryParameters(): void
     {
-        $request = new Request(['page' => '5', 'limit' => '20'], [], [], [], [], []);
+        $request = new Request(query: ['page' => '5', 'limit' => '20']);
 
         $dto = $this->deserializer->deserialize($request, QueryParamsDto::class);
 
@@ -63,7 +63,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDoesNotFailForMissingOptionalQueryParameter(): void
     {
-        $request = new Request(['page' => '5'], [], [], [], [], []);
+        $request = new Request(query: ['page' => '5']);
 
         $dto = $this->deserializer->deserialize($request, OptionalQueryParamsDto::class);
 
@@ -74,7 +74,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeWithPathParameters(): void
     {
-        $request = new Request([], [], ['userId' => '42', 'postId' => '7'], [], [], []);
+        $request = new Request(attributes: ['userId' => '42', 'postId' => '7']);
 
         $dto = $this->deserializer->deserialize($request, PathParamsDto::class);
 
@@ -85,7 +85,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeWithDateTimeImmutable(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'createdAt' => '2024-01-15T10:30:00+00:00',
         ]));
@@ -102,7 +102,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeDateTimeRejectsRelativeStrings(): void
     {
         foreach (['now', '+1 year', 'yesterday', 'next Monday', 'tomorrow'] as $relative) {
-            $request = new Request([], [], [], [], [], [], json_encode([
+            $request = new Request(content: json_encode([
                 'id' => 1,
                 'createdAt' => $relative,
             ]));
@@ -119,7 +119,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDateTimeRejectsEmptyString(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'createdAt' => '',
         ]));
@@ -134,7 +134,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDateTimeRejectsGarbage(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'createdAt' => 'not-a-date',
         ]));
@@ -148,7 +148,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDateOnlyFormatAcceptsValidDate(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'date' => '2024-06-15',
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -160,35 +160,35 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDateOnlyFormatRejectsDateTime(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'date' => '2024-06-15T12:00:00+00:00',
         ]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('date');
-        $this->expectExceptionMessage('Y-m-d format');
+        $this->expectExceptionMessage('param "date" must match format date.');
 
         $this->deserializer->deserialize($request, DateOnlyDto::class);
     }
 
     public function testDeserializeDateOnlyFormatRejectsInvalidDate(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'date' => '2024-13-45',
         ]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('date');
-        $this->expectExceptionMessage('Y-m-d format');
+        $this->expectExceptionMessage('param "date" must match format date.');
 
         $this->deserializer->deserialize($request, DateOnlyDto::class);
     }
 
     public function testDeserializeWithNullableField(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'name' => 'Test',
         ]));
@@ -204,7 +204,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeWithBoolean(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'enabled' => true,
             'verified' => false,
         ]));
@@ -220,13 +220,13 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeBoolFromQueryStringRecognizedValues(): void
     {
         foreach (['1', 'true', 'yes', 'on', 'TRUE', 'YES'] as $trueVal) {
-            $request = new Request(['enabled' => $trueVal, 'verified' => 'false']);
+            $request = new Request(query: ['enabled' => $trueVal, 'verified' => 'false']);
             $dto = $this->deserializer->deserialize($request, BooleanDto::class);
             $this->assertTrue($dto->enabled, "Expected true for query value '{$trueVal}'");
         }
 
         foreach (['0', 'false', 'no', 'off', '', 'FALSE', 'NO'] as $falseVal) {
-            $request = new Request(['enabled' => 'true', 'verified' => $falseVal]);
+            $request = new Request(query: ['enabled' => 'true', 'verified' => $falseVal]);
             $dto = $this->deserializer->deserialize($request, BooleanDto::class);
             $this->assertFalse($dto->verified, "Expected false for query value '{$falseVal}'");
         }
@@ -234,7 +234,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeBoolFromQueryStringThrowsForInvalidValue(): void
     {
-        $request = new Request(['enabled' => 'oops', 'verified' => 'false']);
+        $request = new Request(query: ['enabled' => 'oops', 'verified' => 'false']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/expects bool/');
@@ -246,7 +246,7 @@ final class DtoDeserializerTest extends TestCase
         // A multi-value query/form field (enabled[]=1&enabled[]=2) arrives as an array on
         // the lenient non-JSON path — it is not a boolean and must be rejected, not silently
         // coerced to true by (bool).
-        $request = new Request(['enabled' => [1, 2], 'verified' => 'false']);
+        $request = new Request(query: ['enabled' => [1, 2], 'verified' => 'false']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/expects bool/');
@@ -255,7 +255,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForInvalidJsonScalarTypes(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 'test',
             'name' => 1,
         ]));
@@ -271,7 +271,7 @@ final class DtoDeserializerTest extends TestCase
     {
         // Malformed JSON is user-controlled input → must be RuntimeException (→ 400), not
         // InvalidArgumentException (extends LogicException → would escape RuntimeException catch → 500).
-        $request = new Request([], [], [], [], [], [], '{ bad json');
+        $request = new Request(content: '{ bad json');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -283,7 +283,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeThrowsRuntimeExceptionForJsonArrayBody(): void
     {
         // JSON array (not object) as body root — user-controlled → RuntimeException, not 500.
-        $request = new Request([], [], [], [], [], [], json_encode([1, 2, 3]));
+        $request = new Request(content: json_encode([1, 2, 3]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -294,7 +294,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForMissingRequiredParameter(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'name' => 'Test',
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -307,7 +307,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeTracksProvidedFields(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'name' => 'Test',
         ]));
@@ -323,7 +323,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeTracksQueryAndPathParameters(): void
     {
-        $request = new Request(['page' => '5'], [], ['userId' => '10'], [], [], []);
+        $request = new Request(query: ['page' => '5'], attributes: ['userId' => '10']);
 
         $dto = $this->deserializer->deserialize($request, TrackableMixedDto::class);
 
@@ -560,7 +560,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeUsesPHPDefaultForMissingNullableField(): void
     {
-        $request = new Request(['page' => '5'], [], ['userId' => '10'], [], [], []);
+        $request = new Request(query: ['page' => '5'], attributes: ['userId' => '10']);
 
         $dto = $this->deserializer->deserialize($request, DefaultValueMixedDto::class);
 
@@ -571,7 +571,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionWhenObjectPassedInsteadOfArray(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'name' => 'name',
             'tags' => ['id' => 1, 'name' => 'tag1'], // JSON object, not array
@@ -586,7 +586,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForInvalidNestedArrayItems(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'name' => 'name',
             'tags' => [
@@ -608,7 +608,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeThrowsExceptionForInvalidNestedArrayAtDepth3(): void
     {
         // depth: OuterDto.items[0].tags[0].id — path must be fully qualified
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'items' => [
                 [
                     'tags' => [
@@ -629,7 +629,7 @@ final class DtoDeserializerTest extends TestCase
     {
         // Single depth-3 item with TWO invalid fields — both paths must get full prefix.
         // Old prependParamPath (str_replace on first match) would leave second path un-prefixed.
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'items' => [
                 [
                     'tags' => [
@@ -651,7 +651,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDepth3AcceptsValidData(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'items' => [
                 ['tags' => [['id' => 1, 'label' => 'a'], ['id' => 2, 'label' => 'b']]],
                 ['tags' => [['id' => 3, 'label' => 'c']]],
@@ -669,7 +669,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeResolvesDiscriminatorSubtype(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => [
                 'animalType' => 'dog',
                 'bark' => 'woof',
@@ -686,7 +686,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForInvalidDiscriminatorValue(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => [
                 'animalType' => 'bird',
             ],
@@ -703,7 +703,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeResolvesDiscriminatorSubtypeInArrayItems(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animals' => [
                 ['animalType' => 'dog', 'bark' => 'woof'],
                 ['animalType' => 'cat', 'meow' => 'purr'],
@@ -722,7 +722,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeDiscriminatorArrayAllSameSubtype(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animals' => [
                 ['animalType' => 'dog', 'bark' => 'woof'],
                 ['animalType' => 'dog', 'bark' => 'arf'],
@@ -739,7 +739,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForInvalidDiscriminatorValueInArrayItem(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animals' => [
                 ['animalType' => 'dog', 'bark' => 'woof'],
                 ['animalType' => 'bird'],
@@ -757,7 +757,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForUnknownArrayItemType(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'items' => [['foo' => 'bar']],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -770,7 +770,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsExceptionForInvalidEnumValue(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animalType' => 'bird',
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -783,7 +783,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeValidatesNumericStringAndArrayConstraints(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'amount' => 1,
             'email' => 'bad-email',
             'code' => '12',
@@ -801,7 +801,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeAcceptsValidConstraintValues(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'amount' => 7.5,
             'email' => 'user@example.com',
             'code' => '123-45-6789',
@@ -817,7 +817,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeSupportsUnionTypeIntegerBranch(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 10,
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -830,7 +830,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeUsesOpenApiAliasForHyphenatedFieldName(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'test-process' => 'yes',
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -844,7 +844,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeMarksCamelCaseFlagForUppercaseSpecName(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'TEST_NAME' => 'test - name',
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -858,7 +858,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeKeepsAdditionalPropertiesMapValues(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'testMap' => [
                 'test1' => 'value1',
                 'test2' => 'value2',
@@ -875,7 +875,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeKeepsAdditionalPropertiesObjectMapKeys(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'namesById' => [
                 '1' => [
                     'id' => 1,
@@ -903,20 +903,20 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsForUnionTypeWhenNoBranchMatches(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => true,
         ]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "id" expects string, got bool');
+        $this->expectExceptionMessage('param "id" does not match any oneOf branch (expected integer or string, got boolean).');
 
         $this->deserializer->deserialize($request, UnionIdDto::class);
     }
 
     public function testDeserializeFloatFromJsonBody(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'price' => 9.99,
             'discount' => 2,
         ]));
@@ -930,7 +930,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeThrowsForFloatFieldReceivingString(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'price' => 'not-a-number',
             'discount' => 0,
         ]));
@@ -945,7 +945,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeExclusiveMaximumNumericConstraint(): void
     {
         // OpenAPI 3.1 style: exclusiveMaximum is the exclusive upper bound value itself
-        $request = new Request([], [], [], [], [], [], json_encode(['score' => 100]));
+        $request = new Request(content: json_encode(['score' => 100]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -957,7 +957,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeExclusiveMaximumBooleanConstraint(): void
     {
         // OpenAPI 3.0 style: maximum + exclusiveMaximum: true
-        $request = new Request([], [], [], [], [], [], json_encode(['rating' => 5]));
+        $request = new Request(content: json_encode(['rating' => 5]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -969,7 +969,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeAcceptsExplicitNullForSchemaNullableField(): void
     {
         // nullable: true in schema + `required: true` in the map → explicit null in JSON is valid
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'name' => null,
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -983,7 +983,7 @@ final class DtoDeserializerTest extends TestCase
     {
         // nullable: true in schema + `required: true` in the map → the key MUST be present;
         // omitting it entirely is an error even though the PHP type is nullable.
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -994,7 +994,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeRejectsExplicitNullForNonNullableJsonField(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => null,
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -1008,7 +1008,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeOas31ArrayTypeNullableAcceptsExplicitNull(): void
     {
         // OpenAPI 3.1: type: [string, null] in getConstraints() — no 'nullable' key
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => null]));
+        $request = new Request(content: json_encode(['name' => null]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, Oas31NullableDto::class);
@@ -1018,7 +1018,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeOas31ArrayTypeNullableAcceptsStringValue(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => 'hello']));
+        $request = new Request(content: json_encode(['name' => 'hello']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, Oas31NullableDto::class);
@@ -1029,7 +1029,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeFromFormData(): void
     {
         // Form-encoded POST: values are in $request->request (not $request->query or JSON body)
-        $request = new Request([], ['username' => 'alice', 'age' => '30'], [], [], [], []);
+        $request = new Request(request: ['username' => 'alice', 'age' => '30']);
 
         $dto = $this->deserializer->deserialize($request, FormDataDto::class);
 
@@ -1040,7 +1040,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeUnitEnumByName(): void
     {
         // UnitEnum (non-backed): matched by case name
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'direction' => 'NORTH',
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -1052,7 +1052,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeIntBackedEnum(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'priority' => 2,
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -1064,7 +1064,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeNestedDtoFromJsonBody(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'user' => ['id' => 5, 'name' => 'Bob'],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -1078,7 +1078,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeFloatFromQueryString(): void
     {
-        $request = new Request(['price' => '9.99', 'discount' => '2.0']);
+        $request = new Request(query: ['price' => '9.99', 'discount' => '2.0']);
 
         $dto = $this->deserializer->deserialize($request, FloatFieldDto::class);
 
@@ -1089,7 +1089,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeFloatIntegerStringFromQueryString(): void
     {
         // Query string "2" → float field → (float)"2" = 2.0
-        $request = new Request(['price' => '3', 'discount' => '1']);
+        $request = new Request(query: ['price' => '3', 'discount' => '1']);
 
         $dto = $this->deserializer->deserialize($request, FloatFieldDto::class);
 
@@ -1099,7 +1099,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeEmptyJsonBodyWithAllOptionalFields(): void
     {
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, AllOptionalDto::class);
@@ -1111,7 +1111,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializePathParamTakesPriorityOverJsonBody(): void
     {
         // Path param 'userId' must win over JSON body key 'userId'
-        $request = new Request([], [], ['userId' => '99'], [], [], [], json_encode(['userId' => 1, 'name' => 'Alice']));
+        $request = new Request(attributes: ['userId' => '99'], content: json_encode(['userId' => 1, 'name' => 'Alice']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, PathBodyConflictDto::class);
@@ -1123,7 +1123,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeScalarForArrayQueryParamThrowsException(): void
     {
         // Symfony returns scalar string for ?tags=only-one — deserializer must reject, not wrap
-        $request = new Request(['tags' => 'only-one']);
+        $request = new Request(query: ['tags' => 'only-one']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('tags');
@@ -1135,7 +1135,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeArrayQueryParamAcceptsActualArray(): void
     {
         // Symfony returns array for ?tags[]=a&tags[]=b
-        $request = new Request(['tags' => ['a', 'b']]);
+        $request = new Request(query: ['tags' => ['a', 'b']]);
 
         $dto = $this->deserializer->deserialize($request, ScalarAsArrayDto::class);
 
@@ -1144,7 +1144,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeValidatesObjectConstraintsViaValidator(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'meta' => ['name' => 'Alice', 'extra' => 'forbidden'],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -1159,7 +1159,7 @@ final class DtoDeserializerTest extends TestCase
     public function testDeserializeValidatesMinMaxPropertiesViaValidator(): void
     {
         // `{}`, the empty OBJECT: an empty PHP array would encode to `[]`, which is no object at all.
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'meta' => new stdClass(),
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -1172,7 +1172,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeIgnoresReadOnlyFieldFromRequest(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'name' => 'Alice',
             'id' => 999,
         ]));
@@ -1187,7 +1187,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeReadOnlyFieldUsesDefaultWhenProvided(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'name' => 'Bob',
             'id' => 42,
         ]));
@@ -1211,7 +1211,7 @@ final class DtoDeserializerTest extends TestCase
             $file1 = new UploadedFile($tmp1, 'photo1.jpg', 'image/jpeg', null, true);
             $file2 = new UploadedFile($tmp2, 'photo2.jpg', 'image/jpeg', null, true);
 
-            $request = new Request([], [], [], [], ['photos' => [$file1, $file2]]);
+            $request = new Request(files: ['photos' => [$file1, $file2]]);
 
             $dto = $this->deserializer->deserialize($request, MultipartFilesDto::class);
 
@@ -1226,7 +1226,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testDeserializeMultipartArrayOfFilesRejectsNonUploadedFile(): void
     {
-        $request = new Request([], [], [], [], ['photos' => ['not-a-file', 'also-not']]);
+        $request = new Request(files: ['photos' => ['not-a-file', 'also-not']]);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('photos.0');
@@ -1241,7 +1241,7 @@ final class DtoDeserializerTest extends TestCase
      */
     public function testAMissingKeyInsideANestedObjectNamesThePathToIt(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'child' => ['id' => 2],
         ]));
@@ -1255,7 +1255,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testAMissingKeyInsideAListItemNamesTheIndexedPath(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'name' => 'root',
             'tags' => [['id' => 2]],
@@ -1270,7 +1270,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testANestedObjectGivenAScalarNamesTheProperty(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'child' => 'not-an-object',
         ]));
@@ -1284,7 +1284,7 @@ final class DtoDeserializerTest extends TestCase
 
     public function testAConstraintFailureInsideANestedObjectKeepsThePath(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'id' => 1,
             'child' => ['id' => 'nope', 'name' => 'n'],
         ]));
@@ -1383,6 +1383,8 @@ final class DateTimeDto
 
 final class DateOnlyDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public DateTimeImmutable $date,
     ) {
@@ -1674,6 +1676,8 @@ final class EnumOnlyAnimalDto
 
 final class ConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string> $tags */
     public function __construct(
         public float $amount,
@@ -1712,6 +1716,8 @@ final class ConstraintsDto
 
 final class UnionIdDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string|int $id,
     ) {
@@ -1788,6 +1794,8 @@ final class UppercaseFlagRequestDto
 
 final class AdditionalPropertiesRequestDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, string> $testMap */
     public function __construct(
         private array $testMap,
@@ -1813,6 +1821,8 @@ final class AdditionalPropertiesRequestDto
 
 final class AdditionalPropertiesObjectMapRequestDto
 {
+    use JudgedByItsOwnRules;
+
     /** @var array<NameByIdItemRequestDto> */
     private array $namesById;
 
@@ -1866,6 +1876,8 @@ final class FloatFieldDto
 
 final class ExclusiveMaxDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public int $score,
     ) {
@@ -1883,6 +1895,8 @@ final class ExclusiveMaxDto
 
 final class ExclusiveMaxBoolDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public int $rating,
     ) {
@@ -1900,6 +1914,8 @@ final class ExclusiveMaxBoolDto
 
 final class SchemaNullableDto
 {
+    use JudgedByItsOwnRules;
+
     private ?string $name;
 
     public function __construct(?string $name)
@@ -1971,6 +1987,8 @@ final class PriorityDto
 
 final class WrapperDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public SimpleTestDto $user,
     ) {
@@ -2006,6 +2024,8 @@ final readonly class ScalarAsArrayDto
 
 final readonly class ObjectConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, mixed> $meta */
     public function __construct(
         public array $meta,
@@ -2029,6 +2049,8 @@ final readonly class ObjectConstraintsDto
 
 final readonly class MinPropertiesDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, mixed> $meta */
     public function __construct(
         public array $meta,
@@ -2095,6 +2117,8 @@ final class DepthOuterDto
 
 final class ReadOnlyFieldDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public ?int $id = null,
@@ -2125,6 +2149,8 @@ final class UnknownItemTypeDto
 
 final class ReadOnlyFieldWithDefaultDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public int $id = 0,
@@ -2156,6 +2182,8 @@ final class MultipartFilesDto
 /** OpenAPI 3.1: type: [string, null] via getConstraints (no nullable key) */
 final class Oas31NullableDto
 {
+    use JudgedByItsOwnRules;
+
     private ?string $name;
 
     public function __construct(?string $name)

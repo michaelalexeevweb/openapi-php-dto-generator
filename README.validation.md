@@ -36,18 +36,18 @@ A few behaviours worth knowing when validating against the schema:
 - **`$defs` (JSON Schema) is folded into `components.schemas`.** A `$defs` map (in the root document or an external file) and any `#/$defs/X` pointer — local `#/$defs/X` or cross-file `other.yaml#/$defs/X` — are normalized to `components.schemas` at load time, so `$defs`-style specs generate the same as `components`-style ones. A `$ref` into a subschema-local `$defs` (`#/components/schemas/Foo/$defs/Bar`) resolves too — it names that schema like any other pointer into a component.
 - **Parameters serialized via `content`.** A parameter that uses `content: {application/json: {schema}}` instead of a plain `schema` is supported: the schema is extracted and its JSON-string value is decoded before validation and casting (malformed JSON is a clear error).
 - **`type: integer` accepts a number with a zero fractional part** (JSON Schema 2020-12 §6.1.1), so a payload of `42.0` is a valid integer while `42.5` is not. Runtime, laravel, laravel-data and yii3 accept it, hydration included. Symfony mode cannot: its serializer type-checks the `int` property before any generated constraint runs, and rejects `42.0` with a denormalization error. yii3 errs the other way too — its hydrator casts to the declared type first, so `42.5` arrives as `42` and is accepted. See the [support matrix](README.support-matrix.md).
-- **`type: object` refuses a JSON array.** `{"tags":[1,2]}` where the schema says object is rejected — it used to be accepted and read as a map keyed `0..n-1`. The distinction lives in the RAW body: once PHP decodes it, a JSON object whose keys are exactly `0..n-1` and a JSON array are the same value. So the check runs where the raw body is still reachable — the runtime deserializer decodes it itself, the generated Laravel `FormRequest` hands `withValidator()` the undecoded body, and laravel-data reads the bound request's body. Symfony and yii3 cannot: `#[MapRequestPayload]` and the yii3 hydrator build the object first, so there it stays accepted.
+- **`type: object` refuses a JSON array.** `{"tags":[1,2]}` where the schema says object is rejected — it used to be accepted and read as a map keyed `0..n-1`. The distinction lives in the RAW body: once PHP decodes it, a JSON object whose keys are exactly `0..n-1` and a JSON array are the same value. So the check runs where the raw body is still reachable — the runtime deserializer decodes it itself, the generated Laravel `FormRequest` hands `withValidator()` the undecoded body, and laravel-data reads the bound request's body. Symfony and yii3 cannot: `#[MapRequestPayload]` and the yii3 hydrator build the object first, so there it stays accepted — unless the application runs the generated `validateOpenApiBody()` first (5.0, README.symfony / README.yii3, "Judging the body as the client sent it").
 - **Error messages are the same sentence in every mode**, differing only in how the subject is named:
 
   | Mode | Sentence |
   |---|---|
   | runtime | `param "tags" must contain unique items.` |
   | symfony | `field "tags" must contain unique items.` |
-  | laravel | `tags must contain unique items.` — keyed by `tags` in the error bag |
-  | laravel-data | `tags must contain unique items.` — keyed by `tags` in the error bag |
+  | laravel | `field "tags" must contain unique items.` — keyed by `tags` in the error bag |
+  | laravel-data | `field "tags" must contain unique items.` — keyed by `tags` in the error bag |
   | yii3 | `field "tags" must contain unique items.` |
 
-  This holds for every keyword the interpreter owns (`oneOf`, `anyOf`, `not`, `contains`, `if`/`then`, `propertyNames`, `unevaluated*`, …) and is pinned by `tests/Parity/InterpreterMessageParityTest`. A keyword the framework has its own rule for keeps the FRAMEWORK's message — `exclusiveMinimum` reads *"This value should be greater than 3."* in Symfony mode and `multipleOf` resolves `validation.multiple_of` in Laravel mode — so your own translations still apply.
+  This holds for every keyword the interpreter owns (`oneOf`, `anyOf`, `not`, `contains`, `if`/`then`, `propertyNames`, `unevaluated*`, …) and is pinned by `tests/Parity/InterpreterMessageParityTest`. Since 5.0 the interpreter owns every keyword of a Laravel or laravel-data component. In symfony and yii3 (and a Laravel parameters class) a keyword the framework has its own rule for keeps the FRAMEWORK's message — `exclusiveMinimum` reads *"This value should be greater than 3."* in Symfony mode — so your own translations still apply; the symfony / yii3 `validateOpenApiBody()` recipe answers in the interpreter's sentences. `--messages-class` words the interpreter's sentences your way.
 - **Extended string formats.** Beyond the common set, these are validated: `uri-reference`/`iri-reference`, `uri-template` (RFC 6570), `idn-hostname`, `relative-json-pointer`. Unknown formats are accepted (per spec, an unknown `format` is an annotation, not an assertion).
 - **`contentEncoding: base64` accepts the empty string.** Empty content is validly encoded as nothing, so an empty value passes the encoding check; the rest is checked strictly, and `!!!` or a mispadded `QQ=` are refused. Use `minLength: 1` when the field must actually carry content.
 - **`format: uri` accepts a URI, not only a URL.** `urn:isbn:0451450523`, `urn:uuid:…`, `mailto:` and `tel:` are valid absolute URIs under RFC 3986 and are accepted. An authority-based URI (anything after the scheme starting with `//`) is still judged as a URL, so `http://[` stays refused.
@@ -99,6 +99,18 @@ A few behaviours worth knowing when validating against the schema:
   `nullable` next to an `enum` means "one of these, or null", the ecosystem's tools read it that way,
   and 2.15.48 did too. Members other than null are still checked. The 3.1 spelling
   `type: [string, "null"]` is plain JSON Schema and stays strict — there `enum` must list `null` itself.
+- **In 3.0, null is one match of a `oneOf`, however many branches are `nullable` — a deliberate
+  deviation.** `oneOf: [{type: integer, nullable: true}, {type: string, nullable: true}]` accepts
+  `null`: read literally, both branches match it and the `oneOf` fails, but a document putting
+  `nullable` on each branch (or on a reference to a nullable component beside another) means "one of
+  these, or null". Every other value is judged by the `oneOf` as written. The 3.1 spelling
+  `oneOf: [{type: [integer, "null"]}, {type: [string, "null"]}]` is plain JSON Schema and refuses
+  `null` — write `anyOf: [{type: "null"}, {oneOf: [...]}]` there to mean the same thing.
+- **A 3.0 `nullable` belongs to its own branch.** In `allOf: [{oneOf: [$ref Count, {type: boolean}]},
+  {type: number, nullable: true}]` the `nullable` adds null to the second member only, and the first
+  still refuses it; likewise `{anyOf: [{$ref: Count}, {type: null}], type: integer}` refuses `null`
+  through its `type`. Before 5.0 both accepted `null`: a folding step carried the `nullable` over the
+  whole schema.
 - **A malformed `required` or an unknown `type` stops generation.** `required` must be a list of
   property names — written as a bare string it used to drop the requirement in silence, leaving the
   property optional — and a `type` must be one JSON Schema defines, since an unrecognised one left the

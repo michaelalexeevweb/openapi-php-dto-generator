@@ -33,6 +33,8 @@ enum TestIntBackedEnum: int
  */
 final class NotProvidedDtoStub implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function toArray(): array
     {
         throw new LogicException('field "x" ' . GeneratedDtoInterface::FIELD_NOT_PROVIDED_MESSAGE);
@@ -71,6 +73,8 @@ final class NotProvidedDtoStub implements GeneratedDtoInterface
  */
 final class BrokenDtoStub implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function toArray(): array
     {
         throw new TypeError('Argument #1 ($item) must be of type array, null given');
@@ -110,6 +114,8 @@ final class BrokenDtoStub implements GeneratedDtoInterface
  */
 final class RawObjectNullStub implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public readonly string $puffin,
         public readonly ?string $wren,
@@ -315,12 +321,12 @@ final class DtoValidatorTest extends TestCase
     {
         // The getter returns a backed enum object; the schema enum holds raw scalars.
         // The match must compare by ->value, not reject the object outright.
-        $this->assertSame([], $this->validator->validate(
+        $this->assertSame(expected: [], actual: $this->validator->validate(
             subject: 'status',
             value: TestStringBackedEnum::INTEGER,
             constraints: ['enum' => ['integer', 'other']],
         ));
-        $this->assertSame([], $this->validator->validate(
+        $this->assertSame(expected: [], actual: $this->validator->validate(
             subject: 'priority',
             value: TestIntBackedEnum::ONE,
             constraints: ['enum' => [1, 2]],
@@ -724,7 +730,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAnyOfAcceptsWhenOneBranchMatches(): void
     {
-        $errors = $this->validator->validate('v', 'hello', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hello', constraints: [
             'anyOf' => [
                 ['type' => 'integer'],
                 ['type' => 'string', 'minLength' => 3],
@@ -736,7 +742,7 @@ final class DtoValidatorTest extends TestCase
     public function testAnyOfAcceptsWhenMultipleBranchesMatch(): void
     {
         // anyOf succeeds as long as at least one branch is satisfied
-        $errors = $this->validator->validate('v', 42, [
+        $errors = $this->validator->validate(subject: 'v', value: 42, constraints: [
             'anyOf' => [
                 ['type' => 'integer', 'minimum' => 1],
                 ['type' => 'integer', 'maximum' => 100],
@@ -748,7 +754,7 @@ final class DtoValidatorTest extends TestCase
     public function testAnyOfRejectsWhenValueTypeMatchesNoBranch(): void
     {
         // Boolean doesn't match 'integer' or 'string' type → no branch matches at all
-        $errors = $this->validator->validate('v', true, [
+        $errors = $this->validator->validate(subject: 'v', value: true, constraints: [
             'anyOf' => [
                 ['type' => 'integer'],
                 ['type' => 'string'],
@@ -767,7 +773,7 @@ final class DtoValidatorTest extends TestCase
     public function testAnyOfReturnsConstraintErrorsWhenTypeMatchesButConstraintFails(): void
     {
         // The string type branch matches, but minLength constraint fails → branch errors returned
-        $errors = $this->validator->validate('v', 'hi', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hi', constraints: [
             'anyOf' => [
                 ['type' => 'integer'],
                 ['type' => 'string', 'minLength' => 5],
@@ -784,7 +790,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testOneOfAcceptsExactlyOneMatch(): void
     {
-        $errors = $this->validator->validate('id', 42, [
+        $errors = $this->validator->validate(subject: 'id', value: 42, constraints: [
             'oneOf' => [
                 ['type' => 'integer', 'minimum' => 1],
                 ['type' => 'string'],
@@ -796,7 +802,7 @@ final class DtoValidatorTest extends TestCase
     public function testOneOfRejectsWhenMultipleBranchesMatch(): void
     {
         // Both integer branches match value 10 → oneOf violation
-        $errors = $this->validator->validate('num', 10, [
+        $errors = $this->validator->validate(subject: 'num', value: 10, constraints: [
             'oneOf' => [
                 ['type' => 'integer', 'minimum' => 1],
                 ['type' => 'integer', 'maximum' => 100],
@@ -809,7 +815,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testOneOfRejectsWhenNoBranchMatches(): void
     {
-        $errors = $this->validator->validate('v', true, [
+        $errors = $this->validator->validate(subject: 'v', value: true, constraints: [
             'oneOf' => [
                 ['type' => 'integer'],
                 ['type' => 'string'],
@@ -825,7 +831,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAUnionOfObjectAndIntegerNamesBothTypesWhenNeitherMatches(): void
     {
-        $errors = $this->validator->validate('f', true, [
+        $errors = $this->validator->validate(subject: 'f', value: true, constraints: [
             'oneOf' => [
                 ['type' => 'object', 'properties' => ['a' => ['type' => 'integer']]],
                 ['type' => 'integer'],
@@ -843,7 +849,7 @@ final class DtoValidatorTest extends TestCase
     {
         // Nothing to name: with no `type` on either branch the branches are always evaluated, and a
         // parenthesis listing nothing would be noise.
-        $errors = $this->validator->validate('f', true, [
+        $errors = $this->validator->validate(subject: 'f', value: true, constraints: [
             'oneOf' => [
                 ['const' => 'a'],
                 ['const' => 'b'],
@@ -859,7 +865,7 @@ final class DtoValidatorTest extends TestCase
         // value = 0: both branches match type integer, but only branch1 passes minimum: 0
         // Old bug: $matched=2, $errors=[branch2 errors] → incorrectly returned errors
         // Fix: $validBranches=1 → must return []
-        $errors = $this->validator->validate('num', 0, [
+        $errors = $this->validator->validate(subject: 'num', value: 0, constraints: [
             'oneOf' => [
                 ['type' => 'integer', 'minimum' => 0],
                 ['type' => 'integer', 'minimum' => 10],
@@ -874,7 +880,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsRejectsInvalidItemsWithCorrectPath(): void
     {
-        $errors = $this->validator->validate('emails', ['a@b.com', 'bad-email'], [
+        $errors = $this->validator->validate(subject: 'emails', value: ['a@b.com', 'bad-email'], constraints: [
             'items' => ['type' => 'string', 'format' => 'email'],
         ]);
 
@@ -884,7 +890,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsAcceptsAllValidItems(): void
     {
-        $errors = $this->validator->validate('emails', ['a@b.com', 'c@d.com'], [
+        $errors = $this->validator->validate(subject: 'emails', value: ['a@b.com', 'c@d.com'], constraints: [
             'items' => ['type' => 'string', 'format' => 'email'],
         ]);
         $this->assertSame([], $errors);
@@ -892,7 +898,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsCollectsErrorsForMultipleInvalidItems(): void
     {
-        $errors = $this->validator->validate('nums', [1, 200, 300], [
+        $errors = $this->validator->validate(subject: 'nums', value: [1, 200, 300], constraints: [
             'items' => ['type' => 'integer', 'maximum' => 100],
         ]);
 
@@ -903,7 +909,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsWithAnyOfAcceptsElementsMatchingAtLeastOneBranch(): void
     {
-        $errors = $this->validator->validate('tags', ['hello', 42, 'world'], [
+        $errors = $this->validator->validate(subject: 'tags', value: ['hello', 42, 'world'], constraints: [
             'items' => [
                 'anyOf' => [
                     ['type' => 'string'],
@@ -916,7 +922,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsWithAnyOfRejectsElementMatchingNoBranch(): void
     {
-        $errors = $this->validator->validate('tags', ['hello', 3.14], [
+        $errors = $this->validator->validate(subject: 'tags', value: ['hello', 3.14], constraints: [
             'items' => [
                 'anyOf' => [
                     ['type' => 'string'],
@@ -930,7 +936,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsWithOneOfAcceptsElementMatchingExactlyOneBranch(): void
     {
-        $errors = $this->validator->validate('values', ['text', 5], [
+        $errors = $this->validator->validate(subject: 'values', value: ['text', 5], constraints: [
             'items' => [
                 'oneOf' => [
                     ['type' => 'string'],
@@ -944,7 +950,7 @@ final class DtoValidatorTest extends TestCase
     public function testItemsWithOneOfRejectsElementMatchingMoreThanOneBranch(): void
     {
         // 10 matches both integer branches
-        $errors = $this->validator->validate('values', [10], [
+        $errors = $this->validator->validate(subject: 'values', value: [10], constraints: [
             'items' => [
                 'oneOf' => [
                     ['type' => 'integer', 'minimum' => 1],
@@ -958,7 +964,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testItemsWithOneOfRejectsElementMatchingNoBranch(): void
     {
-        $errors = $this->validator->validate('values', ['text', 3.14], [
+        $errors = $this->validator->validate(subject: 'values', value: ['text', 3.14], constraints: [
             'items' => [
                 'oneOf' => [
                     ['type' => 'string'],
@@ -976,7 +982,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsAcceptsWhenAtLeastOneItemMatches(): void
     {
-        $errors = $this->validator->validate('tags', ['hello', 42, 'world'], [
+        $errors = $this->validator->validate(subject: 'tags', value: ['hello', 42, 'world'], constraints: [
             'contains' => ['type' => 'integer'],
         ]);
         $this->assertSame([], $errors);
@@ -984,7 +990,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsRejectsWhenNoItemMatches(): void
     {
-        $errors = $this->validator->validate('tags', ['hello', 'world'], [
+        $errors = $this->validator->validate(subject: 'tags', value: ['hello', 'world'], constraints: [
             'contains' => ['type' => 'integer'],
         ]);
         $this->assertNotEmpty($errors);
@@ -993,7 +999,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsWithMinContainsRequiresEnoughMatches(): void
     {
-        $errors = $this->validator->validate('nums', [1, 'a', 2], [
+        $errors = $this->validator->validate(subject: 'nums', value: [1, 'a', 2], constraints: [
             'contains' => ['type' => 'integer'],
             'minContains' => 3,
         ]);
@@ -1003,7 +1009,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsWithMinContainsAcceptsEnoughMatches(): void
     {
-        $errors = $this->validator->validate('nums', [1, 2, 3, 'x'], [
+        $errors = $this->validator->validate(subject: 'nums', value: [1, 2, 3, 'x'], constraints: [
             'contains' => ['type' => 'integer'],
             'minContains' => 3,
         ]);
@@ -1012,7 +1018,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsWithMaxContainsRejectsTooManyMatches(): void
     {
-        $errors = $this->validator->validate('nums', [1, 2, 3], [
+        $errors = $this->validator->validate(subject: 'nums', value: [1, 2, 3], constraints: [
             'contains' => ['type' => 'integer'],
             'maxContains' => 2,
         ]);
@@ -1022,7 +1028,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsWithMaxContainsAcceptsWithinLimit(): void
     {
-        $errors = $this->validator->validate('nums', [1, 'a', 'b'], [
+        $errors = $this->validator->validate(subject: 'nums', value: [1, 'a', 'b'], constraints: [
             'contains' => ['type' => 'integer'],
             'maxContains' => 2,
         ]);
@@ -1031,7 +1037,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testContainsWithMinAndMaxContainsAcceptsExactRange(): void
     {
-        $errors = $this->validator->validate('nums', [1, 2, 'x'], [
+        $errors = $this->validator->validate(subject: 'nums', value: [1, 2, 'x'], constraints: [
             'contains' => ['type' => 'integer'],
             'minContains' => 1,
             'maxContains' => 3,
@@ -1414,7 +1420,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAllOfAcceptsWhenAllBranchesPass(): void
     {
-        $errors = $this->validator->validate('n', 7, [
+        $errors = $this->validator->validate(subject: 'n', value: 7, constraints: [
             'allOf' => [
                 ['minimum' => 1],
                 ['maximum' => 10],
@@ -1425,7 +1431,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAllOfRejectsWhenOneBranchFails(): void
     {
-        $errors = $this->validator->validate('n', 15, [
+        $errors = $this->validator->validate(subject: 'n', value: 15, constraints: [
             'allOf' => [
                 ['minimum' => 1],
                 ['maximum' => 10],
@@ -1438,7 +1444,7 @@ final class DtoValidatorTest extends TestCase
     public function testAllOfCollectsErrorsFromAllFailingBranches(): void
     {
         // Both branches fail: value 0 is below minimum 1 and below minimum 5
-        $errors = $this->validator->validate('n', 0, [
+        $errors = $this->validator->validate(subject: 'n', value: 0, constraints: [
             'allOf' => [
                 ['minimum' => 1],
                 ['minimum' => 5],
@@ -1449,7 +1455,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAllOfCanCombineStringConstraints(): void
     {
-        $errors = $this->validator->validate('s', 'hi', [
+        $errors = $this->validator->validate(subject: 's', value: 'hi', constraints: [
             'allOf' => [
                 ['minLength' => 2],
                 ['maxLength' => 5],
@@ -1462,7 +1468,7 @@ final class DtoValidatorTest extends TestCase
     {
         // allOf: must be integer >= 1; anyOf: must be < 5 OR > 100
         // value 3: allOf passes (integer, >= 1), anyOf passes (< 5)
-        $errors = $this->validator->validate('n', 3, [
+        $errors = $this->validator->validate(subject: 'n', value: 3, constraints: [
             'allOf' => [
                 ['type' => 'integer'],
                 ['minimum' => 1],
@@ -1478,7 +1484,7 @@ final class DtoValidatorTest extends TestCase
     public function testAllOfWithAnyOfRejectsWhenAllOfFails(): void
     {
         // value 0: fails allOf minimum:1
-        $errors = $this->validator->validate('n', 0, [
+        $errors = $this->validator->validate(subject: 'n', value: 0, constraints: [
             'allOf' => [
                 ['type' => 'integer'],
                 ['minimum' => 1],
@@ -1496,7 +1502,7 @@ final class DtoValidatorTest extends TestCase
     {
         // value 50: allOf passes, anyOf fails (not <= 5, not >= 100)
         // branches have no 'type' so both are tried; both fail → branch errors returned
-        $errors = $this->validator->validate('n', 50, [
+        $errors = $this->validator->validate(subject: 'n', value: 50, constraints: [
             'allOf' => [
                 ['type' => 'integer'],
                 ['minimum' => 1],
@@ -1516,7 +1522,7 @@ final class DtoValidatorTest extends TestCase
     public function testNotAcceptsWhenSchemaDoesNotMatch(): void
     {
         // Value is not a multiple of 3 → passes 'not' constraint
-        $errors = $this->validator->validate('n', 7, [
+        $errors = $this->validator->validate(subject: 'n', value: 7, constraints: [
             'not' => ['multipleOf' => 3],
         ]);
         $this->assertSame([], $errors);
@@ -1525,7 +1531,7 @@ final class DtoValidatorTest extends TestCase
     public function testNotRejectsWhenSchemaMatches(): void
     {
         // Value IS a multiple of 3 → violates 'not' constraint
-        $errors = $this->validator->validate('n', 9, [
+        $errors = $this->validator->validate(subject: 'n', value: 9, constraints: [
             'not' => ['multipleOf' => 3],
         ]);
         $this->assertNotEmpty($errors);
@@ -1535,7 +1541,7 @@ final class DtoValidatorTest extends TestCase
     public function testNotWithTypeConstraintRejectsMatchingType(): void
     {
         // 'not integer' → string passes, integer fails
-        $errors = $this->validator->validate('v', 42, [
+        $errors = $this->validator->validate(subject: 'v', value: 42, constraints: [
             'not' => ['type' => 'integer'],
         ]);
         $this->assertNotEmpty($errors);
@@ -1543,7 +1549,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testNotWithTypeConstraintAcceptsNonMatchingType(): void
     {
-        $errors = $this->validator->validate('v', 'hello', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hello', constraints: [
             'not' => ['type' => 'integer'],
         ]);
         $this->assertSame([], $errors);
@@ -1552,7 +1558,7 @@ final class DtoValidatorTest extends TestCase
     public function testNotWithAllOfRejectsWhenAllBranchesMatch(): void
     {
         // 'not allOf[string, minLength:3]' — 'hello' matches both branches → rejected
-        $errors = $this->validator->validate('v', 'hello', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hello', constraints: [
             'not' => [
                 'allOf' => [
                     ['type' => 'string'],
@@ -1567,7 +1573,7 @@ final class DtoValidatorTest extends TestCase
     public function testNotWithAllOfAcceptsWhenAnyBranchFails(): void
     {
         // 'not allOf[string, minLength:10]' — 'hi' fails minLength → allOf fails → not passes
-        $errors = $this->validator->validate('v', 'hi', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hi', constraints: [
             'not' => [
                 'allOf' => [
                     ['type' => 'string'],
@@ -1632,7 +1638,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAdditionalPropertiesFalseRejectsExtraKey(): void
     {
-        $errors = $this->validator->validate('obj', ['name' => 'Alice', 'extra' => 'oops'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice', 'extra' => 'oops'], constraints: [
             'properties' => [
                 'name' => ['type' => 'string'],
             ],
@@ -1645,7 +1651,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAdditionalPropertiesFalseAcceptsExactlyDefinedKeys(): void
     {
-        $errors = $this->validator->validate('obj', ['name' => 'Alice'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice'], constraints: [
             'properties' => [
                 'name' => ['type' => 'string'],
             ],
@@ -1656,7 +1662,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAdditionalPropertiesFalseRejectsMultipleExtraKeys(): void
     {
-        $errors = $this->validator->validate('obj', ['name' => 'Bob', 'foo' => 1, 'bar' => 2], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Bob', 'foo' => 1, 'bar' => 2], constraints: [
             'properties' => ['name' => ['type' => 'string']],
             'additionalProperties' => false,
         ]);
@@ -1673,7 +1679,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAdditionalPropertiesAsSchemaValidatesExtraPropertyValues(): void
     {
-        $errors = $this->validator->validate('obj', ['dynamic' => 'not-a-number'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['dynamic' => 'not-a-number'], constraints: [
             'additionalProperties' => ['type' => 'integer'],
         ]);
         $this->assertNotEmpty($errors);
@@ -1683,7 +1689,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testAdditionalPropertiesAsSchemaAcceptsValidExtraPropertyValues(): void
     {
-        $errors = $this->validator->validate('obj', ['count' => 42, 'total' => 100], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['count' => 42, 'total' => 100], constraints: [
             'additionalProperties' => ['type' => 'integer', 'minimum' => 0],
         ]);
         $this->assertSame([], $errors);
@@ -1692,7 +1698,7 @@ final class DtoValidatorTest extends TestCase
     public function testAdditionalPropertiesAsSchemaSkipsDefinedProperties(): void
     {
         // 'name' is defined in properties (string), extra keys validated as integer
-        $errors = $this->validator->validate('obj', ['name' => 'Alice', 'count' => 5], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice', 'count' => 5], constraints: [
             'properties' => ['name' => ['type' => 'string']],
             'additionalProperties' => ['type' => 'integer'],
         ]);
@@ -1705,7 +1711,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPropertiesValidatesDefinedPropertyConstraints(): void
     {
-        $errors = $this->validator->validate('obj', ['age' => -1], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['age' => -1], constraints: [
             'properties' => [
                 'age' => ['type' => 'integer', 'minimum' => 0],
             ],
@@ -1717,7 +1723,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPropertiesAcceptsValidNestedValues(): void
     {
-        $errors = $this->validator->validate('obj', ['age' => 25, 'name' => 'Bob'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['age' => 25, 'name' => 'Bob'], constraints: [
             'properties' => [
                 'age' => ['type' => 'integer', 'minimum' => 0],
                 'name' => ['type' => 'string', 'minLength' => 1],
@@ -1729,7 +1735,7 @@ final class DtoValidatorTest extends TestCase
     public function testPropertiesSkipsAbsentOptionalProperties(): void
     {
         // 'email' not present → no error even if it had format: email constraint
-        $errors = $this->validator->validate('obj', ['name' => 'Alice'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice'], constraints: [
             'properties' => [
                 'name' => ['type' => 'string'],
                 'email' => ['type' => 'string', 'format' => 'email'],
@@ -1740,7 +1746,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPropertiesCollectsErrorsFromMultipleInvalidFields(): void
     {
-        $errors = $this->validator->validate('user', ['age' => -1, 'score' => 200], [
+        $errors = $this->validator->validate(subject: 'user', value: ['age' => -1, 'score' => 200], constraints: [
             'properties' => [
                 'age' => ['minimum' => 0],
                 'score' => ['maximum' => 100],
@@ -1757,7 +1763,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testRequiredMissingRequiredPropertyReturnsError(): void
     {
-        $errors = $this->validator->validate('obj', ['name' => 'Alice'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice'], constraints: [
             'properties' => [
                 'name' => ['type' => 'string'],
                 'email' => ['type' => 'string'],
@@ -1771,7 +1777,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testRequiredAllRequiredPresentReturnsNoErrors(): void
     {
-        $errors = $this->validator->validate('obj', ['name' => 'Alice', 'email' => 'a@b.com'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice', 'email' => 'a@b.com'], constraints: [
             'properties' => [
                 'name' => ['type' => 'string'],
                 'email' => ['type' => 'string'],
@@ -1783,7 +1789,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testRequiredMultipleMissingFieldsReportsAll(): void
     {
-        $errors = $this->validator->validate('obj', [], [
+        $errors = $this->validator->validate(subject: 'obj', value: [], constraints: [
             'required' => ['name', 'email', 'age'],
         ]);
         $this->assertCount(3, $errors);
@@ -1795,7 +1801,7 @@ final class DtoValidatorTest extends TestCase
     public function testRequiredWithoutPropertiesConstraintStillValidates(): void
     {
         // required without properties is valid OpenAPI — just checks key presence
-        $errors = $this->validator->validate('obj', ['name' => 'Alice'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice'], constraints: [
             'required' => ['name', 'email'],
         ]);
         $this->assertCount(1, $errors);
@@ -1805,7 +1811,7 @@ final class DtoValidatorTest extends TestCase
     public function testRequiredNullValueForRequiredKeyPassesPresenceCheck(): void
     {
         // key exists with null value — presence satisfied, type may fail separately
-        $errors = $this->validator->validate('obj', ['name' => null], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => null], constraints: [
             'required' => ['name'],
         ]);
         $this->assertSame([], $errors);
@@ -1824,20 +1830,20 @@ final class DtoValidatorTest extends TestCase
 
     public function testUniqueItemsWithComplexObjectsDetectsDuplicates(): void
     {
-        $errors = $this->validator->validate('arr', [
+        $errors = $this->validator->validate(subject: 'arr', value: [
             ['id' => 1, 'name' => 'Alice'],
             ['id' => 1, 'name' => 'Alice'],
-        ], ['uniqueItems' => true]);
+        ], constraints: ['uniqueItems' => true]);
         $this->assertNotEmpty($errors);
         $this->assertStringContainsString('unique items', $errors[0]);
     }
 
     public function testUniqueItemsWithComplexObjectsAcceptsDistinct(): void
     {
-        $errors = $this->validator->validate('arr', [
+        $errors = $this->validator->validate(subject: 'arr', value: [
             ['id' => 1],
             ['id' => 2],
-        ], ['uniqueItems' => true]);
+        ], constraints: ['uniqueItems' => true]);
         $this->assertSame([], $errors);
     }
 
@@ -1860,7 +1866,7 @@ final class DtoValidatorTest extends TestCase
         // null values skip validation (line 29: if $value === null return [])
         // But if value IS null and somehow reaches matchesOpenApiType, type: null should match
         // Test via not constraint so null value check doesn't short-circuit
-        $errors = $this->validator->validate('v', 42, [
+        $errors = $this->validator->validate(subject: 'v', value: 42, constraints: [
             'not' => ['type' => 'null'],
         ]);
         $this->assertSame([], $errors);
@@ -1871,7 +1877,7 @@ final class DtoValidatorTest extends TestCase
     public function testIfThenConditionPassesThenApplied(): void
     {
         // if type=string → then minLength=5; value 'hi' fails then
-        $errors = $this->validator->validate('v', 'hi', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hi', constraints: [
             'if' => ['type' => 'string'],
             'then' => ['minLength' => 5],
         ]);
@@ -1881,7 +1887,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testIfThenConditionPassesThenSatisfied(): void
     {
-        $errors = $this->validator->validate('v', 'hello world', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hello world', constraints: [
             'if' => ['type' => 'string'],
             'then' => ['minLength' => 5],
         ]);
@@ -1891,7 +1897,7 @@ final class DtoValidatorTest extends TestCase
     public function testIfThenConditionFailsThenSkipped(): void
     {
         // value is integer, if=string fails → then not applied → no errors
-        $errors = $this->validator->validate('v', 42, [
+        $errors = $this->validator->validate(subject: 'v', value: 42, constraints: [
             'if' => ['type' => 'string'],
             'then' => ['minLength' => 5],
         ]);
@@ -1901,7 +1907,7 @@ final class DtoValidatorTest extends TestCase
     public function testIfElseConditionFailsElseApplied(): void
     {
         // if type=string fails → else minimum=10; value 3 fails else
-        $errors = $this->validator->validate('v', 3, [
+        $errors = $this->validator->validate(subject: 'v', value: 3, constraints: [
             'if' => ['type' => 'string'],
             'else' => ['minimum' => 10],
         ]);
@@ -1911,7 +1917,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testIfElseConditionFailsElseSatisfied(): void
     {
-        $errors = $this->validator->validate('v', 42, [
+        $errors = $this->validator->validate(subject: 'v', value: 42, constraints: [
             'if' => ['type' => 'string'],
             'else' => ['minimum' => 10],
         ]);
@@ -1920,7 +1926,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testIfThenElseConditionPassesThenAppliedElseSkipped(): void
     {
-        $errors = $this->validator->validate('v', 'hi', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hi', constraints: [
             'if' => ['type' => 'string'],
             'then' => ['minLength' => 5],
             'else' => ['minimum' => 10],
@@ -1931,7 +1937,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testIfThenElseConditionFailsElseAppliedThenSkipped(): void
     {
-        $errors = $this->validator->validate('v', 3, [
+        $errors = $this->validator->validate(subject: 'v', value: 3, constraints: [
             'if' => ['type' => 'string'],
             'then' => ['minLength' => 5],
             'else' => ['minimum' => 10],
@@ -1943,7 +1949,7 @@ final class DtoValidatorTest extends TestCase
     public function testIfWithoutThenOrElseNoErrors(): void
     {
         // if alone: only evaluates condition, no then/else → always no errors
-        $errors = $this->validator->validate('v', 'hello', [
+        $errors = $this->validator->validate(subject: 'v', value: 'hello', constraints: [
             'if' => ['type' => 'string'],
         ]);
         $this->assertSame([], $errors);
@@ -1983,7 +1989,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testNestedOneOfInBranchPassesWhenInnerBranchMatches(): void
     {
-        $errors = $this->validator->validate('v', ['a' => 1], [
+        $errors = $this->validator->validate(subject: 'v', value: ['a' => 1], constraints: [
             'oneOf' => [
                 [
                     'type' => 'object',
@@ -2001,7 +2007,7 @@ final class DtoValidatorTest extends TestCase
     public function testNestedOneOfInBranchRejectsWhenInnerBranchFails(): void
     {
         // ['c' => 1] doesn't satisfy required:a or required:b → inner oneOf fails → outer branch fails
-        $errors = $this->validator->validate('v', ['c' => 1], [
+        $errors = $this->validator->validate(subject: 'v', value: ['c' => 1], constraints: [
             'oneOf' => [
                 [
                     'type' => 'object',
@@ -2018,7 +2024,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testNestedAnyOfInBranchPassesWhenInnerBranchMatches(): void
     {
-        $errors = $this->validator->validate('v', 5, [
+        $errors = $this->validator->validate(subject: 'v', value: 5, constraints: [
             'anyOf' => [
                 [
                     'type' => 'integer',
@@ -2113,7 +2119,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentRequiredFieldPresentMissingDepReturnsError(): void
     {
-        $errors = $this->validator->validate('obj', ['creditCard' => '1234'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['creditCard' => '1234'], constraints: [
             'dependentRequired' => ['creditCard' => ['billingAddress']],
         ]);
         $this->assertNotEmpty($errors);
@@ -2123,7 +2129,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentRequiredFieldPresentDepAlsoPresentPasses(): void
     {
-        $errors = $this->validator->validate('obj', ['creditCard' => '1234', 'billingAddress' => 'Main St'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['creditCard' => '1234', 'billingAddress' => 'Main St'], constraints: [
             'dependentRequired' => ['creditCard' => ['billingAddress']],
         ]);
         $this->assertSame([], $errors);
@@ -2131,7 +2137,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentRequiredFieldAbsentDepNotRequired(): void
     {
-        $errors = $this->validator->validate('obj', ['name' => 'Alice'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['name' => 'Alice'], constraints: [
             'dependentRequired' => ['creditCard' => ['billingAddress']],
         ]);
         $this->assertSame([], $errors);
@@ -2139,7 +2145,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentRequiredMultipleDepsReportsAllMissing(): void
     {
-        $errors = $this->validator->validate('obj', ['creditCard' => '1234'], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['creditCard' => '1234'], constraints: [
             'dependentRequired' => ['creditCard' => ['billingAddress', 'billingCity']],
         ]);
         $this->assertCount(2, $errors);
@@ -2151,7 +2157,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentSchemasFieldPresentSchemaAppliedFails(): void
     {
-        $errors = $this->validator->validate('obj', ['premium' => true, 'score' => 50], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['premium' => true, 'score' => 50], constraints: [
             'dependentSchemas' => [
                 'premium' => ['properties' => ['score' => ['minimum' => 100]]],
             ],
@@ -2162,7 +2168,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentSchemasFieldAbsentSchemaNotApplied(): void
     {
-        $errors = $this->validator->validate('obj', ['score' => 50], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['score' => 50], constraints: [
             'dependentSchemas' => [
                 'premium' => ['properties' => ['score' => ['minimum' => 100]]],
             ],
@@ -2172,7 +2178,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testDependentSchemasFieldPresentSchemaSatisfiedPasses(): void
     {
-        $errors = $this->validator->validate('obj', ['premium' => true, 'score' => 150], [
+        $errors = $this->validator->validate(subject: 'obj', value: ['premium' => true, 'score' => 150], constraints: [
             'dependentSchemas' => [
                 'premium' => ['properties' => ['score' => ['minimum' => 100]]],
             ],
@@ -2186,7 +2192,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPrefixItemsValidTuplePasses(): void
     {
-        $errors = $this->validator->validate('t', ['hello', 42, true], [
+        $errors = $this->validator->validate(subject: 't', value: ['hello', 42, true], constraints: [
             'prefixItems' => [
                 ['type' => 'string'],
                 ['type' => 'integer'],
@@ -2198,7 +2204,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPrefixItemsInvalidItemAtIndexFails(): void
     {
-        $errors = $this->validator->validate('t', ['hello', 'not-int'], [
+        $errors = $this->validator->validate(subject: 't', value: ['hello', 'not-int'], constraints: [
             'prefixItems' => [
                 ['type' => 'string'],
                 ['type' => 'integer'],
@@ -2211,7 +2217,7 @@ final class DtoValidatorTest extends TestCase
     public function testPrefixItemsShorterArrayThanSchemaPasses(): void
     {
         // Only present items are validated
-        $errors = $this->validator->validate('t', ['hello'], [
+        $errors = $this->validator->validate(subject: 't', value: ['hello'], constraints: [
             'prefixItems' => [
                 ['type' => 'string'],
                 ['type' => 'integer'],
@@ -2222,7 +2228,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPrefixItemsExtraItemsBeyondSchemaNotValidated(): void
     {
-        $errors = $this->validator->validate('t', ['hello', 42, 'extra', 'more'], [
+        $errors = $this->validator->validate(subject: 't', value: ['hello', 42, 'extra', 'more'], constraints: [
             'prefixItems' => [
                 ['type' => 'string'],
                 ['type' => 'integer'],
@@ -2233,7 +2239,7 @@ final class DtoValidatorTest extends TestCase
 
     public function testPrefixItemsWithConstraintsOnItemsFails(): void
     {
-        $errors = $this->validator->validate('t', ['ab', 5], [
+        $errors = $this->validator->validate(subject: 't', value: ['ab', 5], constraints: [
             'prefixItems' => [
                 ['type' => 'string', 'minLength' => 5],
                 ['type' => 'integer', 'minimum' => 10],
@@ -2249,7 +2255,7 @@ final class DtoValidatorTest extends TestCase
         // JSON Schema 2020-12 tuple-with-rest: prefixItems covers [0,1]; items (boolean)
         // applies only to index >= 2. The string/int at 0/1 must NOT be checked against
         // the boolean items schema, and the boolean at index 2 must pass.
-        $errors = $this->validator->validate('t', ['hello', 42, true], [
+        $errors = $this->validator->validate(subject: 't', value: ['hello', 42, true], constraints: [
             'prefixItems' => [
                 ['type' => 'string'],
                 ['type' => 'integer'],
@@ -2263,7 +2269,7 @@ final class DtoValidatorTest extends TestCase
     {
         // Suffix element at index 2 violates the items (boolean) schema → exactly one error,
         // and it must reference index 2, not the prefix positions.
-        $errors = $this->validator->validate('t', ['hello', 42, 'not-bool'], [
+        $errors = $this->validator->validate(subject: 't', value: ['hello', 42, 'not-bool'], constraints: [
             'prefixItems' => [
                 ['type' => 'string'],
                 ['type' => 'integer'],
@@ -2527,7 +2533,7 @@ final class DtoValidatorTest extends TestCase
     public function testOneOfOverlappingBranchesFail(): void
     {
         // 50 satisfies both branches → oneOf requires exactly one.
-        $errors = $this->validator->validate('f', 50, ['oneOf' => [
+        $errors = $this->validator->validate(subject: 'f', value: 50, constraints: ['oneOf' => [
             ['type' => 'integer', 'minimum' => 0],
             ['type' => 'integer', 'maximum' => 100],
         ]]);
@@ -2916,7 +2922,7 @@ final class DtoValidatorTest extends TestCase
     public function testContainsWithMinContainsZeroPassesWithoutMatch(): void
     {
         // minContains: 0 means "no minimum" — a value with zero matching items still passes.
-        $this->assertSame([], $this->validator->validate(
+        $this->assertSame(expected: [], actual: $this->validator->validate(
             subject: 'a',
             value: [1, 2],
             constraints: ['type' => 'array', 'contains' => ['type' => 'string'], 'minContains' => 0],
@@ -2926,7 +2932,7 @@ final class DtoValidatorTest extends TestCase
     public function testPrefixItemsLongerThanValueValidatesPresentPositionsOnly(): void
     {
         // Fewer items than prefixItems: only the present positions are checked.
-        $this->assertSame([], $this->validator->validate(
+        $this->assertSame(expected: [], actual: $this->validator->validate(
             subject: 'a',
             value: [1],
             constraints: ['type' => 'array', 'prefixItems' => [['type' => 'integer'], ['type' => 'integer']]],
@@ -4142,5 +4148,53 @@ final class DtoValidatorTest extends TestCase
         }
         // The same raw object as a `stdClass`, the shape the runtime decodes a body into.
         self::assertNotSame([], $this->validator->validate('zebu', (object)[...$complete, 'puffin' => null], $union));
+    }
+
+    public function testTextScalarReadsAsTheUnionBranchType(): void
+    {
+        $text = $this->validator->readingScalarsFromStrings();
+        $intOrAuto = ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]];
+        self::assertSame([], $text->validate('u', '7', $intOrAuto));
+        self::assertSame([], $text->validate('u', 'auto', $intOrAuto));
+        self::assertSame(['u must be one of: "auto".'], $text->validate('u', 'x', $intOrAuto));
+        // The integer branch still judges the integer it read.
+        $boundedOrAuto = ['oneOf' => [['type' => 'integer', 'maximum' => 5], ['type' => 'string', 'enum' => ['auto']]]];
+        self::assertSame([], $text->validate('u', '3', $boundedOrAuto));
+        self::assertSame(['u must be less than or equal to 5.'], $text->validate('u', '9', $boundedOrAuto));
+        self::assertSame([], $text->validate('u', '1.5', ['anyOf' => [['type' => 'number'], ['type' => 'string', 'enum' => ['auto']]]]));
+        self::assertSame([], $text->validate('u', 'on', ['oneOf' => [['type' => 'boolean'], ['type' => 'string', 'enum' => ['auto']]]]));
+        self::assertSame([], $text->validate('u', '1', ['anyOf' => [['type' => 'integer'], ['type' => 'boolean']]]));
+        // JSON stays strict: the same string is no integer there.
+        self::assertSame(['u must be one of: "auto".'], $this->validator->validate('u', '7', $intOrAuto));
+    }
+
+    public function testTextScalarIsOneValueToAOneOf(): void
+    {
+        $text = $this->validator->readingScalarsFromStrings();
+        // `7` is the string "7" or the integer 7, never both at once: oneOf sees a single match either way.
+        self::assertSame([], $text->validate('u', '7', ['oneOf' => [['type' => 'integer'], ['type' => 'string']]]));
+        self::assertSame([], $text->validate('u', '7', ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'minLength' => 3]]]));
+        self::assertSame([], $text->validate('u', '1234', ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'minLength' => 3]]]));
+        // A string-only schema reads nothing: its own message stays.
+        self::assertSame(['u length must be at most 2 characters.'], $text->validate('u', '123', ['type' => 'string', 'maxLength' => 2]));
+    }
+
+    public function testTextScalarReadsInEveryTypeGate(): void
+    {
+        $text = $this->validator->readingScalarsFromStrings();
+        self::assertSame([], $text->validate('u', '7', ['type' => ['integer', 'null']]));
+        self::assertSame([], $text->validate('u', '7', ['anyOf' => [['type' => 'integer'], ['type' => 'null']]]));
+        self::assertSame([], $text->validate('u', '7', ['type' => 'integer', 'nullable' => true]));
+        self::assertSame([], $text->validate('u', '7', ['allOf' => [['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]]]));
+        $ifInteger = ['if' => ['type' => 'integer'], 'then' => ['maximum' => 5], 'else' => ['enum' => ['auto']]];
+        self::assertSame([], $text->validate('u', '3', $ifInteger));
+        self::assertSame([], $text->validate('u', 'auto', $ifInteger));
+        self::assertNotSame([], $text->validate('u', '9', $ifInteger));
+        $items = ['type' => 'array', 'items' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]];
+        self::assertSame([], $text->validate('u', ['7', 'auto'], $items));
+        self::assertSame(['u.1 must be one of: "auto".'], $text->validate('u', ['7', 'x'], $items));
+        self::assertSame([], $text->validate('u', ['x', '7'], ['type' => 'array', 'contains' => ['type' => 'integer']]));
+        self::assertSame([], $text->validate('u', ['k' => '7'], ['type' => 'object', 'properties' => ['k' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]]]));
+        self::assertSame(['u must be of type integer|null.'], $text->validate('u', 'x', ['type' => ['integer', 'null']]));
     }
 }

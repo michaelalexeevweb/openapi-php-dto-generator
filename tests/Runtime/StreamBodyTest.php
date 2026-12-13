@@ -47,13 +47,13 @@ final class StreamBodyTest extends TestCase
     {
         $files = scandir(self::$root . '/' . self::$namespace);
         self::assertIsArray($files);
-        $classes = array_values(array_filter(array_map(
-            static fn(string $file): string => basename($file, '.php'),
-            $files,
-        ), static fn(string $name): bool => $name !== '.' && $name !== '..'));
+        $classes = array_values(array_filter(array: array_map(
+            callback: static fn(string $file): string => basename($file, '.php'),
+            array: $files,
+        ), callback: static fn(string $name): bool => $name !== '.' && $name !== '..'));
         sort($classes);
 
-        self::assertSame([
+        self::assertSame(expected: [
             'Note',
             'RunsEventsPostQueryParams',
             'RunsEventsPostRequestRecord',
@@ -61,14 +61,14 @@ final class StreamBodyTest extends TestCase
             'RunsStepsPostQueryParams',
             'RunsStepsPostRequestLine',
             'StepsPostRequestItem',
-        ], $classes);
+        ], actual: $classes);
     }
 
     public function testLinesAreReadOneByOneKeyedByTheirNumber(): void
     {
         $lines = (new DtoDeserializer())->deserializeStream(
-            $this->request("{\"step\":1,\"text\":\"a\"}\r\n\n  \n{\"step\":2}\n"),
-            $this->class('RunsStepsPostRequestLine'),
+            request: $this->request("{\"step\":1,\"text\":\"a\"}\r\n\n  \n{\"step\":2}\n"),
+            itemType: $this->class('RunsStepsPostRequestLine'),
         );
 
         $read = [];
@@ -82,8 +82,8 @@ final class StreamBodyTest extends TestCase
     public function testALineThatDoesNotFitStopsTheReadAfterTheLinesBeforeIt(): void
     {
         $lines = (new DtoDeserializer())->deserializeStream(
-            $this->request("{\"step\":1}\n{\"step\":2}\n{\"text\":\"no step\"}\n{\"step\":4}\n"),
-            $this->class('RunsStepsPostRequestLine'),
+            request: $this->request("{\"step\":1}\n{\"step\":2}\n{\"text\":\"no step\"}\n{\"step\":4}\n"),
+            itemType: $this->class('RunsStepsPostRequestLine'),
         );
 
         $read = [];
@@ -104,8 +104,8 @@ final class StreamBodyTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Line 2 is not valid JSON');
         iterator_to_array((new DtoDeserializer())->deserializeStream(
-            $this->request("{\"step\":1}\n{\"step\":\n"),
-            $this->class('RunsStepsPostRequestLine'),
+            request: $this->request("{\"step\":1}\n{\"step\":\n"),
+            itemType: $this->class('RunsStepsPostRequestLine'),
         ));
     }
 
@@ -114,24 +114,24 @@ final class StreamBodyTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('application/x-ndjson, application/jsonl or application/json-seq');
         iterator_to_array((new DtoDeserializer())->deserializeStream(
-            $this->request("{\"step\":1}\n", 'application/json'),
-            $this->class('RunsStepsPostRequestLine'),
+            request: $this->request("{\"step\":1}\n", 'application/json'),
+            itemType: $this->class('RunsStepsPostRequestLine'),
         ));
     }
 
     public function testAnEmptyBodyYieldsNothing(): void
     {
-        self::assertSame([], iterator_to_array((new DtoDeserializer())->deserializeStream(
-            $this->request(''),
-            $this->class('RunsStepsPostRequestLine'),
+        self::assertSame(expected: [], actual: iterator_to_array((new DtoDeserializer())->deserializeStream(
+            request: $this->request(''),
+            itemType: $this->class('RunsStepsPostRequestLine'),
         )));
     }
 
     public function testAReferencedLineIsReadAsItsComponent(): void
     {
         $notes = iterator_to_array((new DtoDeserializer())->deserializeStream(
-            $this->request("{\"body\":\"first\"}\n{\"body\":\"second\"}", 'application/jsonl; charset=utf-8'),
-            $this->class('Note'),
+            request: $this->request("{\"body\":\"first\"}\n{\"body\":\"second\"}", 'application/jsonl; charset=utf-8'),
+            itemType: $this->class('Note'),
         ));
 
         self::assertSame('second', $notes[2]->getBody());
@@ -165,8 +165,8 @@ final class StreamBodyTest extends TestCase
     public function testARecordSequenceIsReadOneRecordAtATime(): void
     {
         $stream = (new DtoDeserializer())->deserializeStream(
-            $this->request("\x1E{\"step\":1}\n\x1E\n\x1E{\"step\":2,\n\"text\":\"two lines\"}\n", 'application/json-seq'),
-            $this->class('RunsEventsPostRequestRecord'),
+            request: $this->request("\x1E{\"step\":1}\n\x1E\n\x1E{\"step\":2,\n\"text\":\"two lines\"}\n", 'application/json-seq'),
+            itemType: $this->class('RunsEventsPostRequestRecord'),
         );
         $events = [];
         foreach ($stream as $number => $event) {
@@ -181,8 +181,8 @@ final class StreamBodyTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Record 2: ');
         iterator_to_array((new DtoDeserializer())->deserializeStream(
-            $this->request("\x1E{\"step\":1}\n\x1E{\"text\":\"no step\"}\n", 'application/json-seq'),
-            $this->class('RunsEventsPostRequestRecord'),
+            request: $this->request("\x1E{\"step\":1}\n\x1E{\"text\":\"no step\"}\n", 'application/json-seq'),
+            itemType: $this->class('RunsEventsPostRequestRecord'),
         ));
     }
 

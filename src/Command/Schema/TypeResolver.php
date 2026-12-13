@@ -9,6 +9,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use RuntimeException;
 
 /**
@@ -29,6 +30,9 @@ final class TypeResolver
 {
     /** @var array<string, true> classes whose `allOf` properties are being collected, see `allOfBranchProperties()` */
     private array $allOfPropertiesInProgress = [];
+
+    /** @var array<string, true> array aliases whose type is being resolved, see `resolveArrayAliasRefType()` */
+    private array $arrayAliasesInProgress = [];
 
     public function __construct(
         private readonly GenerationConfig $config,
@@ -269,6 +273,7 @@ final class TypeResolver
                 ownerClassName: $className,
                 variants: $schemaDefinition['oneOf'],
                 keyword: 'oneOf',
+                owner: $schemaDefinition,
             );
 
             return [
@@ -288,6 +293,7 @@ final class TypeResolver
                 ownerClassName: $className,
                 variants: $schemaDefinition['anyOf'],
                 keyword: 'anyOf',
+                owner: $schemaDefinition,
             );
 
             return [
@@ -684,12 +690,15 @@ final class TypeResolver
             // branch and its `then` in another — admit any value. Merged into a class, they refused
             // the number they were written for with `Cannot deserialize nested DTO … from non-array
             // value`; the value stays `mixed` and the `allOf` is checked as the constraint it is.
-            if (!$this->registry->shapesAnObject($propertySchema)) {
+            // Read as JSON Schema reads it, as every inline schema is: the OpenAPI convention that a schema
+            // describing keys is an object is a COMPONENT's (README.support-matrix). An inline `allOf` of
+            // `{maxItems: 3}` beside `unevaluatedProperties: false` admits a list, which the class refused.
+            if (!$this->registry->shapesAnObject(schema: $propertySchema, convention: false)) {
                 return ['mixed', $nullable];
             }
 
             $mergedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $this->registry->registerSchema(
+            $mergedClassName = $this->registry->registerSynthesizedSchema(
                 className: $mergedClassName,
                 schemaDefinition: $propertySchema,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -723,7 +732,7 @@ final class TypeResolver
         $sharedObject = $this->inheritance->referencedObjectSharedWithSiblings($propertySchema, $ownerClassName);
         if ($sharedObject !== null) {
             $mergedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $this->registry->registerSchema(
+            $mergedClassName = $this->registry->registerSynthesizedSchema(
                 className: $mergedClassName,
                 schemaDefinition: $sharedObject,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -780,7 +789,7 @@ final class TypeResolver
             $type = $this->enums->resolveEnumBackingType($propertySchema);
             /** @var array<int, string|int> $values */
             $values = $this->enums->enumClassSpelling($propertySchema)['enum'];
-            $this->enums->registerEnum(
+            $enumName = $this->enums->registerSynthesizedEnum(
                 enumName: $enumName,
                 type: $type,
                 values: $values,
@@ -864,7 +873,7 @@ final class TypeResolver
             }
 
             $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $this->registry->registerSchema(
+            $nestedClassName = $this->registry->registerSynthesizedSchema(
                 className: $nestedClassName,
                 schemaDefinition: $propertySchema,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -937,7 +946,7 @@ final class TypeResolver
                     $enumType = $this->enums->resolveEnumBackingType($items);
                     /** @var array<int, string|int> $values */
                     $values = $this->enums->enumClassSpelling($items)['enum'];
-                    $this->enums->registerEnum(
+                    $enumName = $this->enums->registerSynthesizedEnum(
                         enumName: $enumName,
                         type: $enumType,
                         values: $values,
@@ -1021,7 +1030,7 @@ final class TypeResolver
                 }
 
                 $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName) . 'Item';
-                $this->registry->registerSchema(
+                $nestedClassName = $this->registry->registerSynthesizedSchema(
                     className: $nestedClassName,
                     schemaDefinition: $items,
                     sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
@@ -1169,6 +1178,8 @@ final class TypeResolver
         }
 
         $nullable = $this->schemaClassifier->honoursNullable($propertySchema);
+        // What the property says beside its union narrows every branch (`type: object` beside them).
+        $ownKinds = SchemaKinds::admitted(schema: array_diff_key($propertySchema, ['oneOf' => true, 'anyOf' => true]), convention: false);
         $types = [];
         $membersByBranch = [];
         $branchKinds = [];
@@ -1195,16 +1206,18 @@ final class TypeResolver
                 ? $propertyName . ($keyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ((int)$index + 1)
                 : $propertyName;
 
-            if (($variant['type'] ?? null) === 'null') {
+            // The null schema, or the OpenAPI 3.0 idiom for "X or null" — a bare `{nullable: true}` branch (no
+            // type/$ref/composition): it just adds null to the union, instead of resolving to `mixed` and
+            // collapsing the whole union to mixed.
+            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $variant)) {
                 $nullable = true;
                 continue;
             }
 
-            // OpenAPI 3.0 idiom for "X or null": a bare `{nullable: true}` branch (no type/$ref/
-            // composition) just adds null to the union. Treat it as the null branch instead of
-            // letting it resolve to `mixed` and collapse the whole union to mixed.
-            if ($this->schemaClassifier->honoursNullable($variant) && SchemaBranches::isNullOnlyBranch($variant)) {
-                $nullable = true;
+            // A branch no value satisfies (`{type: string, oneOf: [{type: integer}, {type: object}]}`) holds
+            // nothing: a class built from the object inside it stood for no value, and was taken for the
+            // class of another branch.
+            if (SchemaKinds::intersect($ownKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false)) === []) {
                 continue;
             }
 
@@ -1217,7 +1230,7 @@ final class TypeResolver
             // the `{}` and read as not nullable, so Symfony's `NotNull` refused the null it allows.
             // Under `oneOf` the null matching twice is the `oneOf`'s to refuse, which it checks itself.
             if ($variantType === 'mixed') {
-                return ['mixed', $nullable || $this->unions->unionListsANullBranch($variants)];
+                return ['mixed', $nullable || SchemaBranches::listsANullBranch($this->schemaClassifier, $variants)];
             }
 
             if (str_contains($variantType, '<')) {
@@ -1424,7 +1437,17 @@ final class TypeResolver
         // way a property's own items are (`withNormalizedReferences()`); left a union, the alias was
         // typed a bare list and its discriminated items were never built or checked.
         $definition = $this->shapes->canonicalNullableRefContainers($definition);
-        [$type] = $this->resolvePropertyType($definition, $className, $propertyName);
+        // An alias that holds itself (`Tree: {type: array, items: {$ref: Tree}}`) has no finite PHP type: the
+        // list it recurs into is a list, and its wire schema judges every level (`WireSchema::classTarget()`).
+        if (array_key_exists($ref, $this->arrayAliasesInProgress)) {
+            return 'array';
+        }
+        $this->arrayAliasesInProgress[$ref] = true;
+        try {
+            [$type] = $this->resolvePropertyType($definition, $className, $propertyName);
+        } finally {
+            $this->arrayAliasesInProgress = array_diff_key($this->arrayAliasesInProgress, [$ref => true]);
+        }
 
         return $inAContainer
             ? $this->details->symfonyAliasInAContainerType(type: $type, definition: $definition, sourceFile: $this->shapes->getSchemaSourceFile($className))
@@ -1623,7 +1646,15 @@ final class TypeResolver
             // emit such an override says so in its own words ("Property override conflict").
             if ($parentProperty !== null) {
                 $restated[$property['name']] = true;
-                if ($this->details->narrowerRestatedType($parentProperty['type'], $property['type']) !== null) {
+                $narrower = $this->details->narrowerRestatedType($parentProperty['type'], $property['type']);
+                // Runtime judges the body by the wire schema, which checks both declarations: where the
+                // child's type is another — none satisfies both, or it narrows the parent's, which PHP's
+                // invariant property types refuse in a subclass — the parent's slot holds every body that
+                // passes, and the child declares nothing of its own.
+                if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME && $narrower !== $parentProperty['type']) {
+                    continue;
+                }
+                if ($narrower !== null) {
                     $property = $this->details->mergePropertyRestatement($parentProperty, $property, $className);
                 }
             }

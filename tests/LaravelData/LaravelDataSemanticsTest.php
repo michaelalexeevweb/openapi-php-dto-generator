@@ -209,7 +209,7 @@ final class LaravelDataSemanticsTest extends TestCase
     #[DataProvider('wireShapeProvider')]
     public function testTheInterpreterCanReachTheRawBodyThroughTheRequest(string $json, bool $accepted): void
     {
-        $rejection = LaravelDataContainer::withRequest($json, static function (): ?array {
+        $rejection = LaravelDataContainer::withRequest(json: $json, work: static function (): ?array {
             try {
                 WireShape::from(\Illuminate\Container\Container::getInstance()->make('request'));
 
@@ -263,7 +263,7 @@ final class LaravelDataSemanticsTest extends TestCase
      */
     public function testANestedWithValidatorNeverRuns(): void
     {
-        $errors = LaravelDataContainer::withRequest('{"child":{"v":"x"}}', static function (): array {
+        $errors = LaravelDataContainer::withRequest(json: '{"child":{"v":"x"}}', work: static function (): array {
             try {
                 NestedRoot::from(\Illuminate\Container\Container::getInstance()->make('request'));
 

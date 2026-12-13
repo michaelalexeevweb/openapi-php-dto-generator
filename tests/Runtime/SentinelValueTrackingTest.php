@@ -29,7 +29,7 @@ final class SentinelValueTrackingTest extends TestCase
     public function testOptionalUnsetValueParamNotInRequestWhenAbsent(): void
     {
         // Only 'required' is provided; 'optional' is absent from the request body.
-        $request = new Request([], [], [], [], [], [], json_encode(['required' => 'hello']));
+        $request = new Request(content: json_encode(['required' => 'hello']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, SentinelDto::class);
@@ -42,7 +42,7 @@ final class SentinelValueTrackingTest extends TestCase
 
     public function testOptionalUnsetValueParamInRequestWhenExplicitlyProvided(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'required' => 'hello',
             'optional' => 'world',
         ]));
@@ -57,7 +57,7 @@ final class SentinelValueTrackingTest extends TestCase
     public function testOptionalUnsetValueParamInRequestWhenProvidedAsNull(): void
     {
         // Explicit null in request body with nullable: true — field IS present, value IS null
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'required' => 'hello',
             'optional' => null,
         ]));
@@ -72,7 +72,7 @@ final class SentinelValueTrackingTest extends TestCase
     public function testMultipleOptionalParamsIndependentlyTracked(): void
     {
         // Provide 'a' but not 'b'
-        $request = new Request([], [], [], [], [], [], json_encode(['a' => 1]));
+        $request = new Request(content: json_encode(['a' => 1]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, SentinelMultiDto::class);
@@ -129,6 +129,8 @@ final class SentinelDto
 // Variant where 'optional' is nullable with nullable: true in schema
 final class SentinelNullableDto
 {
+    use JudgedByItsOwnRules;
+
     private bool $requiredProvided = false;
     private bool $optionalProvided = false;
     private ?string $optional;

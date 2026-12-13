@@ -93,7 +93,7 @@ final class BinariesRunFromADistInstallTest extends TestCase
         symlink($checkout . '/vendor/autoload.php', $this->root . '/vendor/autoload.php');
         symlink($checkout . '/vendor/composer', $this->root . '/vendor/composer');
 
-        file_put_contents($package . '/openapi.yaml', <<<'YAML'
+        file_put_contents(filename: $package . '/openapi.yaml', data: <<<'YAML'
             openapi: 3.1.0
             info: { title: T, version: 1.0.0 }
             components:

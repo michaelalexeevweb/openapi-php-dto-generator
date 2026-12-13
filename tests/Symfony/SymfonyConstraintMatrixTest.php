@@ -580,7 +580,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
             $this->markTestSkipped('symfony/validator not installed');
         }
 
-        [$content, $fqcn] = $this->generateSingleFieldDto('PropNames', [
+        [$content, $fqcn] = $this->generateSingleFieldDto(className: 'PropNames', propertySchema: [
             'type' => 'object',
             'additionalProperties' => ['type' => 'integer'],
             'propertyNames' => ['pattern' => '^x-'],
@@ -603,7 +603,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
         }
 
         // Overlapping branches: "abcdef" satisfies both, which `oneOf` forbids and `anyOf` allows.
-        [$content, $fqcn] = $this->generateSingleFieldDto('XorPick', [
+        [$content, $fqcn] = $this->generateSingleFieldDto(className: 'XorPick', propertySchema: [
             'oneOf' => [
                 ['type' => 'string', 'minLength' => 5],
                 ['type' => 'string', 'pattern' => '^a'],
@@ -637,7 +637,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         // integer 10..100 | uuid string — for the integer 5 only the numeric branch is applicable,
         // so the report must name the bound instead of adding "must be of type string" noise.
-        [, $fqcn] = $this->generateSingleFieldDto('TypedXor', [
+        [, $fqcn] = $this->generateSingleFieldDto(className: 'TypedXor', propertySchema: [
             'oneOf' => [
                 ['type' => 'integer', 'minimum' => 10, 'maximum' => 100],
                 ['type' => 'string', 'format' => 'uuid'],
@@ -662,7 +662,7 @@ final class SymfonyConstraintMatrixTest extends TestCase
 
         // A `{type: null}` branch is `Assert\IsNull`. It had no spelling, the whole `AtLeastOneOf`
         // was dropped, and the other branches' keywords with it: `'ab'` passed `minLength: 5`.
-        [$content, $fqcn] = $this->generateSingleFieldDto('NullBranch', [
+        [$content, $fqcn] = $this->generateSingleFieldDto(className: 'NullBranch', propertySchema: [
             'anyOf' => [
                 ['type' => 'string', 'minLength' => 5],
                 ['type' => 'null'],

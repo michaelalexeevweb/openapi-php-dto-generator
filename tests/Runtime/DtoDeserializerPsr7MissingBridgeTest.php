@@ -92,7 +92,7 @@ final class DtoDeserializerPsr7MissingBridgeTest extends TestCase
         // Built rather than `tempnam()`: the probe must end in `.php`, and appending the suffix to a
         // tempnam() path leaves the extensionless file it created behind on every run.
         $this->script = sprintf('%s/psr7bridge-%s.php', sys_get_temp_dir(), bin2hex(random_bytes(8)));
-        file_put_contents($this->script, "<?php\ndeclare(strict_types=1);\n" . $bootstrap . <<<'PHP'
+        file_put_contents(filename: $this->script, data: "<?php\ndeclare(strict_types=1);\n" . $bootstrap . <<<'PHP'
 
             try {
                 new OpenapiPhpDtoGenerator\Service\DtoDeserializerPsr7();

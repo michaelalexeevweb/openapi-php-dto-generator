@@ -6,6 +6,7 @@ namespace OpenapiPhpDtoGenerator\Command\Generation;
 
 use Closure;
 use OpenapiPhpDtoGenerator\Command\Target\Emission\EmitterProfile;
+use OpenapiPhpDtoGenerator\Contract\ValidationMessageTemplatesInterface;
 
 /**
  * What one generation run is asked to do, fixed when the run starts.
@@ -29,6 +30,8 @@ final readonly class GenerationConfig
      * @param array{directory: string, namespace: string}|null $traitsPlacement `--traits-directory`, null: a copy per namespace
      * @param list<string> $extraOutputRoots directories the user chose besides `--directory` and the `--ref` targets
      * @param Closure(string): bool $classExists whether a class or interface is loadable where the output runs
+     * @param ValidationMessageTemplatesInterface|null $messageTemplates `--messages-class`: the words the framework
+     *                                                                  modes' validation trait reports failures with
      */
     public function __construct(
         public string $mode,
@@ -42,6 +45,7 @@ final readonly class GenerationConfig
         public string $generatedDtoInterfaceImportFqcn,
         public string $unsetValueImportFqcn,
         public Closure $classExists,
+        public ?ValidationMessageTemplatesInterface $messageTemplates = null,
     ) {
     }
 }

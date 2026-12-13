@@ -60,13 +60,13 @@ final class FastHydratorLocalNamesTest extends TestCase
         $this->assertStringContainsString(needle: 'function hydrateFast(', haystack: (string)file_get_contents($this->root . '/Probe.php'));
 
         $dto = (new DtoDeserializer())->deserialize(
-            Request::create(
+            request: Request::create(
                 uri: '/',
                 method: 'POST',
                 server: ['CONTENT_TYPE' => 'application/json'],
                 content: '{"data":"a","cast":1,"errors":["e"],"dto":true,"x":2,"xGiven":3}',
             ),
-            Probe::class,
+            dtoClass: Probe::class,
         );
 
         $this->assertSame('a', $dto->getData());

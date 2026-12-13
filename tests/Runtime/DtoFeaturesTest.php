@@ -545,7 +545,7 @@ final class DtoFeaturesTest extends TestCase
         $request = $this->jsonRequest(['dateField' => '']);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('got empty string');
+        $this->expectExceptionMessage('param "dateField" must match format date.');
 
         $this->deserializer->deserialize($request, DateDeserializeDto::class);
     }
@@ -638,6 +638,8 @@ final class DtoFeaturesTest extends TestCase
  */
 final class NumericConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public int $amount,
         public int $multiplier,
@@ -678,6 +680,8 @@ final class NumericConstraintsDto
  */
 final class StringConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $username,
         public string $code,
@@ -703,6 +707,8 @@ final class StringConstraintsDto
 
 final class EmailFormatDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $email,
     ) {
@@ -719,6 +725,8 @@ final class EmailFormatDto
 
 final class UuidFormatDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $uuid,
     ) {
@@ -735,6 +743,8 @@ final class UuidFormatDto
 
 final class DateFormatDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $dateStr,
     ) {
@@ -751,6 +761,8 @@ final class DateFormatDto
 
 final class DateTimeFormatDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $dateTimeStr,
     ) {
@@ -772,6 +784,8 @@ final class DateTimeFormatDto
  */
 final class ArrayConstraintsDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string> $tags */
     public function __construct(
         public array $tags,
@@ -914,6 +928,8 @@ final class QueryEnumArrayDto
 
 final class QueryUuidArrayDto
 {
+    use JudgedByItsOwnRules;
+
     /** @var array<string> */
     private array $tokens;
 
@@ -1064,6 +1080,8 @@ final class TrackableQueryDto
  */
 final class DateDeserializeDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public DateTimeImmutable $dateField,
     ) {
@@ -1085,6 +1103,8 @@ final class DateDeserializeDto
  */
 final class DateTimeDeserializeDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public DateTimeImmutable $createdAt,
     ) {
@@ -1111,6 +1131,8 @@ final class FileUploadDto
 
 final class ManualPresenceDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     private bool $primaryProvided = false;
     private bool $secondaryProvided = false;
 

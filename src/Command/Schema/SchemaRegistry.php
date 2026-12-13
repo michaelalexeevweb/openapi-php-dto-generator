@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Schema;
 
+use Closure;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use RuntimeException;
 
@@ -30,26 +32,6 @@ use RuntimeException;
  */
 final class SchemaRegistry
 {
-    /**
-     * Keywords that describe an object's KEYS. Beside them an untyped schema is still generated as an
-     * object DTO — the OpenAPI convention `shapesAnObject()` keeps.
-     *
-     * @var list<string>
-     */
-    private const array KEY_DESCRIBING_KEYWORDS = [
-        'properties',
-        'patternProperties',
-        'additionalProperties',
-        'unevaluatedProperties',
-        'propertyNames',
-        'required',
-        'minProperties',
-        'maxProperties',
-        'dependentRequired',
-        'dependentSchemas',
-        'discriminator',
-    ];
-
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -82,7 +64,7 @@ final class SchemaRegistry
                 if (!SchemaBranches::isAnnotatedReference($this->schemaClassifier, $branch)) {
                     continue;
                 }
-                if ($this->arrayAliasAllowsNull($branch['$ref']) || $this->schemaClassifier->componentAdmitsNull($this->localComponentDefinition($branch['$ref']) ?? [])) {
+                if ($this->schemaClassifier->referenceAdmitsNull($branch['$ref'])) {
                     return true;
                 }
             }
@@ -227,6 +209,14 @@ final class SchemaRegistry
             return false;
         }
         foreach ($branches as $branch) {
+            // A `true` branch admits every value: the union is a loose value, whatever else it lists. A
+            // `false` branch admits none and adds nothing.
+            if ($branch === true) {
+                return true;
+            }
+        }
+        $branches = array_values(array_filter($branches, static fn(mixed $branch): bool => $branch !== false));
+        foreach ($branches as $branch) {
             if (!is_array($branch)) {
                 return false;
             }
@@ -243,7 +233,7 @@ final class SchemaRegistry
                 return true;
             }
             /** @var array<string, mixed> $branch */
-            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch) || ($branch['type'] ?? null) === ['null']) {
+            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch)) {
                 continue;
             }
             // An object the union holds as the decoded array — no properties of its own, only keys it
@@ -454,55 +444,68 @@ final class SchemaRegistry
      * is; a reference this method cannot follow (another document, a cycle past the depth cap) keeps
      * the class it always had.
      */
-    public function shapesAnObject(mixed $schema, int $depth = 0): bool
+    public function shapesAnObject(mixed $schema, int $depth = 0, bool $convention = true): bool
     {
-        if (!is_array($schema)) {
+        if (!is_array($schema) || array_key_exists('enum', $schema) || array_key_exists('const', $schema)) {
             return false;
         }
-        if ($depth > DocumentLoader::SHAPE_PROBE_DEPTH) {
-            return true;
-        }
+        $kinds = SchemaKinds::admitted(schema: $schema, target: $this->kindTarget(), depth: $depth, convention: $convention);
 
-        $type = $schema['type'] ?? null;
-        if ($type !== null) {
-            $types = is_array($type) ? array_values(array_diff($type, ['null'])) : [$type];
+        return array_values(array_diff($kinds, ['null'])) === ['object'];
+    }
 
-            return $types !== [] && array_diff($types, ['object']) === [];
-        }
+    /**
+     * The JSON types a schema admits a value of ({@see SchemaKinds::admitted()}), its references read
+     * through the run's registry: a component of another document by the pointer its class is registered
+     * under — taken for an object, an ENUM of another document in an `allOf` became the parent of a class
+     * that could never extend it. A reference that names no registered schema keeps the class it names.
+     *
+     * @return list<string>
+     */
+    public function admittedKinds(mixed $schema, int $depth = 0): array
+    {
+        return SchemaKinds::admitted(schema: $schema, target: $this->kindTarget(), depth: $depth);
+    }
 
-        foreach (self::KEY_DESCRIBING_KEYWORDS as $keyword) {
-            if (array_key_exists($keyword, $schema)) {
-                return true;
-            }
-        }
+    /**
+     * Whether the node itself is an object by the OpenAPI convention alone ({@see SchemaKinds::isObjectByConvention()}).
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    public function isObjectByConvention(array $schema): bool
+    {
+        return SchemaKinds::isObjectByConvention(schema: $schema, target: $this->kindTarget());
+    }
 
-        foreach (['allOf', 'oneOf', 'anyOf'] as $applicator) {
-            foreach (is_array($schema[$applicator] ?? null) ? $schema[$applicator] : [] as $branch) {
-                if ($this->shapesAnObject(schema: $branch, depth: $depth + 1)) {
-                    return true;
-                }
-            }
-        }
+    /**
+     * The schema a `$ref` names, for {@see SchemaKinds} and {@see NullStance} to follow.
+     *
+     * @return Closure(string): (array<array-key, mixed>|null)
+     */
+    public function kindTargetClosure(): Closure
+    {
+        return $this->kindTarget();
+    }
 
-        $ref = $schema['$ref'] ?? null;
-        if (!is_string($ref)) {
-            return false;
-        }
+    /**
+     * @return Closure(string): (array<array-key, mixed>|null)
+     */
+    private function kindTarget(): Closure
+    {
         $prefix = '#/components/schemas/';
-        // A component of another document is read by the pointer its class is registered under: taken
-        // for an object, an ENUM of another document in an `allOf` became the parent of a class that
-        // could never extend it.
-        $ref = $this->componentPointer($ref);
-        if ($ref === null) {
-            return true;
-        }
-        $className = SchemaNames::schemaClassName(substr($ref, strlen($prefix)));
-        if (array_key_exists($className, $this->run->enumSchemas)) {
-            return false;
-        }
-        $target = $this->run->dtoSchemas[$className] ?? null;
 
-        return !is_array($target) || $this->shapesAnObject(schema: $target, depth: $depth + 1);
+        return function (string $ref) use ($prefix): ?array {
+            $pointer = $this->componentPointer($ref);
+            if ($pointer === null) {
+                return null;
+            }
+            $className = SchemaNames::schemaClassName(substr($pointer, strlen($prefix)));
+            $target = array_key_exists($className, $this->run->enumSchemas)
+                ? ($this->run->rawSchemasByClass[$className] ?? $this->run->enumSchemas[$className])
+                : ($this->run->dtoSchemas[$className] ?? null);
+
+            return is_array($target) ? $target : null;
+        };
     }
 
     /**
@@ -520,16 +523,32 @@ final class SchemaRegistry
      * `{}` is `mixed`. It used to keep an empty final class, which held no scalar and lost every key of
      * an object (symfony wrote `3` back as `[]`, yii3 died calling a method the class did not have).
      *
-     * Kept a class: a union, an enum, and anything `shapesAnObject()` recognises.
+     * Kept a class: a union, an enum that becomes a PHP enum, and anything `shapesAnObject()` recognises.
+     * An `enum` no PHP enum can hold — `[6, "foo", [], true, {"foo": 12}]` — is a value like any other:
+     * kept a class, it was written as an EMPTY one, which refused the `6` it lists and took any object.
      *
      * @param array<string, mixed> $schema
      */
     public function isUntypedValueSchema(array $schema): bool
     {
         return !array_key_exists('type', $schema)
-            && !array_key_exists('enum', $schema)
+            && (!array_key_exists('enum', $schema) || !$this->enums->isEnumSchema($schema))
             && !$this->shapes->rendersAsUnion($schema)
             && !$this->shapesAnObject($schema);
+    }
+
+    /**
+     * Whether a class is written for the schema registered under `$className`: an alias of another component,
+     * of a list or of a scalar is a value its references resolve to, and gets no class of its own.
+     */
+    public function writesAClass(string $className): bool
+    {
+        $schema = $this->run->dtoSchemas[$className] ?? null;
+
+        return is_array($schema)
+            && !$this->isAliasComponent($schema)
+            && !$this->isArrayAliasComponent($schema)
+            && !$this->isScalarAliasSchema($schema);
     }
 
     /**
@@ -548,6 +567,16 @@ final class SchemaRegistry
             || $this->isMixedValueUnionSchema($schema)
         ) {
             return true;
+        }
+
+        // A schema that admits a value other than an object is a value, never a class — whatever object
+        // keyword it carries in a `not`, an `if` or one member of a union (`admittedKinds()`): a union
+        // interface is implemented by classes only. An enum class keeps its own reading.
+        if (!$this->enums->isEnumSchema($schema)) {
+            $kinds = array_values(array_diff($this->admittedKinds($schema), ['null']));
+            if ($kinds !== [] && $kinds !== ['object'] && $kinds !== ['array']) {
+                return true;
+            }
         }
 
         // `null` is a scalar too: a component `{type: null}` was materialized as an empty DTO, and a
@@ -570,13 +599,34 @@ final class SchemaRegistry
             return false;
         }
 
+        // A scalar `type` is what the value is, whatever a composition beside it adds: `{type: string,
+        // anyOf: [{maxLength: 2}, {minLength: 4}]}` is a string, judged by the whole schema. Written as a
+        // class, the string it admits could not be built. Only an applicator that could name an object
+        // (`$ref`, a branch with `properties` or `type: object`) keeps the old reading.
         foreach (SchemaShapes::OBJECT_SHAPING_KEYWORDS as $keyword) {
-            if (array_key_exists($keyword, $schema)) {
+            if (array_key_exists($keyword, $schema) && !$this->composesOnlyScalarConstraints(keyword: $keyword, value: $schema[$keyword])) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * Whether a composition keyword beside a scalar `type` only constrains that scalar further: its
+     * subschemas carry no `$ref`, no `properties` and no object `type` anywhere.
+     */
+    private function composesOnlyScalarConstraints(string $keyword, mixed $value): bool
+    {
+        if (!in_array($keyword, ['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'], true)) {
+            return false;
+        }
+        $encoded = (string)json_encode($value);
+
+        return !str_contains($encoded, '"$ref"')
+            && !str_contains($encoded, '"properties"')
+            && !str_contains($encoded, '"discriminator"')
+            && preg_match('/"type":(?:"(?:object|array)"|\[[^\]]*"(?:object|array)")/', $encoded) !== 1;
     }
 
     /**
@@ -828,6 +878,11 @@ final class SchemaRegistry
 
         try {
             $resolved = $this->documents->resolveExternalSchemaPointer($ref, $sourceFile ?? $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+            $schemaName = $resolved === null ? null : SchemaNames::externalPointerSchemaName($resolved[1]);
+            if ($resolved === null || $schemaName === null) {
+                return null;
+            }
+            $this->registerExternalSchema(externalFile: $resolved[0], schemaName: $schemaName);
         } catch (RuntimeException $exception) {
             if ($sourceFile !== null) {
                 throw $exception;
@@ -835,11 +890,6 @@ final class SchemaRegistry
 
             return null;
         }
-        $schemaName = $resolved === null ? null : SchemaNames::externalPointerSchemaName($resolved[1]);
-        if ($resolved === null || $schemaName === null) {
-            return null;
-        }
-        $this->registerExternalSchema(externalFile: $resolved[0], schemaName: $schemaName);
 
         return $resolved[1];
     }
@@ -848,14 +898,26 @@ final class SchemaRegistry
      * The `#/components/schemas/X` pointer a reference names its component by: a local one as written,
      * one into another document's components as the pointer its class is registered under
      * (`registeredComponentPointer()`); null when it names no component.
+     *
+     * A component the run has registered is read by its name, class names being one namespace across
+     * the documents of a run. The reader does not know the file the reference is written in: a relative
+     * `person.yml#/…` written in `common/contact.yml` resolved against the root document named a file
+     * that does not define it, and stopped generation.
      */
     private function componentPointer(string $ref): ?string
     {
-        if (str_starts_with($ref, '#/components/schemas/')) {
+        $prefix = '#/components/schemas/';
+        if (str_starts_with($ref, $prefix)) {
             return $ref;
         }
-        if (!str_contains($ref, '#/components/schemas/')) {
+        $at = strpos($ref, $prefix);
+        if ($at === false) {
             return null;
+        }
+        $schemaName = SchemaNames::externalPointerSchemaName(substr($ref, $at));
+        $className = $schemaName === null ? null : SchemaNames::schemaClassName($schemaName);
+        if ($className !== null && (array_key_exists($className, $this->run->dtoSchemas) || array_key_exists($className, $this->run->enumSchemas))) {
+            return $prefix . $schemaName;
         }
 
         return $this->registeredComponentPointer($ref);
@@ -976,6 +1038,60 @@ final class SchemaRegistry
     }
 
     /**
+     * Registers a class the generator NAMES itself — an inline object below a property, the item class of
+     * a list, a merged `allOf` — under `$className`, or under the first of `$className`2, 3, … that is
+     * free or already holds the same schema, and returns the name it used. Two different schemas reach one
+     * synthesized name where the document gives them no names of their own: two array members of one
+     * union, each with inline object items (`<Owner><Property>Item`), or two `allOf` members declaring
+     * one property as different inline objects. Generation stopped on the collision.
+     *
+     * @param array<string, mixed> $schemaDefinition
+     */
+    public function registerSynthesizedSchema(string $className, array $schemaDefinition, ?string $sourceFile): string
+    {
+        $stored = $this->storedForm(schemaDefinition: $schemaDefinition, sourceFile: $sourceFile);
+        $isEnum = $this->enums->isEnumSchema($schemaDefinition);
+        $candidate = $className;
+        $suffix = 1;
+        // A name another document holds is taken too, however alike the schemas: a class belongs to one
+        // document (`registerSchema()` stops on a second one).
+        while (
+            array_key_exists($candidate, $this->run->dtoSchemas) && $this->run->dtoSchemas[$candidate] !== $stored
+            || array_key_exists($candidate, $this->run->enumSchemas) && !$isEnum
+            || array_key_exists($candidate, $this->run->schemaSourceFiles) && $this->run->schemaSourceFiles[$candidate] !== $sourceFile
+            || array_key_exists($candidate, $this->run->enumSourceFiles) && $this->run->enumSourceFiles[$candidate] !== $sourceFile
+        ) {
+            $suffix++;
+            $candidate = $className . $suffix;
+        }
+        $this->registerSchema(className: $candidate, schemaDefinition: $schemaDefinition, sourceFile: $sourceFile);
+
+        return $candidate;
+    }
+
+    /**
+     * The schema as `registerSchema()` stores it, to compare a new one with what a name already holds.
+     *
+     * @param array<string, mixed> $schemaDefinition
+     * @return array<string, mixed>
+     */
+    private function storedForm(array $schemaDefinition, ?string $sourceFile): array
+    {
+        $schemaDefinition = $this->withLaravelDataPropertiesHeld($schemaDefinition);
+        if (($schemaDefinition['nullable'] ?? null) === true && is_array($schemaDefinition['type'] ?? null) && in_array('null', $schemaDefinition['type'], true)) {
+            $schemaDefinition = array_diff_key($schemaDefinition, ['nullable' => true]);
+        }
+        if ($this->run->allOfUnionsHoisted) {
+            $schemaDefinition = $this->withUnionMembersOfAllOfHoisted(schema: $schemaDefinition, sourceFile: $sourceFile);
+        }
+        if ($this->run->referencesNormalized) {
+            $schemaDefinition = $this->withNormalizedReferences($schemaDefinition, $sourceFile);
+        }
+
+        return $schemaDefinition;
+    }
+
+    /**
      * @param array<string, mixed> $schemaDefinition
      * @param string|null $componentName the schema's name in its document, for a component; null for a
      *                                   schema met inline, which has none
@@ -984,6 +1100,12 @@ final class SchemaRegistry
     {
         $this->run->assertRegistryTakes($className);
         $schemaDefinition = $this->withLaravelDataPropertiesHeld($schemaDefinition);
+        // One spelling of "admits null": a `nullable: true` beside a `type` that lists `null` says nothing
+        // more. Reached once with it (a reference whose target admits null is marked so at the property) and
+        // once without, one class was two schemas and generation stopped on a name collision.
+        if (($schemaDefinition['nullable'] ?? null) === true && is_array($schemaDefinition['type'] ?? null) && in_array('null', $schemaDefinition['type'], true)) {
+            $schemaDefinition = array_diff_key($schemaDefinition, ['nullable' => true]);
+        }
         $namespace = $this->placement->resolveNamespaceForSourceFile($sourceFile);
         $outputDirectory = $this->placement->resolveOutputDirectoryForSourceFile($sourceFile);
         if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
@@ -1224,9 +1346,20 @@ final class SchemaRegistry
             }
             $rest = [];
             foreach ($schema as $keyword => $value) {
-                if ($keyword !== $unionKey) {
-                    $rest[$keyword] = $value;
+                if ($keyword === $unionKey) {
+                    continue;
                 }
+                // `nullable` beside the reference scopes everything beside it: an asserting keyword there —
+                // `{anyOf: [{$ref: Count}, {type: null}], type: integer}`, where `type` refuses the null — would
+                // be read as "or null" too, and null was accepted. Such a union stays as written.
+                if (
+                    !in_array($keyword, SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, true)
+                    && !in_array($keyword, SchemaBranches::NON_ASSERTING_KEYWORDS, true)
+                    && !str_starts_with($keyword, 'x-')
+                ) {
+                    return $schema;
+                }
+                $rest[$keyword] = $value;
             }
 
             return ['$ref' => $ref, 'nullable' => true] + $rest;
@@ -1475,6 +1608,11 @@ final class SchemaRegistry
         if (count($keywords) !== 1 || !array_is_list($member[$keywords[0]]) || $member[$keywords[0]] === []) {
             return null;
         }
+        // An `unevaluated*` beside the union reads what the union evaluated: moved apart, it was left a
+        // member of its own that evaluates nothing and refused every key.
+        if (array_key_exists('unevaluatedProperties', $member) || array_key_exists('unevaluatedItems', $member)) {
+            return null;
+        }
         foreach ($member[$keywords[0]] as $branch) {
             if (!is_array($branch) || !$this->shapesAnObject($branch)) {
                 return null;
@@ -1669,6 +1807,11 @@ final class SchemaRegistry
                 && array_is_list($inner)
                 && !array_key_exists('unevaluatedProperties', $fragment)
                 && !array_key_exists('unevaluatedItems', $fragment)
+                // `{allOf: [{$ref: X}], nullable: true}` is "X, or null" (the 3.0 idiom, README.validation):
+                // its `nullable` scopes the wrapper. Spliced, it became the fragment `{nullable: true}` beside
+                // X — "X and anything" — and the null both sides of the outer `allOf` admit was refused.
+                && !array_key_exists('nullable', $fragment)
+                && !array_key_exists(SchemaNormalizer::HONOURED_NULLABLE, $fragment)
             ) {
                 $own = [];
                 foreach ($fragment as $keyword => $value) {

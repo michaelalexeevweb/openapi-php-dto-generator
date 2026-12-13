@@ -15,6 +15,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Target\Emission\Syntax;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use RuntimeException;
@@ -68,6 +69,12 @@ final class SchemaInterpreterRenderer
      * the one cut down to a single schema did.
      */
     private bool $interpreterRendersEveryBranch = false;
+
+    /**
+     * Set while the wire validator of symfony and yii3 is rendered (`renderWireValidatorFile()`):
+     * the walk then reads `x-php-schema-of` like the Laravel modes' does, over a body as the client sent it.
+     */
+    private bool $interpreterRendersWireTrait = false;
 
     /**
      * The generated traits the class being rendered `use`s, by name, see `recordingTraitUses()`. The
@@ -359,7 +366,8 @@ PHP;
             namespace: $namespace,
             traitName: $this->interpreterTraitName(),
             purpose: $purpose,
-            body: "    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;\n\n" . $methods . "\n\n" . <<<'PHP'
+            body: "    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;\n\n" . $methods . "\n\n"
+                . (new MessageCatalog($this->config->messageTemplates))->traitSection() . "\n\n" . <<<'PHP'
     /**
      * A class the schema names relative to the DTO, fully qualified in the DTO's namespace — not the
      * trait's, which DTOs of every namespace may share (`--traits-directory`).
@@ -378,37 +386,307 @@ PHP,
     }
 
     /**
-     * A generated trait file — the validation trait or the wire-format one. Same contract for both: the
-     * bytes depend on the mode and the PHP target alone, it holds no state, and each DTO that `use`s it
-     * passes its own constants in.
+     * The generated class a symfony- or yii3-mode DTO judges its JSON body with, as sent, before the framework
+     * builds it. A class, not a trait: its walk is a hundred methods, which a trait would copy into every DTO.
      */
-    public function renderGeneratedTraitFile(string $namespace, string $traitName, string $purpose, string $body): string
+    public const string WIRE_VALIDATOR_NAME = 'OpenApiWireValidator';
+
+    /**
+     * A JSON body class's half of the wire check: its schema, `OPENAPI_WIRE_SCHEMA`, and `validateOpenApiBody()`,
+     * which hands both to the namespace's `OpenApiWireValidator` — recorded for the class being rendered, so
+     * the validator is written beside it (or once into `--traits-directory`).
+     *
+     * A class no operation takes as its JSON request body — a nested object, a response — keeps the constant
+     * alone: another schema names it there (`x-php-schema-of`), and nothing judges it as a body.
+     *
+     * @param array<string, mixed>|bool $wireSchema
+     */
+    public function wireValidationMembers(array|bool $wireSchema, bool $isRequestBody): string
+    {
+        $wireLiteral = is_array($wireSchema)
+            ? $this->renderPhpArrayLiteral($this->expandBooleanSubschemasForInterpreter($wireSchema), 1)
+            : ($wireSchema ? 'true' : 'false');
+        $validator = $this->config->traitsPlacement === null
+            ? self::WIRE_VALIDATOR_NAME
+            : '\\' . $this->config->traitsPlacement['namespace'] . '\\' . self::WIRE_VALIDATOR_NAME;
+
+        $constant = "    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
+            . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
+            . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ';';
+        if (!$isRequestBody) {
+            return $constant;
+        }
+        $this->renderedClassTraits[self::WIRE_VALIDATOR_NAME] = true;
+
+        return $constant . "\n\n"
+            . "    /**\n     * The failures of a JSON request body, as the client sent it, against `OPENAPI_WIRE_SCHEMA` — the check\n"
+            . "     * to run BEFORE the framework builds this class (README: \"Judging the body as the client sent it\").\n"
+            . "     * `[]` when the body is valid; a body that is no JSON at all is left to the framework.\n     *\n"
+            . "     * @return list<array{path: list<int|string>, message: string, code: string}> `path` is the keys down to\n"
+            . "     *         the value at fault (`[]` for the body as a whole), `code` the failure's (`type`, `required`, …)\n     */\n"
+            . "    public static function validateOpenApiBody(string \$json): array\n    {\n"
+            . '        return ' . $validator . "::validate(self::class, \$json);\n    }";
+    }
+
+    /**
+     * The one warning of a symfony or yii3 run whose JSON request bodies use a keyword that counts or names
+     * the keys the client sent: the framework builds the DTO before any constraint runs and drops what the
+     * class does not declare, so only the wire-validation recipe, run first, judges those keywords.
+     *
+     * @param array<string, list<string>> $keywordsByClass see `WireSchema::keyKeywordsOfJsonBodies()`
+     * @param string $buildsFirst what builds the DTO first (`#[MapRequestPayload]`, the hydrator)
+     * @param string $recipe where the recipe is (`README.symfony.md, "Judging the body as the client sent it"`)
+     * @return list<string>
+     */
+    public function wireRecipeWarnings(array $keywordsByClass, string $buildsFirst, string $recipe): array
+    {
+        if ($keywordsByClass === []) {
+            return [];
+        }
+        $named = [];
+        foreach (array_slice($keywordsByClass, 0, 5, true) as $className => $keywords) {
+            $named[] = sprintf('%s (%s)', $className, implode(', ', $keywords));
+        }
+        $more = count($keywordsByClass) > 5 ? sprintf(' and %d more', count($keywordsByClass) - 5) : '';
+
+        return [sprintf(
+            'Request bodies %s%s use keywords that judge the keys the client sent, which %s drops before any '
+            . 'constraint runs: they are not enforced unless each body is judged first by the generated '
+            . 'validateOpenApiBody() (%s).',
+            implode(', ', $named),
+            $more,
+            $buildsFirst,
+            $recipe,
+        )];
+    }
+
+    /**
+     * Whether the walk being rendered reads a wire schema (`x-php-schema-of`): the two Laravel modes'
+     * validation trait, and the wire validator of symfony and yii3.
+     */
+    private function walkReadsWireSchemas(): bool
+    {
+        return $this->interpreterRendersWireTrait
+            || in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true);
+    }
+
+    /**
+     * The emitted interpreter in static form — the two Laravel modes' validation trait, and the wire-validation
+     * trait. Safe because the emitted code is pure: every method takes what it needs as arguments and reads
+     * only `self::`-scoped constants. The sole instance-bound helper, `toOpenApiValidationPayload()`, is not
+     * emitted for a payload that is already an array (`payloadIsHydratedObject: false`).
+     */
+    public function staticForm(string $code): string
+    {
+        return str_replace(
+            search: ['    private function ', '$this->'],
+            replace: ['    private static function ', 'self::'],
+            subject: $code,
+        );
+    }
+
+    /**
+     * The wire validator of symfony and yii3 (one file, the same bytes for both): the interpreter in static form
+     * over a body as the client sent it, behind one method, `validate()`, which a DTO's `validateOpenApiBody()`
+     * calls with its own class.
+     */
+    public function renderWireValidatorFile(string $namespace): string
+    {
+        $this->interpreterRendersWireTrait = true;
+        try {
+            $walk = $this->renderEveryInterpreterBranch(
+                // The body as sent: an enum or a date is still the string the client wrote.
+                valueKinds: ['enum' => false, 'temporal' => false],
+                payloadIsHydratedObject: false,
+                // A wire schema names a recursive class by `x-php-schema-of`, never by a stored copy.
+                resolvesRecursiveRefs: false,
+                judgesUnionsAroundNestedDtos: true,
+                readsDateTimeLeniently: false,
+                readsRawJsonShapes: true,
+            );
+        } finally {
+            $this->interpreterRendersWireTrait = false;
+        }
+        $entry = <<<'PHP'
+    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
+
+    /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `validate()`. */
+    private static bool $openApiJsonShapesKnown = false;
+
+    /**
+     * `[]` is the JSON array it was, never the empty object a PHP client may have meant — the body is judged
+     * as sent, as the runtime deserializer judges it. Read by the walk; the Laravel modes declare no such constant.
+     */
+    private const bool OPENAPI_EMPTY_ARRAY_IS_A_LIST = true;
+
+    /** The DTO whose body is being judged: a class its schema names without a namespace is in its namespace. */
+    private static string $openApiRootClass = '';
+
+    /**
+     * @internal called by a generated DTO's `validateOpenApiBody()`
+     *
+     * @param class-string $dtoClass the DTO whose `OPENAPI_WIRE_SCHEMA` judges the body
+     * @return list<array{path: list<int|string>, message: string, code: string}>
+     */
+    public static function validate(string $dtoClass, string $json): array
+    {
+        try {
+            $body = json_decode($json, false, 512, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [];
+        }
+        /** @var array<string, mixed>|bool $schema */
+        $schema = constant($dtoClass . '::OPENAPI_WIRE_SCHEMA');
+        self::$openApiJsonShapesKnown = true;
+        self::$openApiRootClass = $dtoClass;
+        try {
+            $errors = match (true) {
+                is_array($schema) => self::validateOpenApiNode($body, $schema, 'payload', 0),
+                $schema => [],
+                default => ['payload must not be present'],
+            };
+        } finally {
+            self::$openApiJsonShapesKnown = false;
+            self::$openApiRootClass = '';
+        }
+
+        return array_map(
+            callback: static function (string $error) use ($body): array {
+                $violation = self::openApiViolation($error);
+
+                return ['path' => self::openApiWirePath(error: $error, body: $body), 'message' => $violation['message'], 'code' => $violation['code']];
+            },
+            array: array_values($errors),
+        );
+    }
+PHP;
+        $helpers = <<<'PHP'
+    /** A class a wire schema names, fully qualified in the namespace of the DTO being judged. */
+    private static function openApiClassName(string $class): string
+    {
+        if (str_contains($class, '\\')) {
+            return ltrim($class, '\\');
+        }
+        $separator = strrpos(self::$openApiRootClass, '\\');
+
+        return $separator === false ? $class : substr(self::$openApiRootClass, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The keys down to the value a failure names: `field "roles"[0] …` is `['roles', 0]`, `field "f".radius …`
+     * `['f', 'radius']`, a key the object should not have sent is that key's own path, the body as a whole `[]`.
+     * The sentence quotes the names as they are, so a name holding a dot, a space or a quote is read off the
+     * body itself: the longest key of the object at hand the sentence goes on with.
+     *
+     * @return list<int|string>
+     */
+    private static function openApiWirePath(string $error, mixed $body): array
+    {
+        $path = [];
+        $rest = str_starts_with($error, 'field "') ? substr($error, strlen('field "')) : null;
+        $first = $rest === null ? null : self::openApiLongestKeyAhead(node: $body, rest: $rest, ends: ['"']);
+        if ($rest !== null && $first === null && preg_match('/^(.+)" is required\.?$/s', $rest, $missing) === 1) {
+            $path[] = $missing[1];
+        }
+        if ($rest !== null && $first !== null) {
+            $path[] = $first;
+            $node = $body instanceof \stdClass ? $body->{$first} : null;
+            $rest = substr($rest, strlen($first) + 1);
+            while (true) {
+                if (preg_match('/^\[(\d+)\]/', $rest, $index) === 1) {
+                    $path[] = (int)$index[1];
+                    $node = is_array($node) ? ($node[(int)$index[1]] ?? null) : null;
+                    $rest = substr($rest, strlen($index[0]));
+
+                    continue;
+                }
+                $key = str_starts_with($rest, '.') ? self::openApiLongestKeyAhead(node: $node, rest: substr($rest, 1), ends: ['', '.', '[', ' ']) : null;
+                if ($key === null) {
+                    // A key the object lacks — `field "f".x is required.` — is named up to the sentence.
+                    if (preg_match('/^\.(.+) is required\.?$/s', $rest, $missing) === 1) {
+                        $path[] = $missing[1];
+                    }
+                    break;
+                }
+                $path[] = $key;
+                $node = $node instanceof \stdClass ? $node->{$key} : null;
+                $rest = substr($rest, strlen($key) + 1);
+            }
+        }
+        if (preg_match('/ has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $extra) === 1) {
+            $path[] = $extra[1];
+        }
+
+        return $path;
+    }
+
+    /**
+     * The longest key of the JSON object `$node` that `$rest` starts with, followed by one of `$ends`.
+     *
+     * @param list<string> $ends
+     */
+    private static function openApiLongestKeyAhead(mixed $node, string $rest, array $ends): ?string
+    {
+        $found = null;
+        foreach ($node instanceof \stdClass ? array_keys(get_object_vars($node)) : [] as $key) {
+            $key = (string)$key;
+            if (str_starts_with($rest, $key) && in_array(substr($rest, strlen($key), 1), $ends, true) && ($found === null || strlen($key) > strlen($found))) {
+                $found = $key;
+            }
+        }
+
+        return $found;
+    }
+PHP;
+
+        return $this->renderGeneratedTraitFile(
+            namespace: $namespace,
+            traitName: self::WIRE_VALIDATOR_NAME,
+            purpose: ' * The wire validator of the symfony- and yii3-mode DTOs: a JSON body, as the client sent it, judged'
+                . "\n * against the DTO's `OPENAPI_WIRE_SCHEMA` — what the DTO's `validateOpenApiBody()` asks, the check"
+                . "\n * to run before the framework builds the DTO (README recipe).",
+            body: $entry . "\n\n" . $this->staticForm($walk) . "\n\n"
+                . (new MessageCatalog($this->config->messageTemplates))->traitSection() . "\n\n" . $helpers,
+            declaration: 'final class',
+        );
+    }
+
+    /**
+     * A generated trait file — the validation trait or the wire-format one — or the wire validator class
+     * (`declaration: 'final class'`). Same contract for all: the bytes depend on the mode and the PHP target
+     * alone, it holds no schema, and each DTO passes its own constants in.
+     */
+    public function renderGeneratedTraitFile(string $namespace, string $traitName, string $purpose, string $body, string $declaration = 'trait'): string
     {
         $namespaceLine = trim($namespace, '\\') === '' ? '' : 'namespace ' . trim($namespace, '\\') . ";\n\n";
+        $what = $declaration === 'trait' ? 'trait' : 'class';
+        $howUsed = $declaration === 'trait'
+            ? "It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written\n * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run."
+            : "It holds no schema: each DTO that calls it passes its own class in. It is written next to the DTOs\n * that need it, or once into `--traits-directory`: the same bytes from every run.";
         $content = <<<PHP
 <?php
 
 declare(strict_types=1);
 
 {$namespaceLine}/**
- * NOTE: This trait is auto-generated from an OpenAPI schema.
+ * NOTE: This {$what} is auto-generated from an OpenAPI schema.
  * Do not edit this file manually.
  *
 {$purpose}
  *
- * It holds no state and no schema: each DTO that `use`s it passes its own constants in. It is written
- * next to the DTOs that need it, or once into `--traits-directory`: the same bytes from every run.
+ * {$howUsed}
  */
-trait {$traitName}
+{$declaration} {$traitName}
 {
 {$body}
 }
 
 PHP;
 
+        // The sentences are `ValidationError`'s own, written in as text: the trait depends on nothing.
         return GlobalFunctionImports::apply(
             php: QualifiedNameImports::apply(
-                php: PhpEmission::normalizeEmittedBlankLines($content),
+                php: PhpEmission::normalizeEmittedBlankLines(ValidationError::inline($content)),
                 reservedShortNames: [],
             ),
         );
@@ -500,8 +778,6 @@ PHP;
         $usedContentEncodings = array_map('strtolower', $this->collectSchemaKeywordStrings($constraints, 'contentEncoding'));
         $usedNumericFormats = array_values(array_intersect($usedFormats, self::OPENAPI_NUMERIC_FORMATS));
         $needsNumericFormatValidation = $usedNumericFormats !== [];
-        $hasMinContains = $this->schemaUsesKeyword($constraints, 'minContains');
-        $hasMaxContains = $this->schemaUsesKeyword($constraints, 'maxContains');
         $needsCollectionCountValidation = $hasMinItems || $hasMaxItems || $hasUniqueItems || $hasMinProperties || $hasMaxProperties;
         $needsValueNormalization = $hasConst
             || $hasEnum
@@ -588,6 +864,9 @@ PHP;
             );
         };
 
+        // The value a union nothing matched is described by: an enum case as the scalar it holds.
+        $mismatchValue = $canHoldEnum ? '$value instanceof \BackedEnum ? $value->value : $value' : '$value';
+
         $sections = [];
 
         // A self-referential schema is stored once and pointed at. Resolved here, at the single entry
@@ -604,6 +883,220 @@ PHP;
         }
 PHP
             : '';
+        // A wire schema's reference to a generated class (`x-php-schema-of`, 5.0): that class's own wire
+        // schema, read off its constant, as one more `allOf` member — what the reference says joins what
+        // stands beside it, and an `unevaluated*` beside it sees what it evaluated. The two Laravel modes
+        // judge a body by it, and so does the wire validator of symfony and yii3.
+        if ($this->walkReadsWireSchemas()) {
+            $resolveRecursiveRef .= <<<'PHP'
+
+        // A payload read off a form or a query string holds every scalar as the string it was sent as, which
+        // Laravel's own rules read as the number or the boolean it spells: judged so where no raw JSON says
+        // otherwise (`openApiJudgeWire()` raises the flag).
+        if (property_exists(self::class, 'openApiScalarsFromStrings') && self::$openApiScalarsFromStrings) {
+            $value = self::openApiScalarFromString($value, $schema['type'] ?? null);
+        }
+        $wireClass = $schema['x-php-schema-of'] ?? null;
+        if (is_string($wireClass) && !defined(self::openApiClassName($wireClass) . '::OPENAPI_WIRE_SCHEMA')) {
+            // Named and not there: a class generated by another run, or a generator defect. Never a silent pass.
+            throw new \LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
+        }
+        $schema = self::openApiWithWireSchemaOf($schema);
+PHP;
+        }
+
+        if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
+            $sections[] = <<<'PHP'
+    /**
+     * The body's failures against the class's wire schema, each with the validator key it is reported under —
+     * the one judge of a payload of this class (5.0).
+     *
+     * @internal called by `rules()` and `withValidator()`
+     * @param array<array-key, mixed>|object $body the raw body decoded with its objects as `\stdClass`, or the
+     *                                              validator's data where the raw body is not at hand
+     * @return list<array{0: string, 1: string, 2: string}> the key, the sentence, and the failure's code (`type`,
+     *                                                     `required`, … — `ValidationError` of the generator)
+     */
+    public static function openApiJudgeWire(array|object $body, bool $shapesKnown): array
+    {
+        self::$openApiJsonShapesKnown = $shapesKnown;
+        self::$openApiScalarsFromStrings = !$shapesKnown;
+        try {
+            $errors = match (true) {
+                is_array(self::OPENAPI_WIRE_SCHEMA) => self::validateOpenApiNode($body, self::OPENAPI_WIRE_SCHEMA, 'payload', 0),
+                self::OPENAPI_WIRE_SCHEMA => [],
+                default => ['payload must not be present'],
+            };
+        } finally {
+            self::$openApiJsonShapesKnown = false;
+            self::$openApiScalarsFromStrings = false;
+        }
+
+        return array_map(
+            callback: static function (string $error): array {
+                $violation = self::openApiViolation($error);
+
+                return [self::openApiWireErrorKey($error), $violation['message'], $violation['code']];
+            },
+            array: array_values($errors),
+        );
+    }
+
+    /**
+     * The validator key a failure is reported under: the dotted path it names, as Laravel keys a rule's
+     * failure — `field "roles"[0] …` under `roles.0`, `field "f".radius …` under `f.radius`; a key the body
+     * should not have sent under its own name; the body as a whole under `payload`.
+     */
+    private static function openApiWireErrorKey(string $error): string
+    {
+        if (preg_match('/^(?:payload|field "(?:[^"\\\\]|\\\\.)*"(?:\.[^ .\[]+|\[\d+\])*) has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $match) === 1
+            && str_starts_with($error, 'payload ')) {
+            return $match[1];
+        }
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"((?:\.[^ .\[]+|\[\d+\])*)/s', $error, $match) !== 1) {
+            return 'payload';
+        }
+        preg_match_all('/\.([^ .\[]+)|\[(\d+)\]/', $match[2], $segments, PREG_SET_ORDER);
+
+        $key = implode('.', [stripslashes($match[1]), ...array_map(static fn(array $segment): string => ($segment[2] ?? '') !== '' ? $segment[2] : $segment[1], $segments)]);
+        // A key the object below should not have sent is reported under its own path, as at the top.
+        if (preg_match('/ has (?:additional|unevaluated) property "(.*)" which is not allowed/s', $error, $extra) === 1) {
+            $key .= '.' . $extra[1];
+        }
+
+        return $key;
+    }
+
+    /**
+     * The judge of a validator built from `rules()` alone: an implicit rule — it runs with its key absent too —
+     * that asks `openApiJudgeWire()` of the whole payload, unless `withValidator()` judges it over the raw body.
+     */
+    public static function openApiWireJudgeRule(string $key): \Illuminate\Contracts\Validation\ValidationRule
+    {
+        return new class (self::class, $key) implements \Illuminate\Contracts\Validation\ValidationRule, \Illuminate\Contracts\Validation\ValidatorAwareRule {
+            public bool $implicit = true;
+
+            private ?\Illuminate\Validation\Validator $validator = null;
+
+            /**
+             * @param class-string $owner the DTO whose body this rule judges
+             * @param string $key the payload key it is written under in the owner's `rules()`
+             */
+            public function __construct(private readonly string $owner, private readonly string $key)
+            {
+            }
+
+            // `$self`, not the arrow on `$this`: the Laravel modes write this trait in static form, which turns
+            // every such arrow into `self::` (`laravelStaticizeEmittedInterpreter()`).
+            public function setValidator(\Illuminate\Contracts\Validation\Validator $validator): static
+            {
+                $self = $this;
+                $self->validator = $validator instanceof \Illuminate\Validation\Validator ? $validator : null;
+
+                return $self;
+            }
+
+            public function validate(string $attribute, mixed $value, \Closure $fail): void
+            {
+                $self = $this;
+                $validator = $self->validator;
+                $owner = $self->owner;
+                // laravel-data merges a nested class's rules into its parent's under the parent's path
+                // (`logs.*.author`): the parent's own judge covers that value, so the copy steps aside.
+                if ($attribute !== $self->key || $validator === null || ($validator->customValues[$owner::openApiJudgedByHookKey()] ?? false) === true) {
+                    return;
+                }
+                /** @var array<string, mixed> $payload */
+                $payload = (static function (\Illuminate\Validation\Validator $bound): array {
+                    return (function (): array {
+                        $validator = $this;
+
+                        return $validator->replacePlaceholders($validator->getData());
+                    })->call($bound);
+                })($validator);
+                foreach ($owner::openApiJudgeWire($payload, false) as [$key, $message]) {
+                    $validator->errors()->add($key, $message);
+                }
+            }
+        };
+    }
+
+    /** @internal the custom value `withValidator()` marks a validator with */
+    public static function openApiJudgedByHookKey(): string
+    {
+        return "\0openapi-wire-judged-by-hook";
+    }
+
+    /** @internal the key the judge is written under in the `rules()` of a class with no property to carry it */
+    public static function openApiWireJudgeKey(): string
+    {
+        return "\0openapi-wire-judge";
+    }
+PHP;
+        }
+        if ($this->walkReadsWireSchemas()) {
+            $sections[] = <<<'PHP'
+    /**
+     * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
+     * `allOf` member, to what stands beside it — for the validation walk and for the walk that collects
+     * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys. A node
+     * naming a definition (`x-php-def`, a cycle of schemas no class carries, written once under the `$defs`
+     * of the wire schema of `x-php-def-of`) joins that definition the same way: each level of the data is
+     * judged by it, and the walk ends where the data does.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function openApiWithWireSchemaOf(array $schema): array
+    {
+        $definition = $schema['x-php-def'] ?? null;
+        $definitionOwner = $schema['x-php-def-of'] ?? null;
+        if (is_string($definition) && is_string($definitionOwner)) {
+            /** @var array<string, mixed>|bool $ownerWire */
+            $ownerWire = constant(self::openApiClassName($definitionOwner) . '::OPENAPI_WIRE_SCHEMA');
+            $definitions = is_array($ownerWire) && is_array($ownerWire['$defs'] ?? null) ? $ownerWire['$defs'] : [];
+            if (!array_key_exists($definition, $definitions)) {
+                // Named and not there: an owner generated by another run, or a generator defect. Never a silent pass.
+                throw new \LogicException(sprintf('A wire schema names the definition %s of %s, which carries none: regenerate both.', $definition, $definitionOwner));
+            }
+            $defined = $definitions[$definition];
+            $schema = array_diff_key($schema, ['x-php-def' => true, 'x-php-def-of' => true]);
+            $schema['allOf'] = [...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []), is_array($defined) ? $defined : ($defined ? [] : ['not' => []])];
+        }
+        $wireClass = $schema['x-php-schema-of'] ?? null;
+        if (!is_string($wireClass)) {
+            return $schema;
+        }
+        /** @var array<string, mixed>|bool $wire */
+        $wire = constant(self::openApiClassName($wireClass) . '::OPENAPI_WIRE_SCHEMA');
+        $beside = array_diff_key($schema, ['x-php-schema-of' => true]);
+
+        return [...$beside, 'allOf' => [...(is_array($beside['allOf'] ?? null) ? $beside['allOf'] : []), is_array($wire) ? $wire : ($wire ? [] : ['not' => []])]];
+    }
+PHP;
+            $sections[] = <<<'PHP'
+    /**
+     * A scalar sent as a string — a form field, a query value — as the number or boolean the schema's type
+     * reads it as: `"5"` an integer, `"1.5"` a number, `"0"`/`"1"` (and `0`/`1`) a boolean. Anything else
+     * stays as it was, so it fails the type it does not spell.
+     */
+    private function openApiScalarFromString(mixed $value, mixed $type): mixed
+    {
+        $types = is_array($type) ? $type : [$type];
+        if (is_string($value) && in_array('integer', $types, true) && preg_match('/^-?\d+$/D', $value) === 1) {
+            return (int)$value;
+        }
+        if (is_string($value) && in_array('number', $types, true) && is_numeric($value)) {
+            return $value + 0;
+        }
+        if (in_array('boolean', $types, true) && !in_array('integer', $types, true) && !in_array('number', $types, true) && in_array($value, [0, 1, '0', '1'], true)) {
+            return (bool)(int)$value;
+        }
+
+        return $value;
+    }
+PHP;
+        }
 
         $sections[] = <<<PHP
     /**
@@ -663,7 +1156,8 @@ PHP;
             $prologue[] = ($readsRawJsonShapes ? <<<'PHP'
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
             $structuredValue = is_array($value)
-                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true)
+                    || (defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST))
                 ? null
                 : $structuredValue;
         } elseif (
@@ -686,52 +1180,15 @@ PHP;
         if ($hasConst) {
             $sections[] = <<<'PHP'
         if (array_key_exists('const', $schema)) {
-            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
-            if ($fingerprint === null) {
-                $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif ($fingerprint !== $this->openApiJsonValueFingerprint($schema['const'])) {
-                $expected = json_encode($schema['const']);
-                $errors[] = sprintf('%s must equal %s', $path, $expected !== false ? $expected : var_export($schema['const'], true));
-            }
+            $errors = [...$errors, ...$this->openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 PHP;
         }
 
         if ($hasEnum) {
-            $enumMatch = $this->config->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES)
-                ? <<<'PHP'
-            $matches = $fingerprint !== null && array_any($schema['enum'], fn(mixed $candidate): bool => $fingerprint === $this->openApiJsonValueFingerprint($candidate));
-
-PHP
-                : <<<'PHP'
-            $matches = false;
-            if ($fingerprint !== null) {
-                foreach ($schema['enum'] as $candidate) {
-                    if ($fingerprint === $this->openApiJsonValueFingerprint($candidate)) {
-                        $matches = true;
-                        break;
-                    }
-                }
-            }
-
-PHP;
             $sections[] = <<<'PHP'
         if (is_array($schema['enum'] ?? null)) {
-            $fingerprint = $this->openApiJsonValueFingerprint($normalizedValue);
-
-PHP . $enumMatch . <<<'PHP'
-            if ($fingerprint === null) {
-                $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-            } elseif (!$matches) {
-                $allowed = implode(', ', array_map(
-                    static function (mixed $allowedValue): string {
-                        $json = json_encode($allowedValue);
-                        return $json !== false ? $json : var_export($allowedValue, true);
-                    },
-                    $schema['enum'],
-                ));
-                $errors[] = sprintf('%s must be one of: %s', $path, $allowed);
-            }
+            $errors = [...$errors, ...$this->openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 PHP;
         }
@@ -758,7 +1215,7 @@ PHP;
                             : null;
                         if ($mapKey === null || !array_key_exists($mapKey, $discriminatorMap)) {
                             $errors[] = sprintf(
-                                '%s discriminator %s must be one of: %s',
+                                ValidationError::DiscriminatorValue->template(),
                                 $path,
                                 $discriminatorProperty,
                                 implode(', ', array_keys($discriminatorMap)),
@@ -769,7 +1226,7 @@ PHP;
                                 ? $matchedBranchIndex === $memberBranch
                                 : !is_array($memberSchema) || $this->validateOpenApiNode($value, $memberSchema, $path, $depth + 1) === [];
                             if (!$memberMatched) {
-                                $errors[] = sprintf('%s discriminator %s must match concrete class', $path, $discriminatorProperty);
+                                $errors[] = sprintf(ValidationError::DiscriminatorClass->template(), $path, $discriminatorProperty);
                             }
                         }
                     }
@@ -814,7 +1271,7 @@ PHP
                         $mapKey = is_scalar($discriminatorValue) ? (string)$discriminatorValue : null;
                         if ($mapKey === null || !array_key_exists($mapKey, $discriminatorMap)) {
                             $errors[] = sprintf(
-                                '%s discriminator %s must be one of: %s',
+                                ValidationError::DiscriminatorValue->template(),
                                 $path,
                                 $discriminatorProperty,
                                 implode(', ', array_keys($discriminatorMap)),
@@ -822,7 +1279,7 @@ PHP
                         } elseif (is_string($expectedClass = $discriminatorMap[$mapKey]) && $expectedClass !== '') {
                             $expectedFqcn = self::openApiClassName($expectedClass);
                             if (!$value instanceof $expectedFqcn) {
-                                $errors[] = sprintf('%s discriminator %s must match concrete class', $path, $discriminatorProperty);
+                                $errors[] = sprintf(ValidationError::DiscriminatorClass->template(), $path, $discriminatorProperty);
                             }
                         }
                     }
@@ -984,10 +1441,10 @@ PHP
             }{$temporalMatchFold}{$nullableFold}
 
             if (\$matchingBranches > 1) {
-                \$errors[] = sprintf('%s matches more than one allowed oneOf branch', \$path);
+                \$errors[] = sprintf(ValidationError::SeveralOneOfBranches->template(), \$path);
             } elseif ({$noMatchCondition}) {
                 \$errors = \$branchErrors === []
-                    ? [...\$errors, \$this->describeOpenApiUnionMismatch(\$path, 'oneOf', \$schema['oneOf'], \$value)]
+                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'oneOf', \$schema['oneOf'], {$mismatchValue})]
                     : [...\$errors, ...array_values(array_unique(\$branchErrors))];
             }
 
@@ -1004,7 +1461,7 @@ PHP;
                 $this->config->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES) => <<<'PHP'
             } elseif (is_array($typeConstraint)) {
                 if (!array_any($typeConstraint, fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType))) {
-                    $errors[] = sprintf('%s must be of type %s', $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
 
 PHP,
@@ -1018,19 +1475,15 @@ PHP,
                     }
                 }
                 if (!$typeMatched) {
-                    $errors[] = sprintf('%s must be of type %s', $path, implode('|', array_filter($typeConstraint, 'is_string')));
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
                 }
 
 PHP,
             };
-            $listTypeMessage = in_array('array', $usedTypes, true)
-                ? <<<'PHP'
-                    $errors[] = $typeConstraint === 'array' && is_array($normalizedValue)
-                        ? sprintf('%s must be a JSON array (list with sequential keys), got an associative array', $path)
-                        : sprintf('%s must be of type %s', $path, $typeConstraint);
-PHP
-                : <<<'PHP'
-                    $errors[] = sprintf('%s must be of type %s', $path, $typeConstraint);
+            // The sentence is `DtoValidator`'s own (`DtoSchemaKeywords::typeError()`): an associative array for
+            // `array`, an integer past PHP's range, a number past the float range each named as such.
+            $listTypeMessage = <<<'PHP'
+                    $errors[] = $this->openApiTypeError($path, $normalizedValue, $typeConstraint);
 PHP;
             $nullableTypeGuard = $hasNullable
                 ? " && !(\$value === null && (\$schema['nullable'] ?? false) === true)"
@@ -1110,13 +1563,13 @@ PHP : '';
                 }
 
                 if (\$match === false && preg_last_error() === PREG_INTERNAL_ERROR) {
-                    \$errors[] = sprintf('%s has invalid regex pattern in schema: %s', \$path, \$pattern);
+                    \$errors[] = sprintf(ValidationError::InvalidPattern->template(), \$path, \$pattern);
                 } elseif (\$match === false) {
                     throw new \\OverflowException(preg_last_error() === PREG_BAD_UTF8_ERROR
-                        ? sprintf('%s contains invalid UTF-8 characters', \$path)
+                        ? sprintf(ValidationError::InvalidUtf8->template(), \$path)
                         : sprintf('%s could not be checked: the regex engine gave up on pattern %s', \$path, \$pattern));
                 } elseif (\$match !== 1) {
-                    \$errors[] = sprintf('%s must match pattern %s', \$path, \$pattern);
+                    \$errors[] = sprintf(ValidationError::Pattern->template(), \$path, \$pattern);
                 }
             }
 
@@ -1128,7 +1581,7 @@ PHP : '';
             $hasStringFormatArm = array_intersect($usedFormats, self::OPENAPI_STRING_FORMATS) !== [];
             $formatCheck = $hasFormat && $hasStringFormatArm ? <<<'PHP'
             if (is_string($format = $schema['format'] ?? null) && !$this->isValidOpenApiStringFormat($normalizedValue, $format)) {
-                $errors[] = sprintf('%s must match format %s', $path, $format);
+                $errors[] = sprintf(ValidationError::Format->template(), $path, $format);
             }
 
 PHP : '';
@@ -1144,29 +1597,14 @@ PHP;
         if ($hasContentEncoding || $hasContentMediaType || $hasContentSchema) {
             $sections[] = <<<'PHP'
         if (is_string($value) && $this->schemaHasAnyOpenApiKey($schema, ['contentEncoding', 'contentMediaType', 'contentSchema'])) {
-            $decoded = $value;
-            if (is_string($encoding = $schema['contentEncoding'] ?? null)) {
-                $decodedValue = $this->decodeOpenApiContent($value, $encoding);
-                if ($decodedValue === null) {
-                    $errors[] = sprintf('%s is not valid %s-encoded content', $path, $encoding);
-                    return $errors;
-                }
-                $decoded = $decodedValue;
-            }
-
-            $mediaType = $schema['contentMediaType'] ?? null;
-            if (is_string($mediaType) && $this->isOpenApiJsonMediaType($mediaType)) {
-                // Objects stay stdClass: decoded to arrays, `[]` passed `type: object`.
-                $parsed = json_decode($decoded);
-                if (json_last_error() !== JSON_ERROR_NONE) {
-                    $errors[] = sprintf('%s is not valid %s content', $path, $mediaType);
-                } elseif (is_array($schema['contentSchema'] ?? null)) {
-                    $errors = [
-                        ...$errors,
-                        ...$this->openApiContentShapeErrors($path, $parsed, $schema['contentSchema'], $depth + 1),
-                        ...$this->validateOpenApiNode($parsed, $schema['contentSchema'], $path, $depth + 1),
-                    ];
-                }
+            $content = $this->openApiContentDocument($path, $value, $schema);
+            $errors = [...$errors, ...$content['errors']];
+            if ($content['judge'] && is_array($schema['contentSchema'] ?? null)) {
+                $errors = [
+                    ...$errors,
+                    ...$this->openApiContentShapeErrors($path, $content['document'], $schema['contentSchema'], $depth + 1),
+                    ...$this->validateOpenApiNode($content['document'], $schema['contentSchema'], $path, $depth + 1),
+                ];
             }
         }
 PHP;
@@ -1179,7 +1617,8 @@ PHP;
 
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
                 $countsProperties = !is_array($value)
-                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)
+                        && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST));
             }
 PHP : '';
             $sections[] = <<<'PHP'
@@ -1192,14 +1631,8 @@ PHP : '';
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
             $isList = is_array($value) && array_is_list($value);
-            $minItems = $this->openApiIntConstraint($schema['minItems'] ?? null);
-            if ($minItems !== null && $isList && $count < $minItems) {
-                $errors[] = sprintf('%s must contain at least %d items', $path, $minItems);
-            }
-
-            $maxItems = $this->openApiIntConstraint($schema['maxItems'] ?? null);
-            if ($maxItems !== null && $isList && $count > $maxItems) {
-                $errors[] = sprintf('%s must contain at most %d items', $path, $maxItems);
+            if ($isList) {
+                $errors = [...$errors, ...$this->openApiItemCountErrors($path, $count, $schema)];
             }
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
@@ -1207,30 +1640,12 @@ PHP : '';
             $countsProperties = !$isList
                 || $valueArray === []
                 || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));RAW_SHAPE_COUNT
-            $minProperties = $this->openApiIntConstraint($schema['minProperties'] ?? null);
-            if ($minProperties !== null && $countsProperties && $count < $minProperties) {
-                $errors[] = sprintf('%s must have at least %d %s', $path, $minProperties, $minProperties === 1 ? 'property' : 'properties');
-            }
-
-            $maxProperties = $this->openApiIntConstraint($schema['maxProperties'] ?? null);
-            if ($maxProperties !== null && $countsProperties && $count > $maxProperties) {
-                $errors[] = sprintf('%s must have at most %d %s', $path, $maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+            if ($countsProperties) {
+                $errors = [...$errors, ...$this->openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $seen = [];
-                foreach ($valueArray as $item) {
-                    $fingerprint = $this->openApiJsonValueFingerprint($item);
-                    if ($fingerprint === null) {
-                        $errors[] = sprintf('%s: JSON equality traversal exceeds its limits', $path);
-                        break;
-                    }
-                    if (array_key_exists($fingerprint, $seen)) {
-                        $errors[] = sprintf('%s must contain unique items', $path);
-                        break;
-                    }
-                    $seen[$fingerprint] = true;
-                }
+                $errors = [...$errors, ...$this->openApiUniqueItemsErrors($path, $valueArray)];
             }
         }
 PHP;
@@ -1238,15 +1653,21 @@ PHP;
         }
 
         if ($hasRequired) {
-            $sections[] = <<<'PHP'
+            // A wire schema keeps a required `readOnly` property required, for a response; this walk judges a
+            // request, which does not send one.
+            $requestSkipsReadOnly = $this->walkReadsWireSchemas()
+                ? " && ((\$schema['properties'][\$requiredProp] ?? null)['readOnly'] ?? false) !== true"
+                : '';
+            $requiredSection = <<<'PHP'
         if (is_array($structuredValue) && is_array($schema['required'] ?? null)) {
             foreach ($schema['required'] as $requiredProp) {
-                if (is_string($requiredProp) && !array_key_exists($requiredProp, $structuredValue)) {
-                    $errors[] = sprintf('%s is required', $this->openApiChildPath($path, $requiredProp));
+                if (is_string($requiredProp) && !array_key_exists($requiredProp, $structuredValue)REQUEST_SKIPS_READ_ONLY) {
+                    $errors[] = sprintf(ValidationError::Required->template(), $this->openApiChildPath($path, $requiredProp));
                 }
             }
         }
 PHP;
+            $sections[] = str_replace('REQUEST_SKIPS_READ_ONLY', $requestSkipsReadOnly, $requiredSection);
         }
 
         if ($needsObjectTracking) {
@@ -1353,7 +1774,7 @@ PHP;
                 }
                 foreach ($deps as $depProperty) {
                     if (is_string($depProperty) && !array_key_exists($depProperty, $structuredValue)) {
-                        $errors[] = sprintf('%s is required when %s is present', $this->openApiChildPath($path, $depProperty), $propertyName);
+                        $errors[] = sprintf(ValidationError::DependentRequired->template(), $this->openApiChildPath($path, $depProperty), $propertyName);
                     }
                 }
             }
@@ -1378,11 +1799,7 @@ PHP;
         if ($hasNot) {
             $sections[] = <<<'PHP'
         if (is_array($schema['not'] ?? null) && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
-            // `not: {}` is how the generator spells the schema `false`, and a document that wrote `false`
-            // never mentioned `not` — the same sentence the runtime validator writes for it.
-            $errors[] = $schema['not'] === []
-                ? sprintf('%s is not allowed by the schema', $path)
-                : sprintf('%s must not match the \'not\' schema', $path);
+            $errors[] = $this->openApiNotError($path, $schema['not']);
         }
 PHP;
         }
@@ -1479,23 +1896,8 @@ PHP;
             $trackContainsIndex = $needsItemIndexTracking
                 ? "                    \$evaluatedItemIndices[\$index] = true;\n"
                 : '';
-            // `contains` defaults to "at least one match"; the bounds only need reading when the
-            // schema actually carries them. An integral float is the integer it spells — `2.0` read as
-            // "not an int" fell back to the default and the bound was gone.
-            $minContainsExpression = $hasMinContains
-                ? "is_int(\$schema['minContains'] ?? null) || (is_float(\$schema['minContains'] ?? null) && floor(\$schema['minContains']) === \$schema['minContains']) ? (int)\$schema['minContains'] : 1"
-                : '1';
-            $maxContainsCheck = $hasMaxContains
-                ? <<<'PHP'
-            $maxContains = is_int($schema['maxContains'] ?? null) || (is_float($schema['maxContains'] ?? null) && floor($schema['maxContains']) === $schema['maxContains'])
-                ? (int)$schema['maxContains']
-                : null;
-            if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = sprintf('%s must contain at most %d item(s) matching the \'contains\' schema', $path, $maxContains);
-            }
-
-PHP
-                : '';
+            // `contains` defaults to "at least one match" — the runtime validator's reading of the bounds
+            // (`DtoSchemaKeywords::containsCountErrors()`).
             $sections[] = <<<PHP
         if (\$listValue && is_array(\$schema['contains'] ?? null)) {
             \$matchCount = 0;
@@ -1505,10 +1907,7 @@ PHP
 {$trackContainsIndex}                }
             }
 
-            \$minContains = {$minContainsExpression};
-{$maxContainsCheck}            if (\$matchCount < \$minContains) {
-                \$errors[] = sprintf('%s must contain at least %d item(s) matching the \\'contains\\' schema', \$path, \$minContains);
-            }
+            \$errors = [...\$errors, ...\$this->openApiContainsCountErrors(\$path, \$matchCount, \$schema)];
         }
 PHP;
         }
@@ -1639,7 +2038,7 @@ PHP
 
             if (!\$anyOfMatched) {
                 \$errors = \$anyOfErrors === []
-                    ? [...\$errors, \$this->describeOpenApiUnionMismatch(\$path, 'anyOf', \$schema['anyOf'], \$value)]
+                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'anyOf', \$schema['anyOf'], {$mismatchValue})]
                     : [...\$errors, ...array_values(array_unique(\$anyOfErrors))];
             }
         }
@@ -1674,7 +2073,7 @@ PHP;
                 }
 
                 if ($unevaluatedItemsSchema === false) {
-                    $errors[] = sprintf('%%s has an unevaluated item at index %%s which is not allowed', $path, $index);
+                    $errors[] = sprintf(ValidationError::UnevaluatedItem->template(), $path, $index);
 
                     continue;
                 }
@@ -1733,7 +2132,7 @@ PHP;
                     }
                     \$propertyName = (string)\$propertyName;
                     if (\$extraPropertySchema === false) {
-                        \$errors[] = sprintf('%s has additional property "%s" which is not allowed', \$path, \$propertyName);
+                        \$errors[] = sprintf(ValidationError::AdditionalProperty->template(), \$path, \$propertyName);
                         continue;
                     }
 {$skipNestedDtoExtra}                    \$errors = [
@@ -1758,7 +2157,7 @@ PHP;
                     }
                     $propertyName = (string)$propertyName;
                     if ($extraPropertySchema !== false) {
-                        $errors[] = sprintf('%%s has unevaluated property "%%s" which is not allowed', $path, $propertyName);
+                        $errors[] = sprintf(ValidationError::UnevaluatedProperty->template(), $path, $propertyName);
                     }
                 }
             } elseif (is_array($unevaluatedProperties)) {
@@ -1813,64 +2212,31 @@ PHP;
 PHP;
         }
 
+        // The keyword verdicts themselves are the runtime validator's (`DtoSchemaKeywords`), copied in for the
+        // keywords this interpreter can meet.
+        if ($hasConst) {
+            $sections[] = $this->kernel->methods('constErrors');
+        }
+        if ($hasEnum) {
+            $sections[] = $this->kernel->methods('enumErrors');
+        }
+        if ($hasType) {
+            $sections[] = $this->kernel->methods('typeError');
+        }
         if ($hasOneOf || $hasAnyOf) {
-            $enumUnwrapInDescription = $canHoldEnum
-                ? <<<'PHP'
-        if ($value instanceof \BackedEnum) {
-            $value = $value->value;
+            $sections[] = $this->kernel->methods('unionMismatchError', 'jsonTypeName');
         }
-
-PHP
-                : '';
-            $sections[] = <<<PHP
-
-    /**
-     * Every branch was gated out by its declared type, so no branch has a reason to report. Naming the
-     * types the union does accept turns an unactionable sentence into one the caller can act on. Same
-     * wording as the runtime validator, so a payload reads the same whichever mode answered it.
-     *
-     * @param array<int, mixed> \$branches
-     */
-    private function describeOpenApiUnionMismatch(string \$path, string \$kind, array \$branches, mixed \$value): string
-    {
-        \$types = [];
-        foreach (\$branches as \$branch) {
-            if (!is_array(\$branch)) {
-                continue;
-            }
-
-            \$declared = is_array(\$branch['type'] ?? null) ? \$branch['type'] : [\$branch['type'] ?? null];
-            foreach (\$declared as \$type) {
-                if (is_string(\$type) && \$type !== '' && !in_array(\$type, \$types, true)) {
-                    \$types[] = \$type;
-                }
-            }
+        if ($hasNot) {
+            $sections[] = $this->kernel->methods('notError');
         }
-
-        if (\$types === []) {
-            return sprintf('%s does not match any %s branch', \$path, \$kind);
+        if ($needsCollectionCountValidation) {
+            $sections[] = $this->kernel->methods('itemCountErrors', 'propertyCountErrors', 'uniqueItemsErrors');
         }
-
-        \$last = array_pop(\$types);
-        \$expected = \$types === [] ? \$last : implode(', ', \$types) . ' or ' . \$last;
-{$enumUnwrapInDescription}
-        return sprintf(
-            '%s does not match any %s branch (expected %s, got %s)',
-            \$path,
-            \$kind,
-            \$expected,
-            match (true) {
-                \$value === null => 'null',
-                is_bool(\$value) => 'boolean',
-                is_int(\$value) => 'integer',
-                is_float(\$value) => 'number',
-                is_string(\$value) => 'string',
-                is_array(\$value) => array_is_list(\$value) ? 'array' : 'object',
-                default => 'object',
-            },
-        );
-    }
-PHP;
+        if ($hasContains) {
+            $sections[] = $this->kernel->methods('containsCountErrors');
+        }
+        if ($hasContentEncoding || $hasContentMediaType || $hasContentSchema) {
+            $sections[] = $this->kernel->methods('contentDocument', 'decodeContent', 'isJsonMediaType');
         }
 
         if ($needsTypeMatcher) {
@@ -1894,7 +2260,7 @@ PHP;
                 // The flag is the DTO's own (a trait declares no static state), and only a DTO that reads
                 // the raw body declares it: without it no JSON object shape is known.
                 'object' => $readsRawJsonShapes
-                    ? "is_object(\$value) || (is_array(\$value) && (\$value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
+                    ? "is_object(\$value) || (is_array(\$value) && ((\$value === [] && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
                     : 'is_array($value) || is_object($value)',
                 'null' => '$value === null',
             ];
@@ -2274,7 +2640,7 @@ PHP;
 
         // Read helpers follow their own keywords: lengths/counts need the int reader, the numeric
         // bounds need the float one.
-        if ($hasMinLength || $hasMaxLength || $needsCollectionCountValidation) {
+        if ($hasMinLength || $hasMaxLength || $needsCollectionCountValidation || $hasContains) {
             $sections[] = $this->kernel->methods('intConstraint');
         }
 
@@ -2416,9 +2782,12 @@ PHP
             }
         }
 
-        return $branches;
+        return %s;
     }
-PHP, $rawObjectArm);
+PHP, $rawObjectArm, $this->walkReadsWireSchemas()
+                // A branch naming a class's wire schema evaluated what that schema evaluates.
+                ? 'array_map(self::openApiWithWireSchemaOf(...), $branches)'
+                : '$branches');
             if ($needsApplicatorItems) {
                 $sections[] = <<<'PHP'
 
@@ -2487,19 +2856,37 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
             $sections[] = $this->kernel->methods('contentShapeErrors');
         }
 
-        if ($hasContentEncoding) {
-            $sections[] = $this->kernel->methods('decodeContent');
-        }
-
-        if ($hasContentMediaType) {
-            $sections[] = $this->kernel->methods('isJsonMediaType');
-        }
-
         // Sections are separated by exactly one blank line: some carry their own leading newline
         // (whole methods), so joining alone would double it up.
         $body = implode("\n\n", $sections);
+        if (!$this->interpreterRendersWireTrait) {
+            $body = self::withoutEmptyArrayListGuard($body);
+        }
 
         return preg_replace("/\n{3,}/", "\n\n", $body) ?? $body;
+    }
+
+    /**
+     * The walk without its reading of `OPENAPI_EMPTY_ARRAY_IS_A_LIST`, which only the wire validator declares:
+     * every other trait reads `[]` as it always did, and its bytes stay as they were.
+     */
+    private static function withoutEmptyArrayListGuard(string $body): string
+    {
+        $guard = "(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)";
+
+        return str_replace(
+            search: [
+                "\n                    || " . $guard . ')',
+                "\n                        && !" . $guard . ');',
+                '(($value === [] && !' . $guard . ') || !(property_exists',
+            ],
+            replace: [
+                ')',
+                ');',
+                '($value === [] || !(property_exists',
+            ],
+            subject: $body,
+        );
     }
 
     /** @param array<string, mixed> $constraints */
@@ -2597,6 +2984,12 @@ PHP : <<<'PHP'
 
     private function isValidOpenApiDateTimeFormat(string $value): bool
     {
+PHP . ($this->interpreterRendersWireTrait ? <<<'PHP'
+
+        // A body judged as sent reads `t` and `z` in either case, as RFC 3339 and the runtime deserializer do.
+        $value = strtoupper($value);
+PHP : '') . <<<'PHP'
+
         // The shape first: PHP's `p` reads `+0200`, `+02`, `+25:00` and a zone name (`EST`) as offsets,
         // and the patterns below alone let all four through. An RFC 3339 offset (`Z`, `z`, `+HH:MM` of a
         // time of day) after an optional fraction, or one of the two offset-less spellings every mode
@@ -2720,6 +3113,7 @@ PHP;
         'properties',
         'patternProperties',
         'dependentSchemas',
+        '$defs',
     ];
 
     /** Keys holding a LIST of subschemas, any of which may be boolean. */
@@ -3501,8 +3895,8 @@ PHP;
             return $schema;
         }
         $required = array_values(array_filter(
-            $schema['required'],
-            static fn(mixed $name): bool => !in_array($name, $names, true),
+            array: $schema['required'],
+            callback: static fn(mixed $name): bool => !in_array($name, $names, true),
         ));
         $kept = [];
         foreach ($schema as $keyword => $value) {
@@ -3538,8 +3932,8 @@ PHP;
             }
             $marked[$keyword] = match (true) {
                 in_array($keyword, ['properties', 'patternProperties', 'dependentSchemas', 'prefixItems', 'oneOf', 'anyOf', 'allOf'], true) => array_map(
-                    fn(mixed $child): mixed => is_array($child) ? $this->markedAroundANestedDto(schema: $child, depth: $depth + 1) : $child,
-                    $value,
+                    callback: fn(mixed $child): mixed => is_array($child) ? $this->markedAroundANestedDto(schema: $child, depth: $depth + 1) : $child,
+                    array: $value,
                 ),
                 in_array($keyword, ['items', 'additionalProperties', 'unevaluatedProperties', 'unevaluatedItems', 'contains', 'not', 'if', 'then', 'else'], true) => $this->markedAroundANestedDto(
                     schema: $value,

@@ -53,12 +53,6 @@ final readonly class SchemaClassifier
 
     private const string COMPONENT_PATH = '#/components/schemas/';
 
-    /** What a value bound beside a wrapped `$ref` may say without refusing the null its target admits. */
-    private const array REFERENCE_BOUNDS = [
-        'enum', 'const', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength',
-        'maxLength', 'pattern', 'format', 'minItems', 'maxItems', 'uniqueItems', 'minProperties', 'maxProperties',
-    ];
-
     /**
      * A normalized document marks an honoured `nullable` beside a `$ref` or an inline union ({@see
      * SchemaNormalizer::HONOURED_NULLABLE}), which admits null whatever `$openApi30` says.
@@ -165,46 +159,56 @@ final readonly class SchemaClassifier
     }
 
     /**
-     * A component admits null as a whole: its own spelling says so ({@see declaresNull()}, the 3.1
-     * `type: 'null'` aside — a component of that one type is no value of its own), it is a one-member
-     * `allOf` of a reference that admits null (bounds beside the `$ref` and annotations beside the
-     * `allOf` refuse none), or a `oneOf` / `anyOf` member admits null: the null schema `{type: null}`,
-     * an annotated reference that is nullable or names a component admitting null, or an inline member
-     * admitting null whose `enum` / `const` leaves null in.
+     * A component admits null as a whole ({@see NullStance}, the component convention included), its
+     * references followed through the resolver; one that cannot be followed counts as no null. The 3.1
+     * `type: 'null'` component aside: a component of that one type is no value of its own.
      *
      * @param array<array-key, mixed> $definition
      * @param string|null $file the document `$definition` is written in (null: the root)
-     * @param list<string> $visited the references already followed, against a cycle
+     * @param list<string> $visited unused: `NullStance` bounds the references it follows
      */
     public function componentAdmitsNull(array $definition, ?string $file = null, array $visited = []): bool
     {
-        if ($this->ownNullable($definition) || is_array($definition['type'] ?? null) && in_array('null', $definition['type'], true)) {
-            return true;
-        }
-        $wrapped = $this->boundedWrappedReference($definition);
-        if ($wrapped !== null && $this->referenceAdmitsNull(ref: $wrapped, file: $file, visited: $visited)) {
-            return true;
-        }
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $members = $definition[$keyword] ?? null;
-            foreach (is_array($members) ? $members : [] as $member) {
-                if (!is_array($member)) {
-                    continue;
-                }
-                if (in_array($member['type'] ?? null, ['null', ['null']], true) && count($member) === 1) {
-                    return true;
-                }
-                $reference = $this->annotatedReference($member);
-                if ($reference !== null && ($this->ownNullable($member) || $this->referenceAdmitsNull(ref: $reference, file: $file, visited: $visited))) {
-                    return true;
-                }
-                if (!array_key_exists('$ref', $member) && $this->valuesLeaveNullIn($member) && $this->componentAdmitsNull(definition: $member, file: $file, visited: $visited)) {
-                    return true;
-                }
-            }
+        if (($definition['type'] ?? null) === 'null') {
+            return false;
         }
 
-        return false;
+        return NullStance::of(
+            schema: $file === null ? $definition : self::anchoredIn(schema: $definition, file: $file),
+            target: function (string $ref): ?array {
+                $resolved = $this->resolver === null ? null : ($this->resolver)($ref, null);
+                if ($resolved === null) {
+                    return null;
+                }
+                [$target, $declaredIn] = $resolved;
+
+                return $declaredIn === null ? $target : self::anchoredIn(schema: $target, file: $declaredIn);
+            },
+            honoursNullable: $this->ownNullable(...),
+            convention: true,
+        ) === true;
+    }
+
+    /**
+     * `$schema` with each document-local `$ref` (`#/components/schemas/N`) written against `$file`, the
+     * document that declares it: `NullStance` follows a reference by its spelling alone, and a local one inside
+     * a component of another document was looked up in the root.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private static function anchoredIn(array $schema, string $file): array
+    {
+        $anchored = [];
+        foreach ($schema as $key => $value) {
+            if ($key === '$ref' && is_string($value) && str_starts_with($value, '#')) {
+                $anchored[$key] = $file . $value;
+                continue;
+            }
+            $anchored[$key] = is_array($value) ? self::anchoredIn(schema: $value, file: $file) : $value;
+        }
+
+        return $anchored;
     }
 
     /**
@@ -461,61 +465,6 @@ final readonly class SchemaClassifier
         }
 
         return null;
-    }
-
-    /**
-     * The `$ref` of `{allOf: [{$ref: X, <bounds>}], <annotations>}` — a `nullable` of either value
-     * beside it; null for anything else.
-     *
-     * @param array<array-key, mixed> $node
-     */
-    private function boundedWrappedReference(array $node): ?string
-    {
-        $members = $node['allOf'] ?? null;
-        if (!is_array($members) || count($members) !== 1) {
-            return null;
-        }
-        $member = array_values($members)[0];
-        if (!is_array($member) || !is_string($member['$ref'] ?? null)) {
-            return null;
-        }
-        foreach (array_keys($node) as $keyword) {
-            $keyword = (string)$keyword;
-            if ($keyword !== 'allOf' && $keyword !== 'nullable' && !$this->isAnnotation($keyword)) {
-                return null;
-            }
-            if ($keyword !== 'allOf' && array_key_exists($keyword, $member)) {
-                return null;
-            }
-        }
-        foreach (array_keys($member) as $keyword) {
-            $keyword = (string)$keyword;
-            if ($keyword !== '$ref' && $keyword !== 'nullable' && !in_array($keyword, self::REFERENCE_BOUNDS, true) && !$this->isAnnotation($keyword)) {
-                return null;
-            }
-        }
-
-        return $member['$ref'];
-    }
-
-    private function isAnnotation(string $keyword): bool
-    {
-        return str_starts_with($keyword, 'x-') || in_array($keyword, self::REFERENCE_ANNOTATIONS, true);
-    }
-
-    /**
-     * Whether a member's `enum` / `const`, if it has one, still lets null through — `{type: string,
-     * nullable: true, enum: [alpha]}` matches no null, whatever `nullable` says.
-     *
-     * @param array<array-key, mixed> $member
-     */
-    private function valuesLeaveNullIn(array $member): bool
-    {
-        if (array_key_exists('const', $member) && $member['const'] !== null) {
-            return false;
-        }
-
-        return !is_array($member['enum'] ?? null) || in_array(null, $member['enum'], true);
     }
 
     private function componentOf(string $reference): ?string

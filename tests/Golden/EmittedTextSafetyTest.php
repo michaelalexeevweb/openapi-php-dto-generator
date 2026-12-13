@@ -91,7 +91,7 @@ final class EmittedTextSafetyTest extends TestCase
     public function testASplitLiteralIsAConstantExpression(): void
     {
         $namespace = 'OpgTextSafety' . bin2hex(random_bytes(4));
-        $source = strtr(<<<PHP
+        $source = strtr(string: <<<PHP
             <?php
 
             namespace {$namespace};
@@ -122,7 +122,7 @@ final class EmittedTextSafetyTest extends TestCase
 
             return [Tone::Dusk->value, Probe::NAME, (new Probe())->label, (new Probe())->read(), (new Note())->text];
 
-            PHP, self::HIDDEN);
+            PHP, from: self::HIDDEN);
 
         $rewritten = EmittedTextSafety::apply($source);
 

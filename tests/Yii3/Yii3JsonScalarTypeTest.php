@@ -87,7 +87,7 @@ final class Yii3JsonScalarTypeTest extends TestCase
         $class = $this->generateSpec(self::spec()) . '\Widget';
         $verdict = fn(array $payload): array => $this->messages((new Yii3Container())->hydrateValidated($class, $payload));
 
-        $this->assertSame([], $verdict([
+        $this->assertSame(expected: [], actual: $verdict([
             'flag' => true,
             'size' => 5,
             'weight' => 1.5,
@@ -140,7 +140,7 @@ final class Yii3JsonScalarTypeTest extends TestCase
             payload: ['flag' => '1', 'size' => '5', 'weight' => '1.5', 'level' => '2'],
         );
         $this->assertSame([], $this->messages($form->getValidationResult() ?? $this->fail('no verdict')));
-        $this->assertSame(['flag' => true, 'size' => 5, 'weight' => 1.5], [
+        $this->assertSame(expected: ['flag' => true, 'size' => 5, 'weight' => 1.5], actual: [
             'flag' => $form->getFlag(),
             'size' => $form->getSize(),
             'weight' => $form->getWeight(),

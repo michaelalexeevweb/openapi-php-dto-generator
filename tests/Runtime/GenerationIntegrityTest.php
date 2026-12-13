@@ -172,10 +172,10 @@ final class GenerationIntegrityTest extends TestCase
     public function testAPcreOnlyEscapeIsReported(): void
     {
         $generator = new GenerateDtoCommand();
-        $generator->generateFromArray($this->document(['Probe' => ['type' => 'object', 'properties' => [
+        $generator->generateFromArray(openApi: $this->document(['Probe' => ['type' => 'object', 'properties' => [
             'gap' => ['type' => 'string', 'pattern' => '^\h+$'],
             'code' => ['type' => 'string', 'pattern' => '^\w+\v\\\h$'],
-        ], 'patternProperties' => ['^a\Rb$' => ['type' => 'string']]]]), $this->root . '/out', 'Integrity');
+        ], 'patternProperties' => ['^a\Rb$' => ['type' => 'string']]]]), outputDirectory: $this->root . '/out', namespace: 'Integrity');
 
         $warnings = array_values(array_filter(
             array: $generator->getGenerationWarnings(),
@@ -279,11 +279,11 @@ final class GenerationIntegrityTest extends TestCase
         $plain = ['type' => 'object', 'properties' => ['label' => ['type' => 'string']]];
         file_put_contents($this->root . '/sibling.json', json_encode($this->document(['Sibling' => $plain]), JSON_THROW_ON_ERROR));
         file_put_contents($this->root . '/sub/nested.json', json_encode($this->document(['Nested' => $plain]), JSON_THROW_ON_ERROR));
-        file_put_contents($this->root . '/root.json', json_encode($this->document(['Probe' => ['type' => 'object', 'properties' => [
+        file_put_contents(filename: $this->root . '/root.json', data: json_encode(value: $this->document(['Probe' => ['type' => 'object', 'properties' => [
             'sibling' => ['$ref' => 'sibling.json#/components/schemas/Sibling'],
             'nested' => ['$ref' => './sub/nested.json#/components/schemas/Nested'],
             'page' => ['$ref' => 'page.json#/components/schemas/Page'],
-        ]]]), JSON_THROW_ON_ERROR));
+        ]]]), flags: JSON_THROW_ON_ERROR));
 
         (new GenerateDtoCommand())->generateFromFile($this->root . '/root.json', $this->root . '/out', 'Layout');
 
@@ -436,6 +436,9 @@ final class GenerationIntegrityTest extends TestCase
         foreach ((array)glob($this->root . '/out/Root/B/*.php') as $file) {
             $source = (string)file_get_contents((string)$file);
             self::assertNotSame([], token_get_all($source, TOKEN_PARSE), basename((string)$file));
+            // The wire schema names a class as a fully-qualified STRING (`x-php-schema-of`), which needs no
+            // import: only code that names the class is checked.
+            $source = (string)preg_replace("/'x-php-schema-of' => '[^']*'/", '', $source);
             if (preg_match('/\bTile\b/', $source) === 1) {
                 self::assertStringContainsString(
                     needle: 'use ' . $namespace . '\Tiles\Tile;',

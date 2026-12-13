@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use LogicException;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use stdClass;
 
 use function abs;
@@ -419,7 +420,7 @@ final class DtoSchemaKeywords
         $maxLabel = $format === 'uint64' ? '18446744073709551615' : (string)$max;
 
         if (is_float($value) && (is_nan($value) || is_infinite($value) || floor($value) !== $value)) {
-            return ["{$subject} must be an integer ({$format})"];
+            return [sprintf(ValidationError::FormatInteger->template(), $subject, $format)];
         }
 
         // A float can't represent the int64 boundary: (float)PHP_INT_MAX rounds up to 2^63, so
@@ -427,11 +428,11 @@ final class DtoSchemaKeywords
         // `uint64` gets no such guard on purpose: its maximum and 2^64 are THE SAME float once decoded,
         // and refusing the documented maximum costs more than accepting one impossible value.
         if (is_float($value) && $format === 'int64' && $value >= 9223372036854775808.0) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf(ValidationError::FormatRange->template(), $subject, $format, (string)$min, $maxLabel)];
         }
 
         if ($value < $min || $value > $max) {
-            return ["{$subject} must be within {$format} range ({$min} to {$maxLabel})"];
+            return [sprintf(ValidationError::FormatRange->template(), $subject, $format, (string)$min, $maxLabel)];
         }
 
         return [];
@@ -614,27 +615,27 @@ final class DtoSchemaKeywords
 
         $exclusiveMinimum = $schema['exclusiveMinimum'] ?? null;
         if ((is_int($exclusiveMinimum) || is_float($exclusiveMinimum)) && !($value > $exclusiveMinimum)) {
-            $errors[] = "{$subject} must be greater than " . self::stringifyNumber($exclusiveMinimum);
+            $errors[] = sprintf(ValidationError::ExclusiveMinimum->template(), $subject, self::stringifyNumber($exclusiveMinimum));
         }
         $minimum = $schema['minimum'] ?? null;
         if ((is_int($minimum) || is_float($minimum)) && !($value >= $minimum)) {
-            $errors[] = "{$subject} must be greater than or equal to " . self::stringifyNumber($minimum);
+            $errors[] = sprintf(ValidationError::Minimum->template(), $subject, self::stringifyNumber($minimum));
         }
 
         $exclusiveMaximum = $schema['exclusiveMaximum'] ?? null;
         if ((is_int($exclusiveMaximum) || is_float($exclusiveMaximum)) && !($value < $exclusiveMaximum)) {
-            $errors[] = "{$subject} must be less than " . self::stringifyNumber($exclusiveMaximum);
+            $errors[] = sprintf(ValidationError::ExclusiveMaximum->template(), $subject, self::stringifyNumber($exclusiveMaximum));
         }
         $maximum = $schema['maximum'] ?? null;
         if ((is_int($maximum) || is_float($maximum)) && !($value <= $maximum)) {
-            $errors[] = "{$subject} must be less than or equal to " . self::stringifyNumber($maximum);
+            $errors[] = sprintf(ValidationError::Maximum->template(), $subject, self::stringifyNumber($maximum));
         }
 
         $multipleOf = $schema['multipleOf'] ?? null;
         if (is_int($value) && is_int($multipleOf) && $multipleOf > 0) {
             // Two integers: exact. Through floats 9007199254740993 was "not a multiple of 3".
             if ($value % $multipleOf !== 0) {
-                $errors[] = "{$subject} must be a multiple of {$multipleOf}";
+                $errors[] = sprintf(ValidationError::MultipleOf->template(), $subject, (string)$multipleOf);
             }
         } elseif ((is_int($multipleOf) || is_float($multipleOf)) && $multipleOf > 0 && !self::isDecimalMultiple($value, $multipleOf)) {
             // Not a decimal multiple — but a float COMPUTED in PHP (`3 * 1e-8`) is off by one ulp, so a
@@ -649,7 +650,7 @@ final class DtoSchemaKeywords
                 || abs($ratio) >= 2 ** 53
                 || self::significantDigits((float)$value) < 16
             ) {
-                $errors[] = "{$subject} must be a multiple of " . self::stringifyNumber($multipleOf);
+                $errors[] = sprintf(ValidationError::MultipleOf->template(), $subject, self::stringifyNumber($multipleOf));
             }
         }
 
@@ -678,15 +679,268 @@ final class DtoSchemaKeywords
         $minLength = $schema['minLength'] ?? null;
         $minLength = is_int($minLength) ? $minLength : self::intConstraint($minLength);
         if ($minLength !== null && $length < $minLength) {
-            $errors[] = "{$subject} length must be at least {$minLength} characters";
+            $errors[] = sprintf(ValidationError::MinLength->template(), $subject, (string)$minLength);
         }
         $maxLength = $schema['maxLength'] ?? null;
         $maxLength = is_int($maxLength) ? $maxLength : self::intConstraint($maxLength);
         if ($maxLength !== null && $length > $maxLength) {
-            $errors[] = "{$subject} length must be at most {$maxLength} characters";
+            $errors[] = sprintf(ValidationError::MaxLength->template(), $subject, (string)$maxLength);
         }
 
         return $errors;
+    }
+
+    /**
+     * `minItems` / `maxItems` over a list of `$count` items, the counts in their canonical form.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    public static function itemCountErrors(string $subject, int $count, array $schema): array
+    {
+        $errors = [];
+        $minItems = self::intConstraint($schema['minItems'] ?? null);
+        if ($minItems !== null && $count < $minItems) {
+            $errors[] = sprintf(ValidationError::MinItems->template(), $subject, (string)$minItems);
+        }
+        $maxItems = self::intConstraint($schema['maxItems'] ?? null);
+        if ($maxItems !== null && $count > $maxItems) {
+            $errors[] = sprintf(ValidationError::MaxItems->template(), $subject, (string)$maxItems);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `minProperties` / `maxProperties` over an object of `$count` members, the counts in their canonical
+     * form. The caller counts: which members an object has is the host's question.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    public static function propertyCountErrors(string $subject, int $count, array $schema): array
+    {
+        $errors = [];
+        $minProperties = self::intConstraint($schema['minProperties'] ?? null);
+        if ($minProperties !== null && $count < $minProperties) {
+            $errors[] = sprintf(ValidationError::MinProperties->template(), $subject, (string)$minProperties, $minProperties === 1 ? 'property' : 'properties');
+        }
+        $maxProperties = self::intConstraint($schema['maxProperties'] ?? null);
+        if ($maxProperties !== null && $count > $maxProperties) {
+            $errors[] = sprintf(ValidationError::MaxProperties->template(), $subject, (string)$maxProperties, $maxProperties === 1 ? 'property' : 'properties');
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `minContains` (one by default) / `maxContains` over the `$matchCount` items that matched `contains`,
+     * the counts in their canonical form.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<int, string>
+     */
+    public static function containsCountErrors(string $subject, int $matchCount, array $schema): array
+    {
+        $errors = [];
+        $minContains = self::intConstraint($schema['minContains'] ?? null) ?? 1;
+        if ($matchCount < $minContains) {
+            $errors[] = sprintf(ValidationError::MinContains->template(), $subject, (string)$minContains);
+        }
+        $maxContains = self::intConstraint($schema['maxContains'] ?? null);
+        if ($maxContains !== null && $matchCount > $maxContains) {
+            $errors[] = sprintf(ValidationError::MaxContains->template(), $subject, (string)$maxContains);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `uniqueItems: true` over a list: JSON equality, by fingerprint. An item whose fingerprint could not be
+     * taken is no verdict — the equality limit is reported instead, and the caller treats it as unfinished.
+     *
+     * @param array<array-key, mixed> $items
+     * @return array<int, string>
+     */
+    public static function uniqueItemsErrors(string $subject, array $items): array
+    {
+        $seen = [];
+        foreach ($items as $item) {
+            $fingerprint = self::jsonValueFingerprint($item);
+            if ($fingerprint === null) {
+                return [sprintf(ValidationError::EqualityLimit->template(), $subject)];
+            }
+            if (array_key_exists($fingerprint, $seen)) {
+                return [sprintf(ValidationError::UniqueItems->template(), $subject)];
+            }
+            $seen[$fingerprint] = true;
+        }
+
+        return [];
+    }
+
+    /**
+     * `enum`: the value must equal one of the members, by JSON equality (no scalar coercion). The
+     * equality limit — a value too deep to fingerprint — is reported as such, never as a mismatch.
+     *
+     * @param array<array-key, mixed> $enum
+     * @return array<int, string>
+     */
+    public static function enumErrors(string $subject, mixed $value, array $enum): array
+    {
+        $fingerprint = self::jsonValueFingerprint($value);
+        if ($fingerprint === null) {
+            return [sprintf(ValidationError::EqualityLimit->template(), $subject)];
+        }
+        foreach ($enum as $candidate) {
+            if ($fingerprint === self::jsonValueFingerprint($candidate)) {
+                return [];
+            }
+        }
+        $allowed = [];
+        foreach ($enum as $candidate) {
+            $json = json_encode($candidate);
+            $allowed[] = $json !== false ? $json : var_export($candidate, true);
+        }
+
+        return [sprintf(ValidationError::NotInEnum->template(), $subject, implode(', ', $allowed))];
+    }
+
+    /**
+     * `const`: the value must equal it, by JSON equality, nested containers included.
+     *
+     * @return array<int, string>
+     */
+    public static function constErrors(string $subject, mixed $value, mixed $const): array
+    {
+        $fingerprint = self::jsonValueFingerprint($value);
+        if ($fingerprint === null) {
+            return [sprintf(ValidationError::EqualityLimit->template(), $subject)];
+        }
+        if ($fingerprint === self::jsonValueFingerprint($const)) {
+            return [];
+        }
+        $expected = json_encode($const);
+
+        return [sprintf(ValidationError::NotConst->template(), $subject, $expected !== false ? $expected : var_export($const, true))];
+    }
+
+    /**
+     * The sentence for a value `type` refused — the caller has asked its own type matcher. One name gets
+     * the message that says what went wrong where a bare "must be of type" would mislead: an associative
+     * array for `array`, an integer past PHP's range (it arrives as a float with no fraction, an integer
+     * by JSON Schema), a number past the float range. A list of names is named as the list.
+     */
+    public static function typeError(string $subject, mixed $value, mixed $type): string
+    {
+        if (is_array($type)) {
+            return sprintf(ValidationError::Type->template(), $subject, implode('|', array_filter($type, 'is_string')));
+        }
+        $name = is_string($type) ? $type : '';
+
+        return match (true) {
+            $name === 'array' && is_array($value) => sprintf(ValidationError::AssociativeArray->template(), $subject),
+            $name === 'integer' && is_float($value) && is_finite($value) && floor($value) === $value => sprintf(
+                ValidationError::IntegerRange->template(),
+                $subject,
+                (string)PHP_INT_MIN,
+                (string)PHP_INT_MAX,
+                sprintf('%.0F', $value),
+            ),
+            in_array($name, ['number', 'integer'], true) && is_float($value) && !is_finite($value) => sprintf(ValidationError::FiniteNumber->template(), $subject),
+            default => sprintf(ValidationError::Type->template(), $subject, $name),
+        };
+    }
+
+    /** A value's JSON type as OpenAPI names it, so both halves of a message speak one vocabulary. */
+    public static function jsonTypeName(mixed $value): string
+    {
+        return match (true) {
+            $value === null => 'null',
+            is_bool($value) => 'boolean',
+            is_int($value) => 'integer',
+            is_float($value) => 'number',
+            is_string($value) => 'string',
+            is_array($value) => array_is_list($value) ? 'array' : 'object',
+            default => 'object',
+        };
+    }
+
+    /**
+     * The sentence for a `oneOf` / `anyOf` no branch gave a reason against: every branch was gated out by
+     * its declared type. Naming the types the union does accept, in document order and without repeats
+     * (`integer or string`), turns an unactionable sentence into one the caller can act on.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    public static function unionMismatchError(string $subject, string $kind, array $branches, mixed $value): string
+    {
+        $types = [];
+        foreach ($branches as $branch) {
+            if (!is_array($branch)) {
+                continue;
+            }
+            $declared = is_array($branch['type'] ?? null) ? $branch['type'] : [$branch['type'] ?? null];
+            foreach ($declared as $type) {
+                if (is_string($type) && $type !== '' && !in_array($type, $types, true)) {
+                    $types[] = $type;
+                }
+            }
+        }
+        if ($types === []) {
+            return sprintf(ValidationError::NoBranch->template(), $subject, $kind);
+        }
+        $last = array_pop($types);
+        $expected = $types === [] ? $last : implode(', ', $types) . ' or ' . $last;
+
+        return sprintf(ValidationError::NoBranchExpected->template(), $subject, $kind, $expected, self::jsonTypeName($value));
+    }
+
+    /**
+     * The sentence for a value its `not` matched. `not: {}` is how a boolean schema `false` is spelled once
+     * expanded, and a document that wrote `false` never mentioned `not`: it reads as the refusal it is.
+     *
+     * @param array<array-key, mixed> $not
+     */
+    public static function notError(string $subject, array $not): string
+    {
+        return $not === []
+            ? sprintf(ValidationError::NotAllowed->template(), $subject)
+            : sprintf(ValidationError::MatchesNot->template(), $subject);
+    }
+
+    /**
+     * `contentEncoding` / `contentMediaType` over a string, up to the embedded document: the string must
+     * decode under the encoding, the decoded bytes must parse as a JSON media type. `judge` says whether a
+     * `contentSchema` is left for the caller to apply to `document` (decoded with its objects as
+     * `\stdClass`: decoded to arrays, `[]` passed `type: object`). An unknown encoding or a media type that
+     * is not JSON asserts nothing further.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array{errors: array<int, string>, document: mixed, judge: bool}
+     */
+    public static function contentDocument(string $subject, string $value, array $schema): array
+    {
+        $decoded = $value;
+        $encoding = $schema['contentEncoding'] ?? null;
+        if (is_string($encoding)) {
+            $decodedValue = self::decodeContent($value, $encoding);
+            if ($decodedValue === null) {
+                return ['errors' => [sprintf(ValidationError::ContentEncoding->template(), $subject, $encoding)], 'document' => null, 'judge' => false];
+            }
+            $decoded = $decodedValue;
+        }
+        $mediaType = $schema['contentMediaType'] ?? null;
+        if (!is_string($mediaType) || !self::isJsonMediaType($mediaType)) {
+            return ['errors' => [], 'document' => null, 'judge' => false];
+        }
+        $document = json_decode($decoded);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            return ['errors' => [sprintf(ValidationError::ContentMediaType->template(), $subject, $mediaType)], 'document' => null, 'judge' => false];
+        }
+        $contentSchema = $schema['contentSchema'] ?? null;
+
+        return ['errors' => [], 'document' => $document, 'judge' => is_array($contentSchema) && $contentSchema !== []];
     }
 
     /**
@@ -944,7 +1198,7 @@ final class DtoSchemaKeywords
         $type = $schema['type'] ?? null;
         $types = is_string($type) ? [$type] : (is_array($type) ? $type : []);
         if (is_array($value) && in_array('object', $types, true) && !in_array('array', $types, true)) {
-            return ["{$subject} must be of type " . implode('|', array_filter($types, 'is_string'))];
+            return [sprintf(ValidationError::Type->template(), $subject, implode('|', array_filter($types, 'is_string')))];
         }
 
         $errors = [];

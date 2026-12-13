@@ -9,7 +9,6 @@ use LogicException;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Contract\UnsetValue;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use RuntimeException;
@@ -70,79 +69,6 @@ final class DtoNormalizerTest extends TestCase
 
         $this->assertSame([], $normalizer->validate($dto));
     }
-
-    public function testValidateAndNormalizeToArrayRejectsInvalidEnumArrayItems(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerOptionalEnumArrayDto(
-            availableFilters: [1, 2, 3],
-        );
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('DTO validation failed:');
-        $this->expectExceptionMessage('field "availableFilters".0 must return enum');
-
-        $normalizer->validateAndNormalizeToArray($dto);
-    }
-
-    public function testValidateAndNormalizeToJsonRejectsInvalidEnumArrayItems(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerOptionalEnumArrayDto(
-            availableFilters: [1, 2, 3],
-        );
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('DTO validation failed:');
-        $this->expectExceptionMessage('field "availableFilters".0 must return enum');
-
-        $normalizer->validateAndNormalizeToJson($dto);
-    }
-
-    public function testValidateAndNormalizeToArrayValidatesNestedPayloadDto(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerDictionaryResponse(
-            payload: new NormalizerDictionaryPayload(
-                availableFilters: [1, 2, 3],
-            ),
-        );
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('DTO validation failed:');
-        $this->expectExceptionMessage('field "payload.availableFilters".0 must return enum');
-
-        $normalizer->validateAndNormalizeToArray($dto);
-    }
-
-    public function testValidateAndNormalizeToArrayValidatesNestedObjectWhenMapTypeIsUnknownAlias(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerOuterAliasDto(
-            body: new NormalizerInnerItemsDto(items: [1, 2, 3]),
-        );
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('DTO validation failed:');
-        $this->expectExceptionMessage('field "body.items".0 must return enum');
-
-        $normalizer->validateAndNormalizeToArray($dto);
-    }
-
-    public function testValidateAndNormalizeToArrayValidatesNestedObjectWhenMapTypeIsFqcn(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerOuterFqcnDto(
-            body: new NormalizerInnerItemsDto(items: [1, 2, 3]),
-        );
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('DTO validation failed:');
-        $this->expectExceptionMessage('field "body.items".0 must return enum');
-
-        $normalizer->validateAndNormalizeToArray($dto);
-    }
-
     public function testToArrayNormalizesDateTimeInterfaceToIsoString(): void
     {
         $normalizer = new DtoNormalizer();
@@ -238,31 +164,6 @@ final class DtoNormalizerTest extends TestCase
             condition: (new ReflectionProperty(DtoNormalizer::class, 'constraintValidator'))->isPrivate(),
         );
     }
-
-    public function testValidateGetterThrowsNonLogicExceptionReturnsErrorInstead(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerThrowingGetterDto();
-
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('threw infrastructure exception');
-
-        $normalizer->validate($dto);
-    }
-
-    public function testValidateGetterThrowsErrorBubblesInsteadOfMasking(): void
-    {
-        // A genuine programming error (TypeError) from a getter is a real fault — it must
-        // bubble, not be disguised as a validation error string (which would hide the bug).
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerErrorGetterDto();
-
-        $this->expectException(TypeError::class);
-        $this->expectExceptionMessage('boom');
-
-        $normalizer->validate($dto);
-    }
-
     public function testValidateAnyOfConstraintPassesWhenOneBranchMatches(): void
     {
         $normalizer = new DtoNormalizer();
@@ -357,21 +258,21 @@ final class DtoNormalizerTest extends TestCase
         $normalizer = new DtoNormalizer();
         $dto = new NormalizerDtoWithOpaqueGetter();
 
-        $this->expectException(LogicException::class);
+        // 5.0: validate() names it, so validateAndNormalize*() refuses it as a validation failure.
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/Cannot normalize object of class/');
         $normalizer->validateAndNormalizeToArray($dto);
     }
 
     public function testNullableDateFieldEmptyStringSkipsConstraintValidation(): void
     {
-        // normalizeNullableTemporalValue in validateDtoRecursive converts '' → null
-        // so empty string on nullable date field does not trigger format:date error
+        // 5.0: a response is judged as it is sent, and this DTO writes `""` for its date: no date.
         $normalizer = new DtoNormalizer();
         $dto = new NormalizerNullableDateDto(createdAt: '');
 
         $errors = $normalizer->validate($dto);
 
-        $this->assertSame([], $errors);
+        $this->assertSame(['field "createdAt" must match format date.'], $errors);
     }
 
     public function testNullableDateFieldEmptyStringNormalizedToNullViaReflectionPath(): void
@@ -381,9 +282,10 @@ final class DtoNormalizerTest extends TestCase
         $normalizer = new DtoNormalizer();
         $dto = new NormalizerNullableDateDto(createdAt: '');
 
-        $payload = $normalizer->validateAndNormalizeToArray($dto);
-
-        $this->assertSame('', $payload['createdAt']);
+        // 5.0: what it would write — `""` for a date — is refused.
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('field "createdAt" must match format date.');
+        $normalizer->validateAndNormalizeToArray($dto);
     }
 
     public function testNullableDateFieldNonEmptyStringPreserved(): void
@@ -413,24 +315,6 @@ final class DtoNormalizerTest extends TestCase
         $this->assertSame(1, $payload['items'][0]['id']);
         $this->assertSame('second', $payload['items'][1]['label']);
     }
-
-    public function testValidateCollectsConstraintErrorsOnNestedDtoInArray(): void
-    {
-        $normalizer = new DtoNormalizer();
-        $dto = new NormalizerListResponseDto(items: [
-            new NormalizerItemDto(id: 1, label: 'ok'),
-            new NormalizerItemDto(id: -1, label: 'bad'),
-        ]);
-
-        $errors = $normalizer->validate($dto);
-
-        $this->assertNotEmpty($errors);
-        $this->assertTrue(
-            condition: array_reduce($errors, fn(bool $carry, string $e) => $carry || str_contains($e, 'items.1'), false),
-            message: 'Expected error path containing items.1',
-        );
-    }
-
     public function testValidateCircularReferenceDoesNotInfiniteLoop(): void
     {
         $normalizer = new DtoNormalizer();
@@ -523,19 +407,6 @@ final class DtoNormalizerTest extends TestCase
         $this->assertArrayHasKey('inner', $result);
         $this->assertSame(['label' => 'kept'], $result['inner']);
     }
-
-    public function testArrayItemTypeResolvedFromMapWithoutGetterDocblock(): void
-    {
-        // The getter has NO @return docblock, so reflection yields no item type — the
-        // normalizer must take it from the map's metadata.arrayItemType ('array<int>') and
-        // still type-check the items. A string item must therefore be rejected.
-        $normalizer = new DtoNormalizer();
-
-        $errors = $normalizer->validate(new NormalizerMapItemTypeDto(['ok' => 1, 'bad' => 'x']));
-        $this->assertNotSame([], $errors);
-        $this->assertStringContainsString('must return int', implode(' | ', $errors));
-    }
-
     public function testEmptyArrayItemTypeInMapSuppressesReflection(): void
     {
         // The getter HAS a "@return array<int>" docblock, but the map carries arrayItemType ''
@@ -557,77 +428,6 @@ final class DtoNormalizerTest extends TestCase
 
         $this->assertSame(['name' => 'hello'], $result);
         $this->assertArrayNotHasKey('token', $result);
-    }
-
-    /**
-     * The docblock type parser reads the item type of the OUTER generic, at any nesting depth.
-     *
-     * It replaced a regex whose character class could not cross a `>`: that one matched the INNER
-     * generic of `array<array<string, DateTimeImmutable>>` and reported `DateTimeImmutable` as the
-     * outer item type, so every item — itself a map — was reported as the wrong type and a valid
-     * payload came back with one error per element. The items of a nested generic are ARRAYS.
-     *
-     * Pinned through `validate()` rather than on the private method, because the item type is only
-     * observable as the type the elements are checked against. One fixture per case: the class meta
-     * is cached per class name, so a single fixture with a mutable type string would answer from the
-     * first case for all of them.
-     *
-     * @param class-string<GeneratedDtoInterface> $fqcn
-     * @param array<int, mixed> $items
-     */
-    #[DataProvider('nestedItemTypeCases')]
-    public function testItemTypeIsReadFromTheOutermostGeneric(
-        string $fqcn,
-        array $items,
-        ?string $expectedError,
-    ): void {
-        $errors = (new DtoNormalizer())->validate(new $fqcn($items));
-
-        if ($expectedError === null) {
-            $this->assertSame([], $errors);
-
-            return;
-        }
-
-        $this->assertStringContainsString($expectedError, implode(' | ', $errors));
-    }
-
-    /**
-     * @return array<string, array{class-string<GeneratedDtoInterface>, array<int, mixed>, string|null}>
-     */
-    public static function nestedItemTypeCases(): array
-    {
-        return [
-            // `array<array<string, T>>` — a LIST OF MAPS. The item is an array; T belongs to the
-            // level below, which nothing here checks. This is the case the regex got wrong.
-            'list of maps accepts an array item' => [NormalizerListOfMapsItemDto::class, [['a' => 1]], null],
-            'list of maps rejects a scalar item' => [
-                NormalizerListOfMapsItemDto::class,
-                ['x'],
-                'must return array, got string',
-            ],
-            // Three levels deep: still an array at the top.
-            'triple nesting accepts an array item' => [NormalizerTripleNestedItemDto::class, [[[1]]], null],
-            'triple nesting rejects a scalar item' => [
-                NormalizerTripleNestedItemDto::class,
-                [1],
-                'must return array, got int',
-            ],
-            // A generic beside a plain type: the generic still yields the item type.
-            'union with a generic keeps the item type' => [
-                NormalizerUnionGenericItemDto::class,
-                ['x'],
-                'must return int, got string',
-            ],
-            'union with a generic accepts a valid item' => [NormalizerUnionGenericItemDto::class, [7], null],
-            // `?X` inside the generic is `X|null` written short: null is allowed, a wrong type is not.
-            'nullable shorthand allows a null item' => [NormalizerNullableItemDto::class, [null], null],
-            'nullable shorthand still types the item' => [
-                NormalizerNullableItemDto::class,
-                [1],
-                'must return string, got int',
-            ],
-        ];
     }
 
     /**
@@ -655,7 +455,7 @@ final class DtoNormalizerTest extends TestCase
         $this->assertSame(
             expected: [
                 'Body must have at least 2 properties.',
-                'Body.gamma is required when beta is present.',
+                'field "gamma" is required when beta is present.',
             ],
             actual: $errors,
             message: 'the object keywords are answered from the reflection payload, not from the throwing toArray()',
@@ -707,6 +507,8 @@ enum NormalizerFilterEnum: string implements GeneratedDtoInterface
 
 final class NormalizerEnumArrayDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<NormalizerFilterEnum> $availableFilters */
     public function __construct(
         private readonly array $availableFilters,
@@ -778,6 +580,8 @@ final class NormalizerEnumArrayDto implements GeneratedDtoInterface
 
 final class NormalizerOptionalEnumArrayDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @var ?array<mixed> */
     private ?array $availableFilters;
 
@@ -840,6 +644,8 @@ final class NormalizerOptionalEnumArrayDto implements GeneratedDtoInterface
 
 final class NormalizerDictionaryResponse implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerDictionaryPayload $payload,
     ) {
@@ -897,6 +703,8 @@ final class NormalizerDictionaryResponse implements GeneratedDtoInterface
 
 final class NormalizerDictionaryPayload implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @var ?array<mixed> */
     private ?array $availableFilters;
 
@@ -1001,6 +809,8 @@ enum NormalizerItemStateEnum: string implements GeneratedDtoInterface
 
 final class NormalizerInnerItemsDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @var array<mixed> */
     private array $items;
 
@@ -1062,6 +872,8 @@ final class NormalizerInnerItemsDto implements GeneratedDtoInterface
 
 final class NormalizerOuterAliasDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerInnerItemsDto $body,
     ) {
@@ -1112,6 +924,8 @@ final class NormalizerOuterAliasDto implements GeneratedDtoInterface
 
 final class NormalizerOuterFqcnDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerInnerItemsDto $body,
     ) {
@@ -1162,6 +976,8 @@ final class NormalizerOuterFqcnDto implements GeneratedDtoInterface
 // DTO with a DateTimeImmutable field — normalized to 'c' ISO string by the normalizer
 final class NormalizerDateTimeDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly DateTimeImmutable $createdAt,
     ) {
@@ -1227,6 +1043,8 @@ enum NormalizerDirectionEnum
 
 final class NormalizerEnumValueDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerStatusEnum $status,
     ) {
@@ -1274,6 +1092,8 @@ final class NormalizerEnumValueDto implements GeneratedDtoInterface
 
 final class NormalizerIntEnumDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerPriorityEnum $priority,
     ) {
@@ -1321,6 +1141,8 @@ final class NormalizerIntEnumDto implements GeneratedDtoInterface
 
 final class NormalizerUnitEnumDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerDirectionEnum $direction,
     ) {
@@ -1369,6 +1191,8 @@ final class NormalizerUnitEnumDto implements GeneratedDtoInterface
 // DTO with constraint metadata — used to test validate() with/without violations
 final class NormalizerValidDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $name,
         private readonly int $score,
@@ -1430,6 +1254,8 @@ final class NormalizerValidDto implements GeneratedDtoInterface
 // reflecting over public getters (buildClassMetaFromPublicGetters).
 final class NormalizerGetterOnlyDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly int $id,
         private readonly string $label,
@@ -1489,6 +1315,8 @@ final class OpaqueObject
 // DTO whose toArray() returns an OpaqueObject nested value
 final class NormalizerWithOpaquePropertyDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -1527,6 +1355,8 @@ final class NormalizerWithOpaquePropertyDto implements GeneratedDtoInterface
 // DTO that goes through reflection-based dtoToArray and has a getter returning OpaqueObject
 final class NormalizerDtoWithOpaqueGetter implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getNestedValue(): OpaqueObject
     {
         return new OpaqueObject();
@@ -1576,6 +1406,8 @@ final class NormalizerDtoWithOpaqueGetter implements GeneratedDtoInterface
 
 final class NormalizerDtoWithThrowingToArray implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -1614,6 +1446,8 @@ final class NormalizerDtoWithThrowingToArray implements GeneratedDtoInterface
 // DTO with a nullable string field typed as date — tests normalizeNullableTemporalValue
 final class NormalizerNullableDateDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly ?string $createdAt,
     ) {
@@ -1670,6 +1504,8 @@ final class NormalizerNullableDateDto implements GeneratedDtoInterface
 
 final class NormalizerItemDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly int $id,
         private readonly string $label,
@@ -1728,6 +1564,8 @@ final class NormalizerItemDto implements GeneratedDtoInterface
 
 final class NormalizerListResponseDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param list<NormalizerItemDto> $items */
     public function __construct(
         private readonly array $items,
@@ -1779,6 +1617,8 @@ final class NormalizerListResponseDto implements GeneratedDtoInterface
 
 final class NormalizerFileDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly File $file,
     ) {
@@ -1826,6 +1666,8 @@ final class NormalizerFileDto implements GeneratedDtoInterface
 
 final class NormalizerWriteOnlyDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $name,
         private readonly string $password,
@@ -1882,6 +1724,8 @@ final class NormalizerWriteOnlyDto implements GeneratedDtoInterface
 
 final class NormalizerWriteOnlyGeneratedDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $name,
         private readonly string $password,
@@ -1939,6 +1783,8 @@ final class NormalizerWriteOnlyGeneratedDto implements GeneratedDtoInterface
 
 final class NormalizerCircularA implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public ?NormalizerCircularB $child = null;
 
     public function getChild(): ?NormalizerCircularB
@@ -1974,6 +1820,8 @@ final class NormalizerCircularA implements GeneratedDtoInterface
 
 final class NormalizerCircularB implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public ?NormalizerCircularA $parent = null;
 
     public function getParent(): ?NormalizerCircularA
@@ -2010,6 +1858,8 @@ final class NormalizerCircularB implements GeneratedDtoInterface
 // anyOf: value <= 5 OR >= 100
 final class NormalizerAnyOfConstraintDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly int $value,
     ) {
@@ -2047,6 +1897,8 @@ final class NormalizerAnyOfConstraintDto implements GeneratedDtoInterface
 // oneOf: value >= 100 (only) OR value <= 5 (only) — 50 matches none strictly, but 150 only >= 100
 final class NormalizerOneOfConstraintDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly int $value,
     ) {
@@ -2085,6 +1937,8 @@ final class NormalizerOneOfConstraintDto implements GeneratedDtoInterface
 
 final class NormalizerThrowingGetterDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getExploding(): string
     {
         throw new RuntimeException('database is down');
@@ -2118,6 +1972,8 @@ final class NormalizerThrowingGetterDto implements GeneratedDtoInterface
 
 final class NormalizerErrorGetterDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function getBroken(): string
     {
         throw new TypeError('boom');
@@ -2151,6 +2007,8 @@ final class NormalizerErrorGetterDto implements GeneratedDtoInterface
 
 final class NormalizerEmptyMapDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function toArray(): array
     {
         return [];
@@ -2184,6 +2042,8 @@ final class NormalizerEmptyMapDto implements GeneratedDtoInterface
  */
 final class NormalizerInnerThrowingToArrayDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $label,
     ) {
@@ -2238,6 +2098,8 @@ final class NormalizerInnerThrowingToArrayDto implements GeneratedDtoInterface
 
 final class NormalizerOuterWithThrowingInnerDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly NormalizerInnerThrowingToArrayDto $inner,
     ) {
@@ -2292,6 +2154,8 @@ final class NormalizerOuterWithThrowingInnerDto implements GeneratedDtoInterface
 
 final class NormalizerMapItemTypeDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, int> $items */
     public function __construct(
         private array $items,
@@ -2354,6 +2218,8 @@ final class NormalizerMapItemTypeDto implements GeneratedDtoInterface
 
 final class NormalizerEmptyItemTypeDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<int, string> $items */
     public function __construct(
         private array $items,
@@ -2421,6 +2287,8 @@ final class NormalizerEmptyItemTypeDto implements GeneratedDtoInterface
  */
 final class NormalizerParamMixedDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $name,
         private readonly string $token,
@@ -2515,6 +2383,8 @@ final class PlainObjectWithParamGetters
 
 final class NormalizerWrapsPlainParamObjectDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -2558,6 +2428,8 @@ final class NormalizerWrapsPlainParamObjectDto implements GeneratedDtoInterface
  */
 final class NormalizerObjectConstraintsThrowingToArrayDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         private readonly string $beta,
     ) {

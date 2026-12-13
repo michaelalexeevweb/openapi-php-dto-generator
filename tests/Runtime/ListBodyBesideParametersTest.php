@@ -28,10 +28,10 @@ final class ListBodyBesideParametersTest extends TestCase
         self::$namespace = 'ListBody' . bin2hex(random_bytes(8));
         $directory = self::$root . '/' . self::$namespace;
         (new GenerateDtoCommand())->generateFromArray(
-            self::spec(),
-            $directory,
-            self::$namespace,
-            'runtime',
+            openApi: self::spec(),
+            outputDirectory: $directory,
+            namespace: self::$namespace,
+            mode: 'runtime',
         );
         $namespace = self::$namespace;
         spl_autoload_register(static function (string $class) use ($namespace, $directory): void {

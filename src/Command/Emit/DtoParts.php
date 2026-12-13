@@ -324,8 +324,8 @@ final class DtoParts
     public function isTemporalScalarUnion(string $type): bool
     {
         $members = array_map(
-            fn(string $member): string => PhpEmission::shortClassName($member),
-            $this->unions->unionMembersBesideNull($type),
+            callback: fn(string $member): string => PhpEmission::shortClassName($member),
+            array: $this->unions->unionMembersBesideNull($type),
         );
         if (count($members) < 2 || !in_array('DateTimeImmutable', $members, true)) {
             return false;

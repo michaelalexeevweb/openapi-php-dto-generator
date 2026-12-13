@@ -29,6 +29,31 @@
     }
 
     /**
+     * The validator's data as the JSON it stands for, the value the wire schema judges (5.0). The values are
+     * the validator's — what `validated()` hands the builder: a query key `Request::all()` merged in, a string
+     * middleware trimmed or turned into `null` — and the raw body only says which of its arrays were JSON
+     * objects: one it sent as an object is a `\stdClass`, one it sent as an array a list. An array the body did
+     * not send (a query key) is an object when its keys are not `0..n-1`, a list when they are.
+     */
+    private static function openApiJudgedData(mixed $data, mixed $raw): mixed
+    {
+        if (!is_array($data)) {
+            return $data;
+        }
+        $rawMembers = match (true) {
+            $raw instanceof \stdClass => get_object_vars($raw),
+            is_array($raw) => $raw,
+            default => [],
+        };
+        $judged = [];
+        foreach ($data as $key => $member) {
+            $judged[$key] = self::openApiJudgedData($member, $rawMembers[$key] ?? null);
+        }
+
+        return $raw instanceof \stdClass || !array_is_list($data) ? (object)$judged : $judged;
+    }
+
+    /**
      * Adds an error for every JSON object the raw body sent where a `list` rule asks for a list.
      * Decoded, `{}` is the empty list and `{"0": 1, "1": 2}` the list `[1, 2]`, and the rule took both.
      */

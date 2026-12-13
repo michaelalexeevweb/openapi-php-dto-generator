@@ -77,7 +77,7 @@ final class GenerateDtoCommandTest extends TestCase
     public function testARefToAMissingFileIsReported(): void
     {
         $spec = $this->outputDirectory . '/missing-ref.yaml';
-        file_put_contents($spec, implode("\n", [
+        file_put_contents(filename: $spec, data: implode(separator: "\n", array: [
             'openapi: 3.1.0',
             'info: { title: T, version: 1.0.0 }',
             'components:',
@@ -99,7 +99,7 @@ final class GenerateDtoCommandTest extends TestCase
         file_put_contents($scalar, "just a string\n");
 
         $spec = $this->outputDirectory . '/scalar-ref.yaml';
-        file_put_contents($spec, implode("\n", [
+        file_put_contents(filename: $spec, data: implode(separator: "\n", array: [
             'openapi: 3.1.0',
             'info: { title: T, version: 1.0.0 }',
             'components:',
@@ -621,12 +621,12 @@ final class GenerateDtoCommandTest extends TestCase
 
     public function testUnknownJsonSchemaDialectIsReportedAsAWarning(): void
     {
-        $spec = static fn(?string $dialect): array => array_filter([
+        $spec = static fn(?string $dialect): array => array_filter(array: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'jsonSchemaDialect' => $dialect,
             'components' => ['schemas' => ['A' => ['type' => 'object', 'properties' => ['x' => ['type' => 'string']]]]],
-        ], static fn(mixed $value): bool => $value !== null);
+        ], callback: static fn(mixed $value): bool => $value !== null);
 
         $this->generator->generateFromArray($spec('https://example.com/custom/dialect'), $this->outputDirectory, 'DialectUnknown');
         $warnings = $this->generator->getGenerationWarnings();
@@ -673,13 +673,13 @@ final class GenerateDtoCommandTest extends TestCase
     public function testARequiredNameSpelledWithALookalikeLetterIsNamedAsSuch(): void
     {
         try {
-            $this->generator->generateFromArray([
+            $this->generator->generateFromArray(openApi: [
                 'openapi' => '3.1.0',
                 'info' => ['title' => 'T', 'version' => '1.0.0'],
                 'components' => ['schemas' => [
                     'Probe' => ['type' => 'object', 'required' => ["\u{0430}dmin"], 'properties' => ['admin' => ['type' => 'boolean']]],
                 ]],
-            ], $this->outputDirectory, 'RequiredLookalike');
+            ], outputDirectory: $this->outputDirectory, namespace: 'RequiredLookalike');
             $this->fail('A class requiring a lookalike of its own property was generated.');
         } catch (RuntimeException $exception) {
             $this->assertStringContainsString(
@@ -1016,11 +1016,11 @@ final class GenerateDtoCommandTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/Swagger 2\.0 documents are not supported/');
 
-        $this->generator->generateFromArray([
+        $this->generator->generateFromArray(openApi: [
             'swagger' => '2.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'definitions' => ['Pet' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]]],
-        ], $this->outputDirectory, 'Swagger2');
+        ], outputDirectory: $this->outputDirectory, namespace: 'Swagger2');
     }
 
     public function testMissingOrFutureOpenApiVersionOnlyWarns(): void
@@ -1045,7 +1045,7 @@ final class GenerateDtoCommandTest extends TestCase
 
     public function testGeneratesFromJsonSpecFile(): void
     {
-        $json = json_encode([
+        $json = json_encode(value: [
             'openapi' => '3.0.3',
             'info' => ['title' => 'J', 'version' => '1.0.0'],
             'components' => [
@@ -1060,7 +1060,7 @@ final class GenerateDtoCommandTest extends TestCase
                     ],
                 ],
             ],
-        ], JSON_THROW_ON_ERROR);
+        ], flags: JSON_THROW_ON_ERROR);
 
         $specFile = $this->outputDirectory . '/openapi.json';
         file_put_contents($specFile, $json);
@@ -1103,7 +1103,7 @@ final class GenerateDtoCommandTest extends TestCase
         // `file#/$defs/X`. The external doc's `$defs` is folded into its components.schemas and
         // the cross-file pointer is rewritten, so the type resolves like a normal external ref.
         $extFile = $this->outputDirectory . '/ext-defs.yaml';
-        file_put_contents($extFile, Yaml::dump([
+        file_put_contents(filename: $extFile, data: Yaml::dump([
             '$defs' => [
                 'ExtAddress' => [
                     'type' => 'object',
@@ -1114,7 +1114,7 @@ final class GenerateDtoCommandTest extends TestCase
         ]));
 
         $rootFile = $this->outputDirectory . '/root.yaml';
-        file_put_contents($rootFile, Yaml::dump([
+        file_put_contents(filename: $rootFile, data: Yaml::dump([
             'openapi' => '3.1.0',
             'info' => ['title' => 'ExtDefs', 'version' => '1.0.0'],
             'components' => [
@@ -1166,7 +1166,7 @@ final class GenerateDtoCommandTest extends TestCase
     public function testAllOfChildOfExternalBaseHydratesInheritedEnumItems(): void
     {
         $extFile = $this->outputDirectory . '/ext-base.yaml';
-        file_put_contents($extFile, Yaml::dump([
+        file_put_contents(filename: $extFile, data: Yaml::dump([
             'components' => ['schemas' => [
                 'ExtSource' => ['type' => 'string', 'enum' => ['crimson', 'azure']],
                 'ExtBase' => [
@@ -1183,7 +1183,7 @@ final class GenerateDtoCommandTest extends TestCase
         ]));
 
         $rootFile = $this->outputDirectory . '/root-allof.yaml';
-        file_put_contents($rootFile, Yaml::dump([
+        file_put_contents(filename: $rootFile, data: Yaml::dump([
             'openapi' => '3.0.3',
             'info' => ['title' => 'XRef allOf', 'version' => '1.0.0'],
             'components' => ['schemas' => [
@@ -2854,7 +2854,7 @@ final class GenerateDtoCommandTest extends TestCase
                 filename: $specDir . '/common/common.yaml',
                 data: "components:\n  schemas:\n    Present: { type: object, properties: { p: { type: string } } }\n",
             );
-            file_put_contents($specDir . '/root.yaml', <<<'YAML'
+            file_put_contents(filename: $specDir . '/root.yaml', data: <<<'YAML'
                 openapi: 3.1.0
                 info: { title: t, version: 1.0.0 }
                 paths: {}
@@ -2871,6 +2871,126 @@ final class GenerateDtoCommandTest extends TestCase
             $this->expectExceptionMessage('Referenced schema "Absent" not found in');
 
             $this->generator->generateFromFile($specDir . '/root.yaml', $outputDir, 'MissingExtNs');
+        } finally {
+            if (is_dir($baseDir)) {
+                $this->deleteDirectory($baseDir);
+            }
+        }
+    }
+
+    /**
+     * A name the generator makes up is numbered when another document holds it, however alike the schemas:
+     * `Foo.barBaz` and `FooBar.baz` of another file are the same inline object, both `FooBarBaz`, and
+     * generation stopped on "Schema source collision".
+     */
+    public function testAMadeUpNameAnotherDocumentHoldsIsNumbered(): void
+    {
+        $baseDir = sys_get_temp_dir() . '/openapi_dto_generator_' . uniqid('openapi_made_up_', true);
+        $specDir = $baseDir . '/spec';
+        $outputDir = $baseDir . '/generated';
+        mkdir($specDir, 0o755, true);
+        mkdir($outputDir, 0o755, true);
+
+        try {
+            file_put_contents(filename: $specDir . '/lib.yaml', data: <<<'YAML'
+                components:
+                  schemas:
+                    FooBar:
+                      type: object
+                      properties:
+                        baz: { type: object, properties: { hue: { type: string } } }
+                YAML);
+            file_put_contents(filename: $specDir . '/root.yaml', data: <<<'YAML'
+                openapi: 3.0.3
+                info: { title: t, version: 1.0.0 }
+                paths: {}
+                components:
+                  schemas:
+                    Foo:
+                      type: object
+                      properties:
+                        barBaz: { type: object, properties: { hue: { type: string } } }
+                        other: { $ref: 'lib.yaml#/components/schemas/FooBar' }
+                YAML);
+
+            $this->generator->generateFromFile($specDir . '/root.yaml', $outputDir, 'MadeUpNs');
+
+            $listed = scandir($outputDir);
+            $this->assertIsArray($listed);
+            $this->assertContains('FooBarBaz.php', $listed);
+            $this->assertContains('FooBarBaz2.php', $listed);
+        } finally {
+            if (is_dir($baseDir)) {
+                $this->deleteDirectory($baseDir);
+            }
+        }
+    }
+
+    /**
+     * A relative reference is read against the file it is written in, whoever asks about it. Asked
+     * whether a schema is a class or a value, the generator read `hue.yaml#/…` written in
+     * `common/shelf.yaml` against the root document: there a `hue.yaml` exists without `Hue`, and a
+     * valid document stopped generating with "Referenced schema not found".
+     */
+    public function testARelativeReferenceOfAnExternalFileIsReadAgainstThatFile(): void
+    {
+        $baseDir = sys_get_temp_dir() . '/openapi_dto_generator_' . uniqid('openapi_relative_ext_', true);
+        $specDir = $baseDir . '/spec';
+        $outputDir = $baseDir . '/generated';
+        mkdir($specDir . '/common', 0o755, true);
+        mkdir($outputDir, 0o755, true);
+
+        try {
+            file_put_contents(
+                filename: $specDir . '/common/hue.yaml',
+                data: "components:\n  schemas:\n    Hue: { type: object, properties: { name: { type: string } } }\n",
+            );
+            file_put_contents(
+                filename: $specDir . '/hue.yaml',
+                data: "components:\n  schemas:\n    Tint: { type: string }\n",
+            );
+            file_put_contents(filename: $specDir . '/common/shelf.yaml', data: <<<'YAML'
+                components:
+                  schemas:
+                    Shelf:
+                      type: object
+                      required: [items]
+                      properties:
+                        items:
+                          type: array
+                          items: { $ref: '#/components/schemas/ShelfItem' }
+                    ShelfItem:
+                      allOf:
+                        - $ref: 'hue.yaml#/components/schemas/Hue'
+                        - type: object
+                          properties:
+                            picked: { type: boolean }
+                YAML);
+            file_put_contents(filename: $specDir . '/root.yaml', data: <<<'YAML'
+                openapi: 3.0.3
+                info: { title: t, version: 1.0.0 }
+                paths:
+                  /api/test/shelf:
+                    get:
+                      responses:
+                        '200':
+                          description: ok
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                properties:
+                                  shelf:
+                                    allOf:
+                                      - $ref: 'common/shelf.yaml#/components/schemas/Shelf'
+                YAML);
+
+            $this->generator->generateFromFile($specDir . '/root.yaml', $outputDir, 'RelativeExtNs');
+
+            $listed = scandir($outputDir . '/Common');
+            $this->assertIsArray($listed);
+            $this->assertContains('ShelfItem.php', $listed);
+            $this->assertContains('Hue.php', $listed);
         } finally {
             if (is_dir($baseDir)) {
                 $this->deleteDirectory($baseDir);
@@ -3643,7 +3763,7 @@ final class GenerateDtoCommandTest extends TestCase
         $target = $this->outputDirectory . '/' . $namespace;
         mkdir($target, 0o755, true);
 
-        $this->generator->generateFromArray([
+        $this->generator->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -3652,7 +3772,7 @@ final class GenerateDtoCommandTest extends TestCase
                     'Kind' => ['type' => 'string', 'enum' => $members],
                 ],
             ],
-        ], $target, $namespace);
+        ], outputDirectory: $target, namespace: $namespace);
 
         $file = $target . '/Kind.php';
         $this->assertFileExists($file);
@@ -4241,7 +4361,8 @@ final class GenerateDtoCommandTest extends TestCase
             // The scalar property of an external schema is inlined as the primitive type...
             $this->assertStringContainsString('int $reusedId', $content);
             // ...and no bogus class is referenced for the deep pointer.
-            $this->assertStringNotContainsString('properties', $content);
+            // The wire schema (`getOpenApiSchema()`) restates the class's own `properties`: the code only.
+            $this->assertStringNotContainsString('properties', (string)preg_replace('/public static function getOpenApiSchema\(\).*?\n    }\n/s', '', (string)$content));
             $this->assertStringNotContainsString('Id $reusedId', $content);
         } finally {
             if (is_dir($baseDir)) {
@@ -4523,17 +4644,17 @@ final class GenerateDtoCommandTest extends TestCase
             $schemaName = str_replace('_', '', ucwords($module, '_')) . 'Badge';
             file_put_contents(
                 filename: $root . '/specs/' . $module . '/common/' . $module . '.json',
-                data: json_encode(['openapi' => '3.1.0', 'components' => ['schemas' => [
+                data: json_encode(value: ['openapi' => '3.1.0', 'components' => ['schemas' => [
                     $schemaName => ['type' => 'object', 'properties' => ['label' => ['type' => 'string']]],
-                ]]], JSON_THROW_ON_ERROR),
+                ]]], flags: JSON_THROW_ON_ERROR),
             );
             $properties[$module] = ['$ref' => $module . '/common/' . $module . '.json#/components/schemas/' . $schemaName];
         }
         file_put_contents(
             filename: $root . '/specs/root.json',
-            data: json_encode(['openapi' => '3.1.0', 'components' => ['schemas' => [
+            data: json_encode(value: ['openapi' => '3.1.0', 'components' => ['schemas' => [
                 'Holder' => ['type' => 'object', 'properties' => $properties],
-            ]]], JSON_THROW_ON_ERROR),
+            ]]], flags: JSON_THROW_ON_ERROR),
         );
 
         return $root . '/specs/root.json';
@@ -4941,7 +5062,13 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringNotContainsString('private readonly int $value', $content);
     }
 
-    public function testMultiRefAllOfMergeRejectsConflictingPropertyTypes(): void
+    /**
+     * Two `allOf` members declaring one property with types no value satisfies at once: the key can only be
+     * absent. Since 5.0 runtime generates the document — the body is judged by its wire schema, where both
+     * declarations hold, so a body that sends the key is refused and one that leaves it out passes; the
+     * class holds the property as `mixed`. A mode still judging the built object refuses the document.
+     */
+    public function testMultiRefAllOfMergeOfConflictingPropertyTypesAdmitsOnlyTheAbsentKey(): void
     {
         $openApi = [
             'openapi' => '3.0.3',
@@ -4957,9 +5084,30 @@ final class GenerateDtoCommandTest extends TestCase
             ]],
         ];
 
+        $this->generator->generateFromArray($openApi, $this->outputDirectory, 'MergeConflictNs');
+        foreach (glob($this->outputDirectory . '/*.php') ?: [] as $file) {
+            require_once $file;
+        }
+        $accepts = static function (string $json): bool {
+            try {
+                (new DtoDeserializer())->deserialize(
+                    request: Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: $json),
+                    dtoClass: 'MergeConflictNs\Merged',
+                );
+            } catch (RuntimeException) {
+                return false;
+            }
+
+            return true;
+        };
+        $this->assertSame(
+            expected: ['{}' => true, '{"id":1}' => false, '{"id":"a"}' => false],
+            actual: ['{}' => $accepts('{}'), '{"id":1}' => $accepts('{"id":1}'), '{"id":"a"}' => $accepts('{"id":"a"}')],
+        );
+
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Property merge conflict in Merged for $id');
-        $this->generator->generateFromArray($openApi, $this->outputDirectory, 'TestNamespace');
+        (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/symfony', 'MergeConflictSf', 'symfony');
     }
 
     public function testQueryParametersWithDefaults(): void
@@ -5717,6 +5865,7 @@ final class GenerateDtoCommandTest extends TestCase
             'DtoDeserializerInterface.php',
             'DtoServiceSupport.php',
             'DtoSchemaKeywords.php',
+            'ValidationError.php',
         ];
 
         foreach ($expectedFiles as $file) {
@@ -6269,8 +6418,9 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('?int', $content);
         // Constraints must contain nullable: true (normalized from array type)
         $this->assertStringContainsString("'nullable' => true", $content);
-        // Constraints must not contain raw PHP array type representation
-        $this->assertStringNotContainsString("'null'", $content);
+        // Constraints must not contain raw PHP array type representation; the wire schema (`getOpenApiSchema()`)
+        // keeps the document's 3.1 type list, as it judges the body by it.
+        $this->assertStringNotContainsString("'null'", (string)preg_replace('/public static function getOpenApiSchema\(\).*?\n    }\n/s', '', $content));
     }
 
     public function testContainsConstraintGeneratedFromSpec(): void
@@ -6795,7 +6945,7 @@ final class GenerateDtoCommandTest extends TestCase
             'format' => [['id' => 'nope'], 'must match format uuid'],
             'item format' => [['ids' => ['nope']], 'must match format uuid'],
             'minimum' => [['n' => 0], 'must be greater than or equal to 1'],
-            'string enum' => [['choice' => 'zz'], 'expects enum ScalarAlias\NullableChoice'],
+            'string enum' => [['choice' => 'zz'], 'must be one of: "a", "b"'],
             'number enum' => [['num' => 9.9], 'must be one of'],
         ];
         foreach ($rejections as $label => [$override, $expected]) {
@@ -6960,7 +7110,7 @@ final class GenerateDtoCommandTest extends TestCase
      * composition keyword next to the `type` — is not one, and must keep its class: inlining it
      * would silently drop the shape it declares.
      */
-    public function testAScalarTypeWithAnObjectShapeIsNotTreatedAsAnAlias(): void
+    public function testAScalarTypeWithAnObjectShapeIsTheScalar(): void
     {
         $openApi = [
             'openapi' => '3.0.3',
@@ -6972,8 +7122,9 @@ final class GenerateDtoCommandTest extends TestCase
                         'required' => ['a'],
                         'properties' => ['a' => ['type' => 'string']],
                     ],
-                    // `type: string` alongside `properties` is a contradiction in the document; the
-                    // shape wins, so this is a class, not a string.
+                    // `type: string` alongside `properties`: every string is valid (`properties` says
+                    // nothing about a string), so this is a string, never a class — a class would refuse
+                    // every value the schema admits (5.0: a type may be wider than its schema, not narrower).
                     'Shaped' => [
                         'type' => 'string',
                         'properties' => ['a' => ['type' => 'string']],
@@ -6997,11 +7148,13 @@ final class GenerateDtoCommandTest extends TestCase
 
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'ShapedScalar');
 
-        $this->assertFileExists($this->outputDirectory . '/Shaped.php');
-        $this->assertFileExists($this->outputDirectory . '/Composed.php');
+        $listed = scandir($this->outputDirectory);
+        $this->assertIsArray($listed);
+        $this->assertNotContains('Shaped.php', $listed);
+        $this->assertContains('Composed.php', $listed);
 
         $holder = (string)file_get_contents($this->outputDirectory . '/Holder.php');
-        $this->assertStringContainsString('private readonly Shaped $shaped', $holder);
+        $this->assertStringContainsString('private readonly string $shaped', $holder);
         $this->assertStringContainsString('private readonly Composed $composed', $holder);
     }
 

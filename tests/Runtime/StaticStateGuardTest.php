@@ -32,13 +32,16 @@ final class StaticStateGuardTest extends TestCase
         'src/Service/DtoDeserializer.php::$fastCastMetaCache' => 'class-keyed hydrator metadata (no closure, no service), no request data',
         'src/Service/DtoDeserializer.php::$objectConstraintsCache' => 'class-keyed copy of the emitted object-level schema, no request data',
         'src/Service/DtoDeserializer.php::$aliasesCache' => 'class-keyed wire-name map from the emitted metadata, no request data',
+        'src/Service/DtoDeserializer.php::$declaredWireNamesCache' => 'class-keyed JSON names a class declares, read off its emitted normalization map, no request data',
         'src/Service/DtoDeserializer.php::$typeKindCache' => 'declared-type-name-keyed cast kind, read from DTO metadata, no request data',
         'src/Service/DtoDeserializer.php::$fileImportsCache' => 'DTO-source-file-keyed `use` imports, no request data',
         'src/Service/DtoNormalizer.php::$classMetaCache' => 'class-keyed getter and field metadata, no request data',
         'src/Service/DtoNormalizer.php::$objectConstraintsCache' => 'class-keyed copy of the emitted object-level schema, no request data',
         'src/Service/DtoValidator.php::$schemaRegexCache' => 'document-pattern-keyed delimited regex, never a validated value, no request data',
         'src/Service/DtoServiceSupport.php::$noteProperties' => 'class-and-member-keyed ReflectionProperty of the note slot, no request data',
-        'generated::$openApiJsonShapesKnown' => 'laravel(-data) flag, up only inside one pure-CPU block of withValidator() and lowered in a finally',
+        'generated::$openApiRootClass' => 'the wire validator\'s DTO being judged, set only inside one pure-CPU block of validate() and reset in a finally',
+        'generated::$openApiJsonShapesKnown' => 'laravel(-data) and wire-validator flag, up only inside one pure-CPU block of withValidator() or validate() and lowered in a finally',
+        'generated::$openApiScalarsFromStrings' => 'laravel(-data) flag beside it, raised and lowered by openApiJudgeWire() around the same pure-CPU judging, in a finally',
     ];
 
     /**

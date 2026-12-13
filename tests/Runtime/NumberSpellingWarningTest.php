@@ -38,14 +38,14 @@ final class NumberSpellingWarningTest extends TestCase
             'tags' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => '8'], 'minItems' => '1'],
         ]);
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"minimum" at #/components/schemas/Widget/properties/size/minimum is the string "5"; read as the number 5 — write it as a number.',
             '"maximum" at #/components/schemas/Widget/properties/size/maximum is the string "9"; read as the number 9 — write it as a number.',
             '"minLength" at #/components/schemas/Widget/properties/label/minLength is the string "2"; read as the number 2 — write it as a number.',
             '"maxLength" at #/components/schemas/Widget/properties/label/maxLength is the string "8"; read as the number 8 — write it as a number.',
             '"minItems" at #/components/schemas/Widget/properties/tags/minItems is the string "1"; read as the number 1 — write it as a number.',
             '"maxLength" at #/components/schemas/Widget/properties/tags/items/maxLength is the string "8"; read as the number 8 — write it as a number.',
-        ], $warnings);
+        ], actual: $warnings);
     }
 
     public function testNumbersWrittenAsNumbersAndA30FlagAreNotReported(): void

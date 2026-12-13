@@ -313,7 +313,7 @@ final class ConstraintExtractor
         foreach (array_values(is_array($target[$unionKeyword] ?? null) ? $target[$unionKeyword] : []) as $index => $variant) {
             $names = is_array($variant) && !array_key_exists('$ref', $variant) ? $this->unions->undeclaredRequiredNames($variant) : [];
             if ($names !== []) {
-                $undeclaredByMember[$interface . ($unionKeyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1)] = $names;
+                $undeclaredByMember[InheritanceModel::inlineUnionMemberClassName(ownerClassName: $interface, keyword: $unionKeyword, index: $index)] = $names;
             }
             if (is_array($variant) && is_string($variant['$ref'] ?? null) && $this->schemaClassifier->honoursNullable($variant)) {
                 $nullableMembers[] = $this->registry->schemaRefToClassName($variant['$ref'], $this->shapes->getSchemaSourceFile($interface) ?? $this->run->rootSpecFile);
@@ -531,6 +531,11 @@ final class ConstraintExtractor
                 }
                 if (!is_array($variant)) {
                     continue;
+                }
+                $variant = $this->branchWithAllOfReferencesSpelledOut($variant);
+                if ($variant === null) {
+                    $hasUnvalidatableBranch = true;
+                    break;
                 }
 
                 // A branch's own `enum` is the branch: the generated PHP enum it also becomes types
@@ -752,7 +757,7 @@ final class ConstraintExtractor
         // The union spelling of the same permission, `anyOf: [{$ref: X}, {type: "null"}]`. The property
         // is typed `?X` from it, but the null branch was all the constraints knew of the permission and
         // it extracts to nothing, so an OPTIONAL property refused the null the document allows.
-        if (!array_key_exists('nullable', $constraints) && $this->unionHasNullBranch($propertySchema)) {
+        if (!array_key_exists('nullable', $constraints) && SchemaBranches::listsANullBranch($this->schemaClassifier, [...(is_array($propertySchema['oneOf'] ?? null) ? $propertySchema['oneOf'] : []), ...(is_array($propertySchema['anyOf'] ?? null) ? $propertySchema['anyOf'] : [])])) {
             $constraints['nullable'] = true;
         }
 
@@ -782,6 +787,50 @@ final class ConstraintExtractor
         $schema['properties'] = $properties;
 
         return $schema;
+    }
+
+    /**
+     * A union branch whose `allOf` names more than one `$ref`, each reference spelled out as the schema
+     * it names; null when one cannot be. `splitBranchReference()` takes one reference apart from what
+     * stands beside it; with two, the branch went to the plain `allOf` extraction, which reads a bare
+     * reference as no constraint and dropped both — `oneOf: [{type: object}, {allOf: [{$ref: Two},
+     * {$ref: One}]}]` one object deeper read the second branch as `{}`, so `{}` matched both and was
+     * refused, where the same union on a property was judged by the class it builds. A reference that
+     * cannot be spelled out makes the branch unjudgeable, as a branch that extracts to nothing does: a
+     * weaker branch over-counts `oneOf`.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>|null
+     */
+    private function branchWithAllOfReferencesSpelledOut(array $branch): ?array
+    {
+        $allOf = $branch['allOf'] ?? null;
+        if (!is_array($allOf) || !array_is_list($allOf)) {
+            return $branch;
+        }
+        $references = array_filter(
+            array: $allOf,
+            callback: fn(mixed $fragment): bool => SchemaBranches::isAnnotatedReference($this->schemaClassifier, $fragment),
+        );
+        if (count($references) < 2) {
+            return $branch;
+        }
+        $fragments = [];
+        foreach ($allOf as $index => $fragment) {
+            if (!array_key_exists($index, $references) || !is_array($fragment)) {
+                $fragments[] = $fragment;
+
+                continue;
+            }
+            $spelled = $this->nested->inlineNestedContainerValidation(schema: $fragment, belowMaterialization: true);
+            if (array_key_exists('$ref', $spelled)) {
+                return null;
+            }
+            $fragments[] = $spelled;
+        }
+        $branch['allOf'] = $fragments;
+
+        return $branch;
     }
 
     /**
@@ -1049,36 +1098,6 @@ final class ConstraintExtractor
         } finally {
             $this->spelledOutUnionRefs = $spelledOutBefore;
         }
-    }
-
-    /**
-     * Whether a `oneOf`/`anyOf` has a branch that is only null: `{type: "null"}`, `{type: ["null"]}`, or
-     * the 3.0 `{nullable: true}` with nothing else.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private function unionHasNullBranch(array $schema): bool
-    {
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $branches = $schema[$keyword] ?? null;
-            if (!is_array($branches)) {
-                continue;
-            }
-            foreach ($branches as $branch) {
-                if (!is_array($branch)) {
-                    continue;
-                }
-                $type = $branch['type'] ?? null;
-                if ($type === 'null' || $type === ['null']) {
-                    return true;
-                }
-                if ($this->schemaClassifier->honoursNullable($branch) && SchemaBranches::isNullOnlyBranch($branch)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     /**

@@ -470,7 +470,7 @@ final class SymfonyDtoBehaviorTest extends TestCase
     public function testCliSymfonyFlagGeneratesAttributeDecoratedDto(): void
     {
         $specPath = $this->outputDirectory . '/spec.json';
-        file_put_contents($specPath, (string)json_encode([
+        file_put_contents(filename: $specPath, data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -980,7 +980,7 @@ final class SymfonyDtoBehaviorTest extends TestCase
     public function testCliRejectsUnknownAttributesValue(): void
     {
         $specPath = $this->outputDirectory . '/spec2.json';
-        file_put_contents($specPath, (string)json_encode([
+        file_put_contents(filename: $specPath, data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => ['schemas' => ['X' => ['type' => 'object']]],

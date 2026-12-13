@@ -25,7 +25,7 @@ final class OutputDirectorySafetyTest extends TestCase
         mkdir($this->project . '/src/Domain', 0o775, true);
         file_put_contents($this->project . '/composer.json', '{"name": "acme/zoo"}');
         file_put_contents($this->project . '/src/Domain/Zebra.php', '<?php final class Zebra {}');
-        file_put_contents($this->project . '/spec.json', (string)json_encode([
+        file_put_contents(filename: $this->project . '/spec.json', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Zoo', 'version' => '1.0.0'],
             'paths' => [],
@@ -142,13 +142,13 @@ final class OutputDirectorySafetyTest extends TestCase
     public function testDirectoryHoldingAReferencedDocumentIsRefusedAsOutput(): void
     {
         mkdir($this->project . '/shared');
-        file_put_contents($this->project . '/shared/common.json', (string)json_encode([
+        file_put_contents(filename: $this->project . '/shared/common.json', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Common', 'version' => '1.0.0'],
             'paths' => [],
             'components' => ['schemas' => ['Shape' => ['type' => 'object', 'properties' => ['sides' => ['type' => 'integer']]]]],
         ]));
-        file_put_contents($this->project . '/main.json', (string)json_encode([
+        file_put_contents(filename: $this->project . '/main.json', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Main', 'version' => '1.0.0'],
             'paths' => [],

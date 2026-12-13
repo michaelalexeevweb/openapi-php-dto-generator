@@ -12,7 +12,7 @@ spl_autoload_register(static function (string $class): void {
     $separator = strrpos($class, '\\');
     $namespace = $separator === false ? '' : substr($class, 0, $separator);
     $shortName = $separator === false ? $class : substr($class, $separator + 1);
-    if (preg_match('/^OpenApi(?:Symfony|Laravel|LaravelData|Yii3)(?:Validation|WireFormat)$/D', $shortName) !== 1) {
+    if (preg_match('/^(?:OpenApi(?:Symfony|Laravel|LaravelData|Yii3)(?:Validation|WireFormat)|OpenApiWireValidator)$/D', $shortName) !== 1) {
         return;
     }
     foreach (array_reverse(get_included_files()) as $included) {

@@ -130,7 +130,7 @@ final class SymfonyWireShapeTest extends TestCase
     {
         $namespace = 'WireEmptyObject';
         $target = $this->outputDirectory . '/' . $namespace;
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -152,7 +152,7 @@ final class SymfonyWireShapeTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'symfony');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'symfony');
         require_once $target . '/Lid.php';
         require_once $target . '/Crate.php';
         $lid = $namespace . '\Lid';
@@ -189,7 +189,7 @@ final class SymfonyWireShapeTest extends TestCase
     {
         $namespace = 'WireFromTrait';
         $target = $this->outputDirectory . '/' . $namespace;
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -205,7 +205,7 @@ final class SymfonyWireShapeTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'symfony');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'symfony');
         require_once $target . '/Ledger.php';
         $ledger = $namespace . '\Ledger';
 
@@ -240,7 +240,7 @@ final class SymfonyWireShapeTest extends TestCase
     {
         $namespace = 'WireOmitUnset';
         $target = $this->outputDirectory . '/' . $namespace;
-        (new GenerateDtoCommand())->generateFromArray([
+        (new GenerateDtoCommand())->generateFromArray(openApi: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -267,7 +267,7 @@ final class SymfonyWireShapeTest extends TestCase
                     ],
                 ],
             ],
-        ], $target, $namespace, 'symfony');
+        ], outputDirectory: $target, namespace: $namespace, mode: 'symfony');
         $listed = scandir($target);
         $this->assertIsArray($listed);
         // DTOs and the traits they share only: the normalizer is the application's copy of the recipe.
@@ -641,11 +641,11 @@ final class SymfonyWireShapeTest extends TestCase
         foreach ($validator->validate(\WireFormat\Ticket::create(code: 'x', codes: [$uuid, 'x'], mail: 'nope')) as $violation) {
             $messages[$violation->getPropertyPath()] = (string)$violation->getMessage();
         }
-        $this->assertSame([
+        $this->assertSame(expected: [
             'code' => 'field "code" must match format uuid.',
             'codes[1]' => 'field "codes"[1] must match format uuid.',
             'mail' => 'field "mail" must match format email.',
-        ], $messages);
+        ], actual: $messages);
 
         $this->assertCount(1, $validator->validate(\WireFormat\Ticket::create(code: '', codes: [])), 'an empty string is one mistake');
     }
@@ -965,7 +965,7 @@ final class SymfonyWireShapeTest extends TestCase
 
         $run = function (string $mode) use ($specFile, $directory): string {
             $tester = new CommandTester(new GenerateDtoCommand());
-            $this->assertSame(0, $tester->execute([
+            $this->assertSame(expected: 0, actual: $tester->execute([
                 '--file' => $specFile,
                 '--directory' => $directory,
                 '--namespace' => 'WireShared',

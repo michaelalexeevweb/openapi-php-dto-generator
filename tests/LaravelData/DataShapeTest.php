@@ -246,7 +246,7 @@ final class DataShapeTest extends TestCase
      */
     public function testAPathParameterIsReadFromTheRoute(): void
     {
-        $namespace = $this->generate([], [
+        $namespace = $this->generate(schemas: [], paths: [
             '/api/test/widgets/{widgetId}' => ['delete' => [
                 'operationId' => 'deleteWidget',
                 'parameters' => [['name' => 'widgetId', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer']]],
@@ -289,7 +289,7 @@ final class DataShapeTest extends TestCase
      */
     public function testQueryParametersAreReadByTheirStyle(): void
     {
-        $namespace = $this->generate(['Level' => ['type' => 'integer', 'enum' => [1, 2, 3]]], [
+        $namespace = $this->generate(schemas: ['Level' => ['type' => 'integer', 'enum' => [1, 2, 3]]], paths: [
             '/api/test/widgets' => ['get' => [
                 'operationId' => 'listWidgets',
                 'parameters' => [
@@ -339,7 +339,7 @@ final class DataShapeTest extends TestCase
      */
     public function testAnArrayBodyIsRefusedWhereTheBodyIsAnObject(): void
     {
-        $namespace = $this->generate(['Note' => ['type' => 'object', 'properties' => ['text' => ['type' => 'string']]]], [
+        $namespace = $this->generate(schemas: ['Note' => ['type' => 'object', 'properties' => ['text' => ['type' => 'string']]]], paths: [
             '/api/test/notes' => ['post' => [
                 'operationId' => 'addNote',
                 'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Note']]]],
@@ -358,7 +358,7 @@ final class DataShapeTest extends TestCase
             return [];
         };
 
-        $this->assertSame(['payload' => ['JSON body must be an object, got array.']], $errors('["a"]'));
+        $this->assertSame(['payload' => ['payload must be of type object.']], $errors('["a"]'));
         // At the ROOT `[]` is the empty object: `postJson()` with no data sends it. Nested it is refused.
         $this->assertSame([], $errors('[]'));
         $this->assertSame([], $errors(' [ ] '));
@@ -374,13 +374,13 @@ final class DataShapeTest extends TestCase
      */
     public function testTheRawBodyIsReadOnlyForTheBody(): void
     {
-        $namespace = $this->generate(['Note' => [
+        $namespace = $this->generate(schemas: ['Note' => [
             'type' => 'object',
             'properties' => [
                 'text' => ['type' => 'string'],
                 'meta' => ['type' => 'object', 'properties' => ['k' => ['type' => 'string']]],
             ],
-        ]], [
+        ]], paths: [
             '/api/test/notes' => ['post' => [
                 'operationId' => 'addNote',
                 'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Note']]]],
@@ -459,7 +459,7 @@ final class DataShapeTest extends TestCase
         $this->assertSame('desc', $built->sort->value);
         $this->assertInstanceOf(Optional::class, $built->cursor);
         $this->assertSame(['perPage' => 50, 'sort' => 'desc'], $built->toArray());
-        $this->assertSame(7, LaravelDataContainer::withRequest(
+        $this->assertSame(expected: 7, actual: LaravelDataContainer::withRequest(
             json: '{"perPage":7}',
             work: static fn(Request $request): object => $page::from($request),
         )->perPage);

@@ -453,6 +453,82 @@ final class PathAwareCollectionResolver implements ParameterAttributeResolverInt
 }
 ```
 
+## Judging the body as the client sent it
+
+The hydrator reads a body before any rule runs, and some of what the client sent is gone by then: a key
+the class does not declare, whether `[]` was an array or an object. Since 5.0 every class a JSON body is
+read into carries the schema that body is judged by, `OPENAPI_WIRE_SCHEMA`, and a static method that
+judges a body against it as the client SENT it: `validateOpenApiBody()`, which asks the generated
+`OpenApiWireValidator` class beside the DTOs. It answers what [runtime](README.runtime.md) mode answers — the same
+judge, the same sentences — and `[]` when the body is valid:
+
+```php
+CreatePet::validateOpenApiBody('{"name": "Rex", "tag": {"id": "x", "colour": 1}}');
+// [
+//     ['path' => ['tag', 'id'], 'message' => 'field "tag".id must be of type integer.', 'code' => 'type'],
+//     ['path' => ['tag', 'colour'], 'message' => 'field "tag" has additional property "colour" which is not allowed.', 'code' => 'additional_property'],
+// ]
+```
+
+Run it before the action hydrates the input — one middleware, added to the route with the class it reads:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace App\Middleware;
+
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+final class OpenApiRequestBodyMiddleware implements MiddlewareInterface
+{
+    /**
+     * @param class-string $inputClass the generated class the route's action reads the body into
+     */
+    public function __construct(
+        private readonly string $inputClass,
+        private readonly ResponseFactoryInterface $responseFactory,
+    ) {
+    }
+
+    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
+    {
+        if (!str_contains($request->getHeaderLine('Content-Type'), 'json') || !method_exists($this->inputClass, 'validateOpenApiBody')) {
+            return $handler->handle($request);
+        }
+        $violations = $this->inputClass::validateOpenApiBody((string)$request->getBody());
+        if ($violations === []) {
+            return $handler->handle($request);
+        }
+        $response = $this->responseFactory->createResponse(422)->withHeader('Content-Type', 'application/json');
+        $response->getBody()->write(json_encode(['violations' => $violations], JSON_THROW_ON_ERROR));
+
+        return $response;
+    }
+}
+```
+
+```php
+Route::post('/pets')
+    ->middleware(static fn (ResponseFactoryInterface $responses) => new OpenApiRequestBodyMiddleware(CreatePet::class, $responses))
+    ->action([PetController::class, 'create']);
+```
+
+`code` is the failure's kind (`type`, `required`, `additional_property`, … — the
+[`--messages-class`](README.cli.md) codes), for an application that words its own messages; `path` is
+the keys down to the value at fault, `[]` for the body as a whole. A body that is no JSON at all is left
+to the body parser, as before. Only a class that is itself a JSON request body (or a member of a union
+that is one) has the method; a nested class, a response, a form body and a parameters class carry
+`OPENAPI_WIRE_SCHEMA` alone or nothing, and a list or union body is not covered. The setup above still applies: a body the recipe accepts is hydrated and
+validated as without it.
+
+The recipe is driven through the real validating hydrator by `tests/Yii3/Yii3RequestBodyRecipeTest.php`.
+
 ## What the generated class looks like
 
 ```php
@@ -905,7 +981,10 @@ states. A `#[Validate]` of what the source read runs before the reader: an item 
   arrives as a string and is read as `[1]` (see [Boolean parameters](#boolean-parameters));
 - **what the hydrator decides before any check runs stays decided**: a JSON array for a `type: object`
   property, a key `additionalProperties: false` forbids, `null` for a `oneOf` / `anyOf` with a string
-  member (cast to `""`) — see the [support matrix](README.support-matrix.md#divergences);
+  member (cast to `""`) — see the [support matrix](README.support-matrix.md#divergences). For a JSON
+  request body the 5.0 recipe in [Judging the body as the client sent it](#judging-the-body-as-the-client-sent-it)
+  refuses all three before the hydrator runs; parameters, forms, list and union bodies are not covered —
+  the full list is [What each framework decides first](README.support-matrix.md#what-each-framework-decides-first);
 - **a raw-check error in a nested object has only the property's own path** unless the application
   wires the recipe in [Raw checks in a nested object](#raw-checks-in-a-nested-object);
 - **a map of objects in a PAYLOAD is held as the decoded arrays** — `#[Collection]` would renumber

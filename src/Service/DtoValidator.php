@@ -6,10 +6,13 @@ namespace OpenapiPhpDtoGenerator\Service;
 
 use BackedEnum;
 use DateTimeInterface;
-use JsonException;
+use LogicException;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Contract\UnsetValue;
+use OpenapiPhpDtoGenerator\Contract\ValidationError;
+use OpenapiPhpDtoGenerator\Contract\ValidationMessageTemplatesInterface;
+use OpenapiPhpDtoGenerator\Contract\Violation;
 use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionType;
@@ -27,7 +30,6 @@ use function array_is_list;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function array_push;
 use function array_unique;
 use function array_values;
@@ -46,8 +48,6 @@ use function is_int;
 use function is_object;
 use function is_string;
 use function is_subclass_of;
-use function json_decode;
-use function json_encode;
 use function ltrim;
 use function mb_strlen;
 use function preg_last_error;
@@ -59,7 +59,6 @@ use function str_contains;
 use function str_ends_with;
 use function strrpos;
 use function substr;
-use function var_export;
 
 final class DtoValidator implements DtoValidatorInterface
 {
@@ -99,9 +98,51 @@ final class DtoValidator implements DtoValidatorInterface
     private array $unfinishedChecks = [];
 
     /**
+     * What one call of {@see validateReportingEngine()} found judging a decoded JSON object by a generated
+     * class's wire schema, by class, object and subject — see the `x-php-schema-of` check. Saved and
+     * restored around every call, as `$unfinishedChecks` is: it never outlives the value it was asked about.
+     *
+     * @var array<string, array<string>>
+     */
+    private array $wireVerdicts = [];
+
+    /**
+     * Each failure one call of {@see validateReportingEngine()} reported, by the sentence it was reported with
+     * in the default words — see {@see violation()}. Saved and restored around every call.
+     *
+     * @var array<string, Violation>
+     */
+    private array $violationsByMessage = [];
+
+    /**
+     * @param ValidationMessageTemplatesInterface|null $templates the words failures are reported with; the
+     *     default ones (`ValidationError::template()`) without it
+     */
+    public function __construct(
+        private readonly ?ValidationMessageTemplatesInterface $templates = null,
+    ) {
+    }
+
+    /**
      * Whether an empty PHP array is the JSON array `[]` — see {@see readingEmptyArraysAsJsonArrays()}.
      */
     private bool $emptyArrayIsJsonArray = false;
+
+    /**
+     * Whether the value is the body `DtoDeserializer` decoded itself and nothing has been built from yet —
+     * see {@see judgingTheWire()}.
+     */
+    private bool $judgesTheWire = false;
+
+    /**
+     * Whether the value is a response on its way out — see {@see judgingAResponse()}.
+     */
+    private bool $judgesAResponse = false;
+
+    /**
+     * Whether a string is read as the scalar the schema asks for — see {@see readingScalarsFromStrings()}.
+     */
+    private bool $scalarsFromStrings = false;
 
     /**
      * The non-empty list a union with an `array` member is judging, while its other branches run — see
@@ -125,6 +166,22 @@ final class DtoValidator implements DtoValidatorInterface
     private array $ownPropertyRulesCache = [];
 
     /**
+     * Each class's wire schema (`getOpenApiSchema()`), read once: a recursive schema reaches the same class
+     * at every level, and the method builds its literal anew on each call. Class-keyed, no request data.
+     *
+     * @var array<string, array<string, mixed>|bool>
+     */
+    private array $wireSchemaCache = [];
+
+    /**
+     * The definitions (`$defs`) of each wire schema a `x-php-def-of` names, by class, read once — see
+     * {@see withDefinitionInPlace()}. Class-keyed, no request data.
+     *
+     * @var array<string, array<array-key, mixed>>
+     */
+    private array $wireDefinitionsCache = [];
+
+    /**
      * This validator for values whose JSON objects are still `stdClass`, so that an empty PHP array
      * can only have been `[]`: it no longer satisfies `type: object`, and an object keyword
      * (`required`, `minProperties`, …) leaves it alone, as JSON Schema says of any array. Where `type`
@@ -140,6 +197,157 @@ final class DtoValidator implements DtoValidatorInterface
         $reading->emptyArrayIsJsonArray = true;
 
         return $reading;
+    }
+
+    /**
+     * This validator for a body as `json_decode()` made it, judged by a wire schema (`getOpenApiSchema()`)
+     * before anything is built: {@see readingEmptyArraysAsJsonArrays()}, and a list is a JSON array even
+     * where `type` pins `object` — save the `[]` a PHP client sends for an empty map. The reading above still
+     * takes a list there for a map the deserializer built, keyed 0, 1, …; here nothing was built.
+     */
+    public function judgingTheWire(): self
+    {
+        $reading = $this->readingEmptyArraysAsJsonArrays();
+        $reading->judgesTheWire = true;
+
+        return $reading;
+    }
+
+    /**
+     * This validator for values that arrive as text — a query, path, header or cookie parameter, a form
+     * field: where a schema's `type` asks for an integer, a number or a boolean, a string that spells one is
+     * judged as that value, read as `DtoDeserializer` builds it (`42`, `-1.5e3`; `true`/`false`, `1`/`0`,
+     * `yes`/`no`, `on`/`off`, the empty string false). Any other string stays a string, and `type` refuses it.
+     */
+    public function readingScalarsFromStrings(): self
+    {
+        $reading = clone $this;
+        $reading->scalarsFromStrings = true;
+
+        return $reading;
+    }
+
+    /**
+     * This validator for a response as it will be sent — the JSON `DtoNormalizer` writes, judged by the
+     * class's wire schema: {@see judgingTheWire()}, and a `writeOnly` property is not required, since a
+     * response leaves it out, while a required `readOnly` one is. Every other reading judges a request,
+     * which does not send a `readOnly` property: it is not required there.
+     */
+    public function judgingAResponse(): self
+    {
+        $reading = $this->judgingTheWire();
+        $reading->judgesAResponse = true;
+
+        return $reading;
+    }
+
+    /**
+     * A string as the scalar `$type` asks for, where it spells one — see {@see readingScalarsFromStrings()}.
+     */
+    private static function scalarFromString(string $value, mixed $type): mixed
+    {
+        return DtoServiceSupport::scalarFromString($value, $type);
+    }
+
+    /**
+     * A string that arrived as text, judged as each value it can be read as — see
+     * {@see readingScalarsFromStrings()}. The candidates are the string itself and its reading as every
+     * scalar type the schema names for this value (`type` at this level, in a union branch, an `allOf`
+     * member, `if`/`then`/`else`, `not`, a referenced class's wire schema). The value passes when ONE
+     * candidate passes the whole schema: `?u=7` is the integer 7 to `oneOf: [{type: integer}, {type:
+     * string, enum: [auto]}]`, and still a single match to `oneOf: [{type: integer}, {type: string}]` —
+     * read in every branch at once, the string "7" and the integer 7 matched both.
+     *
+     * Each candidate is judged with the reading off: it is one value, and a branch reading the string
+     * again would bring the other candidates back in. Refused, the reading's reasons are given where
+     * there is one (`must be less than or equal to 5` for `9`), the string's otherwise.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string>
+     */
+    private function validateTextScalar(
+        string $subject,
+        string $value,
+        array $constraints,
+        int $depth,
+        ?bool $hasComposition,
+        bool $propertyRulesOwnedByDto,
+    ): array {
+        $readings = [];
+        foreach (array_keys($this->textReadableTypesOf(constraints: $constraints, depth: 0)) as $type) {
+            $reading = self::scalarFromString($value, $type);
+            if (!is_string($reading) && !in_array($reading, $readings, true)) {
+                $readings[] = $reading;
+            }
+        }
+
+        $this->scalarsFromStrings = false;
+        try {
+            $refusals = [];
+            foreach ([$value, ...$readings] as $index => $candidate) {
+                $errors = $this->validateConstraints(
+                    subject: $subject,
+                    value: $candidate,
+                    constraints: $constraints,
+                    depth: $depth,
+                    hasComposition: $hasComposition,
+                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                );
+                if ($errors === []) {
+                    return [];
+                }
+                // The first reading's reasons replace the string's: text that spells a number most likely is one.
+                if ($index <= 1) {
+                    $refusals = $errors;
+                }
+            }
+
+            return $refusals;
+        } finally {
+            $this->scalarsFromStrings = true;
+        }
+    }
+
+    /**
+     * The scalar types a string sent as text can be read as for this value: `integer`, `number` and
+     * `boolean`, wherever the schema names them for the same value — see {@see validateTextScalar()}.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, true>
+     */
+    private function textReadableTypesOf(array $constraints, int $depth): array
+    {
+        if ($depth >= self::MAX_VALIDATION_DEPTH) {
+            return [];
+        }
+        $types = [];
+        $declared = $constraints['type'] ?? null;
+        foreach (is_array($declared) ? $declared : [$declared] as $type) {
+            if (in_array($type, ['integer', 'number', 'boolean'], true)) {
+                $types[$type] = true;
+            }
+        }
+        $subschemas = [];
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            if (is_array($constraints[$keyword] ?? null)) {
+                array_push($subschemas, ...array_values($constraints[$keyword]));
+            }
+        }
+        foreach (['not', 'if', 'then', 'else'] as $keyword) {
+            $subschemas[] = $constraints[$keyword] ?? null;
+        }
+        $schemaOf = $constraints['x-php-schema-of'] ?? null;
+        if (is_string($schemaOf) && is_callable([$schemaOf, 'getOpenApiSchema'])) {
+            $subschemas[] = $this->wireSchemaOf($schemaOf);
+        }
+        foreach ($subschemas as $subschema) {
+            if (is_array($subschema)) {
+                /** @var array<string, mixed> $subschema */
+                $types = [...$types, ...$this->textReadableTypesOf(constraints: $subschema, depth: $depth + 1)];
+            }
+        }
+
+        return $types;
     }
 
     /**
@@ -164,22 +372,121 @@ final class DtoValidator implements DtoValidatorInterface
     {
         // Saved and restored, not cleared: a validation that runs inside another one must leave the
         // outer one's record as it found it.
+        $verdict = $this->validateReportingViolations(subject: $subject, value: $value, constraints: $constraints);
+
+        return ['errors' => $verdict['errors'], 'engineGaveUp' => $verdict['engineGaveUp']];
+    }
+
+    /**
+     * {@see validateReportingEngine()}, and each failure as data: the code, the subject and the values the
+     * sentence names ({@see Violation}), one per message, in the same order.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array{errors: array<string>, engineGaveUp: bool, violations: list<Violation>}
+     */
+    public function validateReportingViolations(string $subject, mixed $value, array $constraints): array
+    {
+        // Saved and restored, not cleared: a validation that runs inside another one must leave the
+        // outer one's record as it found it.
         $outerChecks = $this->unfinishedChecks;
+        $outerVerdicts = $this->wireVerdicts;
+        $outerViolations = $this->violationsByMessage;
         $this->unfinishedChecks = [];
+        $this->wireVerdicts = [];
+        $this->violationsByMessage = [];
         try {
-            $errors = $this->validateConstraints($subject, $value, $constraints, 0);
+            $errors = array_values($this->validateConstraints($subject, $value, $constraints, 0));
             $engineGaveUp = $this->engineGaveUp($errors);
+            $violations = [];
+            foreach ($errors as $error) {
+                $violations[] = $this->recordedViolation($error) ?? DtoServiceSupport::violationReadOff($error);
+            }
         } finally {
             $this->unfinishedChecks = $outerChecks;
+            $this->wireVerdicts = $outerVerdicts;
+            $this->violationsByMessage = $outerViolations;
         }
+        // In the application's words where it gave its own.
+        $messages = $this->templates === null
+            ? $errors
+            : array_map(fn(Violation $violation): string => $violation->message($this->templates), $violations);
 
         // The one exit: every message this class writes is finalised here rather than at the eighty
         // places that build one. `$subject` is passed on so a message that OPENS with it keeps the
         // name as its owner spelled it — see `finalizeMessages()`.
         return [
-            'errors' => DtoServiceSupport::finalizeMessages(messages: $errors, subject: $subject),
+            'errors' => DtoServiceSupport::finalizeMessages(messages: $messages, subject: $subject),
             'engineGaveUp' => $engineGaveUp,
+            'violations' => $violations,
         ];
+    }
+
+    /**
+     * A failure, reported in the default words and recorded for {@see validateReportingViolations()}: the
+     * sentence is what the walk compares, removes duplicates of and counts, as it always did.
+     *
+     * @param list<string|int|float> $params the values the sentence names after the subject, in its order
+     */
+    private function violation(ValidationError $error, string $subject, array $params = []): string
+    {
+        $violation = new Violation(error: $error, subject: $subject, params: array_map(strval(...), $params));
+        $message = (string)$violation;
+        $this->violationsByMessage[$message] ??= $violation;
+
+        return $message;
+    }
+
+    private function recordedViolation(string $message): ?Violation
+    {
+        return $this->violationsByMessage[$message] ?? null;
+    }
+
+    /**
+     * The failures a shared check (`DtoSchemaKeywords`) wrote about `$subject`, each recorded as the
+     * violation it reports — read off with the subject known. The equality limit is no verdict: it is
+     * recorded as a check that could not be finished, as every other one is.
+     *
+     * @param array<int, string> $messages
+     * @return array<int, string>
+     */
+    private function sharedCheckErrors(array $messages, string $subject): array
+    {
+        foreach ($messages as $message) {
+            $this->sharedCheckError(message: $message, subject: $subject);
+        }
+
+        return $messages;
+    }
+
+    private function sharedCheckError(string $message, string $subject): string
+    {
+        $violation = $this->violationsByMessage[$message] ??= DtoServiceSupport::violationReadOff($message, $subject);
+        if ($violation->error === ValidationError::EqualityLimit) {
+            $this->unfinished($message);
+        }
+
+        return $message;
+    }
+
+    /**
+     * The count keywords of a raw schema in their canonical form ({@see DtoSchemaKeywords::withCanonicalNumbers()}),
+     * the one spelling the shared checks read; untouched when every one of them is an integer already, as a
+     * generated DTO always writes them.
+     *
+     * @param array<string, mixed> $constraints
+     * @param list<string> $keywords
+     * @return array<array-key, mixed>
+     */
+    private static function withCanonicalCounts(array $constraints, array $keywords): array
+    {
+        foreach ($keywords as $keyword) {
+            $count = $constraints[$keyword] ?? null;
+            if ($count !== null && !is_int($count)) {
+                return DtoSchemaKeywords::withCanonicalNumbers($constraints, $keywords);
+            }
+        }
+
+        return $constraints;
     }
 
     /**
@@ -192,20 +499,6 @@ final class DtoValidator implements DtoValidatorInterface
 
     /** The keywords `DtoSchemaKeywords::numericErrors()` reads. */
     private const array NUMERIC_BOUND_KEYWORDS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'];
-
-    /**
-     * A count keyword of a raw schema as an integer: its canonical number ({@see DtoSchemaKeywords::canonicalNumber()}),
-     * read as the shared checks read a count.
-     */
-    private static function countOf(mixed $value): ?int
-    {
-        // The common answers first, without a call: no keyword, or an integer as the document wrote it.
-        if ($value === null || is_int($value)) {
-            return $value;
-        }
-
-        return DtoSchemaKeywords::intConstraint(DtoSchemaKeywords::canonicalNumber($value));
-    }
 
     /**
      * Keywords whose meaning depends on a neighbour in the same schema: one is never judged without
@@ -383,7 +676,23 @@ final class DtoValidator implements DtoValidatorInterface
             return [];
         }
 
+        if (array_key_exists('x-php-def', $constraints)) {
+            // The definition joins as an `allOf` member: composition, whatever the caller worked out.
+            $constraints = $this->withDefinitionInPlace($constraints);
+            $hasComposition = true;
+        }
         $constraints = self::expandBooleanSubschemas($constraints);
+
+        if ($this->scalarsFromStrings && is_string($value)) {
+            return $this->validateTextScalar(
+                subject: $subject,
+                value: $value,
+                constraints: $constraints,
+                depth: $depth,
+                hasComposition: $hasComposition,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+            );
+        }
 
         // Guard inlined: the helper returns the value untouched for anything that is not a date,
         // and paying a method call per value to learn that is the common case.
@@ -412,6 +721,10 @@ final class DtoValidator implements DtoValidatorInterface
             && array_is_list($value)
             && $this->typePinsObject($constraints['type'] ?? null)
             && ($value === [] || $value !== $this->listOfTheArrayMember)
+            // Read off a body decoded here, every list is a JSON array, `[]` included: a JSON object there is
+            // the `stdClass` `json_decode()` made of it, and a list is no object at any depth (5.0 — the
+            // building walk no longer looks for one).
+            && !$this->judgesTheWire
         ) {
             $value = (object)$value;
         }
@@ -499,44 +812,13 @@ final class DtoValidator implements DtoValidatorInterface
             // enum: compare JSON values without coercing strings or booleans.
             if (array_key_exists('enum', $constraints) && is_array($constraints['enum'])) {
                 // A backed enum getter returns the enum object; the schema's enum list holds raw
-                // scalars. Compare by ->value so a matching backed enum is not falsely rejected.
-                $fingerprint = DtoSchemaKeywords::jsonValueFingerprint($value);
-                $matches = false;
-                if ($fingerprint !== null) {
-                    foreach ($constraints['enum'] as $candidate) {
-                        if ($fingerprint === DtoSchemaKeywords::jsonValueFingerprint($candidate)) {
-                            $matches = true;
-                            break;
-                        }
-                    }
-                }
-                if ($fingerprint === null) {
-                    $errors[] = $this->unfinished("{$subject}: JSON equality traversal exceeds its limits");
-                } elseif (!$matches) {
-                    $allowed = implode(', ', array_map(
-                        callback: static function (mixed $v): string {
-                            $json = json_encode($v);
-                            return $json !== false ? $json : var_export($v, true);
-                        },
-                        array: $constraints['enum'],
-                    ));
-                    $errors[] = "{$subject} must be one of: {$allowed}";
-                }
+                // scalars. The fingerprint compares it by ->value.
+                array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::enumErrors($subject, $value, $constraints['enum']), $subject));
             }
 
             // const: compare the complete JSON value, including nested containers.
             if (array_key_exists('const', $constraints)) {
-                $fingerprint = DtoSchemaKeywords::jsonValueFingerprint($value);
-                if ($fingerprint === null) {
-                    $errors[] = $this->unfinished("{$subject}: JSON equality traversal exceeds its limits");
-                } elseif ($fingerprint !== DtoSchemaKeywords::jsonValueFingerprint($constraints['const'])) {
-                    $constJson = json_encode($constraints['const']);
-                    $errors[] = sprintf(
-                        '%s must equal %s',
-                        $subject,
-                        $constJson !== false ? $constJson : var_export($constraints['const'], true),
-                    );
-                }
+                array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::constErrors($subject, $value, $constraints['const']), $subject));
             }
 
             // not: value must NOT satisfy the given schema.
@@ -547,12 +829,8 @@ final class DtoValidator implements DtoValidatorInterface
                 // A branch that could not be checked to the end did not "fail to match": fail closed.
                 $errors = [...$errors, ...$this->incompleteVerdict($notErrors)];
                 if ($notErrors === []) {
-                    // `not: {}` is how {@see booleanSchemaAsArray()} spells the schema `false`, and a
-                    // document that wrote `false` never mentioned `not` — so the sentence must not
-                    // either. It reads as the refusal it is: nothing is allowed here.
-                    $errors[] = $constraints['not'] === []
-                        ? "{$subject} is not allowed by the schema"
-                        : "{$subject} must not match the 'not' schema";
+                    // `not: {}` is how {@see booleanSchemaAsArray()} spells the schema `false`.
+                    $errors[] = $this->sharedCheckError(DtoSchemaKeywords::notError($subject, $constraints['not']), $subject);
                 }
             }
 
@@ -577,6 +855,31 @@ final class DtoValidator implements DtoValidatorInterface
             }
         }
 
+        // A `$ref` to a generated class in a WIRE schema (`getOpenApiSchema()`): the raw value is judged
+        // by that class's own wire schema, read when the walk gets here — so a recursive schema needs no
+        // depth limit, and nothing about how the value will be built takes part.
+        $schemaOf = $constraints['x-php-schema-of'] ?? null;
+        if (is_string($schemaOf) && is_callable([$schemaOf, 'getOpenApiSchema'])) {
+            // Judged once per object: a recursive union asks every branch about the same subtree, and each
+            // branch asking again doubled the work at every level — sixteen levels took a second. A decoded
+            // JSON object is a `stdClass`, one identity for as long as the call runs.
+            $verdictKey = is_object($value) ? $schemaOf . '|' . spl_object_id($value) . '|' . $subject : null;
+            if ($verdictKey !== null && array_key_exists($verdictKey, $this->wireVerdicts)) {
+                $errors = [...$errors, ...$this->wireVerdicts[$verdictKey]];
+            } else {
+                $wire = $this->wireSchemaOf($schemaOf);
+                $wireErrors = match (true) {
+                    $wire === false => [$this->violation(ValidationError::FalseSchema, $subject)],
+                    is_array($wire) => $this->validateConstraints($subject, $value, $wire, $depth + 1, propertyRulesOwnedByDto: false),
+                    default => [],
+                };
+                if ($verdictKey !== null) {
+                    $this->wireVerdicts[$verdictKey] = $wireErrors;
+                }
+                $errors = [...$errors, ...$wireErrors];
+            }
+        }
+
         // The union branch a `$ref` to a generated class stands for: the value is that class, which
         // checked itself while it was hydrated. A scalar can never be one — that is what keeps the
         // scalar branches beside it honest. `nullable: true` beside it — a nullable `$ref` — lets null
@@ -587,7 +890,7 @@ final class DtoValidator implements DtoValidatorInterface
             && !($value === null && ($constraints['nullable'] ?? false) === true)
         ) {
             if (!$this->isInstanceOfBranchClass(value: $value, className: $constraints['x-php-instanceof'])) {
-                $errors[] = sprintf('%s must be %s', $subject, $this->describeBranchClass($constraints['x-php-instanceof']));
+                $errors[] = $this->violation(ValidationError::ClassBranch, $subject, [$this->describeBranchClass($constraints['x-php-instanceof'])]);
             }
         }
 
@@ -596,11 +899,9 @@ final class DtoValidator implements DtoValidatorInterface
             $typeConstraint = $constraints['type'];
             if (is_string($typeConstraint)) {
                 if (!$this->matchesOpenApiType(value: $value, type: $typeConstraint)) {
-                    // Clarify the common confusion: an associative PHP array is a JSON object,
-                    // not a JSON array (list), even though is_array() is true for both.
-                    $errors[] = $typeConstraint === 'array' && is_array($value)
-                        ? "{$subject} must be a JSON array (list with sequential keys), got an associative array"
-                        : "{$subject} must be of type {$typeConstraint}";
+                    // An associative array for `array`, an integer past PHP's range, a number past the
+                    // float range: each named as what it is, not as a bare type failure.
+                    $errors[] = $this->sharedCheckError(DtoSchemaKeywords::typeError($subject, $value, $typeConstraint), $subject);
                 }
             } elseif (is_array($typeConstraint)) {
                 // OpenAPI 3.1: type: [string, null] — value must match at least one listed type
@@ -612,11 +913,7 @@ final class DtoValidator implements DtoValidatorInterface
                     }
                 }
                 if (!$typeMatched) {
-                    $errors[] = sprintf(
-                        '%s must be of type %s',
-                        $subject,
-                        implode('|', array_filter($typeConstraint, 'is_string')),
-                    );
+                    $errors[] = $this->sharedCheckError(DtoSchemaKeywords::typeError($subject, $value, $typeConstraint), $subject);
                 }
             }
         }
@@ -639,9 +936,9 @@ final class DtoValidator implements DtoValidatorInterface
                 // Passed WITHOUT a float cast: an integer beyond 2^53 loses its identity as a float, so
                 // `maximum: 9007199254740992` accepted `9007199254740993` — the two are one float.
                 $errors = [...$errors, ...DtoSchemaKeywords::numericErrors(
-                    $subject,
-                    $scalar,
-                    $canonical ? $constraints : DtoSchemaKeywords::withCanonicalNumbers($constraints, self::NUMERIC_BOUND_KEYWORDS),
+                    subject: $subject,
+                    value: $scalar,
+                    schema: $canonical ? $constraints : DtoSchemaKeywords::withCanonicalNumbers($constraints, self::NUMERIC_BOUND_KEYWORDS),
                 )];
             }
         }
@@ -714,7 +1011,7 @@ final class DtoValidator implements DtoValidatorInterface
             if ($objectValue !== null) {
                 $errors = [...$errors, ...$this->validateObjectConstraints(
                     subject: $subject,
-                    value: $isGeneratedDto ? $this->withUndeclaredKeysNamedBy(payload: $objectValue, dto: $value, constraints: $constraints) : $objectValue,
+                    value: $isGeneratedDto ? $this->withUndeclaredKeysSent(payload: $objectValue, dto: $value) : $objectValue,
                     // `properties` is owned by the DTO itself: it validates its own fields against
                     // its own constraints, so re-checking them here would duplicate every message —
                     // but the declared NAMES must stay visible, see the helper. A PLAIN object owns
@@ -747,7 +1044,7 @@ final class DtoValidator implements DtoValidatorInterface
                 value: $value,
             ) && !$value instanceof File
         ) {
-            $errors[] = "{$subject} expects binary data, got {$this->typeToOpenApi($value)}";
+            $errors[] = $this->violation(ValidationError::Binary, $subject, [$this->typeToOpenApi($value)]);
         }
 
         return $errors;
@@ -874,9 +1171,10 @@ final class DtoValidator implements DtoValidatorInterface
                 continue;
             }
 
-            $branchClass = $branch['x-php-instanceof'] ?? null;
+            // A wire schema's class branch (`x-php-schema-of`) the same: the `[]` is a list there too.
+            $branchClass = $branch['x-php-instanceof'] ?? $branch['x-php-schema-of'] ?? null;
             if ($emptyListIsNoObject && is_string($branchClass) && !enum_exists($branchClass)) {
-                $errors[] = sprintf('%s must be %s', $subject, $this->describeBranchClass($branchClass));
+                $errors[] = $this->violation(ValidationError::ClassBranch, $subject, [$this->describeBranchClass($branchClass)]);
 
                 continue;
             }
@@ -895,7 +1193,9 @@ final class DtoValidator implements DtoValidatorInterface
             // of the union's `array` member is no object (see validateUnionBranches()).
             if (
                 !$this->matchesOpenApiType(value: $value, type: $branch['type'] ?? null)
-                || ($this->listOfTheArrayMember === $value && $this->typePinsObject($branch['type'] ?? null))
+                // The list is never null: outside a union with an `array` member the slot is null, and a
+                // null value equal to it gated `{type: [object, null]}` out for the very null it admits.
+                || ($value !== null && $this->listOfTheArrayMember === $value && $this->typePinsObject($branch['type'] ?? null))
             ) {
                 continue;
             }
@@ -997,7 +1297,7 @@ final class DtoValidator implements DtoValidatorInterface
 
             if ($validBranches > 1) {
                 return [
-                    "{$subject} matches more than one allowed oneOf branch",
+                    $this->violation(ValidationError::SeveralOneOfBranches, $subject),
                 ];
             }
         }
@@ -1006,23 +1306,12 @@ final class DtoValidator implements DtoValidatorInterface
             return array_values(array_unique($errors));
         }
 
-        $kind = $isOneOf ? 'oneOf' : 'anyOf';
-
-        // Every branch was gated out by its type, so there is no branch reason to report. Naming the
-        // types the union does accept turns an unactionable sentence into one the caller can act on.
-        $expected = $this->describeUnionBranchTypes($branches);
-
-        return [
-            $expected === null
-                ? "{$subject} does not match any {$kind} branch"
-                : sprintf(
-                    '%s does not match any %s branch (expected %s, got %s)',
-                    $subject,
-                    $kind,
-                    $expected,
-                    $this->describeOpenApiTypeOfValue($value),
-                ),
-        ];
+        // Every branch was gated out by its type, so there is no branch reason to report: the types the
+        // union does accept are named instead.
+        return [$this->sharedCheckError(
+            message: DtoSchemaKeywords::unionMismatchError(subject: $subject, kind: $isOneOf ? 'oneOf' : 'anyOf', branches: $branches, value: $value),
+            subject: $subject,
+        )];
     }
 
     /**
@@ -1041,17 +1330,16 @@ final class DtoValidator implements DtoValidatorInterface
         }
         $mapped = is_string($tag) || is_int($tag) ? ($map[$tag] ?? null) : null;
         if (!is_string($mapped) || $mapped === '') {
-            return [sprintf(
-                '%s discriminator %s must be one of: %s',
-                $subject,
-                $propertyName,
-                implode(', ', array_map('strval', array_keys($map))),
+            return [$this->violation(
+                error: ValidationError::DiscriminatorValue,
+                subject: $subject,
+                params: [$propertyName, implode(', ', array_map('strval', array_keys($map)))],
             )];
         }
 
         return str_ends_with('\\' . $value::class, '\\' . ltrim($mapped, '\\'))
             ? []
-            : [sprintf('%s discriminator %s must match concrete class', $subject, $propertyName)];
+            : [$this->violation(ValidationError::DiscriminatorClass, $subject, [$propertyName])];
     }
 
     private function isNonEmptyList(mixed $value): bool
@@ -1091,24 +1379,21 @@ final class DtoValidator implements DtoValidatorInterface
     }
 
     /**
-     * A generated DTO's payload, plus the keys it was sent but declares no property for that the
-     * use-site `properties` name — with their raw values. The class could not hold them, so a rule
-     * the use site lays on such a key (`allOf: [$ref: Coral], properties: {zeta: {minimum: 9}}`)
-     * had no value to judge and passed whatever was sent.
+     * A generated DTO's payload, plus the keys it was sent but declares no property for — with their raw
+     * values: the object the body sent. The class could not hold them, so a rule the use site lays on
+     * such a key (`allOf: [$ref: Coral], properties: {zeta: {minimum: 9}}`) had no value to judge and
+     * passed whatever was sent; and a rule the use site lays on the object's KEYS saw the declared ones
+     * alone: `anyOf: [$ref One, …], additionalProperties: false` refused `{"a": 1}` and took `{"z": 1}`,
+     * the `z` gone into a built `One` before the keyword ran, where the same schema held raw refused both.
      *
      * @param array<string, mixed> $payload
-     * @param array<string, mixed> $constraints
      * @return array<string, mixed>
      */
-    private function withUndeclaredKeysNamedBy(array $payload, object $dto, array $constraints): array
+    private function withUndeclaredKeysSent(array $payload, object $dto): array
     {
-        $named = $constraints['properties'] ?? null;
-        if (!is_array($named)) {
-            return $payload;
-        }
         foreach (DtoServiceSupport::undeclaredKeysSentTo($dto) as $key => $member) {
             $key = (string)$key;
-            if (array_key_exists($key, $named) && !array_key_exists($key, $payload)) {
+            if (!array_key_exists($key, $payload)) {
                 $payload[$key] = $member;
             }
         }
@@ -1198,7 +1483,7 @@ final class DtoValidator implements DtoValidatorInterface
                 && $payload[$wireName] === null
                 && !in_array($wireName, $rules['nullable'], true)
             ) {
-                $nullRefusals[] = sprintf('%s.%s must not be null', $subject, $wireName);
+                $nullRefusals[] = $this->violation(ValidationError::NotNull, $subject . '.' . $wireName);
             }
         }
         $refusals = [...$nullRefusals, ...$this->validateConstraints(
@@ -1254,7 +1539,7 @@ final class DtoValidator implements DtoValidatorInterface
             return [];
         }
         if (!$this->isRawObjectFor(value: $value, className: $className)) {
-            return [sprintf('%s must be an object', $subject)];
+            return [$this->violation(ValidationError::NotAnObject, $subject)];
         }
 
         return $this->rawObjectRefusalsOfClass(subject: $subject, value: $value, className: $className, depth: $depth);
@@ -1482,58 +1767,6 @@ final class DtoValidator implements DtoValidatorInterface
         return $separator === false ? $className : substr($className, $separator + 1);
     }
 
-    /**
-     * The types a union declares, in document order and without repeats — `integer or string`. Null when
-     * no branch declares one, in which case there is nothing to name.
-     *
-     * @param array<int, mixed> $branches
-     */
-    private function describeUnionBranchTypes(array $branches): ?string
-    {
-        $types = [];
-        foreach ($branches as $branch) {
-            if (!is_array($branch)) {
-                continue;
-            }
-
-            /** @var array<int, mixed> $declared */
-            $declared = is_array($branch['type'] ?? null) ? $branch['type'] : [$branch['type'] ?? null];
-            foreach ($declared as $type) {
-                if (is_string($type) && $type !== '' && !in_array($type, $types, true)) {
-                    $types[] = $type;
-                }
-            }
-        }
-
-        if ($types === []) {
-            return null;
-        }
-
-        if (count($types) === 1) {
-            return $types[0];
-        }
-
-        $last = array_pop($types);
-
-        return implode(', ', $types) . ' or ' . $last;
-    }
-
-    /**
-     * The value's type as OpenAPI names it, so both halves of the message speak one vocabulary.
-     */
-    private function describeOpenApiTypeOfValue(mixed $value): string
-    {
-        return match (true) {
-            $value === null => 'null',
-            is_bool($value) => 'boolean',
-            is_int($value) => 'integer',
-            is_float($value) => 'number',
-            is_string($value) => 'string',
-            is_array($value) => array_is_list($value) ? 'array' : 'object',
-            default => 'object',
-        };
-    }
-
     private function matchesOpenApiType(mixed $value, mixed $type): bool
     {
         // OpenAPI 3.1: type may be a list (e.g. [string, null]) — match any listed type.
@@ -1568,7 +1801,8 @@ final class DtoValidator implements DtoValidatorInterface
             // A number past the float range decodes to INF, which no JSON encoder writes back: a
             // property's own check refuses it (DtoDeserializer), a branch or item of a union reaches only here.
             'number' => is_int($value) || (is_float($value) && is_finite($value)) || ($value instanceof BackedEnum && is_int($value->value)),
-            'string' => is_string($value) || ($value instanceof BackedEnum && is_string($value->value)),
+            // An uploaded file is the string of bytes a multipart part carries (`format: binary`).
+            'string' => is_string($value) || $value instanceof File || ($value instanceof BackedEnum && is_string($value->value)),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
             // A map (type: object + additionalProperties) is held as a PHP array. When its keys are
@@ -1618,21 +1852,21 @@ final class DtoValidator implements DtoValidatorInterface
                 // (the `u` modifier) and for a subject the engine ran out of resources on — blame
                 // the right side.
                 $errors[] = match (true) {
-                    preg_last_error() === PREG_BAD_UTF8_ERROR => $this->unfinished("{$subject} contains invalid UTF-8 characters"),
+                    preg_last_error() === PREG_BAD_UTF8_ERROR => $this->unfinished($this->violation(ValidationError::InvalidUtf8, $subject)),
                     in_array(preg_last_error(), self::PREG_RESOURCE_ERRORS, true) => $this->unfinished(
-                        message: sprintf('%s could not be checked: %s %s', $subject, self::PATTERN_GAVE_UP, $pattern),
+                        message: $this->violation(ValidationError::NotChecked, $subject, [self::PATTERN_GAVE_UP, $pattern]),
                         engineGaveUp: true,
                     ),
-                    default => "{$subject} has invalid regex pattern in schema: {$pattern}",
+                    default => $this->violation(ValidationError::InvalidPattern, $subject, [$pattern]),
                 };
             } elseif (!$match) {
-                $errors[] = "{$subject} must match pattern {$pattern}";
+                $errors[] = $this->violation(ValidationError::Pattern, $subject, [$pattern]);
             }
         }
 
         $format = $constraints['format'] ?? null;
         if (is_string($format) && !DtoSchemaKeywords::isValidStringFormat($value, $format)) {
-            $errors[] = "{$subject} must match format {$format}";
+            $errors[] = $this->violation(ValidationError::Format, $subject, [$format]);
         }
 
         return $errors;
@@ -1650,40 +1884,15 @@ final class DtoValidator implements DtoValidatorInterface
      */
     private function validateContent(string $subject, string $value, array $constraints, int $depth): array
     {
-        $decoded = $value;
-
-        $encoding = $constraints['contentEncoding'] ?? null;
-        if (is_string($encoding)) {
-            $result = DtoSchemaKeywords::decodeContent($value, $encoding);
-            if ($result === null) {
-                // Bad encoding: cannot proceed to media-type / schema checks.
-                return ["{$subject} is not valid {$encoding}-encoded content"];
-            }
-            $decoded = $result;
+        $content = DtoSchemaKeywords::contentDocument(subject: $subject, value: $value, schema: $constraints);
+        if (!$content['judge'] || !is_array($constraints['contentSchema'] ?? null)) {
+            return $this->sharedCheckErrors(messages: $content['errors'], subject: $subject);
         }
 
-        $mediaType = $constraints['contentMediaType'] ?? null;
-        if (!is_string($mediaType) || !DtoSchemaKeywords::isJsonMediaType($mediaType)) {
-            // No JSON media type to parse against → nothing further to assert.
-            return [];
-        }
-
-        try {
-            // Objects stay stdClass: decoded to arrays, `[]` passed `type: object` and `{}` failed `array`.
-            $parsed = json_decode($decoded, false, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return ["{$subject} is not valid {$mediaType} content"];
-        }
-
-        $contentSchema = $constraints['contentSchema'] ?? null;
-        if (is_array($contentSchema) && $contentSchema !== []) {
-            return [
-                ...DtoSchemaKeywords::contentShapeErrors(subject: $subject, value: $parsed, schema: $contentSchema, depth: $depth + 1),
-                ...$this->validateConstraints($subject, $parsed, $contentSchema, $depth + 1),
-            ];
-        }
-
-        return [];
+        return [
+            ...DtoSchemaKeywords::contentShapeErrors(subject: $subject, value: $content['document'], schema: $constraints['contentSchema'], depth: $depth + 1),
+            ...$this->validateConstraints($subject, $content['document'], $constraints['contentSchema'], $depth + 1),
+        ];
     }
 
     /**
@@ -1740,12 +1949,15 @@ final class DtoValidator implements DtoValidatorInterface
         // refused the body that met it.
         $count = count($value) + count(array_diff_key($undeclaredKeysSent, $value));
 
-        if (($minProperties = self::countOf($constraints['minProperties'] ?? null)) !== null && $count < $minProperties) {
-            $errors[] = "{$subject} must have at least {$minProperties} " . ($minProperties === 1 ? 'property' : 'properties');
-        }
-
-        if (($maxProperties = self::countOf($constraints['maxProperties'] ?? null)) !== null && $count > $maxProperties) {
-            $errors[] = "{$subject} must have at most {$maxProperties} " . ($maxProperties === 1 ? 'property' : 'properties');
+        if (array_key_exists('minProperties', $constraints) || array_key_exists('maxProperties', $constraints)) {
+            $errors = $this->sharedCheckErrors(
+                messages: DtoSchemaKeywords::propertyCountErrors(
+                    subject: $subject,
+                    count: $count,
+                    schema: self::withCanonicalCounts($constraints, ['minProperties', 'maxProperties']),
+                ),
+                subject: $subject,
+            );
         }
 
         $definedPropertyNames = null;
@@ -1779,8 +1991,18 @@ final class DtoValidator implements DtoValidatorInterface
                 if (!is_string($requiredProp)) {
                     continue;
                 }
+                // A response leaves out what is `writeOnly` (OpenAPI: "SHOULD NOT be sent as part of the
+                // response"), so it is not required there.
+                if ($this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['writeOnly'] ?? false) === true) {
+                    continue;
+                }
+                // The mirror: a request does not send what is `readOnly` (OpenAPI: "SHOULD NOT be sent as part
+                // of the request"), so it is required of a response only.
+                if (!$this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['readOnly'] ?? false) === true) {
+                    continue;
+                }
                 if (!array_key_exists($requiredProp, $value) && !array_key_exists($requiredProp, $undeclaredKeysSent)) {
-                    $errors[] = sprintf('%s.%s is required', $subject, $requiredProp);
+                    $errors[] = $this->violation(ValidationError::Required, $subject . '.' . $requiredProp);
                 }
             }
         }
@@ -1803,7 +2025,7 @@ final class DtoValidator implements DtoValidatorInterface
                         // guards. Refused here, and no further key is tried — each one could cost
                         // the same burn.
                         $errors[] = $this->unfinished(
-                            message: sprintf('%s key "%s" could not be checked: %s %s', $subject, (string)$key, self::PATTERN_GAVE_UP, $pattern),
+                            message: $this->violation(ValidationError::KeyNotChecked, $subject, [(string)$key, self::PATTERN_GAVE_UP, $pattern]),
                             engineGaveUp: true,
                         );
 
@@ -1856,7 +2078,7 @@ final class DtoValidator implements DtoValidatorInterface
             // a bare additionalProperties:false) must still reject unknown keys.
             foreach (array_keys($value) as $key) {
                 if (!$isKnownKey((string)$key)) {
-                    $errors[] = "{$subject} has additional property \"{$key}\" which is not allowed";
+                    $errors[] = $this->violation(ValidationError::AdditionalProperty, $subject, [(string)$key]);
                 }
             }
         } elseif (is_array($additionalProperties)) {
@@ -1887,7 +2109,7 @@ final class DtoValidator implements DtoValidatorInterface
                 }
                 foreach ($deps as $dep) {
                     if (is_string($dep) && !array_key_exists($dep, $value) && !array_key_exists($dep, $undeclaredKeysSent)) {
-                        $errors[] = sprintf('%s.%s is required when %s is present', $subject, $dep, $ifProp);
+                        $errors[] = $this->violation(ValidationError::DependentRequired, $subject . '.' . $dep, [$ifProp]);
                     }
                 }
             }
@@ -1917,7 +2139,7 @@ final class DtoValidator implements DtoValidatorInterface
                     continue;
                 }
                 if ($unevaluated === false) {
-                    $errors[] = "{$subject} has unevaluated property \"{$keyStr}\" which is not allowed";
+                    $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, [$keyStr]);
                 } elseif (is_array($unevaluated) && $unevaluated !== []) {
                     $keyErrors = $this->validateConstraints(
                         subject: sprintf('%s.%s', $subject, $keyStr),
@@ -1947,32 +2169,23 @@ final class DtoValidator implements DtoValidatorInterface
         $errors = [];
         $count = count($value);
 
-        if (($minItems = self::countOf($constraints['minItems'] ?? null)) !== null && $count < $minItems) {
-            $errors[] = "{$subject} must contain at least {$minItems} items";
-        }
-
-        if (($maxItems = self::countOf($constraints['maxItems'] ?? null)) !== null && $count > $maxItems) {
-            // The array is refused already, and counting was the cheap question: walking every item
-            // too let a request ten thousand items long pay a document pattern ten thousand times.
-            return ["{$subject} must contain at most {$maxItems} items"];
+        if (array_key_exists('minItems', $constraints) || array_key_exists('maxItems', $constraints)) {
+            $countSchema = self::withCanonicalCounts($constraints, ['minItems', 'maxItems']);
+            $errors = $this->sharedCheckErrors(
+                messages: DtoSchemaKeywords::itemCountErrors(subject: $subject, count: $count, schema: $countSchema),
+                subject: $subject,
+            );
+            $maxItems = DtoSchemaKeywords::intConstraint($countSchema['maxItems'] ?? null);
+            if ($maxItems !== null && $count > $maxItems) {
+                // The array is refused already, and counting was the cheap question: walking every item
+                // too let a request ten thousand items long pay a document pattern ten thousand times.
+                // The `maxItems` refusal alone, as it always was: it comes last.
+                return array_slice($errors, -1);
+            }
         }
 
         if (($constraints['uniqueItems'] ?? false) === true) {
-            $seen = [];
-            foreach ($value as $item) {
-                $fingerprint = DtoSchemaKeywords::jsonValueFingerprint($item);
-                if ($fingerprint === null) {
-                    $errors[] = $this->unfinished("{$subject}: JSON equality traversal exceeds its limits");
-                    break;
-                }
-
-                if (array_key_exists($fingerprint, $seen)) {
-                    $errors[] = "{$subject} must contain unique items";
-                    break;
-                }
-
-                $seen[$fingerprint] = true;
-            }
+            array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::uniqueItemsErrors($subject, $value), $subject));
         }
 
         $itemConstraints = $constraints['items'] ?? null;
@@ -2076,16 +2289,14 @@ final class DtoValidator implements DtoValidatorInterface
                 $errors = [...$errors, ...array_values(array_unique($incompleteMatch))];
             }
 
-            $minContains = self::countOf($constraints['minContains'] ?? null) ?? 1;
-            $maxContains = self::countOf($constraints['maxContains'] ?? null);
-
-            if ($matchCount < $minContains) {
-                $errors[] = "{$subject} must contain at least {$minContains} item(s) matching the 'contains' schema";
-            }
-
-            if ($maxContains !== null && $matchCount > $maxContains) {
-                $errors[] = "{$subject} must contain at most {$maxContains} item(s) matching the 'contains' schema";
-            }
+            array_push($errors, ...$this->sharedCheckErrors(
+                messages: DtoSchemaKeywords::containsCountErrors(
+                    subject: $subject,
+                    matchCount: $matchCount,
+                    schema: self::withCanonicalCounts($constraints, ['minContains', 'maxContains']),
+                ),
+                subject: $subject,
+            ));
         }
 
         if (array_key_exists('prefixItems', $constraints) && is_array($constraints['prefixItems'])) {
@@ -2121,7 +2332,7 @@ final class DtoValidator implements DtoValidatorInterface
                     continue;
                 }
                 if ($unevaluated === false) {
-                    $errors[] = sprintf('%s has an unevaluated item at index %s which is not allowed', $subject, (string)$index);
+                    $errors[] = $this->violation(ValidationError::UnevaluatedItem, $subject, [(string)$index]);
                 } elseif (is_array($unevaluated) && $unevaluated !== []) {
                     $itemErrors = $this->validateConstraints(
                         subject: sprintf('%s.%s', $subject, (string)$index),
@@ -2139,6 +2350,78 @@ final class DtoValidator implements DtoValidatorInterface
         }
 
         return $errors;
+    }
+
+    /**
+     * @return array<string, mixed>|bool
+     */
+    private function wireSchemaOf(string $className): array|bool
+    {
+        if (!array_key_exists($className, $this->wireSchemaCache)) {
+            /** @var array<string, mixed>|bool $wire */
+            $wire = $className::getOpenApiSchema();
+            $this->wireSchemaCache[$className] = $wire;
+        }
+
+        return $this->wireSchemaCache[$className];
+    }
+
+    /**
+     * A wire schema's reference to one of its definitions — a cycle of schemas no class carries, written once
+     * under the `$defs` of the wire schema of `x-php-def-of` and named by `x-php-def` where it recurs — as the
+     * in-place `allOf` member it is: each level of the data is judged by it, and the walk ends where the data
+     * does. A definition that is not there is a defect of the generated code, never a silent pass.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    private function withDefinitionInPlace(array $constraints): array
+    {
+        $name = $constraints['x-php-def'] ?? null;
+        $owner = $constraints['x-php-def-of'] ?? null;
+        if (!is_string($name) || !is_string($owner)) {
+            return $constraints;
+        }
+        if (!array_key_exists($owner, $this->wireDefinitionsCache)) {
+            $root = match (true) {
+                interface_exists($owner) && defined($owner . '::OPENAPI_UNION_WIRE_SCHEMA') => constant($owner . '::OPENAPI_UNION_WIRE_SCHEMA'),
+                is_callable([$owner, 'getOpenApiSchema']) => $this->wireSchemaOf($owner),
+                is_callable([$owner, 'getOpenApiRequestSchema']) => call_user_func([$owner, 'getOpenApiRequestSchema']),
+                default => [],
+            };
+            $this->wireDefinitionsCache[$owner] = is_array($root) && is_array($root['$defs'] ?? null) ? $root['$defs'] : [];
+        }
+        if (!array_key_exists($name, $this->wireDefinitionsCache[$owner])) {
+            // Named and not there: an owner generated by another run, or a generator defect. Never a silent pass.
+            throw new LogicException(sprintf('A wire schema names the definition %s of %s, which carries none: regenerate both.', $name, $owner));
+        }
+        $definition = $this->wireDefinitionsCache[$owner][$name];
+        $rest = array_diff_key($constraints, ['x-php-def' => true, 'x-php-def-of' => true]);
+        $rest['allOf'] = [...(is_array($rest['allOf'] ?? null) ? $rest['allOf'] : []), $definition];
+
+        return $rest;
+    }
+
+    /**
+     * A wire schema's reference to a generated class (`x-php-schema-of`) as the in-place `allOf` member it
+     * is, for the walks that read what a location evaluated: the keys and items the referenced class's
+     * schema evaluates are evaluated here too, so `unevaluated*` beside it does not refuse them.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    private function withReferencedWireSchema(array $constraints): array
+    {
+        $constraints = $this->withDefinitionInPlace($constraints);
+        $schemaOf = $constraints['x-php-schema-of'] ?? null;
+        if (!is_string($schemaOf) || !is_callable([$schemaOf, 'getOpenApiSchema'])) {
+            return $constraints;
+        }
+        $wire = $this->wireSchemaOf($schemaOf);
+        $rest = array_diff_key($constraints, ['x-php-schema-of' => true]);
+        $rest['allOf'] = [...(is_array($rest['allOf'] ?? null) ? $rest['allOf'] : []), $wire];
+
+        return $rest;
     }
 
     /**
@@ -2160,6 +2443,7 @@ final class DtoValidator implements DtoValidatorInterface
         if (!is_array($value) || $depth >= self::MAX_VALIDATION_DEPTH) {
             return [];
         }
+        $constraints = $this->withReferencedWireSchema($constraints);
 
         // An in-place subschema carrying its own `unevaluatedProperties` (anything but `false`) has evaluated
         // every position that reached it — the ones it did not, it just did. Its annotation belongs to
@@ -2277,6 +2561,7 @@ final class DtoValidator implements DtoValidatorInterface
         if (!is_array($value) || $depth >= self::MAX_VALIDATION_DEPTH) {
             return [];
         }
+        $constraints = $this->withReferencedWireSchema($constraints);
 
         // An in-place subschema carrying its own `unevaluatedItems` (anything but `false`) has evaluated
         // every position that reached it — the ones it did not, it just did. Its annotation belongs to

@@ -647,8 +647,7 @@ final class UnionModel
      */
     public function isNullBranch(array $branch): bool
     {
-        return ($branch['type'] ?? null) === 'null'
-            || ($this->schemaClassifier->honoursNullable($branch) && SchemaBranches::isNullOnlyBranch($branch));
+        return SchemaBranches::isNullUnionBranch(schemaClassifier: $this->schemaClassifier, variant: $branch);
     }
 
     /**
@@ -1280,22 +1279,6 @@ final class UnionModel
     }
 
     /**
-     * Whether a `oneOf`/`anyOf` branch list has a branch that is the null schema and nothing else.
-     *
-     * @param array<mixed> $branches
-     */
-    public function unionListsANullBranch(array $branches): bool
-    {
-        foreach ($branches as $branch) {
-            if (is_array($branch) && in_array($branch['type'] ?? null, ['null', ['null']], true) && count($branch) === 1) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Whether a union's branches already have one that accepts null, so it is not added twice.
      *
      * @param array<int, array<string, mixed>|bool> $branches
@@ -1502,8 +1485,8 @@ final class UnionModel
     /**
      * The member classes of a union component of classes with no discriminator (`Shade: {anyOf: [$ref
      * Olive, $ref Teal]}`, or with members written inline — see `laravelUnionComponentLeaves()`), in
-     * document order; `[]` for anything else — a member that names no class, a discriminated one, or
-     * fewer than two classes, which leaves the class to the "no discriminator" throw.
+     * document order; `[]` for anything else — a member that names no class, or a discriminated one,
+     * which leaves the class to the "no discriminator" throw.
      *
      * A branch that is itself a union — written inline (`{anyOf: [$ref Olive, $ref Teal]}`, the
      * one-member wrapper `{anyOf: [$ref Olive]}` too) or a `$ref` to another such component — counts with
@@ -1521,7 +1504,9 @@ final class UnionModel
         }
         $members = $this->laravelUnionComponentLeaves(schema: $this->run->dtoSchemas[$className] ?? [], ownerClassName: $className, seen: [$className]);
 
-        return $members !== null && count($members) >= 2 ? $members : [];
+        // One class is enough: the union of one object branch (`{properties, anyOf: [{properties}]}`) is
+        // that class, which the validator has already judged the value against.
+        return $members !== null && $members !== [] ? $members : [];
     }
 
     /**
@@ -1562,7 +1547,7 @@ final class UnionModel
             if (count($nestedKeywords) === 1 && array_diff($keywords, ['anyOf', 'oneOf', 'nullable']) === []) {
                 $nested = $this->laravelUnionComponentLeaves(
                     schema: $branch,
-                    ownerClassName: $this->inheritance->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index),
+                    ownerClassName: InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index),
                     seen: $seen,
                 );
                 if ($nested === null) {
@@ -1578,7 +1563,7 @@ final class UnionModel
             if (is_string($ref)) {
                 $member = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
             } elseif ($this->inheritance->isObjectUnionMemberOfItsOwn($branch, $ownerClassName)) {
-                $member = $this->inheritance->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
+                $member = InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
             } else {
                 return null;
             }
@@ -1705,8 +1690,8 @@ final class UnionModel
         $members[] = trim($current);
 
         return array_values(array_filter(
-            $members,
-            static fn(string $member): bool => $member !== '' && $member !== 'null',
+            array: $members,
+            callback: static fn(string $member): bool => $member !== '' && $member !== 'null',
         ));
     }
 

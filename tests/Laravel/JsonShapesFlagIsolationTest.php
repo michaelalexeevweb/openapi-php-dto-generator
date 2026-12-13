@@ -11,6 +11,7 @@ use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 /**
  * A Laravel-mode DTO that reads the raw JSON shapes keeps one process-wide flag, `openApiJsonShapesKnown`:
@@ -111,18 +112,25 @@ final class JsonShapesFlagIsolationTest extends TestCase
 
         $alone = $verdict('{"cond":{"kind":"x"},"deep":[[1]]}');
         // Each half alone, and the payload that passes.
-        $this->assertSame(['deep.0 expects object, got array.'], $verdict('{"deep":[[1]]}'));
-        $this->assertSame(['validation.present'], $verdict('{"cond":{"kind":"x"}}'));
+        $this->assertSame(['field "deep"[0] must be of type object.'], $verdict('{"deep":[[1]]}'));
+        $this->assertSame(['field "cond".extra is required.'], $verdict('{"cond":{"kind":"x"}}'));
         $this->assertSame([], $verdict('{"cond":{"kind":"x","extra":1},"deep":[{}]}'));
-        $this->assertSame(['validation.present', 'deep.0 expects object, got array.'], $alone);
+        $this->assertSame(['field "cond".extra is required.', 'field "deep"[0] must be of type object.'], $alone);
         $this->assertSame(['payload must have at least 1 property.'], $verdict('{}'));
 
         // Both, with another request validated at the moment the first error is reported.
         $interleaving->onFirstLookup = static fn(): array => $verdict('{"deep":[{}]}');
         $interleaved = $verdict('{"cond":{"kind":"x"},"deep":[[1]]}');
 
-        $this->assertTrue($interleaving->interleaved, 'the second request ran in between');
+        // 5.0: the body is judged whole by `openApiJudgeWire()`, and its messages are added as the validator
+        // wrote them — no translator lookup, so no point at which another request can run in between. Should
+        // one ever come back, the request run there must not change the verdict.
         $this->assertSame($alone, $interleaved);
+        // And the flags are down once a request is judged.
+        foreach (['openApiJsonShapesKnown', 'openApiScalarsFromStrings'] as $flag) {
+            $property = new ReflectionProperty(\LvFlagIsolation\WidgetsPostRequest::class, $flag);
+            $this->assertFalse($property->getValue(), $flag . ' stays raised after the request');
+        }
     }
 }
 

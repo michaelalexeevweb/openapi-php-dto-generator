@@ -22,6 +22,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 
 /**
@@ -94,6 +95,7 @@ final class SymfonyEmitter implements ModeEmitter
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly WireSchema $wire,
         private readonly DtoParts $parts,
         private readonly SymfonySchemaDecisions $decisions,
     ) {
@@ -148,14 +150,23 @@ final class SymfonyEmitter implements ModeEmitter
 
     public function renderTrait(string $traitName, string $namespace): string
     {
-        return $traitName === $this->interpreter->wireFormatTraitName()
-            ? $this->renderSymfonyWireFormatTrait($namespace)
-            : $this->renderSymfonyValidationTrait($namespace);
+        return match ($traitName) {
+            $this->interpreter->wireFormatTraitName() => $this->renderSymfonyWireFormatTrait($namespace),
+            SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => $this->interpreter->renderWireValidatorFile($namespace),
+            default => $this->renderSymfonyValidationTrait($namespace),
+        };
     }
 
     public function endRendering(): array
     {
-        return $this->missingPhpdocTypeExtractorWarnings();
+        return [
+            ...$this->missingPhpdocTypeExtractorWarnings(),
+            ...$this->interpreter->wireRecipeWarnings(
+                keywordsByClass: $this->wire->keyKeywordsOfJsonBodies(),
+                buildsFirst: '#[MapRequestPayload]',
+                recipe: 'README.symfony.md, "Judging the body as the client sent it"',
+            ),
+        ];
     }
 
     /**
@@ -567,7 +578,7 @@ final class SymfonyEmitter implements ModeEmitter
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        return $this->emission->renderPhpTemplate('dto.symfony.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.symfony.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
@@ -591,6 +602,9 @@ final class SymfonyEmitter implements ModeEmitter
                 interpreterConstants: $validationParts['consts'],
                 usesWireFormat: $usesWireFormat,
             ),
+            'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
+                ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
+                : '',
             'validationConstsBlock' => $validationParts['consts'],
             'validationMethodsBlock' => $validationParts['methods'],
             'serializationGroups' => $needsGroups,
@@ -914,7 +928,9 @@ final class SymfonyEmitter implements ModeEmitter
     private function reportOpenApiViolations(\Symfony\Component\Validator\Context\ExecutionContextInterface $context, array $schema): void
     {
         foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
-            $violation = $context->buildViolation(str_ends_with($error, '.') ? $error : $error . '.');
+            $failure = self::openApiViolation($error);
+            // The code is the failure's (`type`, `required`, …), for an application that maps its own words.
+            $violation = $context->buildViolation($failure['message'])->setCode($failure['code']);
             $path = self::openApiViolationPath($error);
             if ($path !== null) {
                 $violation->atPath($path);
@@ -1421,7 +1437,7 @@ PHP;
         $imports = array_values(array_unique($imports));
         sort($imports);
 
-        return $this->emission->renderPhpTemplate('dto.symfony.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.symfony.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $imports,
             'className' => $className,
@@ -1438,7 +1454,7 @@ PHP;
             'implementedInterfaces' => [],
             'unionMembers' => $memberNames === []
                 ? null
-                : implode('|', array_map(
+                : implode(separator: '|', array: array_map(
                     callback: fn(string $member): string => $this->emission->formatClassNameForNamespace($member, $namespace),
                     array: $memberNames,
                 )),

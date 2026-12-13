@@ -42,15 +42,15 @@ final class ReferenceScopeTest extends TestCase
         ]);
         // The decoy: same file name as the real neighbour, one directory up, without its schemas.
         file_put_contents($this->root . '/colours.json', $document(['Unrelated' => ['type' => 'string']]));
-        file_put_contents($this->root . '/common/colours.json', $document([
+        file_put_contents(filename: $this->root . '/common/colours.json', data: $document([
             'Palette' => ['type' => 'string', 'enum' => ['crimson', 'azure']],
             'Painter' => ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]],
             'Dates' => ['$ref' => 'shades.json#/components/schemas/DateList'],
         ]));
-        file_put_contents($this->root . '/common/shades.json', $document([
+        file_put_contents(filename: $this->root . '/common/shades.json', data: $document([
             'DateList' => ['type' => 'array', 'nullable' => true, 'items' => ['type' => 'string', 'format' => 'date']],
         ]));
-        file_put_contents($this->root . '/common/canvas.json', $document([
+        file_put_contents(filename: $this->root . '/common/canvas.json', data: $document([
             'Tint' => ['type' => 'object', 'properties' => ['shade' => ['oneOf' => [
                 ['$ref' => 'colours.json#/components/schemas/Palette'],
                 ['type' => 'integer'],
@@ -74,7 +74,7 @@ final class ReferenceScopeTest extends TestCase
                 ]],
             ]],
         ]));
-        file_put_contents($this->root . '/main.json', $document(['Probe' => ['type' => 'object', 'properties' => [
+        file_put_contents(filename: $this->root . '/main.json', data: $document(['Probe' => ['type' => 'object', 'properties' => [
             'tint' => ['$ref' => 'common/canvas.json#/components/schemas/Tint'],
             'stroke' => ['$ref' => 'common/canvas.json#/components/schemas/Stroke'],
             'signed' => ['$ref' => 'common/canvas.json#/components/schemas/SignedStroke'],

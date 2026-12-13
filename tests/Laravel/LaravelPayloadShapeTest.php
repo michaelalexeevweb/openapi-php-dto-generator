@@ -124,7 +124,7 @@ final class LaravelPayloadShapeTest extends TestCase
     {
         $root = dirname(__DIR__, 2);
         $config = $this->directory . '/phpstan.neon';
-        file_put_contents($config, implode("\n", [
+        file_put_contents(filename: $config, data: implode(separator: "\n", array: [
             ...($bleedingEdge ? ['includes:', '    - ' . $root . '/vendor/phpstan/phpstan/conf/bleedingEdge.neon'] : []),
             'parameters:',
             '    level: max',
@@ -134,13 +134,13 @@ final class LaravelPayloadShapeTest extends TestCase
             '',
         ]));
         exec(
-            sprintf(
+            command: sprintf(
                 '%s %s analyse -c %s --no-progress --error-format=json --memory-limit=1G 2>/dev/null',
                 escapeshellarg(PHP_BINARY),
                 escapeshellarg($root . '/vendor/bin/phpstan'),
                 escapeshellarg($config),
             ),
-            $output,
+            output: $output,
         );
         $report = json_decode(implode("\n", $output), true);
         $this->assertIsArray($report, implode("\n", $output));

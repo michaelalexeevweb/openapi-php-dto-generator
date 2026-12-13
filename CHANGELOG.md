@@ -3,6 +3,59 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.0.0 — 2026-12-13
+
+- one judge: the wire schema
+- judged before built, every mode
+- PHP types never narrower than the schema
+- one message per violation, with a code
+- responses judged as sent
+- symfony, yii3: recipe to judge the body as sent
+- soaks: every keyword vs an independent validator
+- laravel validate 4-6x faster
+
+**Breaking. Regenerate every DTO, in every mode, and replace the runtime services.** Runtime mode refuses
+a class with rules generated before 5.0. `DtoValidatorInterface` has four new methods, every message changed
+wording, and a handful of verdicts changed — see [UPGRADE-5.0.md](UPGRADE-5.0.md), with a checklist.
+
+**One schema judges a payload, before it is built.** Every class carries its *wire schema* — the document's
+schema as plain JSON Schema, every `$ref` resolved (`getOpenApiSchema()`, `getOpenApiRequestSchema()` for
+parameters, `OPENAPI_UNION_WIRE_SCHEMA` for a union). Every entry point judges the payload against it as the
+client sent it, then builds the DTO with no checks of its own. A schema no longer gets a different verdict
+depending on how the document spells it — inline, a component, one object deeper, another file, 3.0 or 3.1 —
+or on how a mode builds the value. [How it works](README.pipeline.md) draws the pipeline.
+
+**Generated types are never narrower than the schema.** The generator checks every property, list item and
+map value against what the wire schema lets through, and widens a type that would refuse a valid value:
+nullable, then `array`, then `mixed`. A component that admits more than objects is a value, not a class.
+Two class names the generator makes up get a number (`…2`) instead of stopping generation.
+
+**One answer per question.** Whether a schema is a class or a value (`SchemaKinds`) and whether it admits
+null (`NullStance`) are each decided in one place, with the documented OpenAPI readings — 3.0 `nullable`
+belongs to its own branch; in a `oneOf` null counts once however many branches are nullable.
+
+**Messages.** The validator's sentences are the only messages, in every mode: `param "token" is required.`,
+`field "score" must be of type integer.` Each has a code, a case of `ValidationError`; runtime reports them as
+`Violation`s on `ValidationFailedException`, one per line of the message — for a body, parameters, a form, a
+union body and `deserializeValue()` alike. A parameter its style cannot decode is `ValidationError::Unreadable`.
+
+**Responses.** `DtoNormalizer::validate()` judges the JSON the normalizer writes, by the wire schema.
+
+**symfony, yii3.** A generated `OpenApiWireValidator` and a recipe judge a JSON body before the framework
+builds it — keys the framework would drop, `additionalProperties: false`, `[]` for an object. Optional.
+
+**Performance.** Laravel and laravel-data validate 4–6× faster than 4.0.4: `rules()` holds one generated
+judge instead of a Laravel rule per path. Runtime validate is ~8 µs slower — it judges the JSON a response will
+be sent as. [README.performance.md](README.performance.md#50-vs-404) has the A/B.
+
+**laravel-data on Laravel 11.** A property named by an integer (`'7'`) is read as on Laravel 12; it
+was refused on every payload. The laravel mode still needs Laravel 12 for such a name: Laravel 11 renumbers
+its rule key, and `fromValidated()` now fails with a `TypeError` where every payload was refused.
+
+**Tests.** Three soaks (`CompositionSoakTest`, `KeywordSoakTest`, `VersionSpellingSoakTest`) compare the
+generator with opis/json-schema on random schemas, and the 3.0 spelling of a schema with its 3.1 spelling.
+5.0 was released after runs of 100 000 schemas with new seeds came back empty, and one of 1 000 000.
+
 ## 4.0.4 — 2026-12-09
 
 - union inside allOf: keys declared

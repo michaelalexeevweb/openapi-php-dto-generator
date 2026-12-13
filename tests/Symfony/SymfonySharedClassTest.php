@@ -26,7 +26,7 @@ final class SymfonySharedClassTest extends TestCase
         $this->baseDirectory = sys_get_temp_dir() . '/' . uniqid('openapi_shared_class_', true);
         mkdir($this->baseDirectory . '/common', 0o755, true);
 
-        $this->writeJson('common/stones.json', [
+        $this->writeJson(relativePath: 'common/stones.json', document: [
             'openapi' => '3.0.3',
             'info' => ['title' => 'Stones', 'version' => '1.0.0'],
             'paths' => [],
@@ -41,7 +41,7 @@ final class SymfonySharedClassTest extends TestCase
             ],
         ]);
         // `uniqueItems` over DTO items is checked by the reader's callback, which reads each Pebble.
-        $this->writeJson('reader.json', self::document('Basket', [
+        $this->writeJson(relativePath: 'reader.json', document: self::document(holder: 'Basket', propertySchema: [
             'type' => 'array',
             'uniqueItems' => true,
             'items' => ['$ref' => 'common/stones.json#/components/schemas/Pebble'],

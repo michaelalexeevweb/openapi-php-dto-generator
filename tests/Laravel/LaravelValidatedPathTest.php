@@ -52,7 +52,7 @@ final class LaravelValidatedPathTest extends TestCase
     #[DataProvider('closedComponentProvider')]
     public function testAReferencedComponentKeepsItsObjectWideKeywords(string $wrap): void
     {
-        $fqcn = $this->generate('closed component ' . $wrap, [
+        $fqcn = $this->generate(key: 'closed component ' . $wrap, schemas: [
             'Inner' => [
                 'type' => 'object',
                 'required' => ['alpha'],
@@ -75,7 +75,7 @@ final class LaravelValidatedPathTest extends TestCase
                 // not what this round trip is about.
                 'maybes' => ['type' => 'array', 'items' => ['anyOf' => [['$ref' => '#/components/schemas/Inner'], ['type' => 'null']]]],
             ]],
-        ], 'Widget');
+        ], rootClass: 'Widget');
         $place = static fn(string $inner): string => str_replace('%s', $inner, $wrap);
 
         $this->assertRoundTrips($fqcn, $place('{"alpha":"ab","gamma":"c","delta":"d"}'));
@@ -106,7 +106,7 @@ final class LaravelValidatedPathTest extends TestCase
      */
     public function testACompositionTwoContainersDeepIsValidated(): void
     {
-        $fqcn = $this->generate('composition two containers deep', [
+        $fqcn = $this->generate(key: 'composition two containers deep', schemas: [
             'Base' => ['type' => 'object', 'required' => ['id'], 'properties' => ['id' => ['type' => 'integer']]],
             'Shape' => ['allOf' => [
                 ['$ref' => '#/components/schemas/Base'],
@@ -124,7 +124,7 @@ final class LaravelValidatedPathTest extends TestCase
                 'lom' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => ['$ref' => '#/components/schemas/Shape']]],
                 'zoo' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Animal']]],
             ]],
-        ], 'Widget');
+        ], rootClass: 'Widget');
 
         $this->assertRoundTrips($fqcn, '{"grid":[[{"id":1,"side":2.5}]],"mol":{"a":[{"id":2,"side":1}]},"lom":[{"a":{"id":3,"side":1}}]}');
         $this->assertRoundTrips($fqcn, '{"zoo":[[{"kind":"cat","lives":9},{"kind":"dog","bark":true}]]}');
@@ -152,14 +152,14 @@ final class LaravelValidatedPathTest extends TestCase
      */
     public function testAClassOrAScalarUnionHydratesTheMemberItWasSent(): void
     {
-        $fqcn = $this->generate('class or scalar union', [
+        $fqcn = $this->generate(key: 'class or scalar union', schemas: [
             'Shade' => ['type' => 'object', 'required' => ['hue'], 'properties' => ['hue' => ['type' => 'string']]],
             'Widget' => ['type' => 'object', 'properties' => [
                 'tint' => ['anyOf' => [['$ref' => '#/components/schemas/Shade'], ['type' => 'string']]],
                 'size' => ['oneOf' => [['type' => 'object', 'required' => ['k'], 'properties' => ['k' => ['type' => 'integer']]], ['type' => 'integer']]],
                 'marks' => ['anyOf' => [['type' => 'array', 'items' => ['type' => 'integer']], ['type' => 'boolean']]],
             ]],
-        ], 'Widget');
+        ], rootClass: 'Widget');
 
         $this->assertRoundTrips($fqcn, '{"tint":{"hue":"red"},"size":{"k":3},"marks":[1,2]}');
         $this->assertRoundTrips($fqcn, '{"tint":"plain","size":4,"marks":true}');
@@ -191,7 +191,7 @@ final class LaravelValidatedPathTest extends TestCase
         if ($mapping !== null) {
             $discriminator['mapping'] = array_map(static fn(string $name): string => '#/components/schemas/' . $name, $mapping);
         }
-        $fqcn = $this->generate('plain discriminator ' . json_encode($mapping), [
+        $fqcn = $this->generate(key: 'plain discriminator ' . json_encode($mapping), schemas: [
             'Cat' => ['type' => 'object', 'required' => ['kind', 'lives'], 'properties' => ['kind' => ['type' => 'string'], 'lives' => ['type' => 'integer']]],
             'Dog' => ['type' => 'object', 'required' => ['kind', 'bark'], 'properties' => ['kind' => ['type' => 'string'], 'bark' => ['type' => 'boolean']]],
             'Animal' => [
@@ -207,7 +207,7 @@ final class LaravelValidatedPathTest extends TestCase
                     'discriminator' => $discriminator,
                 ],
             ]],
-        ], 'Widget');
+        ], rootClass: 'Widget');
 
         foreach ($valid as $pet) {
             $this->assertRoundTrips($fqcn, '{"pet":' . $pet . '}');
@@ -246,7 +246,7 @@ final class LaravelValidatedPathTest extends TestCase
     #[DataProvider('booleanForNumberProvider')]
     public function testABooleanIsRefusedWhereANumberIsDeclared(string $valid, string $invalid): void
     {
-        $fqcn = $this->generate('boolean for number', [
+        $fqcn = $this->generate(key: 'boolean for number', schemas: [
             'Level' => ['type' => 'integer', 'enum' => [1, 2]],
             'Inner' => ['type' => 'object', 'required' => ['beta'], 'properties' => ['beta' => ['type' => 'integer']]],
             'Widget' => ['type' => 'object', 'properties' => [
@@ -262,7 +262,7 @@ final class LaravelValidatedPathTest extends TestCase
                 'inners' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Inner']],
                 'flag' => ['type' => 'boolean'],
             ]],
-        ], 'Widget');
+        ], rootClass: 'Widget');
 
         $this->assertRoundTrips($fqcn, $valid);
         $this->assertRefused($fqcn, $invalid);
@@ -296,7 +296,7 @@ final class LaravelValidatedPathTest extends TestCase
      */
     public function testAComponentInTwoDiscriminatedUnionsLoads(): void
     {
-        $fqcn = $this->generate('component in two unions', [
+        $fqcn = $this->generate(key: 'component in two unions', schemas: [
             'Cat' => ['type' => 'object', 'required' => ['kind', 'lives'], 'properties' => ['kind' => ['type' => 'string'], 'lives' => ['type' => 'integer']]],
             'Dog' => ['type' => 'object', 'required' => ['kind', 'bark'], 'properties' => ['kind' => ['type' => 'string'], 'bark' => ['type' => 'boolean']]],
             'Animal' => [
@@ -311,7 +311,7 @@ final class LaravelValidatedPathTest extends TestCase
                 'animal' => ['$ref' => '#/components/schemas/Animal'],
                 'pet' => ['$ref' => '#/components/schemas/Pet'],
             ]],
-        ], 'Widget');
+        ], rootClass: 'Widget');
 
         // Loaded in a process of its own first: the ambiguity is a compile-time fatal, which no
         // `try` catches and which would take this whole run down with it.
@@ -349,12 +349,12 @@ final class LaravelValidatedPathTest extends TestCase
         ];
 
         $this->expectExceptionMessage('Cat is a variant of the discriminated unions Animal, Pet, which discriminate by different properties (kind, sort)');
-        $this->generate('unions disagreeing on the discriminator', [
+        $this->generate(key: 'unions disagreeing on the discriminator', schemas: [
             'Cat' => $member('lives'),
             'Dog' => $member('bones'),
             'Animal' => $union('kind'),
             'Pet' => $union('sort'),
-        ], 'Cat');
+        ], rootClass: 'Cat');
     }
 
     /**

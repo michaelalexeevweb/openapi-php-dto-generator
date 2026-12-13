@@ -250,14 +250,14 @@ final class PerformanceTest extends TestCase
 
     public function testGeneratedStyleDtoDeserializationPerformance(): void
     {
-        $json = json_encode([
+        $json = json_encode(value: [
             'user-id' => 7,
             'user-name' => 'alice',
             'email' => 'alice@example.com',
             'score' => 75.5,
             'active' => true,
             'role' => 'admin',
-        ], JSON_THROW_ON_ERROR);
+        ], flags: JSON_THROW_ON_ERROR);
 
         // warm-up
         $w = new Request([], [], [], [], [], [], $json);
@@ -527,6 +527,8 @@ final class PerformanceTest extends TestCase
  */
 final class PerfGeneratedStyleDto
 {
+    use JudgedByItsOwnRules;
+
     private bool $userIdProvided = false;
     private bool $usernameProvided = false;
     private bool $emailProvided = false;
@@ -638,14 +640,14 @@ final class PerformanceTest_GeneratedStyleTest extends TestCase
     public function testGeneratedStyleDtoDeserializationPerformance(): void
     {
         $deserializer = new DtoDeserializer();
-        $json = json_encode([
+        $json = json_encode(value: [
             'user-id' => 7,
             'user-name' => 'alice',
             'email' => 'alice@example.com',
             'score' => 75.5,
             'active' => true,
             'role' => 'admin',
-        ], JSON_THROW_ON_ERROR);
+        ], flags: JSON_THROW_ON_ERROR);
 
         // warm-up
         $w = new Request([], [], [], [], [], [], $json);
@@ -729,6 +731,8 @@ final class PerfAddressDto
 
 final class PerfJsonSerializableDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<PerfTagDto> $tags */
     public function __construct(
         private readonly int $id,
@@ -787,6 +791,8 @@ final class PerfJsonSerializableDto implements GeneratedDtoInterface
 
 final class PerfTestRequestDto implements GeneratedDtoInterface
 {
+    use JudgedByItsOwnRules;
+
     /** @var array<PerfTagDto> */
     private array $tags;
 

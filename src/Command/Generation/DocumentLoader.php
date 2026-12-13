@@ -11,6 +11,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\YamlParserProbe;
+use OpenapiPhpDtoGenerator\Schema\NullStance;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use OpenapiPhpDtoGenerator\Schema\SpecDiagnostics;
@@ -291,7 +292,7 @@ final class DocumentLoader
                 return true;
             }
             $definition = $components[SchemaNames::componentNameInPointer($ref)] ?? null;
-            if (!is_array($definition) || $this->schemaClassifier->declaresNull($definition)) {
+            if (!is_array($definition) || $this->schemaClassifier->componentAdmitsNull($definition)) {
                 return true;
             }
         }
@@ -504,7 +505,7 @@ final class DocumentLoader
      */
     private function hoistedSchemaName(string $pointer, array $segments, array $takenClassNames): string
     {
-        $base = implode('', array_map(
+        $base = implode(separator: '', array: array_map(
             callback: static fn(string $segment): string => $segment === ''
                 ? 'Empty'
                 : ucfirst((string)preg_replace('/[^A-Za-z0-9]+/', '', $segment)),
@@ -1533,7 +1534,9 @@ final class DocumentLoader
             return $schema;
         }
         $members = array_values(array_filter($schema['enum'], static fn(mixed $member): bool => $member !== null));
-        $nullable = count($members) !== count($schema['enum']);
+        // Whether null passes the schema as written — its `type`, its `enum`, a `const` or `not` beside them
+        // ({@see NullStance}); `nullable` then says the same in the one spelling a backed enum is read from.
+        $nullable = NullStance::of(schema: $schema) === true;
 
         $type = $schema['type'] ?? null;
         if (is_string($type)) {
@@ -1544,7 +1547,6 @@ final class DocumentLoader
             if (count($nonNullTypes) !== 1 || !in_array($nonNullTypes[0], ['string', 'integer'], true)) {
                 return $schema;
             }
-            $nullable = $nullable || in_array('null', $type, true);
             $type = $nonNullTypes[0];
         } elseif ($members !== [] && array_filter($members, 'is_string') === $members) {
             $type = 'string';
@@ -1577,8 +1579,8 @@ final class DocumentLoader
             return implode('', array_map(ucfirst(...), $parts === false ? [] : $parts));
         };
         $segments = array_map(
-            static fn(string $segment): string => str_replace(['~1', '~0'], ['/', '~'], $segment),
-            array_slice(explode('/', $pointer), 1),
+            callback: static fn(string $segment): string => str_replace(['~1', '~0'], ['/', '~'], $segment),
+            array: array_slice(explode('/', $pointer), 1),
         );
         if ($pointer === '') {
             $base = $words(pathinfo((string)preg_replace('/\.(dist|example|local|sample)$/i', '', basename((string)$file)), PATHINFO_FILENAME));

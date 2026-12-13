@@ -11,6 +11,9 @@ php bin/benchmark --iterations=100000
 php bin/benchmark --markdown            # the tables below
 ```
 
+The tables below were measured on 5.0.0; [5.0 vs 4.0.4](#50-vs-404) puts them beside the release before,
+on the same machine. Sections that describe an older release say so.
+
 
 ## Method
 
@@ -43,12 +46,16 @@ mode does at all.
 Comparing `bind` to `bind` is fair. Comparing the ORDER is not — a Laravel FormRequest validates before
 anything is hydrated, by design.
 
-Numbers below: **PHP 8.4.14 (CLI) on an Apple M3 Pro, opcache off, JIT off, pcov off, 20000
-iterations**, all five modes from `bin/benchmark` so the columns are comparable, measured with 3.0.0 on
-2026-12-04. Six runs of the same command, alternated with six runs of 2.15.169 in separate processes;
-the tables are the median run. Across the six, every row stayed within 4.5% of its median, most
-within 2%; the Laravel rows near 0.001 ms move in the fourth decimal, which is the resolution. The machine was not quiet — an IDE,
-a browser and an idle Docker VM were running — so read the absolute values as indicative.
+Numbers below: **PHP 8.5.11 (CLI) on an Apple M3 Pro, opcache off, JIT off, pcov off, 20000
+iterations**, all five modes from `bin/benchmark` so the columns are comparable, measured with 5.0.0 on
+2026-12-13. Six runs of the same command, alternated with six runs of 4.0.4 in separate processes, each
+release with its own vendor directory; the tables are the median of each row. Across the six, every row
+stayed within 4% of its median except symfony's validate (one run 4% high) and the Laravel rows near
+0.001 ms, which move in the fourth decimal, the resolution. The machine was not quiet — an IDE and a
+browser were running — so read the absolute values as indicative.
+
+Editions of this page up to 3.0 were measured on PHP 8.4.14; the two sets are not comparable figure for
+figure.
 
 **pcov off matters.** The 2.15.118 edition of this page was measured with the pcov extension loaded and
 enabled, and that alone roughly doubles every figure here (runtime bind 0.14 ms against 0.06 ms, Laravel
@@ -68,15 +75,15 @@ runs. Re-measure rather than quote.
 
 | Step | runtime | symfony | laravel | laravel-data | yii3 |
 |---|---:|---:|---:|---:|---:|
-| bind / hydrate | 0.0605 ms | 0.1180 ms | **0.0015 ms** | 0.0436 ms | 0.0661 ms |
-| validate | **0.0320 ms** | 0.0328 ms | 0.6822 ms | 0.8214 ms | 0.0902 ms |
-| normalize | 0.0039 ms | 0.0376 ms | **0.0010 ms** | 0.0181 ms | 0.0050 ms |
-| normalize + validate | **0.0375 ms** | 0.0704 ms | 0.6831 ms | 0.8396 ms | 0.0951 ms |
+| bind / hydrate | 0.0660 ms | 0.1244 ms | **0.0018 ms** | 0.0483 ms | 0.0757 ms |
+| validate | **0.0431 ms** | 0.0476 ms | 0.1211 ms | 0.2070 ms | 0.1211 ms |
+| normalize | 0.0051 ms | 0.0437 ms | **0.0011 ms** | 0.0202 ms | 0.0073 ms |
+| normalize + validate | **0.0486 ms** | 0.0913 ms | 0.1222 ms | 0.2271 ms | 0.1284 ms |
 
 yii3 is the one mode whose `bind` does NOT validate — that is its defining difference, so the two rows
 are separate code paths rather than one split in two. What an action actually pays — `ValidatingHydrator`,
 which runs the raw `#[Validate]` checks before the cast and then the object's rules, plus reading the
-verdict — is measured as its own row: **0.2623 ms**.
+verdict — is measured as its own row: **0.3113 ms**.
 
 
 ## Round trip
@@ -85,48 +92,46 @@ Bind + normalize, then the same with validation added:
 
 | | runtime | symfony | laravel | laravel-data | yii3 |
 |---|---:|---:|---:|---:|---:|
-| without validation | 0.0643 ms | 0.1556 ms | **0.0025 ms** | 0.0618 ms | 0.0711 ms |
-| with validation | **0.0964 ms** | 0.1884 ms | 0.6847 ms | 0.8832 ms | 0.1612 ms |
+| without validation | 0.0711 ms | 0.1681 ms | **0.0029 ms** | 0.0685 ms | 0.0830 ms |
+| with validation | **0.1142 ms** | 0.2157 ms | 0.1240 ms | 0.2755 ms | 0.2041 ms |
 
-So validation adds ~50% to a runtime round trip, ~21% to a Symfony one, and ~2.3× to a yii3 one —
-and dominates both rule-based modes completely. Which is worth one more measurement before drawing a
-conclusion.
+So validation adds ~60% to a runtime round trip, ~28% to a Symfony one and ~2.5× to a yii3 one. Since
+5.0 the Laravel round trip is beside runtime's: a component is judged by one generated interpreter, not
+by Laravel walking a rule array.
 
 
 ## Where Laravel's millisecond goes
 
-Splitting the Laravel validate step:
+Splitting the Laravel validate step, 5.0 beside 4.0.4 (same machine and runs as above):
 
-| | ms |
-|---|---:|
-| the framework alone, empty rule set | 0.0049 ms |
-| the framework + the generated `rules()` | 0.6516 ms |
-| the generated interpreter alone (`withValidator()`) | **0.0277 ms** |
+| | 4.0.4 | 5.0.0 |
+|---|---:|---:|
+| the framework alone, empty rule set | 0.0054 ms | 0.0053 ms |
+| the framework + the generated `rules()` | 0.7114 ms | **0.1185 ms** |
+| the generated interpreter alone (`withValidator()`) | 0.0338 ms | 0.0555 ms |
 
-**The cost is `illuminate/validation` evaluating the rules, not the generated code.** Building a
-`Validator` is free; running ~20 rule entries — parsing rule strings, resolving messages, expanding the
-dotted and `*` wildcard paths, `Rule::enum` — is what takes the millisecond. The emitted interpreter, the
-part this library actually wrote, is 4% of the step.
+**Up to 4.x the cost was `illuminate/validation` evaluating the rules, not the generated code.** Running
+~20 rule entries — parsing rule strings, resolving messages, expanding the dotted and `*` wildcard paths,
+`Rule::enum` — took the millisecond, and the emitted interpreter was 5% of the step. 5.0 writes no Laravel
+rules for a component: `rules()` holds one judge on its first key and `sometimes` on the others, so what
+is left is the framework building a validator and the generated judge over the whole payload. The
+interpreter row grew because it now judges everything the rules used to.
 
-That also makes the interpreter the fastest validator here for the same schema — 0.028 ms against
-runtime's 0.032, Symfony's 0.033 and yii3's 0.090 — for a boring reason: it is a specialized walk over a
-literal `const` array, with no reflection, no metadata cache and no per-property object graph.
-
-If Laravel validation cost matters for your throughput, the lever is the rule set, not this library: fewer
-paths in `rules()` (Laravel evaluates each one) has a far bigger effect than anything the generator emits.
+If Laravel validation cost matters for your throughput, the lever is still the number of rule paths: a
+FormRequest's own extra rules are evaluated by Laravel as before.
 
 
 ## What laravel-data costs, and why
 
-It runs the SAME rule array and the SAME emitted interpreter as laravel mode, so nothing extra is being
+It runs the SAME judge and the SAME emitted interpreter as laravel mode, so nothing extra is being
 checked:
 
 | | laravel | laravel-data | ratio |
 |---|---:|---:|---:|
-| hydrate | 0.0015 ms | 0.0436 ms | 29× |
-| validate | 0.6822 ms | 0.8214 ms | 1.20× |
-| `toArray()` | 0.0010 ms | 0.0181 ms | 18× |
-| `from($request)` — validate + hydrate in one call | — | 0.8988 ms | — |
+| hydrate | 0.0018 ms | 0.0483 ms | 27× |
+| validate | 0.1211 ms | 0.2070 ms | 1.71× |
+| `toArray()` | 0.0011 ms | 0.0202 ms | 18× |
+| `from($request)` — validate + hydrate in one call | — | 0.2799 ms | — |
 
 The hydration and normalization ratios are the expected shape of the trade: laravel mode runs
 straight-line generated code over an array, laravel-data runs a reflective pipeline over a cached
@@ -134,8 +139,10 @@ straight-line generated code over an array, laravel-data runs a reflective pipel
 things the generator no longer has to emit, and both numbers are still well under a tenth of a
 millisecond.
 
-The VALIDATE step used to be 2.0× and the reason was not extra checking either. Splitting it is how that
-was found and then closed.
+Validate is now 1.7× Laravel's: the judge costs the same in both, and what laravel-data adds is resolving
+its own rule set and running its pipeline — a fixed cost that the 4.x rule walk used to hide. Up to 4.x
+the VALIDATE step was 1.2× and, before that, 2.0×; the reason was never extra checking. Splitting it is
+how that was found and then closed.
 
 **The five rows below are a SEPARATE, older measurement** — a one-off split during the 2.11.0
 investigation, 4000 iterations on the host rather than in the container, so read them against each other
@@ -160,8 +167,8 @@ and 45% off `from($request)`. See [README.laravel-data.md](README.laravel-data.m
 
 So the lever is the same as in laravel mode: **the rule set, not the generated code.**
 
-`from($request)` (0.8988 ms) is not cheaper than doing the two steps separately (0.0436 + 0.8214 =
-0.8650 ms) — it is the same work plus reading and decoding the request body. It is one call, not a faster
+`from($request)` (0.2799 ms) is not cheaper than doing the two steps separately (0.0483 + 0.2070 =
+0.2553 ms) — it is the same work plus reading and decoding the request body. It is one call, not a faster
 one.
 
 
@@ -241,20 +248,46 @@ numbers.
 
 ## Reading the rest of the table
 
-- **Laravel hydration is ~40× faster than runtime and ~79× faster than Symfony** because
+- **Laravel hydration is ~37× faster than runtime and ~69× faster than Symfony** because
   `fromValidated()` is straight-line generated code over an array it already has. Runtime binds from an
   HTTP request (sources, casts, presence tracking); the Symfony serializer and laravel-data both
   resolve types by reflection.
-- **`toArray()` is ~38× faster than the Symfony serializer** for the same object, ~4× faster than
+- **`toArray()` is ~40× faster than the Symfony serializer** for the same object, ~5× faster than
   runtime's normalizer and ~18× faster than laravel-data's. Same reason: emitted code versus a generic,
-  reflective one. yii3's `getData()` is the same shape of code and lands beside runtime's, at 0.005 ms.
+  reflective one. yii3's `getData()` is the same shape of code and lands beside runtime's, at 0.007 ms.
   At these sizes the fourth decimal is the resolution, so the Laravel ratios are approximate.
-- **Runtime pays for what only it does.** Its extra row — binding from a freshly built request, 0.0666 ms
-  against 0.0605 ms — is parameter sources, `style`/`explode` and multipart encoding. No other mode can do
+- **Runtime pays for what only it does.** Its extra row — binding from a freshly built request, 0.0711 ms
+  against 0.0660 ms — is parameter sources, `style`/`explode` and multipart encoding. No other mode can do
   that at any price; see the [support matrix](README.support-matrix.md).
-- **yii3 sits between runtime and Symfony end to end**, and ~4.2× under Laravel. It has no serializer in
-  the path and no rule array to walk: the work is `yiisoft/validator` attributes over an object, plus the
-  one `#[Callback]` the interpreter lives behind.
+- **yii3 sits between runtime and laravel-data end to end.** It has no serializer in the path and no rule
+  array to walk: the work is `yiisoft/validator` attributes over an object, plus the one `#[Callback]` the
+  interpreter lives behind.
+
+
+## 5.0 vs 4.0.4
+
+The same `bin/benchmark` run against both releases, NEW and OLD alternated in separate processes, six runs
+each, 20000 iterations, PHP 8.5.11 as above; median of each row, NEW ÷ OLD. Rows not listed are within
+±2% — every symfony and yii3 row among them, and every bind and normalize.
+
+| Row | 4.0.4 | 5.0.0 | ratio |
+|---|---:|---:|---:|
+| laravel validate | 0.7474 ms | 0.1211 ms | **0.16×** |
+| laravel round trip, with validation | 0.7503 ms | 0.1240 ms | 0.17× |
+| laravel-data validate | 0.8928 ms | 0.2070 ms | **0.23×** |
+| laravel-data `from($request)` | 0.9801 ms | 0.2799 ms | 0.29× |
+| runtime validate | 0.0355 ms | 0.0431 ms | **1.21×** |
+| runtime bind | 0.0624 ms | 0.0660 ms | 1.06× |
+| runtime round trip, with validation | 0.1029 ms | 0.1142 ms | 1.11× |
+
+- **Laravel and laravel-data: 4–6× faster validation.** `rules()` holds one generated judge instead of a
+  Laravel rule per path, so `illuminate/validation` no longer parses, resolves and walks ~20 rule entries.
+- **runtime validate: +21%, ~8 µs.** The row is `DtoNormalizer::validate()`, which since 5.0 judges the
+  JSON the object will be sent as, by the class's wire schema: it writes that JSON first, then judges it,
+  where 4.x checked the object's properties.
+- **runtime bind: +6%, ~4 µs.** `deserialize()` judges the whole body by the wire schema before it builds,
+  and the building that follows checks nothing; the two together cost a little more than 4.x's checks
+  made while building.
 
 
 ## 3.0 vs 2.15.169

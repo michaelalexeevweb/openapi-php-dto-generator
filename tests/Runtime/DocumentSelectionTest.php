@@ -104,9 +104,9 @@ final class DocumentSelectionTest extends TestCase
             $this->writeServiceDocument('specs/' . $directory . '/shapes.json', $schemaName);
             $references[$schemaName] = ['$ref' => $directory . '/shapes.json#/components/schemas/' . $schemaName];
         }
-        file_put_contents('specs/root.json', json_encode(['openapi' => '3.1.0', 'components' => ['schemas' => [
+        file_put_contents(filename: 'specs/root.json', data: json_encode(value: ['openapi' => '3.1.0', 'components' => ['schemas' => [
             'Holder' => ['type' => 'object', 'properties' => $references],
-        ]]], JSON_THROW_ON_ERROR));
+        ]]], flags: JSON_THROW_ON_ERROR));
 
         $tester = $this->generate([
             '--file' => 'specs/root.json',
@@ -258,7 +258,7 @@ final class DocumentSelectionTest extends TestCase
             // The validation trait goes wherever a kept DTO uses it; it is no class of the document.
             actual: array_values(array_filter(
                 array: $this->generatedFiles(['--mode' => $mode->value, '--only' => ['Unrelated']]),
-                callback: static fn(string $file): bool => preg_match('/^OpenApi\w+(?:Validation|WireFormat)\.php$/', $file) !== 1,
+                callback: static fn(string $file): bool => preg_match('/^OpenApi\w+(?:Validation|WireFormat|Validator)\.php$/', $file) !== 1,
             )),
         );
     }
@@ -360,9 +360,9 @@ final class DocumentSelectionTest extends TestCase
         if (!is_dir(dirname($path))) {
             mkdir(dirname($path), 0o755, true);
         }
-        file_put_contents($path, json_encode(['openapi' => '3.1.0', 'components' => ['schemas' => [
+        file_put_contents(filename: $path, data: json_encode(value: ['openapi' => '3.1.0', 'components' => ['schemas' => [
             $schemaName => ['type' => 'object', 'properties' => [$label => ['type' => 'string']]],
-        ]]], JSON_THROW_ON_ERROR));
+        ]]], flags: JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -371,15 +371,15 @@ final class DocumentSelectionTest extends TestCase
     private function writeSharedDocuments(): void
     {
         mkdir('specs/common', 0o755, true);
-        file_put_contents('specs/common/shapes.json', json_encode(['openapi' => '3.1.0', 'components' => ['schemas' => [
+        file_put_contents(filename: 'specs/common/shapes.json', data: json_encode(value: ['openapi' => '3.1.0', 'components' => ['schemas' => [
             'Badge' => ['type' => 'object', 'properties' => [
                 'label' => ['type' => 'string'],
                 'tone' => ['type' => 'string', 'enum' => ['crimson', 'azure']],
             ]],
-        ]]], JSON_THROW_ON_ERROR));
+        ]]], flags: JSON_THROW_ON_ERROR));
         foreach (['alpha' => 'Widget', 'beta' => 'Gadget'] as $service => $schemaName) {
             mkdir('specs/' . $service, 0o755, true);
-            file_put_contents('specs/' . $service . '/api.json', json_encode([
+            file_put_contents(filename: 'specs/' . $service . '/api.json', data: json_encode(value: [
                 'openapi' => '3.1.0',
                 'paths' => ['/api/test/' . $service => ['post' => [
                     'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/' . $schemaName]]]],
@@ -391,13 +391,13 @@ final class DocumentSelectionTest extends TestCase
                         'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
                     ]],
                 ]],
-            ], JSON_THROW_ON_ERROR));
+            ], flags: JSON_THROW_ON_ERROR));
         }
     }
 
     private function writeSelectionDocument(): void
     {
-        file_put_contents('spec.json', json_encode([
+        file_put_contents(filename: 'spec.json', data: json_encode(value: [
             'openapi' => '3.1.0',
             'paths' => ['/api/test/holders' => ['post' => [
                 'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Holder']]]],
@@ -423,7 +423,7 @@ final class DocumentSelectionTest extends TestCase
                 'Unrelated' => ['type' => 'object', 'properties' => ['child' => ['$ref' => '#/components/schemas/UnrelatedChild']]],
                 'UnrelatedChild' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]],
             ]],
-        ], JSON_THROW_ON_ERROR));
+        ], flags: JSON_THROW_ON_ERROR));
     }
 
     /**

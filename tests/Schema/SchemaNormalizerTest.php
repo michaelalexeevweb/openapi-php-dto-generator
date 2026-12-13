@@ -815,11 +815,11 @@ final class SchemaNormalizerTest extends TestCase
 
         // The member and the mapping value name the same class; the wrapped member keeps its spelling.
         $this->assertSame(
-            [
+            expected: [
                 'oneOf' => [['$ref' => self::REF . 'Cat'], ['allOf' => [['$ref' => self::REF . 'Dog']]]],
                 'discriminator' => ['propertyName' => 'kind', 'mapping' => ['cat' => self::REF . 'Cat']],
             ],
-            $normalized['components']['schemas']['Probe']['properties']['shade'],
+            actual: $normalized['components']['schemas']['Probe']['properties']['shade'],
         );
         $this->assertSame($components['CatAlias'], $normalized['components']['schemas']['CatAlias']);
     }

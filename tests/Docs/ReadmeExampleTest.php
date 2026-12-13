@@ -106,7 +106,7 @@ final class ReadmeExampleTest extends TestCase
         $this->generateFromTheReadmeSpec();
 
         $this->assertSame(
-            expected: 'Required parameter "email" not found in request.',
+            expected: 'param "email" is required.',
             actual: $this->refusalFor('{"age":30}'),
         );
 

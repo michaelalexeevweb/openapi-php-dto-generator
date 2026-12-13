@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use RuntimeException;
 
 /**
@@ -77,6 +78,7 @@ final class LaravelDataEmitter implements ModeEmitter
         private readonly DtoParts $parts,
         private readonly LaravelValidationRules $laravelRules,
         private readonly LaravelPropertyRules $propertyRules,
+        private readonly WireSchema $wire,
     ) {
     }
 
@@ -448,8 +450,8 @@ final class LaravelDataEmitter implements ModeEmitter
         // — `mixed` admits null, and its `Optional` default is not a default to it — so the absent
         // untyped optional is put back to `Optional` first, which `toArray()` then leaves out.
         $untypedAbsentNames = array_column(
-            array_filter($params, static fn(array $param): bool => $param['absentAsOptional']),
-            'name',
+            array: array_filter($params, static fn(array $param): bool => $param['absentAsOptional']),
+            column_key: 'name',
         );
         // A property with a schema `default` holds that default when its key was not sent, so the value
         // alone cannot say whether it was: the pipe notes the names the payload left out, and
@@ -539,6 +541,12 @@ final class LaravelDataEmitter implements ModeEmitter
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
+        // The schema the body is judged by, whole, before anything is built (5.0): one judge for the
+        // payload, the interpreter trait's `openApiJudgeWire()`, as in Laravel mode.
+        $wireSchema = $this->wire->judgesTheBodyOf($className) ? $this->wire->of($className) : null;
+        if ($wireSchema !== null) {
+            $interpreter['consts'] .= $this->laravelRules->renderLaravelWireSchemaMembers(wireSchema: $wireSchema, declaresShapesFlag: $interpreter['readsRawJsonShapes']);
+        }
         // A request body is an object, and only the raw body still says whether `[]` was sent for it.
         $rootIsObject = array_key_exists($className, $this->run->requestPayloadClasses)
             && !array_key_exists($className, $this->run->parameterPayloadClasses);
@@ -554,7 +562,8 @@ final class LaravelDataEmitter implements ModeEmitter
         // The raw request body is read by the wire-format trait (`openApiRawRequestBody()`), which names
         // the container and the request itself.
         $stdClassRef = null;
-        if ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths']) {
+        // A judged class has no shape checks of its own: the wire schema owns them.
+        if ($wireSchema === null && ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'])) {
             $stdClassRef = $this->emission->libraryClassRef('stdClass', $namespace, $useStatements);
         }
 
@@ -579,7 +588,7 @@ final class LaravelDataEmitter implements ModeEmitter
         sort($useStatements);
 
         return $this->interpreter->withGeneratedTraitUses(
-            php: $this->emission->renderPhpTemplate('dto.laravel-data.php.twig', [
+            php: $this->emission->renderPhpTemplate(templateName: 'dto.laravel-data.php.twig', context: [
                 'namespace' => $namespace,
                 'imports' => $useStatements,
                 'className' => $className,
@@ -608,6 +617,16 @@ final class LaravelDataEmitter implements ModeEmitter
                 'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
                 'inputAliasesLiteral' => $inputAliases === [] ? null : $this->interpreter->renderPhpArrayLiteral($inputAliases, 3),
                 'usesInterpreter' => $interpreter['consts'] !== '',
+                'judgesWire' => $wireSchema !== null,
+                // One judge (5.0): a rule only carries its key to the payload laravel-data builds from, and
+                // takes the key away from laravel-data's rule inferrers.
+                'wireRuleKeys' => array_values(array_unique(array_map(
+                    callback: fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                    array: $properties,
+                ))),
+                // The judge runs once, under the first key — named as Laravel hands it to the rule, its dots
+                // literal; a class with no property judges under a key of its own.
+                'wireJudgeAttribute' => $properties === [] ? null : array_values($properties)[0]['openApiName'],
                 'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
                 'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
                 'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
@@ -734,7 +753,7 @@ final class LaravelDataEmitter implements ModeEmitter
             'validatorRef' => $this->emission->libraryClassRef('Illuminate\Support\Facades\Validator', $namespace, $useStatements),
             'exceptionRef' => $this->emission->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
             // `strval`: a numeric discriminator value is an INT key once PHP has the mapping.
-            'values' => '[' . implode(', ', array_map(
+            'values' => '[' . implode(separator: ', ', array: array_map(
                 callback: $this->emission->phpStringLiteral(...),
                 array: array_map('strval', array_keys($mapping)),
             )) . ']',
@@ -757,7 +776,7 @@ final class LaravelDataEmitter implements ModeEmitter
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        return $this->emission->renderPhpTemplate('dto.laravel-data.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.laravel-data.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
@@ -1139,7 +1158,7 @@ final class LaravelDataEmitter implements ModeEmitter
             $interfaceExtends[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
         }
 
-        return $this->emission->renderPhpTemplate('dto.laravel-data.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.laravel-data.php.twig', context: [
             'namespace' => $namespace,
             'imports' => [],
             'className' => $className,
@@ -1478,7 +1497,7 @@ final class LaravelDataEmitter implements ModeEmitter
             $morphableRef = $morphBase === null
                 ? null
                 : $this->emission->libraryClassRef('Spatie\LaravelData\Contracts\PropertyMorphableData', $namespace, $attributeImports);
-            $propertyType = implode('|', array_unique(array_map(
+            $propertyType = implode(separator: '|', array: array_unique(array_map(
                 callback: fn(string $member): string => match (true) {
                     array_key_exists(PhpEmission::shortClassName($member), $this->run->enumSchemas) => $unitEnumRef,
                     $morphableRef !== null && PhpEmission::shortClassName($member) === $morphBase => $morphableRef,

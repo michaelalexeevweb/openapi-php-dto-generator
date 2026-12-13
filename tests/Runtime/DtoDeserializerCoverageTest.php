@@ -26,7 +26,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeThrowsForDtoWithoutConstructor(): void
     {
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -37,7 +37,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeReadOnlyNullableFieldUsesNull(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => 'Alice', 'id' => 5]));
+        $request = new Request(content: json_encode(['name' => 'Alice', 'id' => 5]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovReadOnlyNullableDto::class);
@@ -48,7 +48,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeReadOnlyNonNullableNoDefaultThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => 'Alice']));
+        $request = new Request(content: json_encode(['name' => 'Alice']));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -71,7 +71,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeNonJsonContentTypeIgnoresBody(): void
     {
         // text/plain body must NOT be parsed as JSON; field falls back to query.
-        $request = new Request(['id' => '9', 'name' => 'Q'], [], [], [], [], [], '{"id":1,"name":"body"}');
+        $request = new Request(query: ['id' => '9', 'name' => 'Q'], content: '{"id":1,"name":"body"}');
         $request->headers->set('Content-Type', 'text/plain');
 
         $dto = $this->deserializer->deserialize($request, CovSimpleDto::class);
@@ -83,7 +83,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeBodyCacheReusedForRepeatedReads(): void
     {
         // Two params both read from the same JSON body, exercising the cache hit path.
-        $request = new Request([], [], [], [], [], [], json_encode(['id' => 3, 'name' => 'Cached']));
+        $request = new Request(content: json_encode(['id' => 3, 'name' => 'Cached']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovSimpleDto::class);
@@ -93,7 +93,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeUnionWithDateTimeBranch(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['value' => '2024-05-01T08:00:00+00:00']));
+        $request = new Request(content: json_encode(['value' => '2024-05-01T08:00:00+00:00']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovUnionDateTimeDto::class);
@@ -103,7 +103,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeUnionWithDateTimeBranchFallsBackToInt(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['value' => 42]));
+        $request = new Request(content: json_encode(['value' => 42]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovUnionDateTimeDto::class);
@@ -113,7 +113,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeNullableUnionMissingReturnsNull(): void
     {
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovNullableUnionDto::class);
@@ -123,7 +123,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeRequiredUnionMissingThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -136,7 +136,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Union type is PHP-nullable, but `required: true` in its map row → omitting the key
         // must throw; nullability only allows an explicit null value, not absence.
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -149,7 +149,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Single type, nullable, NOT required, no default → resolveRawRequestValue missing,
         // `required: false` in its map row.
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovNullableRequiredDto::class);
@@ -159,7 +159,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeUnsupportedParameterTypeThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], '{}');
+        $request = new Request(content: '{}');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -172,7 +172,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // A constructor param with NO declared type → $paramType is null → neither NamedType
         // nor UnionType → "has unsupported type" throw (the else branch in buildDtoMeta).
-        $request = new Request([], [], [], [], [], [], json_encode(['value' => 'x']));
+        $request = new Request(content: json_encode(['value' => 'x']));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -184,7 +184,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeMixedParameterPassesValueThrough(): void
     {
         // A `mixed` type (schema-less / free-form property) accepts any non-null value as-is.
-        $request = new Request([], [], [], [], [], [], json_encode(['value' => 'anything']));
+        $request = new Request(content: json_encode(['value' => 'anything']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovUntypedParamDto::class);
@@ -206,7 +206,7 @@ final class DtoDeserializerCoverageTest extends TestCase
         // date-only strings like "2024-01-15" are accepted. Before the fix, parseDateTimeStrict
         // received temporalFormat: null and always threw because "2024-01-15" has no time component.
         $body = json_encode(['dates' => ['2024-01-15', '2025-06-09']]);
-        $request = new Request([], [], [], [], [], [], $body);
+        $request = new Request(content: $body);
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovDateArrayDto::class);
@@ -220,7 +220,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Without items format, array<DateTimeImmutable> must still accept full date-time strings.
         $body = json_encode(['dates' => ['2024-01-15T10:30:00+00:00']]);
-        $request = new Request([], [], [], [], [], [], $body);
+        $request = new Request(content: $body);
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovDateTimeArrayDto::class);
@@ -231,7 +231,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeJsonNullForNonNullableThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['id' => 1, 'name' => null]));
+        $request = new Request(content: json_encode(['id' => 1, 'name' => null]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -242,7 +242,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeJsonBoolWrongTypeThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['flag' => 'notbool']));
+        $request = new Request(content: json_encode(['flag' => 'notbool']));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -253,7 +253,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeJsonObjectForArrayWithoutAssociativeThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['tags' => ['k' => 'v']]));
+        $request = new Request(content: json_encode(['tags' => ['k' => 'v']]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -265,7 +265,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeAssociativeArrayObjectAccepted(): void
     {
         // type: object constraint → stdClass allowed and converted to associative array.
-        $request = new Request([], [], [], [], [], [], json_encode(['map' => ['a' => 1, 'b' => 2]]));
+        $request = new Request(content: json_encode(['map' => ['a' => 1, 'b' => 2]]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovAssocArrayDto::class);
@@ -367,7 +367,7 @@ final class DtoDeserializerCoverageTest extends TestCase
         $this->assertNotFalse($tmp);
         try {
             $file = new UploadedFile($tmp, 'doc.txt', 'text/plain', null, true);
-            $request = new Request([], [], [], [], ['file' => $file]);
+            $request = new Request(files: ['file' => $file]);
 
             $dto = $this->deserializer->deserialize($request, CovFileDto::class);
 
@@ -404,7 +404,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeArrayOfDtoWithNonArrayItemThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['items' => ['scalar-not-object']]));
+        $request = new Request(content: json_encode(['items' => ['scalar-not-object']]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -417,7 +417,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Passes the structural regex (space separator + fractional seconds) but matches
         // none of the four supported createFromFormat patterns → final throw.
-        $request = new Request([], [], [], [], [], [], json_encode(['value' => '2024-01-01 12:00:00.123']));
+        $request = new Request(content: json_encode(['value' => '2024-01-01 12:00:00.123']));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -429,7 +429,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeTemporalFormatFromGetterDocblock(): void
     {
         // No openApiFormat constraint → resolveTemporalFormat reads "Expected format:" from getter.
-        $request = new Request([], [], [], [], [], [], json_encode(['when' => '2024-06-15']));
+        $request = new Request(content: json_encode(['when' => '2024-06-15']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovDocblockFormatDto::class);
@@ -439,7 +439,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeTemporalFormatDocblockRejectsWrongFormat(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['when' => '2024-06-15T10:00:00+00:00']));
+        $request = new Request(content: json_encode(['when' => '2024-06-15T10:00:00+00:00']));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -451,7 +451,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeArrayItemTypeFqcnWithBackslash(): void
     {
         // docblock array<\Fully\Qualified> → resolveArrayItemType returns it verbatim.
-        $request = new Request([], [], [], [], [], [], json_encode(['items' => [['id' => 1, 'name' => 'a']]]));
+        $request = new Request(content: json_encode(['items' => [['id' => 1, 'name' => 'a']]]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovFqcnArrayItemDto::class);
@@ -463,7 +463,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeScalarArrayItemType(): void
     {
         // array<int> short scalar type → resolveArrayItemType returns 'int'.
-        $request = new Request([], [], [], [], [], [], json_encode(['nums' => [1, 2, 3]]));
+        $request = new Request(content: json_encode(['nums' => [1, 2, 3]]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovScalarArrayDto::class);
@@ -473,7 +473,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeUnitEnumInvalidValueReportsAllowedNames(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['direction' => 'UP']));
+        $request = new Request(content: json_encode(['direction' => 'UP']));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -485,7 +485,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeIntFromQueryStringStrictParsing(): void
     {
-        $request = new Request(['id' => '123', 'name' => 'x']);
+        $request = new Request(query: ['id' => '123', 'name' => 'x']);
 
         $dto = $this->deserializer->deserialize($request, CovSimpleDto::class);
 
@@ -494,7 +494,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeIntFromQueryStringNonNumericThrows(): void
     {
-        $request = new Request(['id' => 'abc', 'name' => 'x']);
+        $request = new Request(query: ['id' => 'abc', 'name' => 'x']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('param "id" expects int');
@@ -504,7 +504,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeFloatFromQueryStringNonNumericThrows(): void
     {
-        $request = new Request(['rate' => 'not-a-float']);
+        $request = new Request(query: ['rate' => 'not-a-float']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('param "rate" expects float');
@@ -514,7 +514,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDiscriminatorBaseWithInvalidMetadataThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => ['kind' => 'whatever'],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -527,7 +527,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDiscriminatorMissingPropertyThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => ['unrelated' => 'x'],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -540,7 +540,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDiscriminatorNonStringNonIntValueThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => ['kind' => ['nested' => 'arr']],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -554,7 +554,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDiscriminatorMappingToUnknownClassThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => ['kind' => 'ghost'],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -567,7 +567,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDiscriminatorMappingClassNotSubtypeThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animal' => ['kind' => 'stranger'],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -628,7 +628,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testEnumErrorFormatsIntValue(): void
     {
         // Non-matching int enum value → castToEnum/formatValueForError int branch.
-        $request = new Request([], [], [], [], [], [], json_encode(['priority' => 99]));
+        $request = new Request(content: json_encode(['priority' => 99]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -640,7 +640,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testEnumErrorFormatsBoolValue(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['priority' => true]));
+        $request = new Request(content: json_encode(['priority' => true]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -654,7 +654,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Schema-nullable enum field receiving explicit null is accepted (returns null),
         // but a non-matching object value exercises formatValueForError's object fallback.
-        $request = new Request([], [], [], [], [], [], json_encode(['priority' => ['x' => 1]]));
+        $request = new Request(content: json_encode(['priority' => ['x' => 1]]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -666,7 +666,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testArrayItemDiscriminatorMappingToUnknownClassThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode([
+        $request = new Request(content: json_encode([
             'animals' => [['kind' => 'ghost']],
         ]));
         $request->headers->set('Content-Type', 'application/json');
@@ -719,7 +719,7 @@ final class DtoDeserializerCoverageTest extends TestCase
         // Null enum value from a non-json (path) source where field is non-nullable enum:
         // castValue null-handling for non-json allowsNull=false throws before enum, so instead
         // exercise formatValueForError null via an array item enum receiving null.
-        $request = new Request([], [], [], [], [], [], json_encode(['priorities' => [null]]));
+        $request = new Request(content: json_encode(['priorities' => [null]]));
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -734,9 +734,9 @@ final class DtoDeserializerCoverageTest extends TestCase
         // Same deserializer instance + identical body content twice → second getBodyData()
         // returns the cached parsed array (fast path).
         $content = json_encode(['id' => 5, 'name' => 'Cache']);
-        $first = new Request([], [], [], [], [], [], $content);
+        $first = new Request(content: $content);
         $first->headers->set('Content-Type', 'application/json');
-        $second = new Request([], [], [], [], [], [], $content);
+        $second = new Request(content: $content);
         $second->headers->set('Content-Type', 'application/json');
 
         $a = $this->deserializer->deserialize($first, CovSimpleDto::class);
@@ -750,9 +750,9 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Same non-json body twice → empty-array cache fast path on the second read.
         $content = 'plain body content';
-        $first = new Request(['id' => '1', 'name' => 'a'], [], [], [], [], [], $content);
+        $first = new Request(query: ['id' => '1', 'name' => 'a'], content: $content);
         $first->headers->set('Content-Type', 'text/plain');
-        $second = new Request(['id' => '2', 'name' => 'b'], [], [], [], [], [], $content);
+        $second = new Request(query: ['id' => '2', 'name' => 'b'], content: $content);
         $second->headers->set('Content-Type', 'text/plain');
 
         $a = $this->deserializer->deserialize($first, CovSimpleDto::class);
@@ -765,7 +765,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDateTimeFormatConstraintReturnsNullTemporalFormat(): void
     {
         // openApiFormat 'date-time' → resolveTemporalFormat returns null early.
-        $request = new Request([], [], [], [], [], [], json_encode(['value' => '2024-03-10T12:00:00+00:00']));
+        $request = new Request(content: json_encode(['value' => '2024-03-10T12:00:00+00:00']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovDateTimeFormatDto::class);
@@ -776,7 +776,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDateTimeGetterWithDocblockButNoExpectedFormat(): void
     {
         // Getter has a docblock without "Expected format:" → resolveTemporalFormat returns null.
-        $request = new Request([], [], [], [], [], [], json_encode(['when' => '2024-03-10T12:00:00+00:00']));
+        $request = new Request(content: json_encode(['when' => '2024-03-10T12:00:00+00:00']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovDocblockNoFormatDto::class);
@@ -788,7 +788,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         // Property docblock without an array<...> generic → resolveArrayItemType returns null,
         // array passed through untouched.
-        $request = new Request([], [], [], [], [], [], json_encode(['items' => ['a', 'b']]));
+        $request = new Request(content: json_encode(['items' => ['a', 'b']]));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovNoGenericArrayDto::class);
@@ -798,7 +798,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testAliasesNonArrayReturnIgnored(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => 'ok']));
+        $request = new Request(content: json_encode(['name' => 'ok']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovBadAliasesDto::class);
@@ -808,7 +808,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testAliasesNonStringEntriesSkipped(): void
     {
-        $request = new Request([], [], [], [], [], [], json_encode(['name' => 'ok']));
+        $request = new Request(content: json_encode(['name' => 'ok']));
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovMixedAliasesDto::class);
@@ -933,7 +933,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         $castValue = new ReflectionMethod($this->deserializer, 'castValue');
         $this->expectException(RuntimeException::class);
-        $castValue->invokeArgs($this->deserializer, [
+        $castValue->invokeArgs(object: $this->deserializer, args: [
             'value' => 'scalar',
             'paramName' => 'p',
             'typeName' => 'array',
@@ -947,7 +947,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     {
         $castValue = new ReflectionMethod($this->deserializer, 'castValue');
         $this->expectException(RuntimeException::class);
-        $castValue->invokeArgs($this->deserializer, [
+        $castValue->invokeArgs(object: $this->deserializer, args: [
             'value' => ['a' => 1],
             'paramName' => 'p',
             'typeName' => 'array',
@@ -1042,7 +1042,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeTopLevelJsonArrayBodyThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], '[1,2,3]');
+        $request = new Request(content: '[1,2,3]');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -1052,7 +1052,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
     public function testDeserializeTopLevelJsonScalarBodyThrows(): void
     {
-        $request = new Request([], [], [], [], [], [], '"just a string"');
+        $request = new Request(content: '"just a string"');
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
@@ -1063,7 +1063,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeDuplicateJsonKeysKeepsLastValue(): void
     {
         // Duplicate keys are resolved by json_decode with last-wins semantics.
-        $request = new Request([], [], [], [], [], [], '{"id":1,"id":2,"name":"x"}');
+        $request = new Request(content: '{"id":1,"id":2,"name":"x"}');
         $request->headers->set('Content-Type', 'application/json');
 
         $dto = $this->deserializer->deserialize($request, CovSimpleDto::class);
@@ -1075,7 +1075,7 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testDeserializeContentTypeWithBoundaryParamStillParsesJson(): void
     {
         // A content-type carrying extra params (e.g. a boundary) still matches application/json.
-        $request = new Request([], [], [], [], [], [], '{"id":5,"name":"ok"}');
+        $request = new Request(content: '{"id":5,"name":"ok"}');
         $request->headers->set('Content-Type', 'application/json; boundary=xyz; charset=utf-8');
 
         $dto = $this->deserializer->deserialize($request, CovSimpleDto::class);
@@ -1105,6 +1105,8 @@ final class CovSimpleDto
 
 final class CovReadOnlyNullableDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public ?int $id,
@@ -1120,6 +1122,8 @@ final class CovReadOnlyNullableDto
 
 final class CovReadOnlyNonNullableDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public string $name,
         public int $id,
@@ -1152,6 +1156,8 @@ final class CovListArrayDto
 
 final class CovAssocArrayDto
 {
+    use JudgedByItsOwnRules;
+
     /** @param array<string, int> $map */
     public function __construct(
         public array $map,
@@ -1485,6 +1491,8 @@ final class CovPlainValue
 
 final class CovDateTimeFormatDto
 {
+    use JudgedByItsOwnRules;
+
     public function __construct(
         public DateTimeImmutable $value,
     ) {
@@ -1569,6 +1577,8 @@ final class CovMixedAliasesDto
 
 final class CovDateArrayDto
 {
+    use JudgedByItsOwnRules;
+
     /**
      * @var array<DateTimeImmutable>
      */

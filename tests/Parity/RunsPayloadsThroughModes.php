@@ -121,10 +121,11 @@ trait RunsPayloadsThroughModes
             return PayloadOutcome::crashed(stage: 'deserialize', throwable: $crash);
         }
 
+        // Written back, as a response writes it — not judged as one: what is measured here is the REQUEST's
+        // verdict. A response holds only the keys its class declares (5.0), so a request a `required` or a
+        // union branch accepted for an undeclared key is refused as a response, by design.
         try {
-            (new DtoNormalizer())->validateAndNormalizeToArray($dto);
-        } catch (RuntimeException $refusal) {
-            return PayloadOutcome::refused(stage: 'normalize', detail: $refusal->getMessage(), throwable: $refusal);
+            (new DtoNormalizer())->toArray($dto);
         } catch (Throwable $crash) {
             return PayloadOutcome::crashed(stage: 'normalize', throwable: $crash);
         }

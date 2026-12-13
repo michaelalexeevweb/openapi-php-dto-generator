@@ -34,7 +34,7 @@ final readonly class RewrittenSpec
      */
     public function site(): string
     {
-        return '/' . implode('/', array_map(
+        return '/' . implode(separator: '/', array: array_map(
             callback: static fn(int|string $key): string => str_replace(['~', '/'], ['~0', '~1'], (string)$key),
             array: $this->path,
         ));

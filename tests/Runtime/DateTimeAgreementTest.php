@@ -33,12 +33,12 @@ final class DateTimeAgreementTest extends TestCase
         $validated = (new DtoValidator())->validate('field', $value, ['type' => 'string', 'format' => 'date-time']) === [];
 
         try {
-            (new DtoDeserializer())->deserialize(Request::create(
+            (new DtoDeserializer())->deserialize(request: Request::create(
                 uri: '/',
                 method: 'POST',
                 server: ['CONTENT_TYPE' => 'application/json'],
                 content: (string)json_encode(['stamp' => $value]),
-            ), self::probeClass());
+            ), dtoClass: self::probeClass());
             $deserialized = true;
         } catch (RuntimeException) {
             $deserialized = false;
@@ -68,12 +68,12 @@ final class DateTimeAgreementTest extends TestCase
         $verdicts = [];
         foreach ($positions as $position => $payload) {
             try {
-                (new DtoDeserializer())->deserialize(Request::create(
+                (new DtoDeserializer())->deserialize(request: Request::create(
                     uri: '/',
                     method: 'POST',
                     server: ['CONTENT_TYPE' => 'application/json'],
                     content: (string)json_encode($payload),
-                ), self::probeClass());
+                ), dtoClass: self::probeClass());
                 $verdicts[$position] = true;
             } catch (RuntimeException) {
                 $verdicts[$position] = false;

@@ -1,4 +1,4 @@
-# runtime mode — 10 files, 2278 lines
+# runtime mode — 10 files, 2391 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -148,6 +148,21 @@ final class ApiTestGalleriesGetQueryParams implements GeneratedDtoInterface, Str
         $constraints['galleryId'] = ['type' => 'integer'];
 
         return $constraints;
+    }
+
+    /**
+     * The schema the values of a request are judged by before anything is built: each property under the
+     * name the request carries it by, read from its source (path, query, header, cookie, body) with its
+     * serialization style undone — a parameter's text is read as the scalar its schema asks for. Machinery
+     * for `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiRequestSchema(): array|bool
+    {
+        return ['type' => 'object', 'properties' => ['galleryId' => ['type' => 'integer']], 'required' => ['galleryId']];
     }
 
     /**
@@ -364,6 +379,20 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
         $constraints['radius'] = ['type' => 'number', 'minimum' => 0];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['kind', 'radius'], 'properties' => ['kind' => ['type' => 'string'], 'radius' => ['type' => 'number', 'minimum' => 0], 'colour' => ['type' => 'string', 'enum' => ['crimson', 'azure', 'amber']]]];
     }
 
     /**
@@ -615,6 +644,20 @@ final class Frame implements GeneratedDtoInterface, Stringable
         $constraints['border'] = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['material'], 'properties' => ['material' => ['type' => 'string', 'enum' => ['oak', 'steel', 'glass']], 'border' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100], 'tint' => ['type' => 'string', 'enum' => ['crimson', 'azure', 'amber']]]];
     }
 
     /**
@@ -1306,6 +1349,20 @@ final class Gallery implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['title', 'featured', 'frame'], 'properties' => ['title' => ['type' => 'string'], 'featured' => ['type' => 'object', 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['circle', 'square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]], 'frame' => ['x-php-schema-of' => 'GoldenCorpus\Frame'], 'exhibits' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], 'colour' => ['type' => 'string', 'enum' => ['crimson', 'azure', 'amber']], 'hex' => ['type' => 'string', 'pattern' => '^#[0-9a-f]{6}$', 'example' => '#a1b2c3'], 'size' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100], 'palette' => ['x-php-schema-of' => 'GoldenCorpus\Shared\Palette'], 'shade' => ['type' => 'string', 'enum' => ['crimson', 'azure', 'amber']], 'frameSize' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100], 'pebbles' => ['type' => 'array', 'items' => ['x-php-schema-of' => 'GoldenCorpus\Pebble']]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -1536,6 +1593,20 @@ final class Pebble implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => ['object', 'null'], 'properties' => ['size' => ['type' => 'integer']]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -1688,6 +1759,20 @@ abstract class Shape implements GeneratedDtoInterface, Stringable
     public static function getConstraints(): array
     {
         return [];
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'allOf' => [['if' => ['type' => 'object'], 'then' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['enum' => ['circle', 'square'], 'x-php-inline-enum' => true]]]], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'circle']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Circle']], ['if' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['const' => 'square']]], 'then' => ['x-php-schema-of' => 'GoldenCorpus\Square']]]];
     }
 
     /**
@@ -2062,6 +2147,20 @@ final class Palette implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['primary'], 'properties' => ['primary' => ['type' => 'string', 'enum' => ['crimson', 'azure', 'amber']], 'accents' => ['type' => 'array', 'items' => ['type' => 'string', 'pattern' => '^#[0-9a-f]{6}$', 'example' => '#a1b2c3']], 'swatchSize' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]];
+    }
+
+    /**
      * Straight-line hydration from a decoded body — machinery for `DtoDeserializer`, not an API to
      * call yourself.
      *
@@ -2273,6 +2372,20 @@ final class Square extends Shape implements GeneratedDtoInterface, Stringable
         $constraints['side'] = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
 
         return $constraints;
+    }
+
+    /**
+     * The schema this class's JSON is judged by, as the document wrote it, before anything is built:
+     * a reference to another generated class is `x-php-schema-of` that class. Machinery for
+     * `DtoDeserializer`, not an API to call yourself.
+     *
+     * @internal
+     *
+     * @return array<string, mixed>|bool
+     */
+    public static function getOpenApiSchema(): array|bool
+    {
+        return ['type' => 'object', 'required' => ['kind', 'side'], 'properties' => ['kind' => ['type' => 'string'], 'side' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100]]];
     }
 
     /**

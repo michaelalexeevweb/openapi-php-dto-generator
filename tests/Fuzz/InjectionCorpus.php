@@ -85,9 +85,9 @@ final class InjectionCorpus
         // The payload at `$path` (`%payload%` in it is the payload itself), or `$fixed` there, or what
         // `$value` makes of the payload.
         $set = static fn(array $path, mixed $fixed = null, ?Closure $value = null): Closure => static fn(array $spec, string $payload): array => self::with(
-            $spec,
-            array_map(static fn(string|int $key): string|int => $key === '%payload%' ? $payload : $key, $path),
-            $value !== null ? $value($payload) : ($fixed ?? $payload),
+            spec: $spec,
+            path: array_map(static fn(string|int $key): string|int => $key === '%payload%' ? $payload : $key, $path),
+            value: $value !== null ? $value($payload) : ($fixed ?? $payload),
         );
 
         return [
@@ -107,9 +107,9 @@ final class InjectionCorpus
             'schema $id' => $set([...$item, '$id']),
             'property name' => $set([...$props, '%payload%', 'type'], 'string'),
             'required property name' => static fn(array $spec, string $payload): array => self::with(
-                self::with($spec, [...$props, $payload, 'type'], 'string'),
-                [...$item, 'required', 1],
-                $payload,
+                spec: self::with($spec, [...$props, $payload, 'type'], 'string'),
+                path: [...$item, 'required', 1],
+                value: $payload,
             ),
             'property description' => $set([...$props, 'name', 'description']),
             'property title' => $set([...$props, 'name', 'title']),
@@ -123,9 +123,9 @@ final class InjectionCorpus
             'const' => $set([...$props, 'c', 'const']),
             'enum member' => $set([...$props, 'kind', 'enum', 2]),
             'enum member and default' => static fn(array $spec, string $payload): array => self::with(
-                self::with($spec, [...$props, 'kind', 'enum', 2], $payload),
-                [...$props, 'kind', 'default'],
-                $payload,
+                spec: self::with($spec, [...$props, 'kind', 'enum', 2], $payload),
+                path: [...$props, 'kind', 'default'],
+                value: $payload,
             ),
             'enum component member' => $set([...$schemas, 'Color', 'enum', 2]),
             'enum description' => $set([...$schemas, 'Color', 'description']),
@@ -158,9 +158,9 @@ final class InjectionCorpus
             'header parameter name' => $set([...$param(3), 'name']),
             'cookie parameter name' => $set([...$param(4), 'name']),
             'path parameter name' => static fn(array $spec, string $payload): array => self::renamePath(
-                self::with($spec, [...$param(0), 'name'], $payload),
-                '/items/{id}',
-                '/items/{' . $payload . '}',
+                spec: self::with($spec, [...$param(0), 'name'], $payload),
+                old: '/items/{id}',
+                new: '/items/{' . $payload . '}',
             ),
             'parameter description' => $set([...$param(1), 'description']),
             'parameter example' => $set([...$param(1), 'example']),

@@ -20,7 +20,9 @@
     }
 
 {% endif %}
-{% if nestedChildren is not empty %}
+{# A judged class's rules carry keys only: what the nested classes add is read here only to restore the free-form
+   objects below a recursion. #}
+{% if nestedChildren is not empty and (not judgesWire|default(false) or recursiveFreeForm|default(false)) %}
     /**
      * What the nested DTOs below this class's properties add to its validation — their dotted rules and
      * the paths whose wire shape is checked — asked of each nested class rather than written out here.

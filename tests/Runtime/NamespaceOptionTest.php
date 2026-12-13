@@ -26,7 +26,7 @@ final class NamespaceOptionTest extends TestCase
     {
         $this->project = (string)realpath(sys_get_temp_dir()) . '/opg-namespace-' . bin2hex(random_bytes(8));
         mkdir($this->project . '/shared', 0o775, true);
-        file_put_contents($this->project . '/spec.json', (string)json_encode([
+        file_put_contents(filename: $this->project . '/spec.json', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Zoo', 'version' => '1.0.0'],
             'paths' => [],
@@ -37,7 +37,7 @@ final class NamespaceOptionTest extends TestCase
                 ]],
             ]],
         ]));
-        file_put_contents($this->project . '/shared/colors.json', (string)json_encode([
+        file_put_contents(filename: $this->project . '/shared/colors.json', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Colors', 'version' => '1.0.0'],
             'paths' => [],

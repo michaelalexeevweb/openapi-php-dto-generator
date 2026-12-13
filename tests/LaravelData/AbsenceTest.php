@@ -42,15 +42,15 @@ final class AbsenceTest extends TestCase
         $this->assertSame(['id' => 1, 'status' => 'unassigned'], $this->wire($cardClass::validateAndCreate(['id' => 1])->toArray()));
         $this->assertSame(['id' => 1, 'extra' => null, 'status' => 'unassigned'], $this->wire($cardClass::validateAndCreate(['id' => 1, 'extra' => null])->toArray()));
         $this->assertSame(
-            ['id' => 1, 'extra' => ['a' => 1], 'note' => 0, 'status' => 'unassigned'],
-            $this->wire($cardClass::validateAndCreate(['id' => 1, 'extra' => ['a' => 1], 'note' => 0])->toArray()),
+            expected: ['id' => 1, 'extra' => ['a' => 1], 'note' => 0, 'status' => 'unassigned'],
+            actual: $this->wire($cardClass::validateAndCreate(['id' => 1, 'extra' => ['a' => 1], 'note' => 0])->toArray()),
         );
         // Built in code, and as a nested item.
         $this->assertSame(['id' => 2, 'status' => 'unassigned'], $this->wire((new $cardClass(id: 2))->toArray()));
         $deck = $deckClass::validateAndCreate(['cards' => [['id' => 3], ['id' => 4, 'note' => 'x']]]);
         $this->assertSame(
-            ['cards' => [['id' => 3, 'status' => 'unassigned'], ['id' => 4, 'note' => 'x', 'status' => 'unassigned']]],
-            $this->wire($deck->toArray()),
+            expected: ['cards' => [['id' => 3, 'status' => 'unassigned'], ['id' => 4, 'note' => 'x', 'status' => 'unassigned']]],
+            actual: $this->wire($deck->toArray()),
         );
     }
 

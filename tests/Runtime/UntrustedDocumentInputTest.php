@@ -72,7 +72,7 @@ final class UntrustedDocumentInputTest extends TestCase
     public function testCommonDocumentDoesNotReplaceAHandWrittenClass(): void
     {
         mkdir($this->root . '/specs/common');
-        file_put_contents($this->root . '/specs/common/shared.yaml', (string)json_encode([
+        file_put_contents(filename: $this->root . '/specs/common/shared.yaml', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Shared', 'version' => '1.0.0'],
             'paths' => [],
@@ -169,7 +169,7 @@ final class UntrustedDocumentInputTest extends TestCase
 
     private function writeRootDocument(string $ref): void
     {
-        file_put_contents($this->root . '/specs/api.yaml', (string)json_encode([
+        file_put_contents(filename: $this->root . '/specs/api.yaml', data: (string)json_encode([
             'openapi' => '3.0.0',
             'info' => ['title' => 'Widgets', 'version' => '1.0.0'],
             'paths' => [],

@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use RuntimeException;
 
 /**
@@ -67,6 +68,7 @@ final class LaravelEmitter implements ModeEmitter
         private readonly DtoParts $parts,
         private readonly LaravelValidationRules $laravelRules,
         private readonly LaravelPropertyRules $propertyRules,
+        private readonly WireSchema $wire,
     ) {
     }
 
@@ -261,6 +263,12 @@ final class LaravelEmitter implements ModeEmitter
             recursiveSchemas: $recursiveSchemas,
             readsRawBody: $readsEmptyContainers,
         );
+        // The schema the body is judged by, whole, before anything is built (5.0): one judge for the
+        // payload. Beside the interpreter's constants, so the class uses the trait.
+        $wireSchema = $this->wire->judgesTheBodyOf($className) ? $this->wire->of($className) : null;
+        if ($wireSchema !== null) {
+            $interpreter['consts'] .= $this->laravelRules->renderLaravelWireSchemaMembers(wireSchema: $wireSchema, declaresShapesFlag: $interpreter['readsRawJsonShapes']);
+        }
         $hasWithValidator = $interpreter['consts'] !== '' || $checksPaths;
         $this->laravelClassesWithInterpreter[$className] = $hasWithValidator;
         // `withValidator()` is emitted for every class now (it keeps `validated()` containers whole). The
@@ -280,7 +288,8 @@ final class LaravelEmitter implements ModeEmitter
                 callback: fn(string $reached): bool => $this->propertyRules->laravelNestedValidationPlan($reached)['freeFormPaths'] !== [],
             ) !== [];
         $listOrMapPaths = array_values(array_unique($listOrMapPaths));
-        if (($checksPaths || $freeFormPaths !== [] || $recursiveFreeForm || $listOrMapPaths !== [] || $listOrMapKeys !== []) && !$this->emission->namespaceDeclaresClass('stdClass', $namespace)) {
+        // A judged class has no shape checks of its own (the wire schema owns them), so they bring no `\stdClass`.
+        if ((($checksPaths && $wireSchema === null) || $freeFormPaths !== [] || $recursiveFreeForm || $listOrMapPaths !== [] || $listOrMapKeys !== []) && !$this->emission->namespaceDeclaresClass('stdClass', $namespace)) {
             $useStatements[] = 'stdClass';
         }
 
@@ -305,7 +314,7 @@ final class LaravelEmitter implements ModeEmitter
         sort($useStatements);
 
         return $this->interpreter->withGeneratedTraitUses(
-            php: $this->emission->renderPhpTemplate('dto.laravel.php.twig', [
+            php: $this->emission->renderPhpTemplate(templateName: 'dto.laravel.php.twig', context: [
                 'namespace' => $namespace,
                 'imports' => $useStatements,
                 'className' => $className,
@@ -319,6 +328,16 @@ final class LaravelEmitter implements ModeEmitter
                 'ownDiscriminatorVariants' => $ownVariants,
                 'ownDiscriminatorUnions' => array_map(PhpEmission::shortClassName(...), $ownDiscriminator['unions'] ?? []),
                 'interpreterConstsBlock' => $interpreter['consts'],
+                'judgesWire' => $wireSchema !== null,
+                // One judge (5.0): where the wire schema decides, a rule only carries its key — and the whole
+                // value under it — to `validated()`; `sometimes` asserts nothing.
+                'wireRuleKeys' => array_values(array_unique(array_map(
+                    callback: fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                    array: $properties,
+                ))),
+                // The judge runs once, under the first key — named as Laravel hands it to the rule, its dots
+                // literal; a class with no property judges under a key of its own.
+                'wireJudgeAttribute' => $properties === [] ? null : array_values($properties)[0]['openApiName'],
                 // Emit the object-level pass only where the document actually states something about the
                 // object: otherwise every class with an interpreter would carry three inert lines.
                 'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
@@ -505,7 +524,7 @@ final class LaravelEmitter implements ModeEmitter
         $imports = array_values(array_unique($imports));
         sort($imports);
 
-        return $this->emission->renderPhpTemplate('dto.laravel.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.laravel.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $imports,
             'interfaceGetters' => $interfaceGetters,
@@ -1783,13 +1802,14 @@ final class LaravelEmitter implements ModeEmitter
             $located[$in][] = $name;
         }
 
-        return $this->emission->renderPhpTemplate('formrequest.laravel.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'formrequest.laravel.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $imports,
             'className' => $dtoClassName . 'FormRequest',
             'dtoClassName' => $dtoClassName,
             'payloadAlias' => $this->laravelPayloadAlias($dtoClassName),
             'hasInterpreter' => $hasInterpreter,
+            'judgesWire' => $this->wire->judgesTheBodyOf($dtoClassName),
             'pathParameters' => $located['path'],
             'headerParameters' => $located['header'],
             'cookieParameters' => $located['cookie'],
@@ -1831,7 +1851,7 @@ final class LaravelEmitter implements ModeEmitter
         $imports = array_values(array_unique($imports));
         sort($imports);
 
-        return $this->emission->renderPhpTemplate('formrequest.laravel-union.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'formrequest.laravel-union.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $imports,
             'className' => $dtoClassName . 'FormRequest',
@@ -1864,7 +1884,7 @@ final class LaravelEmitter implements ModeEmitter
         $imports = array_values(array_unique($imports));
         sort($imports);
 
-        return $this->emission->renderPhpTemplate('formrequest.laravel-members.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'formrequest.laravel-members.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $imports,
             'className' => $dtoClassName . 'FormRequest',

@@ -105,15 +105,15 @@ final class LaravelClassContractTest extends TestCase
         $mainNamespace = 'Atelier' . $suffix;
         $commonNamespace = 'Atelier' . $suffix . '\Common';
         mkdir('specs');
-        file_put_contents('specs/common.json', json_encode($this->document([
+        file_put_contents(filename: 'specs/common.json', data: json_encode(value: $this->document([
             'Gadget' => ['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string', 'minLength' => 2]]],
-        ]), JSON_THROW_ON_ERROR));
-        file_put_contents('specs/main.json', json_encode($this->document([
+        ]), flags: JSON_THROW_ON_ERROR));
+        file_put_contents(filename: 'specs/main.json', data: json_encode(value: $this->document([
             'Widget' => ['type' => 'object', 'required' => ['gadget'], 'properties' => [
                 'gadget' => ['$ref' => 'common.json#/components/schemas/Gadget'],
                 'gadgets' => ['type' => 'array', 'items' => ['$ref' => 'common.json#/components/schemas/Gadget']],
             ]],
-        ]), JSON_THROW_ON_ERROR));
+        ]), flags: JSON_THROW_ON_ERROR));
 
         $runs = [
             ['--file' => 'specs/main.json', '--directory' => 'out/Main', '--namespace' => $mainNamespace, '--ref' => ['specs/common.json=out/Common=' . $commonNamespace]],

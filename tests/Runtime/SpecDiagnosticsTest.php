@@ -112,7 +112,7 @@ final class SpecDiagnosticsTest extends TestCase
     public function testEveryErrorOfTheDocumentIsInTheOneMessageInDocumentOrder(): void
     {
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage(implode("\n", [
+        $this->expectExceptionMessage(implode(separator: "\n", array: [
             '"default" at ' . self::AT . 'alpha/default is "abc", which is not of the schema\'s type integer.',
             '"maxLength" at ' . self::AT . 'beta/items/maxLength is -2; a count cannot be negative.',
         ]));
@@ -179,16 +179,16 @@ final class SpecDiagnosticsTest extends TestCase
             'responses' => ['200' => ['description' => 'ok']],
         ]]]);
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"example" at #/paths/~1widgets/get/parameters/0/example is "x", which is not of the schema\'s type integer; it is only documentation.',
             '"example" at #/paths/~1widgets/get/parameters/1/example is "red,blue", which is not of the schema\'s type array; it is only documentation.',
-        ], $warnings);
+        ], actual: $warnings);
     }
 
     public function testAContradictingDefaultOrConstStaysAnError(): void
     {
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage(implode("\n", [
+        $this->expectExceptionMessage(implode(separator: "\n", array: [
             '"default" at ' . self::AT . 'alpha/default is "green", which the schema itself refuses: value must be one of: "red", "blue".',
             '"const" at ' . self::AT . 'beta/const is 1721125613, which is not of the schema\'s type string.',
         ]));
@@ -211,14 +211,14 @@ final class SpecDiagnosticsTest extends TestCase
             'count' => ['type' => 'string', 'maxLength' => '8', 'default' => '12'],
         ]);
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"minimum" at ' . self::AT . 'size/minimum is the string "5"; read as the number 5 — write it as a number.',
             '"enum" at ' . self::AT . 'size/enum/0 is the string "7"; read as the number 7 — write it as a number.',
             '"default" at ' . self::AT . 'size/default is the string "7"; read as the number 7 — write it as a number.',
             '"example" at ' . self::AT . 'size/example is the string "8"; read as the number 8 — write it as a number.',
             '"const" at ' . self::AT . 'ratio/const is the string "0.5"; read as the number 0.5 — write it as a number.',
             '"maxLength" at ' . self::AT . 'count/maxLength is the string "8"; read as the number 8 — write it as a number.',
-        ], $warnings);
+        ], actual: $warnings);
         $widget = (string)file_get_contents($this->output . '/WidgetSize.php');
         $this->assertStringContainsString('enum WidgetSize: int', $widget);
         $this->assertStringContainsString('case VALUE_7 = 7;', $widget);
@@ -239,20 +239,20 @@ final class SpecDiagnosticsTest extends TestCase
         ]]];
         $warning = 'Request body at #/paths/~1logs/post/requestBody/content has only %s; the generated code reads JSON and form bodies, so this body stays empty.';
 
-        $this->assertSame([], $this->generate(properties: [], paths: $body([
+        $this->assertSame(expected: [], actual: $this->generate(properties: [], paths: $body([
             'application/x-ndjson' => ['schema' => ['type' => 'string']],
             'text/plain' => ['schema' => ['type' => 'string', 'format' => 'binary']],
             'application/octet-stream' => [],
         ])));
-        $this->assertSame([sprintf($warning, 'application/x-ndjson, application/xml')], $this->generate(properties: [], paths: $body([
+        $this->assertSame(expected: [sprintf($warning, 'application/x-ndjson, application/xml')], actual: $this->generate(properties: [], paths: $body([
             'application/x-ndjson' => ['schema' => ['type' => 'string']],
             'application/xml' => ['schema' => ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]]],
         ])));
-        $this->assertSame([sprintf($warning, 'text/csv')], $this->generate(properties: [], paths: $body([
+        $this->assertSame(expected: [sprintf($warning, 'text/csv')], actual: $this->generate(properties: [], paths: $body([
             'text/csv' => ['schema' => ['type' => 'array', 'items' => ['type' => 'string']]],
         ])));
         // JSON lines described by `itemSchema` are read, one line at a time.
-        $this->assertSame([], $this->generate(properties: [], paths: $body([
+        $this->assertSame(expected: [], actual: $this->generate(properties: [], paths: $body([
             'application/x-ndjson' => ['itemSchema' => ['type' => 'object', 'properties' => ['q' => ['type' => 'string']]]],
         ])));
     }
@@ -286,7 +286,7 @@ final class SpecDiagnosticsTest extends TestCase
             extraSchemas: ['Label' => ['type' => 'string']],
         );
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"in" at #/paths/~1widgets/post/parameters/0/in is "body", which is no OpenAPI 3 parameter location (path, query, querystring, header, cookie); parameter "legacy" is skipped.',
             'Parameter "bare" at #/paths/~1widgets/post/parameters/1 has neither "schema" nor "content"; it is skipped.',
             'Request body at #/paths/~1widgets/post/requestBody/content has only application/xml; the generated code reads JSON and form bodies, so this body stays empty.',
@@ -297,7 +297,7 @@ final class SpecDiagnosticsTest extends TestCase
             '"type" at ' . self::AT . 'bare/type is "array" without "items", which OpenAPI 3.0 requires; any item is accepted.',
             '"exclusiveMinimum" at ' . self::AT . 'flag/exclusiveMinimum is true beside no "minimum"; it is ignored.',
             '"$ref" at ' . self::AT . 'narrowed/$ref has "maxLength" beside it; OpenAPI 3.0 ignores what stands beside a $ref, the generator applies it.',
-        ], $warnings);
+        ], actual: $warnings);
     }
 
     public function testA31DocumentGetsThe30SpellingsOnceEach(): void
@@ -309,11 +309,11 @@ final class SpecDiagnosticsTest extends TestCase
             'high' => ['type' => 'integer', 'maximum' => 9, 'exclusiveMaximum' => false],
         ]);
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"nullable" at ' . self::AT . 'maybe/nullable is no OpenAPI 3.1 keyword; write "type": [..., "null"].',
             '"exclusiveMinimum" at ' . self::AT . 'low/exclusiveMinimum is a boolean, the OpenAPI 3.0 spelling, in a 3.1 document; it is read as 3.0 reads it.',
             '"exclusiveMaximum" at ' . self::AT . 'high/exclusiveMaximum is a boolean, the OpenAPI 3.0 spelling, in a 3.1 document; it is read as 3.0 reads it.',
-        ], $warnings);
+        ], actual: $warnings);
     }
 
     /**
@@ -328,9 +328,9 @@ final class SpecDiagnosticsTest extends TestCase
             'nothing' => ['type' => 'string', 'nullable' => true, 'enum' => []],
         ], version: '3.0.3');
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"pattern" at ' . self::AT . 'tail/pattern is "(?<=a+)b", which PCRE cannot compile (Compilation failed: length of lookbehind assertion is not limited at offset 0); it matches no value.',
-        ], $warnings);
+        ], actual: $warnings);
     }
 
     /**
@@ -355,8 +355,8 @@ final class SpecDiagnosticsTest extends TestCase
         }
 
         $warned = array_map(
-            static fn(string $warning): string => (string)preg_replace('~^"pattern" at ' . preg_quote(self::AT, '~') . '(\w+)/pattern .*~s', '$1', $warning),
-            $this->generate(properties: $properties),
+            callback: static fn(string $warning): string => (string)preg_replace('~^"pattern" at ' . preg_quote(self::AT, '~') . '(\w+)/pattern .*~s', '$1', $warning),
+            array: $this->generate(properties: $properties),
         );
 
         $this->assertSame(expected: ['nested', 'alternation', 'requiredTail', 'prefixed'], actual: $warned);
@@ -375,10 +375,10 @@ final class SpecDiagnosticsTest extends TestCase
             'rule' => ['type' => 'string'],
         ]);
 
-        $this->assertSame([
+        $this->assertSame(expected: [
             '"properties" at #/components/schemas/Widget/properties names "admin" and "' . "\u{0430}" . 'dmin", which read alike ("'
             . "\u{0430}" . '" (U+0430) for "a"): two fields a reader cannot tell apart. Rename one.',
-        ], $warnings);
+        ], actual: $warnings);
     }
 
     public function testASoundDocumentGetsNoDiagnostic(): void

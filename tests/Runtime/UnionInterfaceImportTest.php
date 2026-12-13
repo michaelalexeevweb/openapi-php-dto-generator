@@ -42,15 +42,15 @@ final class UnionInterfaceImportTest extends TestCase
     {
         $namespace = 'Garden' . bin2hex(random_bytes(8));
         mkdir('specs');
-        file_put_contents('specs/other.json', json_encode($this->document([
+        file_put_contents(filename: 'specs/other.json', data: json_encode(value: $this->document([
             'Hue' => ['type' => 'string', 'enum' => ['red', 'cyan']],
             'Square' => [
                 'type' => 'object',
                 'properties' => ['side' => ['type' => 'integer'], 'hue' => ['$ref' => '#/components/schemas/Hue']],
                 'required' => ['side'],
             ],
-        ]), JSON_THROW_ON_ERROR));
-        file_put_contents('specs/main.json', json_encode($this->document([
+        ]), flags: JSON_THROW_ON_ERROR));
+        file_put_contents(filename: 'specs/main.json', data: json_encode(value: $this->document([
             'Garden' => ['type' => 'object', 'properties' => ['shape' => ['$ref' => '#/components/schemas/Shape']]],
             'Circle' => [
                 'type' => 'object',
@@ -62,7 +62,7 @@ final class UnionInterfaceImportTest extends TestCase
                 ['$ref' => '#/components/schemas/Circle'],
                 ['$ref' => 'other.json#/components/schemas/Square'],
             ]],
-        ]), JSON_THROW_ON_ERROR));
+        ]), flags: JSON_THROW_ON_ERROR));
 
         $this->generate($namespace);
 
@@ -86,15 +86,15 @@ final class UnionInterfaceImportTest extends TestCase
     {
         $namespace = 'Garden' . bin2hex(random_bytes(8));
         mkdir('specs');
-        file_put_contents('specs/other.json', json_encode($this->document([
+        file_put_contents(filename: 'specs/other.json', data: json_encode(value: $this->document([
             'Square' => ['type' => 'object', 'properties' => ['side' => ['type' => 'integer']], 'required' => ['side']],
             'Star' => ['type' => 'object', 'properties' => ['tips' => ['type' => 'string']], 'required' => ['tips']],
             'Tint' => ['oneOf' => [
                 ['$ref' => '#/components/schemas/Square'],
                 ['$ref' => '#/components/schemas/Star'],
             ]],
-        ]), JSON_THROW_ON_ERROR));
-        file_put_contents('specs/main.json', json_encode($this->document([
+        ]), flags: JSON_THROW_ON_ERROR));
+        file_put_contents(filename: 'specs/main.json', data: json_encode(value: $this->document([
             'Garden' => ['type' => 'object', 'properties' => ['shape' => ['$ref' => '#/components/schemas/Shape']]],
             'Circle' => [
                 'type' => 'object',
@@ -106,7 +106,7 @@ final class UnionInterfaceImportTest extends TestCase
                 ['$ref' => '#/components/schemas/Circle'],
                 ['$ref' => 'other.json#/components/schemas/Tint'],
             ]],
-        ]), JSON_THROW_ON_ERROR));
+        ]), flags: JSON_THROW_ON_ERROR));
 
         $this->generate($namespace);
 

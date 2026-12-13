@@ -520,8 +520,8 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringContainsString('private const array OPENAPI_PAYLOAD = [', $content);
         $this->assertStringContainsString('use OpenApiSymfonyWireFormat;', $content);
         $this->assertStringContainsString(
-            'public function toOpenApiValidationPayload(): array',
-            (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyWireFormat.php'),
+            needle: 'public function toOpenApiValidationPayload(): array',
+            haystack: (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyWireFormat.php'),
         );
         $this->assertStringContainsString("method_exists(\$value, 'toOpenApiValidationPayload')", $trait);
     }

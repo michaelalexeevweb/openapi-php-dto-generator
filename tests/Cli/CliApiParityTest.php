@@ -23,7 +23,7 @@ final class CliApiParityTest extends TestCase
     {
         $this->directory = (string)realpath(sys_get_temp_dir()) . '/opg-cli-api-' . bin2hex(random_bytes(8));
         mkdir($this->directory, 0o755, true);
-        file_put_contents($this->directory . '/jars.json', (string)json_encode([
+        file_put_contents(filename: $this->directory . '/jars.json', data: (string)json_encode([
             'openapi' => '3.1.0',
             'info' => ['title' => 'Jars', 'version' => '1.0.0'],
             'paths' => [],
@@ -93,7 +93,7 @@ final class CliApiParityTest extends TestCase
      */
     public function testTheConsoleCommandPrintsTheWarningsTheApiReports(): void
     {
-        file_put_contents($this->directory . '/bounds.json', (string)json_encode([
+        file_put_contents(filename: $this->directory . '/bounds.json', data: (string)json_encode([
             'openapi' => '3.1.0',
             'jsonSchemaDialect' => 'https://example.com/dialect/widget',
             'info' => ['title' => 'Bounds', 'version' => '1.0.0'],
@@ -136,7 +136,7 @@ final class CliApiParityTest extends TestCase
      */
     public function testTheConsoleCommandPrintsEverySpecDiagnosticTheApiReports(): void
     {
-        file_put_contents($this->directory . '/diagnostics.json', (string)json_encode([
+        file_put_contents(filename: $this->directory . '/diagnostics.json', data: (string)json_encode([
             'openapi' => '3.0.3',
             'info' => ['title' => 'Diagnostics', 'version' => '1.0.0'],
             'paths' => ['/widgets' => ['post' => [
@@ -189,7 +189,7 @@ final class CliApiParityTest extends TestCase
      */
     public function testTheConsoleCommandFailsOnASpecErrorNamingWhereItStands(): void
     {
-        file_put_contents($this->directory . '/broken.json', (string)json_encode([
+        file_put_contents(filename: $this->directory . '/broken.json', data: (string)json_encode([
             'openapi' => '3.1.0',
             'info' => ['title' => 'Broken', 'version' => '1.0.0'],
             'paths' => [],

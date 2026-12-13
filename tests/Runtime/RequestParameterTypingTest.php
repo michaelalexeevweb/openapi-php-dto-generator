@@ -52,8 +52,8 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertSame(['lo' => 5, 'on' => false], $this->normalize($dto->getDeep()));
 
         // Converted, not waved through: a value that is no integer in any spelling is still refused.
-        $this->assertQueryRejected(class: $class, queryString: 'rng[lo]=x', message: 'param "rng.lo" expects int');
-        $this->assertQueryRejected(class: $class, queryString: 'deep[on]=maybe', message: 'param "deep.on" expects bool');
+        $this->assertQueryRejected(class: $class, queryString: 'rng[lo]=x', message: 'param "rng".lo must be of type integer');
+        $this->assertQueryRejected(class: $class, queryString: 'deep[on]=maybe', message: 'param "deep".on must be of type boolean');
     }
 
     public function testDeepObjectMapsKeepTheirConversion(): void
@@ -135,8 +135,8 @@ final class RequestParameterTypingTest extends TestCase
 
         // The same field written as a JSON string is a different value, not a different spelling:
         // JSON carries types, so the conversion a URL needs must not leak into a JSON body.
-        $this->assertJsonRejected(class: $class, body: '{"s":{"lo":"1"}}', message: 'param "s.lo" expects int, got string');
-        $this->assertJsonRejected(class: $class, body: '{"sl":[{"lo":"4"}]}', message: 'expects int, got string');
+        $this->assertJsonRejected(class: $class, body: '{"s":{"lo":"1"}}', message: 'param "s".lo must be of type integer');
+        $this->assertJsonRejected(class: $class, body: '{"sl":[{"lo":"4"}]}', message: 'param "sl".0.lo must be of type integer');
         $dto = $this->deserializeJson(class: $class, body: '{"s":{"lo":1,"on":true},"sl":[{"lo":4}]}');
         $this->assertSame(['s' => ['lo' => 1, 'on' => true], 'sl' => [['lo' => 4]]], (new DtoNormalizer())->toArray($dto));
     }
@@ -151,6 +151,50 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertSame(['lo' => 1, 'tag' => 'x'], $this->normalize($dto->getRng()));
         // Decoded, the value IS JSON — `"1"` is a string there, whatever the URL around it was.
         $this->assertQueryRejected(class: $class, queryString: 'rng=' . rawurlencode('{"lo":"1"}'), message: 'expects int, got string');
+    }
+
+    public function testUnionScalarBranchIsReadFromText(): void
+    {
+        $class = $this->generateParams([
+            ['name' => 'u', 'in' => 'query', 'schema' => ['oneOf' => [['type' => 'integer', 'maximum' => 50], ['type' => 'string', 'enum' => ['auto']]]]],
+            ['name' => 'X-Size', 'in' => 'header', 'schema' => ['anyOf' => [['type' => 'number'], ['type' => 'string', 'enum' => ['auto']]]]],
+            ['name' => 'flag', 'in' => 'query', 'schema' => ['oneOf' => [['type' => 'boolean'], ['type' => 'string', 'enum' => ['auto']]]]],
+        ]);
+
+        $dto = $this->query(class: $class, queryString: 'u=7&flag=true', headers: ['X-Size' => '1.5']);
+        $this->assertSame(7, $dto->getU());
+        $this->assertSame(1.5, $dto->getXSize());
+        $this->assertTrue($dto->getFlag());
+        $this->assertSame('auto', $this->query(class: $class, queryString: 'u=auto')->getU()?->value);
+        // The integer branch judges the integer it read; text that is no integer still meets the enum.
+        $this->assertQueryRejected(class: $class, queryString: 'u=51', message: 'param "u" must be less than or equal to 50');
+        $this->assertQueryRejected(class: $class, queryString: 'u=x', message: 'param "u" must be one of: "auto"');
+
+        $widget = $this->generateComponents();
+        $form = $this->form(class: $widget, body: 'u=7');
+        $this->assertSame(7, $form->getU());
+        $this->assertSame(['u' => 7], (new DtoNormalizer())->toArray($form));
+        // JSON carries types: the string "7" is no integer there.
+        $this->assertJsonRejected(class: $widget, body: '{"u":"7"}', message: 'param "u" must be one of: "auto"');
+        $this->assertSame(7, $this->deserializeJson(class: $widget, body: '{"u":7}')->getU());
+    }
+
+    public function testTextIsReadAsTheUnionMemberItSpells(): void
+    {
+        $class = $this->generateParams([
+            // A string member listed first in PHP (`int|string`) once took `"7"` as the string `"7"`, which
+            // breaks `minLength`; the judge read it as the integer.
+            ['name' => 'code', 'in' => 'query', 'schema' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'minLength' => 3]]]],
+            // A list whose item is a union of scalars has no item type in PHP: it is still a list, its items
+            // read as the item schema takes them.
+            ['name' => 'sizes', 'in' => 'query', 'schema' => ['type' => 'array', 'items' => ['oneOf' => [['type' => 'integer'], ['type' => 'string', 'enum' => ['auto']]]]]],
+        ]);
+
+        $this->assertSame(7, $this->query(class: $class, queryString: 'code=7')->getCode());
+        $this->assertSame('abc', $this->query(class: $class, queryString: 'code=abc')->getCode());
+        $this->assertSame([7, 'auto'], $this->query(class: $class, queryString: 'sizes=7&sizes=auto')->getSizes());
+        $this->assertSame([3], $this->query(class: $class, queryString: 'sizes=3')->getSizes());
+        $this->assertQueryRejected(class: $class, queryString: 'sizes=7&sizes=huge', message: 'param "sizes".1 must be one of: "auto"');
     }
 
     public function testQueryParameterNamesWithADotOrASpaceAreRead(): void
@@ -174,8 +218,8 @@ final class RequestParameterTypingTest extends TestCase
         $this->assertSame('z', $this->query(class: $class, queryString: 'page.size=1&a+b=z')->getAB());
 
         // PHP files `page.size` under `page_size`, but `page_size` is another name, not a spelling.
-        $this->assertQueryRejected(class: $class, queryString: 'page_size=7', message: 'Required parameter "page.size" not found');
-        $this->assertQueryRejected(class: $class, queryString: 'page.size=x', message: 'param "page.size" expects int');
+        $this->assertQueryRejected(class: $class, queryString: 'page_size=7', message: 'param "page.size" is required');
+        $this->assertQueryRejected(class: $class, queryString: 'page.size=x', message: 'param "page.size" must be of type integer');
     }
 
     public function testCookieNamesWithADotAreRead(): void
@@ -236,6 +280,7 @@ final class RequestParameterTypingTest extends TestCase
                         'i' => ['type' => 'integer'],
                         's' => ['$ref' => '#/components/schemas/Shape'],
                         'sl' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Shape']],
+                        'u' => ['oneOf' => [['type' => 'integer', 'maximum' => 50], ['type' => 'string', 'enum' => ['auto']]]],
                     ]],
                 ]],
             ],

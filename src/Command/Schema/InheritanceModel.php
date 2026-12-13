@@ -9,6 +9,8 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use RuntimeException;
 
 /**
@@ -77,15 +79,22 @@ final class InheritanceModel
 
     /**
      * The parent of an `allOf` with exactly one `$ref` — the historical inheritance rule — unless that
-     * `$ref` names a union INTERFACE: a class cannot extend one, and `final class Sepia extends Plum`
-     * was a fatal at load. Such a member is merged instead (it declares no property), and its union is
+     * `$ref` names a union INTERFACE or an enum: a class cannot extend either, and `final class Sepia
+     * extends Plum` was a fatal at load. Such a member is merged instead (it declares no property), and its union is
      * normally lifted beside the `allOf` before this runs (`hoistUnionMembersOfComponentAllOf()`).
      *
      * @param array<int, string> $refClassNames
      */
     public function singleRefParent(array $refClassNames): ?string
     {
-        if (count($refClassNames) !== 1 || $this->rendersAsUnionInterface($refClassNames[0])) {
+        // Nor can it extend a value — an enum, a scalar component — no class is written for: `allOf: [$ref Hue,
+        // {type: integer}]` names a value, merged like any other.
+        if (
+            count($refClassNames) !== 1
+            || $this->rendersAsUnionInterface($refClassNames[0])
+            || array_key_exists($refClassNames[0], $this->run->enumSchemas)
+            || !$this->registry->writesAClass($refClassNames[0])
+        ) {
             return null;
         }
 
@@ -406,7 +415,10 @@ final class InheritanceModel
                     $beside[$keyword] = $value;
                 }
             }
-            if (!$this->canFlattenAllOfPropertyItem($beside)) {
+            // `{allOf: [{$ref: X}], nullable: true}` is "X, or null" (the 3.0 idiom, README.validation): its
+            // `nullable` scopes the wrapper, not a fragment beside X. Poured into the outer `allOf`, it became
+            // "X and anything", and the null both members admit was refused.
+            if (!$this->canFlattenAllOfPropertyItem($beside) || array_key_exists('nullable', $beside) || array_key_exists(SchemaNormalizer::HONOURED_NULLABLE, $beside)) {
                 $flattened[] = $part;
 
                 continue;
@@ -620,8 +632,14 @@ final class InheritanceModel
             foreach ($unprocessed as $schemaName) {
                 $processed[$schemaName] = true;
                 $schemaDefinition = $this->run->dtoSchemas[$schemaName];
-                // A union that is an alias of a value gets no file, so nothing may implement it.
-                if (!$this->shapes->rendersAsUnion($schemaDefinition) || $this->registry->isScalarAliasSchema($schemaDefinition)) {
+                // A union that is an alias of a value gets no file, so nothing may implement it — a list alias
+                // (`{type: array, oneOf: […]}`) included: its object branches implemented an interface never
+                // written, and loading one was a fatal error.
+                if (
+                    !$this->shapes->rendersAsUnion($schemaDefinition)
+                    || $this->registry->isScalarAliasSchema($schemaDefinition)
+                    || $this->registry->isArrayAliasComponent($schemaDefinition)
+                ) {
                     continue;
                 }
 
@@ -631,13 +649,17 @@ final class InheritanceModel
                     continue;
                 }
 
-                $className = SchemaNames::schemaClassName($schemaName);
+                // The registry is keyed by class name already: normalized again, `PitemFItem` (an item class,
+                // `Item` appended to a one-letter property's name) became `PitemFitem`, which its members then
+                // implemented — a name no interface carries, and generation stopped.
+                $className = $schemaName;
 
                 foreach (
                     $this->collectUnionTypes(
                         ownerClassName: $className,
                         variants: $schemaDefinition['oneOf'] ?? [],
                         keyword: 'oneOf',
+                        owner: $schemaDefinition,
                     ) as $unionClass
                 ) {
                     $this->run->unionInterfacesByClass[$unionClass][] = $className;
@@ -648,6 +670,7 @@ final class InheritanceModel
                         ownerClassName: $className,
                         variants: $schemaDefinition['anyOf'] ?? [],
                         keyword: 'anyOf',
+                        owner: $schemaDefinition,
                     ) as $unionClass
                 ) {
                     $this->run->unionInterfacesByClass[$unionClass][] = $className;
@@ -657,18 +680,29 @@ final class InheritanceModel
     }
 
     /**
+     * @param array<array-key, mixed> $owner the union's own schema: what it says beside the branches narrows them
      * @return array<int, string>
      */
-    public function collectUnionTypes(string $ownerClassName, mixed $variants, string $keyword): array
+    public function collectUnionTypes(string $ownerClassName, mixed $variants, string $keyword, array $owner = []): array
     {
         if (!is_array($variants)) {
             return [];
         }
 
         $result = [];
+        $ownerKinds = SchemaKinds::admitted(schema: array_diff_key($owner, ['oneOf' => true, 'anyOf' => true]), convention: false);
 
         foreach (array_values($variants) as $index => $variant) {
             if (!is_array($variant)) {
+                continue;
+            }
+            // An inline branch that holds no object where it stands — no value at all, or none beside the
+            // union's own `type: object` — is no member class: built, it stood for no value and was taken
+            // for the class of another branch.
+            if (
+                !array_key_exists('$ref', $variant)
+                && !in_array('object', SchemaKinds::intersect($ownerKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false)), true)
+            ) {
                 continue;
             }
 
@@ -705,7 +739,7 @@ final class InheritanceModel
                 (array_key_exists('oneOf', $variant) && is_array($variant['oneOf']))
                 || (array_key_exists('anyOf', $variant) && is_array($variant['anyOf']))
             ) {
-                $nestedUnionName = $this->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
+                $nestedUnionName = self::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
                 $this->registry->registerSchema(
                     className: $nestedUnionName,
                     schemaDefinition: $variant,
@@ -722,7 +756,7 @@ final class InheritanceModel
                 continue;
             }
 
-            $variantClassName = $this->inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
+            $variantClassName = self::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
             $this->registry->registerSchema(
                 className: $variantClassName,
                 schemaDefinition: $variant,
@@ -897,11 +931,12 @@ final class InheritanceModel
     /**
      * The class `collectUnionTypes()` registers an inline branch of a union under — an object, an
      * `allOf` object or a nested union: the owner's name, `OneOf` / `AnyOf`, and the branch's 1-based
-     * position (`RedAnyOf2`).
+     * position (`RedAnyOf2`) — normalized as a component name is, since the members are named by a
+     * `$ref` to it: `S` + `OneOf1` is `SoneOf1`, the class such a reference names.
      */
-    public function inlineUnionMemberClassName(string $ownerClassName, string $keyword, int $index): string
+    public static function inlineUnionMemberClassName(string $ownerClassName, string $keyword, int $index): string
     {
-        return $ownerClassName . ($keyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1);
+        return SchemaNames::normalizeClassName($ownerClassName . ($keyword === 'oneOf' ? 'OneOf' : 'AnyOf') . ($index + 1));
     }
 
     /**

@@ -202,12 +202,12 @@ final class UnhydratableUnionParityTest extends TestCase
                 require $file;
             }
         });
-        $deserialize = static fn(string $json): object => (new DtoDeserializer())->deserialize(Request::create(
+        $deserialize = static fn(string $json): object => (new DtoDeserializer())->deserialize(request: Request::create(
             uri: '/',
             method: 'POST',
             server: ['CONTENT_TYPE' => 'application/json'],
             content: $json,
-        ), $namespace . chr(92) . 'Probe');
+        ), dtoClass: $namespace . chr(92) . 'Probe');
         try {
             $probe = $deserialize('{"shape":{"a":2},"many":[{"r":1},{"a":3}],"ok":{"r":1}}');
             self::assertInstanceOf($namespace . chr(92) . 'Square', $probe->getShape());
@@ -232,7 +232,7 @@ final class UnhydratableUnionParityTest extends TestCase
                 $deserialize('{"shape":{"x":1},"many":[],"ok":{"r":1}}');
                 self::fail('a payload no member accepts must be refused');
             } catch (RuntimeException $thrown) {
-                self::assertStringContainsString('"shape.r"', $thrown->getMessage());
+                self::assertStringContainsString('param "shape".r', $thrown->getMessage());
             }
         } finally {
             spl_autoload_unregister($loader);
@@ -267,12 +267,12 @@ final class UnhydratableUnionParityTest extends TestCase
                 require $file;
             }
         });
-        $deserialize = static fn(string $json): object => (new DtoDeserializer())->deserialize(Request::create(
+        $deserialize = static fn(string $json): object => (new DtoDeserializer())->deserialize(request: Request::create(
             uri: '/',
             method: 'POST',
             server: ['CONTENT_TYPE' => 'application/json'],
             content: $json,
-        ), $namespace . chr(92) . 'Board');
+        ), dtoClass: $namespace . chr(92) . 'Board');
         try {
             $json = '{"tile":{"eel":4},"tiles":[{"r":1},{"eel":2}],"byName":{"a":{"eel":3}}}';
             $board = $deserialize($json);

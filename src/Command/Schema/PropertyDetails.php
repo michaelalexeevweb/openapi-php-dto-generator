@@ -622,6 +622,18 @@ final class PropertyDetails
             return count($formats) === 1 ? array_key_first($formats) : null;
         }
         $items = $propertySchema['items'] ?? $propertySchema['additionalProperties'] ?? null;
+        // A map typed by its patterns alone (`patternProperties: {"^x": {format: date}}`, no value schema of
+        // its own) holds the dates its patterns agree on: without this its values were written out whole,
+        // as `{"date": …, "timezone": …}` objects.
+        if (!is_array($items) && is_array($propertySchema['patternProperties'] ?? null) && $propertySchema['patternProperties'] !== []) {
+            $formats = [];
+            foreach ($propertySchema['patternProperties'] as $valueSchema) {
+                $formats[] = is_array($valueSchema) ? ($this->resolveTemporalPhpDocFormat($valueSchema) ?? $this->nullableUnionTemporalPhpDocFormat($valueSchema)) : null;
+            }
+            $formats = array_values(array_unique($formats));
+
+            return count($formats) === 1 ? $formats[0] : null;
+        }
         if (!is_array($items) || $this->hasPrefixItems($propertySchema)) {
             return null;
         }
@@ -897,6 +909,13 @@ final class PropertyDetails
     public function mergePropertyRestatement(array $earlier, array $later, string $className): array
     {
         $type = $this->narrowerRestatedType($earlier['type'], $later['type']);
+        // Runtime judges the body by the wire schema, where the two declarations are both checked: no value
+        // satisfies them at once, so the key can only be absent, and the class needs no more than a slot
+        // that holds whatever is built. Refused, a valid document — every body that leaves the key out —
+        // generated nothing.
+        if ($type === null && $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
+            return [...$earlier, 'type' => 'mixed', 'nullable' => false, 'required' => $earlier['required'] || $later['required']];
+        }
         if ($type === null) {
             throw new RuntimeException(sprintf(
                 'Property merge conflict in %s for $%s: type %s vs %s.',
@@ -911,7 +930,11 @@ final class PropertyDetails
         // format, an item type; with equal types the later one does, as a restatement always did.
         $property = $type === $later['type'] ? $later : $earlier;
         $required = $earlier['required'] || $later['required'];
-        $schemaNullable = ($earlier['schemaNullable'] ?? $earlier['nullable']) && ($later['schemaNullable'] ?? $later['nullable']);
+        // Null is admitted where both declarations admit it, and one that takes any value (`mixed`, from
+        // `true` or `{}`) takes null: `z: [integer, null]` beside `z: true` is a nullable integer — merged as
+        // a plain one, the valid `{"z": null}` failed to build.
+        $admitsNull = static fn(array $declaration): bool => $declaration['type'] === 'mixed' || ($declaration['schemaNullable'] ?? $declaration['nullable']);
+        $schemaNullable = $admitsNull($earlier) && $admitsNull($later);
         $property['required'] = $required;
         $property['schemaNullable'] = $schemaNullable;
         $property['nullable'] = $schemaNullable || !$required;

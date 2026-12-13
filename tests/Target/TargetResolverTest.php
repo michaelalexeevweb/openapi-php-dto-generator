@@ -83,8 +83,8 @@ final class TargetResolverTest extends TestCase
                 $this->fail('--php=' . $php . ' was accepted');
             } catch (InvalidArgumentException $exception) {
                 $this->assertStringContainsString(
-                    sprintf('--php=%s is below the oldest PHP the generated code supports (8.3)', $php),
-                    $exception->getMessage(),
+                    needle: sprintf('--php=%s is below the oldest PHP the generated code supports (8.3)', $php),
+                    haystack: $exception->getMessage(),
                 );
             }
         }
@@ -118,8 +118,8 @@ final class TargetResolverTest extends TestCase
                 $this->fail('--mode=' . $modeOption . ' was accepted');
             } catch (InvalidArgumentException $exception) {
                 $this->assertStringContainsString(
-                    sprintf('--mode=%s is below the oldest %s', $modeOption, $floor),
-                    $exception->getMessage(),
+                    needle: sprintf('--mode=%s is below the oldest %s', $modeOption, $floor),
+                    haystack: $exception->getMessage(),
                 );
             }
         }

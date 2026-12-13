@@ -54,8 +54,8 @@ final class ValidationTraitPlacementTest extends TestCase
         // The referring namespace has its own copy: the same file but for the namespace line.
         $ownCopy = (string)file_get_contents($root . '/main-first/Main/' . $trait . '.php');
         $this->assertSame(
-            str_replace('namespace ' . $namespace . '\Ext;', 'namespace ' . $namespace . '\Main;', $byMainFirst),
-            $ownCopy,
+            expected: str_replace('namespace ' . $namespace . '\Ext;', 'namespace ' . $namespace . '\Main;', $byMainFirst),
+            actual: $ownCopy,
         );
 
         // A trait declares no static state: two DTOs sharing it would share that state too.
@@ -74,7 +74,8 @@ final class ValidationTraitPlacementTest extends TestCase
         // Mat, a required string, needs no interpreter — but yii3 judges an object's `type` and `required`
         // on the raw input through it. The wire-format trait: Symfony's Mat reads its payload view there,
         // laravel's rules go through its blank-string rule, yii3's data set lives there.
-        $matUsesIt = match ($trait) {
+        // laravel judges every component's body by its wire schema (5.0), through the interpreter.
+        $matUsesIt = in_array($mode, ['laravel', 'laravel-data'], true) && $trait === 'OpenApiLaravelValidation' || match ($trait) {
             'OpenApiYii3Validation', 'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat' => true,
             default => false,
         };
@@ -90,7 +91,7 @@ final class ValidationTraitPlacementTest extends TestCase
     {
         $directory = $this->outputDirectory . '/collision-' . $mode . '-' . $trait;
         mkdir($directory, 0o755, true);
-        file_put_contents($directory . '/api.json', json_encode([
+        file_put_contents(filename: $directory . '/api.json', data: json_encode(value: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1'],
             'paths' => [],
@@ -98,7 +99,7 @@ final class ValidationTraitPlacementTest extends TestCase
                 $trait => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]],
                 'Toy' => ['type' => 'object', 'properties' => ['size' => self::UNION, 'stamp' => self::DATE_TIME]],
             ]],
-        ], JSON_THROW_ON_ERROR));
+        ], flags: JSON_THROW_ON_ERROR));
 
         $tester = new CommandTester(new GenerateDtoCommand());
         $tester->execute([

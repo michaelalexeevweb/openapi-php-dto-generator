@@ -159,7 +159,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeMulti';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -171,7 +171,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     ],
                 ],
             ],
-        ], ['M']);
+        ], classes: ['M']);
 
         $content = (string)file_get_contents($this->outputDirectory . '/' . $ns . '/M.php');
         $this->assertStringContainsString('string|int $v', $content);
@@ -189,7 +189,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeEnumArr';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -204,7 +204,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     ],
                 ],
             ],
-        ], ['Status', 'Bag']);
+        ], classes: ['Status', 'Bag']);
 
         $serializer = $this->serializer();
         $bag = $serializer->denormalize(['tags' => [0, 1, 1]], $ns . '\Bag');
@@ -221,7 +221,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeNullable';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -237,7 +237,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     ],
                 ],
             ],
-        ], ['Status', 'Inner', 'Holder']);
+        ], classes: ['Status', 'Inner', 'Holder']);
 
         $serializer = $this->serializer();
         $cls = $ns . '\Holder';
@@ -259,7 +259,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeDeep';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -269,7 +269,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     'A' => ['type' => 'object', 'required' => ['b'], 'properties' => ['b' => ['$ref' => '#/components/schemas/B']]],
                 ],
             ],
-        ], ['C', 'B', 'A']);
+        ], classes: ['C', 'B', 'A']);
 
         $serializer = $this->serializer();
         $a = $serializer->denormalize(['b' => ['c' => ['val' => 'deep']]], $ns . '\A');
@@ -285,7 +285,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeSelfRef';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -301,7 +301,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     ],
                 ],
             ],
-        ], ['Node']);
+        ], classes: ['Node']);
 
         $serializer = $this->serializer();
         $cls = $ns . '\Node';
@@ -451,7 +451,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeCaseOnly';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.0.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -473,7 +473,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     ],
                 ],
             ],
-        ], ['CaseBase', 'CaseChild']);
+        ], classes: ['CaseBase', 'CaseChild']);
 
         $child = (string)file_get_contents($this->outputDirectory . '/' . $ns . '/CaseChild.php');
         $this->assertStringContainsString('#[SerializedName(\'NAme\')]', $child);
@@ -503,7 +503,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
         }
 
         $ns = 'SerdeAbsentPin';
-        $this->generateAndRequire($ns, [
+        $this->generateAndRequire(namespace: $ns, spec: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
             'components' => [
@@ -515,7 +515,7 @@ final class SymfonySerdeRoundTripTest extends TestCase
                     ],
                 ],
             ],
-        ], ['Widget']);
+        ], classes: ['Widget']);
 
         $serializer = $this->serializer();
         $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();

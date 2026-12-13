@@ -175,15 +175,15 @@ final class DiscriminatedUnionParentTest extends TestCase
     {
         $namespace = 'Tiles' . bin2hex(random_bytes(8));
         mkdir('specs');
-        file_put_contents('specs/core.json', json_encode($this->document([
+        file_put_contents(filename: 'specs/core.json', data: json_encode(value: $this->document([
             'Tile' => $this->tile(),
             'CoreTile' => $this->member(parentRef: '#/components/schemas/Tile', valueType: 'string'),
-        ]), JSON_THROW_ON_ERROR));
-        file_put_contents('specs/main.json', json_encode($this->document([
+        ]), flags: JSON_THROW_ON_ERROR));
+        file_put_contents(filename: 'specs/main.json', data: json_encode(value: $this->document([
             'StarTile' => $this->member(parentRef: 'core.json#/components/schemas/Tile', valueType: 'integer'),
             'AnyTile' => $this->union(['a:star' => '#/components/schemas/StarTile', 'a:core' => 'core.json#/components/schemas/CoreTile']),
             'Board' => $this->board(),
-        ]), JSON_THROW_ON_ERROR));
+        ]), flags: JSON_THROW_ON_ERROR));
 
         $this->runCommand([
             '--file' => 'specs/core.json',

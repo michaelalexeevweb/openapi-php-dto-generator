@@ -132,7 +132,7 @@ final class ValidationTraitEdgeCaseTest extends TestCase
 
         $trait = $mode === 'symfony' ? 'OpenApiSymfonyValidation' : 'OpenApiLaravelValidation';
         require_once $directory . '/out/' . $trait . '.php';
-        file_put_contents($directory . '/out/Walker.php', <<<PHP
+        file_put_contents(filename: $directory . '/out/Walker.php', data: <<<PHP
             <?php
 
             declare(strict_types=1);

@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionFunction;
 use ReflectionMethod;
+use RuntimeException;
 
 /**
  * `DtoSchemaKeywords` is copied into every framework mode's validation trait (`KernelSource`), and that
@@ -24,8 +25,8 @@ final class SchemaKeywordsKernelTest extends TestCase
     {
         $classified = [...array_keys(KernelSource::TRAIT_NAMES), ...array_keys(KernelSource::HOST_HOOKS), ...KernelSource::RUNTIME_ONLY];
         $declared = array_map(
-            static fn(ReflectionMethod $method): string => $method->getName(),
-            (new ReflectionClass(DtoSchemaKeywords::class))->getMethods(),
+            callback: static fn(ReflectionMethod $method): string => $method->getName(),
+            array: (new ReflectionClass(DtoSchemaKeywords::class))->getMethods(),
         );
         sort($classified);
         sort($declared);
@@ -47,8 +48,8 @@ final class SchemaKeywordsKernelTest extends TestCase
             $this->assertStringNotContainsString('static function', $copy);
 
             $tokens = array_values(array_filter(
-                token_get_all("<?php\n" . $copy),
-                static fn(mixed $token): bool => !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true),
+                array: token_get_all("<?php\n" . $copy),
+                callback: static fn(mixed $token): bool => !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true),
             ));
             foreach ($tokens as $index => $token) {
                 if (!is_array($token)) {
@@ -57,8 +58,8 @@ final class SchemaKeywordsKernelTest extends TestCase
                 if ($token[0] === T_NAME_FULLY_QUALIFIED || $token[0] === T_NAME_QUALIFIED) {
                     $class = ltrim($token[1], '\\');
                     $this->assertTrue(
-                        (class_exists($class) || interface_exists($class)) && (new ReflectionClass($class))->isInternal(),
-                        sprintf('%s() names %s, which is not a class of PHP itself', $method, $class),
+                        condition: (class_exists($class) || interface_exists($class)) && (new ReflectionClass($class))->isInternal(),
+                        message: sprintf('%s() names %s, which is not a class of PHP itself', $method, $class),
                     );
                 }
                 if ($token[0] !== T_STRING || ($tokens[$index + 1] ?? null) !== '(') {
@@ -74,10 +75,36 @@ final class SchemaKeywordsKernelTest extends TestCase
                     continue;
                 }
                 $this->assertTrue(
-                    function_exists($token[1]) && (new ReflectionFunction($token[1]))->isInternal(),
-                    sprintf('%s() calls %s(), which is not a function of PHP itself', $method, $token[1]),
+                    condition: function_exists($token[1]) && (new ReflectionFunction($token[1]))->isInternal(),
+                    message: sprintf('%s() calls %s(), which is not a function of PHP itself', $method, $token[1]),
                 );
             }
+        }
+    }
+
+    /**
+     * Only `ValidationError::Case->template()` is written out as text in the copy; any other use of the class
+     * names one the trait cannot see, and is refused when the trait is written, not when that path runs.
+     */
+    public function testTheCopyTakesAMessageFormatOnlyAsItsTemplate(): void
+    {
+        $rewrite = new ReflectionMethod(KernelSource::class, 'rewrite');
+        $kernel = new KernelSource();
+        $method = "    public static function typeError(): string\n    {\n        return %s;\n    }";
+
+        $copy = $rewrite->invoke($kernel, sprintf($method, 'ValidationError::Type->template()'), 'typeError');
+        $this->assertIsString($copy);
+        $this->assertStringContainsString('ValidationError::Type->template()', $copy);
+
+        foreach (['ValidationError::Type->value', '$value instanceof ValidationError'] as $use) {
+            $refused = null;
+            try {
+                $rewrite->invoke($kernel, sprintf($method, $use), 'typeError');
+            } catch (RuntimeException $exception) {
+                $refused = $exception->getMessage();
+            }
+            $this->assertIsString($refused, $use . ' must be refused');
+            $this->assertMatchesRegularExpression('/ValidationError.*which the trait cannot see/', $refused);
         }
     }
 }

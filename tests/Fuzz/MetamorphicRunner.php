@@ -442,7 +442,7 @@ final class MetamorphicRunner
         // One defect, met by every payload of a property: deduplicated by the verdict pair, the shape
         // of the rewrite, and the shape of the property — for a crash, the error with names blurred
         // instead, since a class that cannot load crashes every payload of every property alike.
-        $signature = implode('|', [
+        $signature = implode(separator: '|', array: [
             $mode->value,
             $rewrite,
             $original->verdict->value . '>' . $outcome->verdict->value,
@@ -502,7 +502,7 @@ final class MetamorphicRunner
      */
     private function recordGenerationDivergence(FuzzSpec $spec, GenerationMode $mode, RewrittenSpec $rewritten, string $siteProperty, array $before, array $after): void
     {
-        $signature = implode('|', [
+        $signature = implode(separator: '|', array: [
             $mode->value,
             $rewritten->rewrite,
             'generation',

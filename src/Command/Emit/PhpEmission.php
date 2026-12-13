@@ -176,7 +176,7 @@ final class PhpEmission
         }
 
         $loader = new FilesystemLoader(__DIR__ . '/../../../templates');
-        $this->twig = new Environment($loader, [
+        $this->twig = new Environment(loader: $loader, options: [
             'strict_variables' => true,
             'autoescape' => false,
             'cache' => false,

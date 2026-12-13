@@ -123,7 +123,7 @@ final class MetamorphicTest extends TestCase
         $union = $schema['anyOf'] ?? $schema['oneOf'];
         $this->assertSame([['type' => 'string', 'enum' => ['crimson'], 'maxLength' => 7], ['type' => 'null']], $union);
         $this->assertSame('A colour.', $schema['description']);
-        $this->assertSame([], MetamorphicRunner::oracleDisagreements(
+        $this->assertSame(expected: [], actual: MetamorphicRunner::oracleDisagreements(
             original: $document,
             rewritten: $rewritten,
             jsons: ['{"color":null}', '{"color":"crimson"}', '{"color":"azure"}', '{"color":3}'],
@@ -595,7 +595,7 @@ final class MetamorphicTest extends TestCase
         if (!is_dir(dirname($path))) {
             mkdir(dirname($path), 0o755, true);
         }
-        file_put_contents($path, json_encode(
+        file_put_contents(filename: $path, data: json_encode(
             value: [
                 'seeds' => $seeds,
                 'modes' => array_map(static fn(GenerationMode $mode): string => $mode->value, self::modes()),

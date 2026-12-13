@@ -45,9 +45,9 @@ final class SharedTraitsDirectoryTest extends TestCase
         $this->runDocument(root: $root, document: 'main', directory: $root . '/shared', namespace: $namespace, mode: $mode, traits: $traits);
         $shared = (string)file_get_contents($traits . '/' . $trait . '.php');
         $this->assertSame(
-            str_replace('namespace ' . $namespace . '\Main;', 'namespace ' . $namespace . '\Traits;', $perNamespace),
-            $shared,
-            'the shared copy is the per-namespace one, in its own namespace',
+            expected: str_replace('namespace ' . $namespace . '\Main;', 'namespace ' . $namespace . '\Traits;', $perNamespace),
+            actual: $shared,
+            message: 'the shared copy is the per-namespace one, in its own namespace',
         );
 
         // The other document writes the same bytes: whichever run is last decides nothing.
@@ -176,8 +176,8 @@ final class SharedTraitsDirectoryTest extends TestCase
 
         $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
         $this->assertStringContainsString(
-            "\nnamespace SharedTraits\\SymfonyMode;\n",
-            (string)file_get_contents($directory . '/shared-traits/symfony_mode/OpenApiSymfonyValidation.php'),
+            needle: "\nnamespace SharedTraits\\SymfonyMode;\n",
+            haystack: (string)file_get_contents($directory . '/shared-traits/symfony_mode/OpenApiSymfonyValidation.php'),
         );
     }
 
@@ -231,7 +231,7 @@ final class SharedTraitsDirectoryTest extends TestCase
     {
         $directory = $this->outputDirectory . '/' . $name;
         mkdir($directory, 0o755, true);
-        file_put_contents($directory . '/api.json', json_encode([
+        file_put_contents(filename: $directory . '/api.json', data: json_encode(value: [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1'],
             'paths' => [],
@@ -239,7 +239,7 @@ final class SharedTraitsDirectoryTest extends TestCase
                 $trait => ['type' => 'object', 'properties' => ['name' => ['type' => 'string']]],
                 'Toy' => ['type' => 'object', 'properties' => ['size' => self::UNION, 'stamp' => self::DATE_TIME]],
             ]],
-        ], JSON_THROW_ON_ERROR));
+        ], flags: JSON_THROW_ON_ERROR));
 
         return $directory;
     }

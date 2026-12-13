@@ -77,10 +77,10 @@ final class SharedRefReceivedKeysTest extends TestCase
         $this->assertStringContainsString('requires ear of Hood', $display);
 
         $verdict = fn(string $class, string $json): PayloadVerdict => $this->payloadOutcome(
-            GenerationMode::Symfony,
-            $class,
-            $json,
-            self::SYMFONY_REQUEST_PAYLOAD_CONTEXT,
+            mode: GenerationMode::Symfony,
+            fqcn: $class,
+            json: $json,
+            symfonyContext: self::SYMFONY_REQUEST_PAYLOAD_CONTEXT,
         )->verdict;
         $this->assertSame(
             expected: [

@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
+use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
@@ -60,6 +61,7 @@ final class RuntimeEmitter implements ModeEmitter
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
         private readonly DtoParts $parts,
+        private readonly WireSchema $wire,
     ) {
     }
 
@@ -145,7 +147,7 @@ final class RuntimeEmitter implements ModeEmitter
     {
         $memberList = $this->parts->undiscriminatedUnionMemberList($className, $unionTypes);
         if ($memberList === null) {
-            return null;
+            return $this->runtimeUnionInterfaceBuildableMembers(namespace: $namespace, className: $className, unionTypes: $unionTypes);
         }
         $branches = [];
         foreach ($memberList['members'] as $member) {
@@ -153,6 +155,49 @@ final class RuntimeEmitter implements ModeEmitter
         }
 
         return sprintf("['%s' => [%s]]", $memberList['keyword'], implode(', ', $branches));
+    }
+
+    /**
+     * Where `undiscriminatedUnionMemberList()` names no members — a union nested in this one, a member that
+     * is a union itself — the classes the value can be BUILT as, flattened: every concrete class that
+     * implements this interface or one nested in it, as an `anyOf` of "is that class". A body the class's
+     * wire schema judged (`getOpenApiSchema()`) only needs a class to hold it; without one, the property
+     * typed by this interface was "Unsupported type" for every value. Null for a discriminated union,
+     * which builds by its mapping, and where no class implements it.
+     *
+     * @param array<string> $unionTypes
+     */
+    private function runtimeUnionInterfaceBuildableMembers(string $namespace, string $className, array $unionTypes): ?string
+    {
+        if (array_key_exists($className, $this->run->discriminatorSchemas)) {
+            return null;
+        }
+        $interfaces = [$className];
+        $members = [];
+        for ($index = 0; $index < count($interfaces); $index++) {
+            foreach ($this->run->unionInterfacesByClass as $class => $implemented) {
+                if (!in_array($interfaces[$index], $implemented, true) || in_array($class, $members, true)) {
+                    continue;
+                }
+                $members[] = $class;
+            }
+            foreach ($unionTypes as $type) {
+                $short = PhpEmission::shortClassName($type);
+                if ($index === 0 && !in_array($short, $interfaces, true) && in_array($short, array_merge([], ...array_values($this->run->unionInterfacesByClass)), true)) {
+                    $interfaces[] = $short;
+                }
+            }
+        }
+        $members = array_values(array_diff($members, $interfaces));
+        if ($members === []) {
+            return null;
+        }
+        $branches = array_map(
+            callback: fn(string $member): string => sprintf("['x-php-instanceof' => %s::class]", $this->emission->formatClassNameForNamespace($member, $namespace)),
+            array: $members,
+        );
+
+        return sprintf("['anyOf' => [%s]]", implode(', ', $branches));
     }
 
     /**
@@ -213,7 +258,7 @@ final class RuntimeEmitter implements ModeEmitter
                 ),
             )));
 
-            return $this->emission->renderPhpTemplate('dto.php.twig', [
+            return $this->emission->renderPhpTemplate(templateName: 'dto.php.twig', context: [
                 'namespace' => $namespace,
                 'imports' => $useStatements,
                 'className' => $className,
@@ -235,6 +280,10 @@ final class RuntimeEmitter implements ModeEmitter
                     ),
                 ),
                 'interfaceExtends' => $interfaceExtends,
+                // The union's own wire schema: a body, a list item or a value that IS the union is judged by it.
+                'unionWireSchema' => $this->wire->judgesTheUnion($className)
+                    ? $this->renderPhpLiteral($this->wire->of($className))
+                    : null,
                 'unionConstraints' => $this->runtimeUnionInterfaceConstraints(
                     namespace: $namespace,
                     className: $className,
@@ -441,7 +490,7 @@ final class RuntimeEmitter implements ModeEmitter
             sort($useStatements);
         }
 
-        return $this->emission->renderPhpTemplate('dto.php.twig', [
+        return $this->emission->renderPhpTemplate(templateName: 'dto.php.twig', context: [
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
@@ -486,6 +535,15 @@ final class RuntimeEmitter implements ModeEmitter
                 ? $this->renderPhpLiteral($this->run->requestBodyMediaTypes[$className])
                 : null,
             'fastHydrator' => $fastHydrator,
+            // The schema the body is judged by before anything is built — see `WireSchema`. A component
+            // only: an operation's request class also reads parameters, which this schema does not hold.
+            'wireSchema' => $this->wire->judgesTheRuntimeBodyOf($className)
+                ? $this->renderPhpLiteral($this->wire->of($className))
+                : null,
+            // The same, for a class that reads parameters: judged over every source's values — see `WireSchema`.
+            'requestWireSchema' => $this->wire->judgesTheRequestOf($className)
+                ? $this->renderPhpLiteral($this->wire->ofRequest(className: $className, phpNames: $this->phpNamesByLocation($importScanProperties)))
+                : null,
             'unsetValueRef' => $unsetValueRef,
             'closureRef' => $closureRef,
             'runtimeExceptionRef' => $runtimeExceptionRef,
@@ -1088,6 +1146,31 @@ final class RuntimeEmitter implements ModeEmitter
     private function resolvePresenceFlagName(array $property): string
     {
         return $this->normalizeProvidedFlagName($property['name']);
+    }
+
+    /**
+     * Each property's PHP name by where the request carries it and under what name — `query\0id`, and
+     * `\0name` for a body field: the one key a parameter is unique by (OpenAPI: its name and location).
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, string>
+     */
+    private function phpNamesByLocation(array $properties): array
+    {
+        $names = [];
+        foreach ($properties as $property) {
+            $location = match (true) {
+                ($property['inPath'] ?? false) => 'path',
+                ($property['inQuery'] ?? false) => 'query',
+                ($property['inHeader'] ?? false) => 'header',
+                ($property['inCookie'] ?? false) => 'cookie',
+                ($property['inQueryString'] ?? false) => 'querystring',
+                default => '',
+            };
+            $names[$location . "\0" . $property['openApiName']] = $property['name'];
+        }
+
+        return $names;
     }
 
     private function ensureTypeAllowsNull(string $type): string

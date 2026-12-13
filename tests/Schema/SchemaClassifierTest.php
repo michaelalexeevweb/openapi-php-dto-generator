@@ -174,11 +174,19 @@ final class SchemaClassifierTest extends TestCase
         yield 'a member naming a nullable component' => ['3.0.3', ['Azure' => ['anyOf' => [['$ref' => self::REF . 'Teal', 'description' => 'D.'], ['type' => 'string']]], 'Teal' => $nullableTeal], [], self::REF . 'Azure', true];
         yield 'a 3.0 nullable member reference' => ['3.0.3', ['Azure' => ['anyOf' => [['$ref' => self::REF . 'Teal', 'nullable' => true], ['type' => 'string']]], 'Teal' => $teal], [], self::REF . 'Azure', true];
         yield 'an inline nullable member' => ['3.0.3', ['Azure' => ['anyOf' => [['type' => 'string', 'nullable' => true], ['type' => 'integer']]]], [], self::REF . 'Azure', true];
-        yield 'an inline nullable member whose enum leaves null out' => ['3.0.3', ['Azure' => ['anyOf' => [['type' => 'string', 'nullable' => true, 'enum' => ['alpha']], ['type' => 'integer']]]], [], self::REF . 'Azure', false];
+        // 3.0 `nullable` beside an `enum` that leaves null out is "one of these, or null" (README.validation), as
+        // the wire schema judges it.
+        yield 'an inline nullable member whose enum leaves null out' => ['3.0.3', ['Azure' => ['anyOf' => [['type' => 'string', 'nullable' => true, 'enum' => ['alpha']], ['type' => 'integer']]]], [], self::REF . 'Azure', true];
         yield 'a member asserting beside its reference' => ['3.1.0', ['Azure' => ['anyOf' => [['$ref' => self::REF . 'Teal', 'type' => 'object'], ['type' => 'string']]], 'Teal' => ['type' => ['object', 'null']]], [], self::REF . 'Azure', false];
         yield 'into another document' => ['3.0.3', [], ['other.yaml' => ['Teal' => $nullableTeal]], 'other.yaml' . self::REF . 'Teal', true];
         yield 'a chain read in the document that declares it' => ['3.0.3', ['Teal' => $teal], ['other.yaml' => ['Azure' => ['$ref' => self::REF . 'Teal'], 'Teal' => $nullableTeal]], 'other.yaml' . self::REF . 'Azure', true];
         yield 'from another document back to the root' => ['3.0.3', ['Teal' => $nullableTeal], ['other.yaml' => ['Azure' => ['$ref' => '#/components/schemas/Crate'], 'Crate' => $teal]], 'other.yaml' . self::REF . 'Azure', false];
+        // A local reference below the top of a component of another document is that document's too: it was
+        // looked up in the root, which has no such component — or one of the same name that says otherwise.
+        $unionOfOther = ['oneOf' => [['$ref' => self::REF . 'Teal'], ['type' => 'string']]];
+        $memberOfOther = ['anyOf' => [['$ref' => 'other.yaml' . self::REF . 'Ochre'], ['type' => 'integer']]];
+        yield 'a member of a union in another document' => ['3.0.3', ['Azure' => $memberOfOther], ['other.yaml' => ['Ochre' => $unionOfOther, 'Teal' => $nullableTeal]], self::REF . 'Azure', true];
+        yield 'a member of a union in another document, its name in the root too' => ['3.0.3', ['Azure' => $memberOfOther, 'Teal' => $teal], ['other.yaml' => ['Ochre' => $unionOfOther, 'Teal' => $nullableTeal]], self::REF . 'Azure', true];
     }
 
     public function testDeclaresNullReadsOnlyTheOwnSpelling(): void
