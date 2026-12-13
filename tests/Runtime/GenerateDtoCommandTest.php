@@ -9,6 +9,7 @@ use FilesystemIterator;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
@@ -1840,8 +1841,8 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString("'in' => 'header',\n                'providedGetter' => 'isIdHeaderProvided',", $content);
 
         // ...and all three look up the same field name, which is what the document declared.
-        $this->assertStringContainsString("\$aliases['idQuery'] = 'id';", $content);
-        $this->assertStringContainsString("\$aliases['idHeader'] = 'id';", $content);
+        $this->assertWireNameOf(content: $content, property: 'idQuery', wireName: 'id');
+        $this->assertWireNameOf(content: $content, property: 'idHeader', wireName: 'id');
     }
 
     /**
@@ -3718,7 +3719,7 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString("case ARCHIVED = 'archived'", $content);
         $this->assertStringContainsString('public function toArray(): array', $content);
         $this->assertStringContainsString('public function toJson(): string', $content);
-        $this->assertStringContainsString('public static function getAliases(): array', $content);
+        $this->assertStringNotContainsString('getAliases', $content);
         $this->assertStringContainsString('public static function getConstraints(): array', $content);
 
         // Integer enum
@@ -3829,17 +3830,14 @@ final class GenerateDtoCommandTest extends TestCase
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'EnumAliasNamespace');
 
         $content = (string)file_get_contents($this->outputDirectory . '/PostStatus.php');
-        $this->assertStringContainsString(
-            needle: "    public static function getAliases(): array\n    {\n        return [];",
-            haystack: $content,
-        );
+        $this->assertStringNotContainsString('getAliases', $content);
         $this->assertStringNotContainsString("'name' => 'name'", $content);
         $this->assertStringNotContainsString("'value' => 'value'", $content);
 
         require $this->outputDirectory . '/PostStatus.php';
         /** @var class-string $fqcn */
         $fqcn = 'EnumAliasNamespace\PostStatus';
-        $this->assertSame([], $fqcn::getAliases());
+        $this->assertSame([], DtoServiceSupport::aliasesOf($fqcn));
 
         $case = $fqcn::from('draft');
         $this->assertSame(
@@ -5215,12 +5213,10 @@ final class GenerateDtoCommandTest extends TestCase
 
         // PHP property remains valid identifier while alias keeps original OpenAPI key.
         $this->assertStringContainsString('private readonly string $testProcess', $content);
-        $this->assertStringContainsString('$aliases[\'testProcess\'] = \'test-process\';', $content);
+        $this->assertWireNameOf(content: $content, property: 'testProcess', wireName: 'test-process');
         $this->assertStringContainsString('public function isTestProcessProvided(): bool', $content);
 
-        // The sibling renames nothing, so it earns no row: every reader spells the lookup
-        // `$aliases[$name] ?? $name` and an identity entry answers exactly what absence answers.
-        $this->assertStringNotContainsString('$aliases[\'processed\']', $content);
+        $this->assertWireNameOf(content: $content, property: 'processed', wireName: 'processed');
         $this->assertStringContainsString("'openApiName' => 'test-process',\n                'required' => true,", $content);
 
         // Getter should not be guarded by inRequest flag.
@@ -5254,11 +5250,9 @@ final class GenerateDtoCommandTest extends TestCase
 
         $content = (string)file_get_contents($this->outputDirectory . '/PlainModel.php');
 
-        // The method stays — `GeneratedDtoInterface` declares it, and dropping it would leave the class
-        // abstract — but it has nothing to build, so it returns the empty map outright.
-        $this->assertStringContainsString('public static function getAliases(): array', $content);
-        $this->assertStringContainsString("    public static function getAliases(): array\n    {\n        return [];", $content);
-        $this->assertStringNotContainsString('$aliases = [];', $content);
+        // Since 5.1 no class carries an alias map: the wire names are the normalization map's `openApiName`.
+        $this->assertStringNotContainsString('getAliases', $content);
+        $this->assertStringNotContainsString('$aliases', $content);
     }
 
     public function testPlaceholderStyleOpenApiNameKeepsAliasAndRequiredMapping(): void
@@ -5290,7 +5284,7 @@ final class GenerateDtoCommandTest extends TestCase
         $content = file_get_contents($file);
 
         $this->assertStringContainsString('private readonly string $testName', $content);
-        $this->assertStringContainsString('$aliases[\'testName\'] = \'<<test name>>\';', $content);
+        $this->assertWireNameOf(content: $content, property: 'testName', wireName: '<<test name>>');
         $this->assertStringContainsString('public function isTestNameProvided(): bool', $content);
     }
 
@@ -5324,7 +5318,7 @@ final class GenerateDtoCommandTest extends TestCase
 
         $this->assertStringContainsString('private readonly string $testName', $content);
         $this->assertStringContainsString('private bool $testNameProvided = false;', $content);
-        $this->assertStringContainsString('$aliases[\'testName\'] = \'TEST_NAME\';', $content);
+        $this->assertWireNameOf(content: $content, property: 'testName', wireName: 'TEST_NAME');
         $this->assertStringContainsString('return $this->testNameProvided;', $content);
     }
 
@@ -5403,7 +5397,6 @@ final class GenerateDtoCommandTest extends TestCase
         // A map's adder is keyed: ($key, $item), not a list ($item).
         $this->assertStringContainsString('public function addItemToTestMap(string $key, string $item): void', $content);
         $this->assertStringContainsString('$this->testMap[$key] = $item;', $content);
-        $this->assertStringContainsString('public static function getAliases(): array', $content);
         $this->assertStringContainsString('public static function getConstraints(): array', $content);
         $this->assertStringContainsString('private bool $testMapProvided = false;', $content);
         $this->assertFileDoesNotExist($this->outputDirectory . '/TestMapModelTestMap.php');
@@ -5452,8 +5445,8 @@ final class GenerateDtoCommandTest extends TestCase
 
         $this->assertStringContainsString('private readonly string $value1', $content);
         $this->assertStringContainsString('private readonly string $value8', $content);
-        $this->assertStringContainsString("\$aliases['value1'] = '1';", $content);
-        $this->assertStringContainsString("\$aliases['value8'] = '8';", $content);
+        $this->assertWireNameOf(content: $content, property: 'value1', wireName: '1');
+        $this->assertWireNameOf(content: $content, property: 'value8', wireName: '8');
     }
 
     public function testAdditionalPropertiesRefObjectMapGeneratesArrayOfDto(): void
@@ -6261,7 +6254,6 @@ final class GenerateDtoCommandTest extends TestCase
             [
                 'function toArray' => 'return [];',
                 'function getNormalizationMap' => 'return [];',
-                'function getAliases' => 'return [];',
                 'function getConstraints' => 'return [];',
             ] as $marker => $expectedReturn
         ) {
@@ -6793,6 +6785,18 @@ final class GenerateDtoCommandTest extends TestCase
         );
     }
 
+    /**
+     * The wire name a property is read and written under: the `openApiName` of its normalization-map row,
+     * the one place a generated class states it.
+     */
+    private function assertWireNameOf(string $content, string $property, string $wireName): void
+    {
+        $this->assertMatchesRegularExpression(
+            pattern: '/\$map\[' . preg_quote(var_export($property, true), '/') . '\] = \[[^\]]*?\'openApiName\' => ' . preg_quote(var_export($wireName, true), '/') . ',/s',
+            string: $content,
+        );
+    }
+
     private function lintError(string $file): ?string
     {
         $output = [];
@@ -7241,7 +7245,7 @@ final class GenerateDtoCommandTest extends TestCase
         $this->assertStringContainsString('public function getNAme2(): string', $child);
         $this->assertStringNotContainsString('public function getNAme(): string', $child);
         // The OpenAPI name is untouched: only the PHP identifier is disambiguated.
-        $this->assertStringContainsString('$aliases[\'nAme2\'] = \'NAme\';', $child);
+        $this->assertWireNameOf(content: $child, property: 'nAme2', wireName: 'NAme');
         $this->assertNull($this->lintError($this->outputDirectory . '/CaseChild.php'));
 
         foreach (glob($this->outputDirectory . '/*.php') ?: [] as $file) {

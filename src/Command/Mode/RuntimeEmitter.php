@@ -299,7 +299,6 @@ final class RuntimeEmitter implements ModeEmitter
                 'discriminator' => null,
                 'extends' => null,
                 'constraintAssignments' => [],
-                'aliasAssignments' => [],
             ]);
         }
 
@@ -456,7 +455,6 @@ final class RuntimeEmitter implements ModeEmitter
             $ancestor = $this->parts->allOfParentOf($ancestor);
         }
         $fastHydrator = $this->resolveFastHydratorPlan($ownProperties, $constructorParams, $extends, $discriminator);
-        $aliasAssignments = $this->resolveAliasAssignments($ownProperties);
         $parameterStyleAssignments = $this->resolveParameterStyleAssignments($ownProperties);
         $parameterAllowReservedAssignments = $this->resolveParameterAllowReservedAssignments($ownProperties);
         $parameterAllowEmptyValueAssignments = $this->resolveParameterAllowEmptyValueAssignments($ownProperties);
@@ -556,7 +554,6 @@ final class RuntimeEmitter implements ModeEmitter
             'declaresJsonObjectNote' => $needsJsonObjectFields,
             'receivedJsonObjectsName' => DtoServiceSupport::RECEIVED_JSON_OBJECTS,
             'receivedUndeclaredKeysName' => DtoServiceSupport::RECEIVED_UNDECLARED_KEYS,
-            'aliasAssignments' => $aliasAssignments,
             // A base keeps the three parameter methods even when its own maps are empty: its children
             // call `parent::getParameterStyles()`, and a parent that skipped the method turns that
             // into `Call to undefined method`. Measured the hard way — the corpus's discriminated
@@ -1654,35 +1651,6 @@ final class RuntimeEmitter implements ModeEmitter
             $result[] = [
                 'name' => $property['name'],
                 'value' => $this->renderPhpLiteral($constraints),
-            ];
-        }
-
-        return $result;
-    }
-
-    /**
-     * @param array<int, SchemaProperty> $properties
-     * @return array<int, array{name: string, openApiName: string}>
-     */
-    private function resolveAliasAssignments(array $properties): array
-    {
-        $result = [];
-
-        foreach ($properties as $property) {
-            // An alias that renames nothing is a line that says nothing: the readers all spell the
-            // lookup `$aliases[$name] ?? $name`, so `$aliases['id'] = 'id'` and no entry at all are the
-            // same answer. The demo corpus carried 119 of these against ONE real rename.
-            //
-            // The METHOD stays even when the map comes out empty, unlike the four parameter maps: it is
-            // declared on `GeneratedDtoInterface`, so omitting it makes the class abstract and every
-            // generated DTO a fatal. Measured the moment it was tried.
-            if ($property['name'] === $property['openApiName']) {
-                continue;
-            }
-
-            $result[] = [
-                'name' => $property['name'],
-                'openApiName' => $property['openApiName'],
             ];
         }
 

@@ -1,4 +1,4 @@
-# runtime mode — 10 files, 2391 lines
+# runtime mode — 10 files, 2273 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -109,8 +109,6 @@ final class ApiTestGalleriesGetQueryParams implements GeneratedDtoInterface, Str
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = [];
         $map['galleryId'] = [
             'getter' => 'getGalleryId',
@@ -121,7 +119,6 @@ final class ApiTestGalleriesGetQueryParams implements GeneratedDtoInterface, Str
                 'required' => true,
                 'in' => 'path',
                 'providedGetter' => 'isGalleryIdProvided',
-                'constraints' => $constraints['galleryId'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -129,14 +126,6 @@ final class ApiTestGalleriesGetQueryParams implements GeneratedDtoInterface, Str
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -309,8 +298,6 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = parent::getNormalizationMap();
         $map['kind'] = [
             'getter' => 'getKind',
@@ -321,7 +308,6 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isKindProvided',
-                'constraints' => $constraints['kind'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -336,7 +322,6 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isRadiusProvided',
-                'constraints' => $constraints['radius'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -351,7 +336,6 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isColourProvided',
-                'constraints' => $constraints['colour'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -359,14 +343,6 @@ final class Circle extends Shape implements GeneratedDtoInterface, Stringable
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return parent::getAliases();
     }
 
     /**
@@ -574,8 +550,6 @@ final class Frame implements GeneratedDtoInterface, Stringable
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = [];
         $map['material'] = [
             'getter' => 'getMaterial',
@@ -586,7 +560,6 @@ final class Frame implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isMaterialProvided',
-                'constraints' => $constraints['material'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -601,7 +574,6 @@ final class Frame implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isBorderProvided',
-                'constraints' => $constraints['border'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -616,7 +588,6 @@ final class Frame implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isTintProvided',
-                'constraints' => $constraints['tint'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -624,14 +595,6 @@ final class Frame implements GeneratedDtoInterface, Stringable
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -805,14 +768,6 @@ enum FrameMaterial: string implements GeneratedDtoInterface
                 'metadata' => [],
             ],
         ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -1152,8 +1107,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = [];
         $map['title'] = [
             'getter' => 'getTitle',
@@ -1164,7 +1117,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isTitleProvided',
-                'constraints' => $constraints['title'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1179,7 +1131,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isFeaturedProvided',
-                'constraints' => $constraints['featured'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1194,7 +1145,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isFrameProvided',
-                'constraints' => $constraints['frame'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1209,7 +1159,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isExhibitsProvided',
-                'constraints' => $constraints['exhibits'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '?array<Circle>',
@@ -1224,7 +1173,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isColourProvided',
-                'constraints' => $constraints['colour'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1239,7 +1187,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isHexProvided',
-                'constraints' => $constraints['hex'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1254,7 +1201,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isSizeProvided',
-                'constraints' => $constraints['size'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1269,7 +1215,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isPaletteProvided',
-                'constraints' => $constraints['palette'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1284,7 +1229,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isShadeProvided',
-                'constraints' => $constraints['shade'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1299,7 +1243,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isFrameSizeProvided',
-                'constraints' => $constraints['frameSize'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1314,7 +1257,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isPebblesProvided',
-                'constraints' => $constraints['pebbles'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '?array<?Pebble>',
@@ -1322,14 +1264,6 @@ final class Gallery implements GeneratedDtoInterface, Stringable
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -1551,8 +1485,6 @@ final class Pebble implements GeneratedDtoInterface, Stringable
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = [];
         $map['size'] = [
             'getter' => 'getSize',
@@ -1563,7 +1495,6 @@ final class Pebble implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isSizeProvided',
-                'constraints' => $constraints['size'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -1571,14 +1502,6 @@ final class Pebble implements GeneratedDtoInterface, Stringable
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -1746,14 +1669,6 @@ abstract class Shape implements GeneratedDtoInterface, Stringable
     }
 
     /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
-    }
-
-    /**
      * @return array<string, array<string, mixed>>
      */
     public static function getConstraints(): array
@@ -1890,14 +1805,6 @@ enum Colour: string implements GeneratedDtoInterface
                 'metadata' => [],
             ],
         ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -2074,8 +1981,6 @@ final class Palette implements GeneratedDtoInterface, Stringable
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = [];
         $map['primary'] = [
             'getter' => 'getPrimary',
@@ -2086,7 +1991,6 @@ final class Palette implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isPrimaryProvided',
-                'constraints' => $constraints['primary'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -2101,7 +2005,6 @@ final class Palette implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isAccentsProvided',
-                'constraints' => $constraints['accents'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '?array<string>',
@@ -2116,7 +2019,6 @@ final class Palette implements GeneratedDtoInterface, Stringable
                 'required' => false,
                 'in' => 'body',
                 'providedGetter' => 'isSwatchSizeProvided',
-                'constraints' => $constraints['swatchSize'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -2124,14 +2026,6 @@ final class Palette implements GeneratedDtoInterface, Stringable
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return [];
     }
 
     /**
@@ -2317,8 +2211,6 @@ final class Square extends Shape implements GeneratedDtoInterface, Stringable
      */
     public static function getNormalizationMap(): array
     {
-        $constraints = self::getConstraints();
-
         $map = parent::getNormalizationMap();
         $map['kind'] = [
             'getter' => 'getKind',
@@ -2329,7 +2221,6 @@ final class Square extends Shape implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isKindProvided',
-                'constraints' => $constraints['kind'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -2344,7 +2235,6 @@ final class Square extends Shape implements GeneratedDtoInterface, Stringable
                 'required' => true,
                 'in' => 'body',
                 'providedGetter' => 'isSideProvided',
-                'constraints' => $constraints['side'] ?? [],
                 'writeOnly' => false,
                 'readOnly' => false,
                 'arrayItemType' => '',
@@ -2352,14 +2242,6 @@ final class Square extends Shape implements GeneratedDtoInterface, Stringable
         ];
 
         return $map;
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-        return parent::getAliases();
     }
 
     /**

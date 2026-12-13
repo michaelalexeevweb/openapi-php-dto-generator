@@ -69,6 +69,14 @@ final class SchemaNames
 
     public static function normalizeClassName(string $name): string
     {
+        // A pure function of the name, asked ~13 000 times for a document of 60 classes.
+        static $normalized = [];
+
+        return $normalized[$name] ??= self::normalizedClassName($name);
+    }
+
+    private static function normalizedClassName(string $name): string
+    {
         $name = preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', $name) ?? $name;
         $splitResult = preg_split('/[^A-Za-z0-9]+/', $name);
         $parts = array_values(array_filter($splitResult !== false ? $splitResult : [], static fn(string $part): bool => $part !== ''));

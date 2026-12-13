@@ -95,6 +95,16 @@ final class DocumentLoader
      */
     private array $specWarnings = [];
 
+    /**
+     * Whether a path lies within a directory, by path => directory: asked for every `$ref` against every
+     * `--ref` key and the root tree, each answer a walk of `stat()` calls up the path — 3 300 of them,
+     * 15% of a run, for a document of 60 classes. The files do not move during one run, and this loader
+     * lives for one.
+     *
+     * @var array<string, array<string, bool>>
+     */
+    private array $within = [];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -1236,7 +1246,7 @@ final class DocumentLoader
         }
 
         $rootDirectory = dirname($this->run->rootSpecFile);
-        if ((new GeneratedFilePublisher())->isWithin(path: $realFile, directory: $rootDirectory)) {
+        if ($this->isWithin(path: $realFile, directory: $rootDirectory)) {
             return;
         }
         if ($this->matchRefMapping(sourceFile: $realFile, map: $this->config->refOutputDirectoryMap, separator: '/') !== null) {
@@ -1250,6 +1260,11 @@ final class DocumentLoader
             $ref,
             $rootDirectory,
         ));
+    }
+
+    private function isWithin(string $path, string $directory): bool
+    {
+        return $this->within[$path][$directory] ??= (new GeneratedFilePublisher())->isWithin(path: $path, directory: $directory);
     }
 
     /**
@@ -1280,7 +1295,6 @@ final class DocumentLoader
         // directory it names, by inode, the way `assertReferenceReadable()` judges the root tree: a
         // comparison of letters refused the read, and before that guard put the class below
         // `--directory`, in a namespace spelled after the reference.
-        $publisher = new GeneratedFilePublisher();
         foreach ($map as $key => $value) {
             if (!$this->isRefMask($key) && is_file($key) && $this->isSameFile(path: $canonical, other: $key)) {
                 return $value;
@@ -1292,7 +1306,7 @@ final class DocumentLoader
             if (
                 !$this->isRefMask($key)
                 && is_dir($key)
-                && $publisher->isWithin(path: $canonical, directory: $key)
+                && $this->isWithin(path: $canonical, directory: $key)
                 && ($deepest === null || strlen($key) > strlen($deepest))
             ) {
                 $deepest = $key;

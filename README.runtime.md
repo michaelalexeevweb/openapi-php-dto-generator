@@ -51,7 +51,7 @@ final class User implements GeneratedDtoInterface, Stringable
     }
 
     // + isNameProvided()/isEmailProvided()/…, toArray(), jsonSerialize(),
-    //   getNormalizationMap(), getAliases(), getConstraints(), getOpenApiSchema() — consumed by the runtime services
+    //   getNormalizationMap(), getConstraints(), getOpenApiSchema() — consumed by the runtime services
 }
 ```
 

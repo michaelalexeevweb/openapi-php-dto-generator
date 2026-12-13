@@ -953,26 +953,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private function resolveOpenApiPropertyAliasesByClass(string $className): array
     {
-        $method = $this->resolveMetadataMethod($className, ['getAliases']);
-        if ($method === null) {
-            return [];
-        }
-
-        $aliases = call_user_func($method);
-        if (!is_array($aliases)) {
-            return [];
-        }
-
-        $result = [];
-        foreach ($aliases as $propertyName => $openApiName) {
-            if (!is_string($propertyName) || !is_string($openApiName)) {
-                continue;
-            }
-
-            $result[$propertyName] = $openApiName;
-        }
-
-        return $result;
+        return DtoServiceSupport::aliasesOf($className);
     }
 
     /**

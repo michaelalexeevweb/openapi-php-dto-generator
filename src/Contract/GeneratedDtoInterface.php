@@ -49,11 +49,6 @@ interface GeneratedDtoInterface extends JsonSerializable
     public static function getNormalizationMap(): array;
 
     /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array;
-
-    /**
      * @return array<string, array<string, mixed>>
      */
     public static function getConstraints(): array;

@@ -583,8 +583,6 @@ interface {{ className }}
         return [];
 {% endif %}
 {% else %}
-        $constraints = self::getConstraints();
-
 {% if extends is not null %}
         $map = parent::getNormalizationMap();
 {% else %}
@@ -600,7 +598,6 @@ interface {{ className }}
                 'required' => {{ property.requiredLiteral }},
                 'in' => '{{ property.location|php_string }}',
                 'providedGetter' => 'is{{ property.nameSuffix|php_string }}Provided',
-                'constraints' => $constraints['{{ property.name|php_string }}'] ?? [],
                 'writeOnly' => {{ property.writeOnly ? 'true' : 'false' }},
                 'readOnly' => {{ property.readOnly ? 'true' : 'false' }},
                 'arrayItemType' => '{{ (property.docReturnType ?? '')|php_string }}',
@@ -609,31 +606,6 @@ interface {{ className }}
 {% endfor %}
 
         return $map;
-{% endif %}
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function getAliases(): array
-    {
-{% if aliasAssignments is empty %}
-{% if extends is not null %}
-        return parent::getAliases();
-{% else %}
-        return [];
-{% endif %}
-{% else %}
-{% if extends is not null %}
-        $aliases = parent::getAliases();
-{% else %}
-        $aliases = [];
-{% endif %}
-{% for assignment in aliasAssignments %}
-        $aliases['{{ assignment.name|php_string }}'] = '{{ assignment.openApiName|php_string }}';
-{% endfor %}
-
-        return $aliases;
 {% endif %}
     }
 

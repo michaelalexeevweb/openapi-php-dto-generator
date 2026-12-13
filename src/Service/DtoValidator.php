@@ -284,7 +284,9 @@ final class DtoValidator implements DtoValidatorInterface
         $this->scalarsFromStrings = false;
         try {
             $refusals = [];
-            foreach ([$value, ...$readings] as $index => $candidate) {
+            // The readings first: text sent for a number is one far more often than not, and the string,
+            // tried first, was refused (and its refusal written) for nearly every query value.
+            foreach ([...$readings, $value] as $index => $candidate) {
                 $errors = $this->validateConstraints(
                     subject: $subject,
                     value: $candidate,
@@ -296,8 +298,9 @@ final class DtoValidator implements DtoValidatorInterface
                 if ($errors === []) {
                     return [];
                 }
-                // The first reading's reasons replace the string's: text that spells a number most likely is one.
-                if ($index <= 1) {
+                // The first reading's reasons, the string's where there is none: text that spells a number
+                // most likely is one.
+                if ($index === 0) {
                     $refusals = $errors;
                 }
             }
@@ -1578,14 +1581,14 @@ final class DtoValidator implements DtoValidatorInterface
         $nullable = [];
         $properties = [];
         $classes = [];
+        $constraintsByProperty = $className::getConstraints();
         foreach ($className::getNormalizationMap() as $propertyName => $entry) {
             $metadata = $entry['metadata'];
             $wireName = $metadata['openApiName'] ?? null;
             if (!is_string($wireName) || in_array($metadata['in'] ?? null, DtoServiceSupport::PARAMETER_LOCATIONS, true)) {
                 continue;
             }
-            $constraints = $metadata['constraints'] ?? [];
-            $properties[$wireName] = is_array($constraints) ? $constraints : [];
+            $properties[$wireName] = $constraintsByProperty[$propertyName] ?? [];
             // The rules the property's TYPE owns, which its constraints leave out: an `enum` moved into
             // a backed enum, a nested class, a list or map of either. Left out, a raw object breaking
             // them still "matched" the class, and a union beside it took the object or refused it twice.
@@ -2884,14 +2887,14 @@ final class DtoValidator implements DtoValidatorInterface
         }
         $own = [];
         if (is_subclass_of($className, GeneratedDtoInterface::class)) {
-            foreach ($className::getNormalizationMap() as $entry) {
+            $constraintsByProperty = $className::getConstraints();
+            foreach ($className::getNormalizationMap() as $propertyName => $entry) {
                 $metadata = $entry['metadata'];
                 $wireName = $metadata['openApiName'] ?? null;
                 if (!is_string($wireName)) {
                     continue;
                 }
-                $constraints = $metadata['constraints'] ?? [];
-                $own[$wireName] = is_array($constraints) ? $constraints : [];
+                $own[$wireName] = $constraintsByProperty[$propertyName] ?? [];
             }
         }
 

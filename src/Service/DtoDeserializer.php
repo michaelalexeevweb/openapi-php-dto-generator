@@ -5962,25 +5962,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return self::$aliasesCache[$className];
         }
 
-        $method = $this->resolveMetadataMethod(className: $className, candidateMethods: ['getAliases']);
-        if ($method === null) {
-            return self::$aliasesCache[$className] = [];
-        }
-
-        $aliases = call_user_func($method);
-        if (!is_array($aliases)) {
-            return self::$aliasesCache[$className] = [];
-        }
-
-        $result = [];
-        foreach ($aliases as $propertyName => $openApiName) {
-            if (!is_string($propertyName) || !is_string($openApiName)) {
-                continue;
-            }
-            $result[$propertyName] = $openApiName;
-        }
-
-        return self::$aliasesCache[$className] = $result;
+        return self::$aliasesCache[$className] = DtoServiceSupport::aliasesOf($className);
     }
 
     /**

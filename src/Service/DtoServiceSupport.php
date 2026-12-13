@@ -30,9 +30,7 @@ final class DtoServiceSupport
      */
     public static function violationReadOff(string $message, ?string $subject = null): Violation
     {
-        $templates = ValidationError::cases();
-        usort($templates, static fn(ValidationError $a, ValidationError $b): int => strlen($b->template()) <=> strlen($a->template()));
-        foreach ($templates as $error) {
+        foreach (self::templatesLongestFirst() as $error) {
             // With the subject known, it is matched as written: a value the sentence quotes is never taken
             // for a part of it.
             if ($subject !== null) {
@@ -52,6 +50,23 @@ final class DtoServiceSupport
         }
 
         return $subject !== null ? self::violationReadOff($message) : new Violation(error: ValidationError::NotAllowed, subject: $message);
+    }
+
+    /**
+     * Every code, its template longest first: sorted once per process — sorted on every read-off, it made
+     * each refused query value cost a third of a millisecond.
+     *
+     * @return list<ValidationError>
+     */
+    private static function templatesLongestFirst(): array
+    {
+        static $sorted = null;
+        if ($sorted === null) {
+            $sorted = ValidationError::cases();
+            usort($sorted, static fn(ValidationError $a, ValidationError $b): int => strlen($b->template()) <=> strlen($a->template()));
+        }
+
+        return $sorted;
     }
 
     /**
@@ -260,6 +275,36 @@ final class DtoServiceSupport
         return (array_key_exists('anyOf', $branch) || array_key_exists('oneOf', $branch))
             && !array_key_exists('allOf', $branch)
             && !array_key_exists('x-php-instanceof', $branch);
+    }
+
+    /**
+     * PHP property name => wire name, for every property whose two names differ: read off the
+     * `openApiName` of each `getNormalizationMap()` row, which states it for every property already.
+     * A class that still declares `getAliases()` — generated before 5.1, or written by hand without a
+     * map — has its entries taken too.
+     *
+     * @return array<string, string>
+     */
+    public static function aliasesOf(string $className): array
+    {
+        $aliases = [];
+        $map = [$className, 'getNormalizationMap'];
+        $rows = is_callable($map) ? $map() : [];
+        foreach (is_array($rows) ? $rows : [] as $propertyName => $row) {
+            $wireName = is_array($row) && is_array($row['metadata'] ?? null) ? ($row['metadata']['openApiName'] ?? null) : null;
+            if (is_string($propertyName) && is_string($wireName) && $wireName !== $propertyName) {
+                $aliases[$propertyName] = $wireName;
+            }
+        }
+        $declared = [$className, 'getAliases'];
+        $listed = is_callable($declared) ? $declared() : [];
+        foreach (is_array($listed) ? $listed : [] as $propertyName => $wireName) {
+            if (is_string($propertyName) && is_string($wireName)) {
+                $aliases[$propertyName] = $wireName;
+            }
+        }
+
+        return $aliases;
     }
 
     /**
