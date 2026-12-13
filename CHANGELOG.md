@@ -3,6 +3,16 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.1.2 — 2026-12-13
+
+- runtime: patternProperties keys kept
+
+**Keys a pattern names.** A key `patternProperties` admits is kept and written back by a runtime DTO, as a
+key `additionalProperties: {schema}` admits always was; its value is still judged. Dropped, the object
+written back could stop matching what it matched: `{"a": {"b": ""}, "x1": 1}` took the `anyOf` branch with
+`patternProperties: {"^x": true}` and `minProperties: 2`, went out as `{"a": {"b": ""}}`, and read back as
+the other branch, which has no slot for `b`. The other modes hold the declared properties only, as before.
+
 ## 5.1.1 — 2026-12-13
 
 - numbers in parameters read as text

@@ -1307,27 +1307,31 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $closingConstraints = $this->resolveOpenApiObjectConstraints($reflection);
         $undeclared = [];
         $extraPropertySchema = $closingConstraints['additionalProperties'] ?? null;
-        if ($extraPropertySchema === false || is_array($extraPropertySchema)) {
+
+        // A key matched by `patternProperties` is NOT additional — JSON Schema evaluates the
+        // patterns before deciding, and `DtoValidator` has said so all along for a nested object.
+        // The root check here compared against the declared parameters alone, so a document
+        // pairing `additionalProperties: false` with `patternProperties` had its own conformant
+        // payload refused: `{"s":"a","x_ok":"b"}` against `^x_` came back with
+        // `Unknown property "x_ok"`. A false rejection, and the one shape where being strict is
+        // simply wrong.
+        $patterns = [];
+        $declaredPatterns = $closingConstraints['patternProperties'] ?? null;
+        if (is_array($declaredPatterns)) {
+            foreach (array_keys($declaredPatterns) as $pattern) {
+                if (is_string($pattern)) {
+                    $patterns[] = $pattern;
+                }
+            }
+        }
+
+        // A key `patternProperties` names is kept as sent, as one `additionalProperties: {schema}`
+        // admits: written back, the object is the one received. Dropped, it could stop matching the
+        // schema it matched — `minProperties`, a union branch that needed it — and read back as another.
+        if ($extraPropertySchema === false || is_array($extraPropertySchema) || $patterns !== []) {
             $declared = [];
             foreach ($classMeta['params'] as $declaredParam) {
                 $declared[$declaredParam['requestFieldName']] = true;
-            }
-
-            // A key matched by `patternProperties` is NOT additional — JSON Schema evaluates the
-            // patterns before deciding, and `DtoValidator` has said so all along for a nested object.
-            // The root check here compared against the declared parameters alone, so a document
-            // pairing `additionalProperties: false` with `patternProperties` had its own conformant
-            // payload refused: `{"s":"a","x_ok":"b"}` against `^x_` came back with
-            // `Unknown property "x_ok"`. A false rejection, and the one shape where being strict is
-            // simply wrong.
-            $patterns = [];
-            $declaredPatterns = $closingConstraints['patternProperties'] ?? null;
-            if (is_array($declaredPatterns)) {
-                foreach (array_keys($declaredPatterns) as $pattern) {
-                    if (is_string($pattern)) {
-                        $patterns[] = $pattern;
-                    }
-                }
             }
 
             // No guard on the key type: a JSON key that looks like an integer arrives as one
@@ -1338,6 +1342,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 }
 
                 if ($this->bodyKeyMatchesPattern($bodyKey, $patterns)) {
+                    $undeclared[$bodyKey] = $bodyData[$bodyKey];
                     continue;
                 }
 

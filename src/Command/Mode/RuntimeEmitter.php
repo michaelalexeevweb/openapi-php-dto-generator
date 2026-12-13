@@ -514,9 +514,11 @@ final class RuntimeEmitter implements ModeEmitter
             'discriminator' => $discriminatorData,
             'extends' => $extends,
             'parentHasObjectConstraints' => $parentHasObjectConstraints,
-            // `additionalProperties: {schema}`: the keys it admits are kept and written back. Only the
-            // class that states it does; a subclass keeps its parent's through `parent::toArray()`.
-            'keepsUndeclared' => is_array($objectConstraints['additionalProperties'] ?? null),
+            // `additionalProperties: {schema}` and `patternProperties`: the keys they admit are kept and
+            // written back. Only the class that states it does; a subclass keeps its parent's through
+            // `parent::toArray()`.
+            'keepsUndeclared' => is_array($objectConstraints['additionalProperties'] ?? null)
+                || (is_array($objectConstraints['patternProperties'] ?? null) && $objectConstraints['patternProperties'] !== []),
             'constraintAssignments' => $constraintAssignments,
             'objectConstraints' => array_map(
                 fn(string $name, mixed $value): array => [

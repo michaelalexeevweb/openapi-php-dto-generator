@@ -11371,8 +11371,8 @@ final class CountMap implements GeneratedDtoInterface, Stringable
     }
 
     /**
-     * The keys `additionalProperties` admits beside the declared properties, as the request sent
-     * them. `toArray()` writes them back after the declared ones.
+     * The keys `additionalProperties` or `patternProperties` admits beside the declared properties,
+     * as the request sent them. `toArray()` writes them back after the declared ones.
      *
      * @var array<array-key, mixed>
      */
@@ -14278,8 +14278,8 @@ final class MedleyTally implements GeneratedDtoInterface, Stringable
     }
 
     /**
-     * The keys `additionalProperties` admits beside the declared properties, as the request sent
-     * them. `toArray()` writes them back after the declared ones.
+     * The keys `additionalProperties` or `patternProperties` admits beside the declared properties,
+     * as the request sent them. `toArray()` writes them back after the declared ones.
      *
      * @var array<array-key, mixed>
      */

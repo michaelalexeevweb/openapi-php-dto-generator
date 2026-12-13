@@ -1,4 +1,4 @@
-# runtime mode — 35 files, 6827 lines
+# runtime mode — 35 files, 6854 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -1382,8 +1382,8 @@ final class Easel implements GeneratedDtoInterface, Stringable
     }
 
     /**
-     * The keys `additionalProperties` admits beside the declared properties, as the request sent
-     * them. `toArray()` writes them back after the declared ones.
+     * The keys `additionalProperties` or `patternProperties` admits beside the declared properties,
+     * as the request sent them. `toArray()` writes them back after the declared ones.
      *
      * @var array<array-key, mixed>
      */
@@ -3560,6 +3560,7 @@ namespace GoldenCorpus;
 
 use Closure;
 use JsonException;
+use NoDiscard;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Contract\UnsetValue;
 use RuntimeException;
@@ -3607,6 +3608,31 @@ final class Mosaic implements GeneratedDtoInterface, Stringable
     }
 
     /**
+     * The keys `additionalProperties` or `patternProperties` admits beside the declared properties,
+     * as the request sent them. `toArray()` writes them back after the declared ones.
+     *
+     * @var array<array-key, mixed>
+     */
+    private array $undeclaredProperties = [];
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function undeclaredProperties(): array
+    {
+        return $this->undeclaredProperties;
+    }
+
+    /**
+     * @param array<array-key, mixed> $values
+     */
+    #[NoDiscard]
+    public function withUndeclaredProperties(array $values): static
+    {
+        return clone($this, ['undeclaredProperties' => $values]);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
@@ -3615,6 +3641,7 @@ final class Mosaic implements GeneratedDtoInterface, Stringable
         if ($this->titleProvided) {
             $result['title'] = $this->getTitle();
         }
+        $result += $this->undeclaredProperties;
 
         return $result;
     }
@@ -5929,8 +5956,8 @@ final class ShortTally implements GeneratedDtoInterface, Stringable
     }
 
     /**
-     * The keys `additionalProperties` admits beside the declared properties, as the request sent
-     * them. `toArray()` writes them back after the declared ones.
+     * The keys `additionalProperties` or `patternProperties` admits beside the declared properties,
+     * as the request sent them. `toArray()` writes them back after the declared ones.
      *
      * @var array<array-key, mixed>
      */
@@ -6266,8 +6293,8 @@ final class Tally implements GeneratedDtoInterface, Stringable
     }
 
     /**
-     * The keys `additionalProperties` admits beside the declared properties, as the request sent
-     * them. `toArray()` writes them back after the declared ones.
+     * The keys `additionalProperties` or `patternProperties` admits beside the declared properties,
+     * as the request sent them. `toArray()` writes them back after the declared ones.
      *
      * @var array<array-key, mixed>
      */
