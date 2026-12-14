@@ -1,4 +1,4 @@
-# laravel-data mode — 37 files, 9569 lines
+# laravel-data mode — 37 files, 9577 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -6112,6 +6112,14 @@ trait OpenApiLaravelValidation
             throw new LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
         }
         $schema = self::openApiWithWireSchemaOf($schema);
+        if ($schema === []) {
+            return [];
+        }
+
+        if (is_scalar($value) && count($schema) === 1 && is_string($schema['type'] ?? null)) {
+            return self::matchesOpenApiCallbackType($value, $schema['type']) ? [] : [self::openApiTypeError($path, $value, $schema['type'])];
+        }
+
         $errors = [];
         $normalizedValue = $value;
         $structuredValue = self::normalizeOpenApiStructuralValue($value);
@@ -7305,7 +7313,7 @@ trait OpenApiLaravelValidation
         // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
         // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
-            ? sprintf('field "%s"', $propertyName)
+            ? 'field "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $propertyName) . '"'
             : self::openApiMemberSubject($path, $propertyName);
     }
 

@@ -3,6 +3,22 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.1 — 2026-12-14
+
+- a quote in a top-level name escaped
+- framework modes: simple values judged faster
+
+**Names holding a quote or a backslash.** 5.3 escaped them below the top level only: `param "outer"."q\"y"`,
+but `param "q"x"`, which reads as the name `q` followed by `x"`. The top level is escaped the same way now,
+`param "q\"x"`, `field "b\\s"`, in runtime, in the framework modes' sentences and in the paths
+`validateOpenApiBody()` and the response check read back.
+
+**Speed.** The validation trait of symfony, laravel, laravel-data and yii3 judged every value by asking every
+keyword in turn. A scalar whose schema says nothing but its `type` — the values of a map, the items of a list —
+is judged by its type alone now, and an empty schema passes without a walk: a body of eleven objects with a
+map of seven integers each is validated ~17% faster in symfony mode. Deserializing it is Symfony's serializer
+itself: a hand-written class of the same properties takes as long.
+
 ## 5.3.0 — 2026-12-14
 
 - symfony, yii3: `--wire-validation` opts in to `validateOpenApiBody()`

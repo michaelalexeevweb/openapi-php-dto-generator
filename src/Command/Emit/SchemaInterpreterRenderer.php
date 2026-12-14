@@ -585,15 +585,12 @@ PHP;
     private static function openApiWirePath(string $error, mixed $body): array
     {
         $path = [];
-        $rest = str_starts_with($error, 'field "') ? substr($error, strlen('field "')) : null;
-        $first = $rest === null ? null : self::openApiLongestKeyAhead(node: $body, rest: $rest, ends: ['"']);
-        if ($rest !== null && $first === null && preg_match('/^(.+)" is required\.?$/s', $rest, $missing) === 1) {
-            $path[] = $missing[1];
-        }
-        if ($rest !== null && $first !== null) {
+        // The field, as quoted: a quote or a backslash in its name escaped (`field "q\"x"`).
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"/s', $error, $field) === 1) {
+            $first = (string)preg_replace('/\\\\(.)/s', '$1', $field[1]);
             $path[] = $first;
-            $node = $body instanceof \stdClass ? $body->{$first} : null;
-            $rest = substr($rest, strlen($first) + 1);
+            $node = $body instanceof \stdClass && property_exists($body, $first) ? $body->{$first} : null;
+            $rest = substr($error, strlen($field[0]));
             while (true) {
                 if (preg_match('/^\[(\d+)\]/', $rest, $index) === 1) {
                     $path[] = (int)$index[1];
@@ -621,24 +618,6 @@ PHP;
         }
 
         return $path;
-    }
-
-    /**
-     * The longest key of the JSON object `$node` that `$rest` starts with, followed by one of `$ends`.
-     *
-     * @param list<string> $ends
-     */
-    private static function openApiLongestKeyAhead(mixed $node, string $rest, array $ends): ?string
-    {
-        $found = null;
-        foreach ($node instanceof \stdClass ? array_keys(get_object_vars($node)) : [] as $key) {
-            $key = (string)$key;
-            if (str_starts_with($rest, $key) && in_array(substr($rest, strlen($key), 1), $ends, true) && ($found === null || strlen($key) > strlen($found))) {
-                $found = $key;
-            }
-        }
-
-        return $found;
     }
 PHP;
 
@@ -1139,6 +1118,25 @@ PHP;
 PHP;
         }
 
+        // A scalar against a schema that says nothing but its type — a map's or a list's items, most often —
+        // is judged by its type alone: the whole walk asks every keyword in turn, and a map of seven integers
+        // cost seven such walks (5.3.1). After the reading of a string as a scalar above, before anything else.
+        // An empty schema says nothing at all: every value passes it.
+        $scalarTypeFastPath = <<<'PHP'
+
+        if ($schema === []) {
+            return [];
+        }
+PHP;
+        if ($hasType) {
+            $scalarTypeFastPath .= "\n" . <<<'PHP'
+
+        if (is_scalar($value) && count($schema) === 1 && is_string($schema['type'] ?? null)) {
+            return $this->matchesOpenApiCallbackType($value, $schema['type']) ? [] : [$this->openApiTypeError($path, $value, $schema['type'])];
+        }
+PHP;
+        }
+        $scalarTypeFastPath .= "\n";
         $sections[] = <<<PHP
     /**
      * @param array<string, mixed> \$schema
@@ -1166,7 +1164,7 @@ PHP;
         if (\$depth >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
             throw new \\OverflowException(\$path . ' exceeds maximum validation depth.');
         }
-{$resolveRecursiveRef}
+{$resolveRecursiveRef}{$scalarTypeFastPath}
         \$errors = [];
 PHP;
 
@@ -2594,24 +2592,16 @@ PHP;
      */
     private static function openApiViolationPath(string $error): ?string
     {
-        if (!str_starts_with($error, 'field "')) {
+        // The field, as quoted: a quote or a backslash in its name escaped (`field "q\"x"`).
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"/s', $error, $field) !== 1 || $field[1] === '') {
             return null;
         }
-
-        $closing = strpos($error, '"', 7);
-        if ($closing === false) {
-            return null;
-        }
-
-        $property = substr($error, 7, $closing - 7);
-        if ($property === '') {
-            return null;
-        }
+        $property = (string)preg_replace('/\\\\(.)/s', '$1', $field[1]);
 
         // Anything after the closing quote up to the first space is the rest of the path, so
         // `field "tags".id must …` answers `tags.id` rather than just `tags`, and an item,
         // `field "ids"[0] must …`, answers `ids[0]` — the index Symfony's own constraints put there.
-        $rest = substr($error, $closing + 1);
+        $rest = substr($error, strlen($field[0]));
         $deeper = '';
         if (str_starts_with($rest, '.') || str_starts_with($rest, '[')) {
             $space = strpos($rest, ' ');
@@ -2632,7 +2622,7 @@ PHP;
         // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
         // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
-            ? sprintf('field "%s"', $propertyName)
+            ? 'field "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $propertyName) . '"'
             : $this->openApiMemberSubject($path, $propertyName);
     }
 PHP;

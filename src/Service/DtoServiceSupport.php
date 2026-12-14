@@ -278,6 +278,16 @@ final class DtoServiceSupport
     }
 
     /**
+     * A name as a subject quotes it, `"name"`: a quote and a backslash in it escaped (`\"`, `\\`), as
+     * `DtoSchemaKeywords::memberSubject()` escapes a member below it, so {@see firstMemberOf()} reads it back
+     * whole. `param "q"x"` was the name `q` and the text `x"` before 5.3.1.
+     */
+    public static function quotedName(string $name): string
+    {
+        return '"' . str_replace(['\\', '"'], ['\\\\', '\"'], $name) . '"';
+    }
+
+    /**
      * The first member of a path as the validator writes it (`DtoSchemaKeywords::memberSubject()`): `name` or,
      * for a name holding a dot, a bracket, a space, a quote or a backslash, `"na.me"` with `\"` and `\\`
      * escaped. The name and how it was spelled, or null where the path starts with neither.

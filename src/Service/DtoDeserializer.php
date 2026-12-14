@@ -470,7 +470,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return $error;
         }
 
-        return 'param "' . $member['name'] . '"' . substr($rest, strlen($member['spelled']));
+        return 'param ' . DtoServiceSupport::quotedName($member['name']) . substr($rest, strlen($member['spelled']));
     }
 
     /**
@@ -569,7 +569,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 if (trim($line) === '') {
                     continue;
                 }
-                $subject = preg_match('/^(?:param|parameter) "([^"]*)"/i', $line, $named) === 1 ? 'param "' . $named[1] . '"' : 'body';
+                // The name as quoted, escapes and all (`param "q\"x"`): read to the quote that ends it.
+                $subject = preg_match('/^(?:param|parameter) ("(?:[^"\\\]|\\\.)*")/i', $line, $named) === 1 ? 'param ' . $named[1] : 'body';
                 $refusals[] = [
                     'message' => $line,
                     'violation' => new Violation(error: ValidationError::Unreadable, subject: $subject, params: [rtrim($line)]),
@@ -1880,7 +1881,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $name = (string)$paramMeta['requestFieldName'];
             $decoded = $decodedParams[$index] ?? null;
             if ($decoded === null) {
-                $undecoded[] = 'param "' . $name . '"';
+                $undecoded[] = 'param ' . DtoServiceSupport::quotedName($name);
                 continue;
             }
             $key = $keyedByPhpName ? (string)$paramMeta['name'] : $name;
@@ -1914,7 +1915,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             rename: fn(string $subject): string => $keyedByPhpName
                 ? (string)preg_replace_callback(
                     pattern: '/^body\.([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)/',
-                    callback: static fn(array $match): string => 'param "' . ($wireNames[$match[1]] ?? $match[1]) . '"',
+                    callback: static fn(array $match): string => 'param ' . DtoServiceSupport::quotedName($wireNames[$match[1]] ?? $match[1]),
                     subject: $subject,
                 )
                 : $this->namedAsAField(error: $subject),

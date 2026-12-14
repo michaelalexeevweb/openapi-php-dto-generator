@@ -1,4 +1,4 @@
-# symfony mode — 14 files, 8882 lines
+# symfony mode — 14 files, 8868 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # Circle.php
@@ -947,6 +947,14 @@ trait OpenApiSymfonyValidation
         // An incomplete check is not a branch mismatch: not/if/anyOf must not invert or swallow it.
         if ($depth >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
             throw new OverflowException($path . ' exceeds maximum validation depth.');
+        }
+
+        if ($schema === []) {
+            return [];
+        }
+
+        if (is_scalar($value) && count($schema) === 1 && is_string($schema['type'] ?? null)) {
+            return $this->matchesOpenApiCallbackType($value, $schema['type']) ? [] : [$this->openApiTypeError($path, $value, $schema['type'])];
         }
 
         $errors = [];
@@ -2227,24 +2235,16 @@ trait OpenApiSymfonyValidation
      */
     private static function openApiViolationPath(string $error): ?string
     {
-        if (!str_starts_with($error, 'field "')) {
+        // The field, as quoted: a quote or a backslash in its name escaped (`field "q\"x"`).
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"/s', $error, $field) !== 1 || $field[1] === '') {
             return null;
         }
-
-        $closing = strpos($error, '"', 7);
-        if ($closing === false) {
-            return null;
-        }
-
-        $property = substr($error, 7, $closing - 7);
-        if ($property === '') {
-            return null;
-        }
+        $property = (string)preg_replace('/\\\\(.)/s', '$1', $field[1]);
 
         // Anything after the closing quote up to the first space is the rest of the path, so
         // `field "tags".id must …` answers `tags.id` rather than just `tags`, and an item,
         // `field "ids"[0] must …`, answers `ids[0]` — the index Symfony's own constraints put there.
-        $rest = substr($error, $closing + 1);
+        $rest = substr($error, strlen($field[0]));
         $deeper = '';
         if (str_starts_with($rest, '.') || str_starts_with($rest, '[')) {
             $space = strpos($rest, ' ');
@@ -2260,7 +2260,7 @@ trait OpenApiSymfonyValidation
         // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
         // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
-            ? sprintf('field "%s"', $propertyName)
+            ? 'field "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $propertyName) . '"'
             : $this->openApiMemberSubject($path, $propertyName);
     }
 
@@ -3526,7 +3526,6 @@ use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function str_split;
-use function str_starts_with;
 use function strlen;
 use function strpbrk;
 use function strpos;
@@ -3704,6 +3703,14 @@ trait OpenApiWireValidation
             throw new LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
         }
         $schema = self::openApiWireWithWireSchemaOf($schema);
+        if ($schema === []) {
+            return [];
+        }
+
+        if (is_scalar($value) && count($schema) === 1 && is_string($schema['type'] ?? null)) {
+            return self::matchesOpenApiWireCallbackType($value, $schema['type']) ? [] : [self::openApiWireTypeError($path, $value, $schema['type'])];
+        }
+
         $errors = [];
         $normalizedValue = $value;
         $structuredValue = self::normalizeOpenApiWireStructuralValue($value);
@@ -4899,7 +4906,7 @@ trait OpenApiWireValidation
         // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
         // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
-            ? sprintf('field "%s"', $propertyName)
+            ? 'field "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $propertyName) . '"'
             : self::openApiWireMemberSubject($path, $propertyName);
     }
 
@@ -5851,15 +5858,12 @@ trait OpenApiWireValidation
     private static function openApiWireWirePath(string $error, mixed $body): array
     {
         $path = [];
-        $rest = str_starts_with($error, 'field "') ? substr($error, strlen('field "')) : null;
-        $first = $rest === null ? null : self::openApiWireLongestKeyAhead(node: $body, rest: $rest, ends: ['"']);
-        if ($rest !== null && $first === null && preg_match('/^(.+)" is required\.?$/s', $rest, $missing) === 1) {
-            $path[] = $missing[1];
-        }
-        if ($rest !== null && $first !== null) {
+        // The field, as quoted: a quote or a backslash in its name escaped (`field "q\"x"`).
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"/s', $error, $field) === 1) {
+            $first = (string)preg_replace('/\\\\(.)/s', '$1', $field[1]);
             $path[] = $first;
-            $node = $body instanceof stdClass ? $body->{$first} : null;
-            $rest = substr($rest, strlen($first) + 1);
+            $node = $body instanceof stdClass && property_exists($body, $first) ? $body->{$first} : null;
+            $rest = substr($error, strlen($field[0]));
             while (true) {
                 if (preg_match('/^\[(\d+)\]/', $rest, $index) === 1) {
                     $path[] = (int)$index[1];
@@ -5887,24 +5891,6 @@ trait OpenApiWireValidation
         }
 
         return $path;
-    }
-
-    /**
-     * The longest key of the JSON object `$node` that `$rest` starts with, followed by one of `$ends`.
-     *
-     * @param list<string> $ends
-     */
-    private static function openApiWireLongestKeyAhead(mixed $node, string $rest, array $ends): ?string
-    {
-        $found = null;
-        foreach ($node instanceof stdClass ? array_keys(get_object_vars($node)) : [] as $key) {
-            $key = (string)$key;
-            if (str_starts_with($rest, $key) && in_array(substr($rest, strlen($key), 1), $ends, true) && ($found === null || strlen($key) > strlen($found))) {
-                $found = $key;
-            }
-        }
-
-        return $found;
     }
 }
 
@@ -6188,6 +6174,14 @@ trait OpenApiSymfonyValidation
         // An incomplete check is not a branch mismatch: not/if/anyOf must not invert or swallow it.
         if ($depth >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
             throw new OverflowException($path . ' exceeds maximum validation depth.');
+        }
+
+        if ($schema === []) {
+            return [];
+        }
+
+        if (is_scalar($value) && count($schema) === 1 && is_string($schema['type'] ?? null)) {
+            return $this->matchesOpenApiCallbackType($value, $schema['type']) ? [] : [$this->openApiTypeError($path, $value, $schema['type'])];
         }
 
         $errors = [];
@@ -7468,24 +7462,16 @@ trait OpenApiSymfonyValidation
      */
     private static function openApiViolationPath(string $error): ?string
     {
-        if (!str_starts_with($error, 'field "')) {
+        // The field, as quoted: a quote or a backslash in its name escaped (`field "q\"x"`).
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"/s', $error, $field) !== 1 || $field[1] === '') {
             return null;
         }
-
-        $closing = strpos($error, '"', 7);
-        if ($closing === false) {
-            return null;
-        }
-
-        $property = substr($error, 7, $closing - 7);
-        if ($property === '') {
-            return null;
-        }
+        $property = (string)preg_replace('/\\\\(.)/s', '$1', $field[1]);
 
         // Anything after the closing quote up to the first space is the rest of the path, so
         // `field "tags".id must …` answers `tags.id` rather than just `tags`, and an item,
         // `field "ids"[0] must …`, answers `ids[0]` — the index Symfony's own constraints put there.
-        $rest = substr($error, $closing + 1);
+        $rest = substr($error, strlen($field[0]));
         $deeper = '';
         if (str_starts_with($rest, '.') || str_starts_with($rest, '[')) {
             $space = strpos($rest, ' ');
@@ -7501,7 +7487,7 @@ trait OpenApiSymfonyValidation
         // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
         // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
-            ? sprintf('field "%s"', $propertyName)
+            ? 'field "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $propertyName) . '"'
             : $this->openApiMemberSubject($path, $propertyName);
     }
 

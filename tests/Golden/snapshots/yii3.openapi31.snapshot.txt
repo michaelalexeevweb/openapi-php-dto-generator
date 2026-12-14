@@ -3150,6 +3150,14 @@ trait OpenApiYii3Validation
             throw new OverflowException($path . ' exceeds maximum validation depth.');
         }
 
+        if ($schema === []) {
+            return [];
+        }
+
+        if (is_scalar($value) && count($schema) === 1 && is_string($schema['type'] ?? null)) {
+            return $this->matchesOpenApiCallbackType($value, $schema['type']) ? [] : [$this->openApiTypeError($path, $value, $schema['type'])];
+        }
+
         $errors = [];
         $normalizedValue = $this->normalizeOpenApiCallbackValue($value, $schema);
         $structuredValue = $this->normalizeOpenApiStructuralValue($value);
@@ -4425,24 +4433,16 @@ trait OpenApiYii3Validation
      */
     private static function openApiViolationPath(string $error): ?string
     {
-        if (!str_starts_with($error, 'field "')) {
+        // The field, as quoted: a quote or a backslash in its name escaped (`field "q\"x"`).
+        if (preg_match('/^field "((?:[^"\\\\]|\\\\.)*)"/s', $error, $field) !== 1 || $field[1] === '') {
             return null;
         }
-
-        $closing = strpos($error, '"', 7);
-        if ($closing === false) {
-            return null;
-        }
-
-        $property = substr($error, 7, $closing - 7);
-        if ($property === '') {
-            return null;
-        }
+        $property = (string)preg_replace('/\\\\(.)/s', '$1', $field[1]);
 
         // Anything after the closing quote up to the first space is the rest of the path, so
         // `field "tags".id must …` answers `tags.id` rather than just `tags`, and an item,
         // `field "ids"[0] must …`, answers `ids[0]` — the index Symfony's own constraints put there.
-        $rest = substr($error, $closing + 1);
+        $rest = substr($error, strlen($field[0]));
         $deeper = '';
         if (str_starts_with($rest, '.') || str_starts_with($rest, '[')) {
             $space = strpos($rest, ' ');
@@ -4458,7 +4458,7 @@ trait OpenApiYii3Validation
         // modes report the same subject: `field "tags" must ...`. Below it a name holding a dot, a
         // bracket or a space is quoted, `field "pc"."a.b"`, as the runtime validator writes it.
         return $path === 'payload'
-            ? sprintf('field "%s"', $propertyName)
+            ? 'field "' . str_replace(['\\', '"'], ['\\\\', '\\"'], $propertyName) . '"'
             : $this->openApiMemberSubject($path, $propertyName);
     }
 

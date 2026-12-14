@@ -263,7 +263,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
             return $error;
         }
 
-        return sprintf('%s "%s"', $label, $names[$name]) . substr($rest, strlen($spelled));
+        return $label . ' ' . DtoServiceSupport::quotedName($names[$name]) . substr($rest, strlen($spelled));
     }
 
     private static function finalized(string $message): string

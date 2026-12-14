@@ -29,6 +29,7 @@ final class WireValidationOptionTest extends TestCase
             'properties' => [
                 'pc' => ['type' => 'object', 'properties' => ['comment' => ['type' => 'string']]],
                 'pc.comment' => ['type' => 'string'],
+                'q"x' => ['type' => 'integer'],
                 'outer' => ['type' => 'object', 'properties' => [
                     'a' => ['type' => 'object', 'properties' => ['b' => ['type' => 'string']]],
                     'a.b' => ['type' => 'string'],
@@ -94,6 +95,11 @@ final class WireValidationOptionTest extends TestCase
         $this->assertSame(
             [['path' => ['outer', 'a', 'b'], 'message' => 'field "outer".a.b must be of type string.', 'code' => 'type']],
             [$widget, 'validateOpenApiBody']('{"outer":{"a":{"b":1}}}'),
+        );
+        // A quote in a name is escaped at the top as below it (5.3.1), and read back whole.
+        $this->assertSame(
+            [['path' => ['q"x'], 'message' => 'field "q\"x" must be of type integer.', 'code' => 'type']],
+            [$widget, 'validateOpenApiBody']('{"q\"x":"x"}'),
         );
     }
 

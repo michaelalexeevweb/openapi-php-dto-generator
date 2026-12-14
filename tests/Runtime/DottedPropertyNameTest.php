@@ -44,9 +44,12 @@ final class DottedPropertyNameTest extends TestCase
                         'properties' => [
                             'pc' => ['type' => 'object', 'properties' => ['comment' => ['type' => 'string']]],
                             'pc.comment' => ['type' => 'string'],
+                            'q"x' => ['type' => 'integer'],
+                            'b\s' => ['type' => 'integer'],
                             'outer' => ['type' => 'object', 'properties' => [
                                 'a' => ['type' => 'object', 'properties' => ['b' => ['type' => 'string']]],
                                 'a.b' => ['type' => 'string'],
+                                'q"y' => ['type' => 'integer'],
                             ]],
                         ],
                     ]]],
@@ -100,5 +103,9 @@ final class DottedPropertyNameTest extends TestCase
         ]];
         yield 'a member below' => ['{"outer":{"a":{"b":1}}}', ['param "outer".a.b must be of type string.']];
         yield 'a dotted member below' => ['{"outer":{"a.b":1}}', ['param "outer"."a.b" must be of type string.']];
+        // A quote or a backslash in a name is escaped at the top as below it (5.3.1): `param "q"x"` read as `q`.
+        yield 'a quote at the top' => ['{"q\"x":"x"}', ['param "q\"x" must be of type integer.']];
+        yield 'a backslash at the top' => ['{"b\\\s":"x"}', ['param "b\\\s" must be of type integer.']];
+        yield 'a quote below' => ['{"outer":{"q\"y":"x"}}', ['param "outer"."q\"y" must be of type integer.']];
     }
 }

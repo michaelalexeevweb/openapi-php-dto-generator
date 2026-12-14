@@ -133,7 +133,8 @@ final class BodyKeysJudgedWholeTest extends TestCase
         foreach ([
             '{"first name":"a"}' => 'param "first name" length must be at least 2 characters.',
             '{"a.b":"s"}' => 'param "a.b" must be of type integer.',
-            '{"x\"y":"green"}' => 'param "x"y" must be one of: "red", "blue".',
+            // A quote in the name is escaped (5.3.1): `param "x"y"` read as the name `x`.
+            '{"x\"y":"green"}' => 'param "x\"y" must be one of: "red", "blue".',
         ] as $body => $message) {
             $this->assertRefused(
                 request: Request::create(uri: '/', method: 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: $body),
