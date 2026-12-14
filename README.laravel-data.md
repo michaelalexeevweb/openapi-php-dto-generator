@@ -442,9 +442,12 @@ laravel-data's `validation_strategy` defaults to `OnlyRequests`. That is load-be
 
 So bind from the request, or use `validateAndCreate()`. `from($array)` is a hydrator, not a gate.
 
-A path parameter is not part of `$request->all()`, which is what `from($request)` reads. Its property
-carries laravel-data's `#[FromRouteParameter('widgetId')]`, which takes it from the route before the
-rules run (before 2.15.93 a required path parameter failed `present` on every request). A header or
+A path parameter is not part of `$request->all()`, which is what `from($request)` reads. The class takes
+it from the route of the bound `request` in `prepareForPipeline()`, before the rules run, and reads it as
+a query parameter is read (below) — since 5.3.3; before, laravel-data's own `#[FromRouteParameter]` handed
+the route's string over after that hook, so `/widgets/true` was refused for a boolean, `/widgets/1,2` for a
+list, and `/widgets/11` passed a `maximum: 10` (before 2.15.93 a required path parameter failed `present`
+on every request). A header or
 cookie parameter has no such attribute in laravel-data — merge it into the request before `from()`:
 
 ```php
@@ -457,8 +460,9 @@ A query parameter arrives as a string, and the class reads it the way OpenAPI wr
 (`|` and space for `pipeDelimited` and `spaceDelimited`), a lone `?tags=3` as a list of one,
 `?active=true` for a boolean, and `"7"` as the int an `array<int>` or an int-backed enum item holds.
 Before 2.15.101 the `list` and `boolean` rules refused the first three, and the items of a list stayed
-strings — `"1"` was no int-backed enum case. A path parameter comes in later, through
-`#[FromRouteParameter]`, so a path LIST is not split this way.
+strings — `"1"` was no int-backed enum case. A number reads as the number it spells (5.3.3: a `maximum`
+or a `multipleOf` the interpreter judges passed `"11"` as a string), and a path parameter is read the
+same way.
 
 A request body sent as a non-empty JSON array is refused under `payload` with `payload must be of type
 object.` (4.x: `JSON body must be an object, got array.`); it decodes to the PHP array an object keyed 0..n-1 does. At the root `[]` is the
@@ -626,9 +630,8 @@ generator emits the classes only; the bridge is yours, and it has four parts:
    that file calls `app_path()` and `base_path()`. Your app may already define `app()`; the one
    laravel-data calls must resolve from this container, with and without an argument.
 2. **The request** — convert the incoming request to `Illuminate\Http\Request` and bind it as `request`.
-   The emitted checks that need the raw body read it from there. A path parameter is read through
-   `#[FromRouteParameter]`, i.e. `$request->route()`, so give the converted request a route that carries
-   the matched parameters:
+   The emitted checks that need the raw body read it from there. A path parameter is read off
+   `$request->route()`, so give the converted request a route that carries the matched parameters:
 
    ```php
    $route = new \Illuminate\Routing\Route(methods: [$method], uri: $pattern, action: []);

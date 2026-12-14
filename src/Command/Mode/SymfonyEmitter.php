@@ -1696,14 +1696,17 @@ PHP;
         // reads a query value as CSV, where an empty string is null for a nullable type: the setter takes
         // null, and null leaves the parameter unset. Only a query class, which holds no JSON body: there
         // `{"limit": null}` stays refused. Only where `allowEmptyValue` is not stated.
-        $emptyQueryIsAbsent = ($property['inQuery'] ?? false) === true
-            && !$required
-            && !$schemaNullable
-            && ($property['allowEmptyValue'] ?? null) === null
-            && !in_array(ltrim($phpType, '?'), ['string', 'mixed', 'array'], true)
-            && !str_starts_with(ltrim($phpType, '?'), 'array');
+        // Not a boolean: Symfony reads one with `FILTER_BOOL`, where `""` is false and `x` is null, so a
+        // nullable setter would take an invalid `?flag=x` as not sent (README.support-matrix).
+        $emptyQueryIsAbsent = ltrim($phpType, '?') !== 'bool' && !$required && DtoParts::emptyQueryValueIsNotSent($property);
+        // A query cannot send null: a nullable type only let the serializer read `?x=` — and, for a boolean,
+        // an invalid `?flag=x` — as null, past `allowEmptyValue: false` and a required parameter alike. A
+        // query scalar takes its type as is, unless the empty value is a parameter not sent (5.3.3).
+        $queryScalar = ($property['inQuery'] ?? false) === true && !str_starts_with(ltrim($phpType, '?'), 'array') && ltrim($phpType, '?') !== 'mixed';
         if ($emptyQueryIsAbsent) {
             $inputType = $this->details->composePhpTypeHint($phpType, true);
+        } elseif ($queryScalar && !$nullRefusedByCallback) {
+            $inputType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
         }
         $queryReader = null;
         $inputDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $schemaNullable) : null;
@@ -1732,7 +1735,14 @@ PHP;
         // `array|string`, optional ones included, and the DTO splits the string itself.
         $queryList = $schemaNullable ? null : $this->symfonyQueryList($property, $namespace);
         $constructorType = ($required && $schemaNullable) || $untypedRequiredObject ? '' : $declaredType;
+        if ($required && $queryScalar) {
+            $constructorType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
+        }
         $constructorDocType = ($required && $schemaNullable) || $untypedRequiredObject ? ($inputDocType ?? $declaredType) : $inputDocType;
+        if ($required && $queryScalar) {
+            // The serializer reads the docblock first: a `?bool` there read `?flag=x` as null, then false.
+            $constructorDocType = $inputDocType === null ? null : (string)preg_replace('/^\?/', '', $inputDocType);
+        }
         $constructorValue = $assignedValue;
         if ($queryList !== null) {
             $constructorType = $required ? 'array|string' : 'array|string|null';
@@ -1790,6 +1800,9 @@ PHP;
             'constructorValue' => $constructorValue,
             'setter' => 'set' . ucfirst($property['name']),
             'emptyQueryIsAbsent' => $emptyQueryIsAbsent,
+            // A query scalar's docblock is its description alone: the serializer reads `@var` before the
+            // setter's or the constructor's type, and those say how `?x=` reads.
+            'queryScalarDoc' => $queryScalar && $docType === null,
             'providedFlag' => $property['name'] . 'Provided',
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
             // Symfony's PropertyNormalizer writes the private property by reflection and never calls
@@ -2459,7 +2472,9 @@ PHP;
         // OpenAPI allowEmptyValue (query parameters only). Symfony binds the query string itself,
         // so an explicit `false` can only be honoured as a constraint on the bound value: NotBlank
         // rejects "" while still accepting "0" and " ". `true` and a silent spec add nothing.
-        if (($property['inQuery'] ?? false) === true && ($property['allowEmptyValue'] ?? null) === false) {
+        // Not on a boolean: `NotBlank` takes false for blank, so `?flag=0` was refused, and Symfony reads
+        // `?flag=` as false before any constraint runs anyway (README.support-matrix).
+        if (($property['inQuery'] ?? false) === true && ($property['allowEmptyValue'] ?? null) === false && ltrim($property['type'], '?') !== 'bool') {
             $attributes[] = '#[Assert\NotBlank(allowNull: true)]';
         }
 

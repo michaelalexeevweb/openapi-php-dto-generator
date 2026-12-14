@@ -1,4 +1,4 @@
-# symfony mode — 103 files, 17468 lines
+# symfony mode — 103 files, 17460 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -1395,12 +1395,8 @@ final class ApiTestLegacyPostQueryParams
         return $this->legacyFlag;
     }
 
-    public function setLegacyFlag(?bool $legacyFlag): void
+    public function setLegacyFlag(bool $legacyFlag): void
     {
-        // `?legacyFlag=`, an empty value, is a parameter not sent.
-        if ($legacyFlag === null) {
-            return;
-        }
         $this->legacyFlag = $legacyFlag;
         $this->legacyFlagProvided = true;
     }
@@ -2851,12 +2847,8 @@ final class ApiTestTenantsGetQueryParams
         return $this->verbose;
     }
 
-    public function setVerbose(?bool $verbose): void
+    public function setVerbose(bool $verbose): void
     {
-        // `?verbose=`, an empty value, is a parameter not sent.
-        if ($verbose === null) {
-            return;
-        }
         $this->verbose = $verbose;
         $this->verboseProvided = true;
     }

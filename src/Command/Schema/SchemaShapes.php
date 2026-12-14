@@ -1202,7 +1202,7 @@ final class SchemaShapes
                 $this->run->warnOnce(sprintf(
                     'Schema "%s" lists "%s" in `required` and gives it a `default`. A default applies only '
                     . 'to an absent key, which `required` forbids. Every mode lets the default win and accepts '
-                    . 'the key left out — remove one of the two.',
+                    . 'the key left out, but a symfony request body, which demands it — remove one of the two.',
                     $className,
                     $name,
                 ));

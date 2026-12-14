@@ -869,7 +869,15 @@ final class Yii3Emitter implements ModeEmitter
                 . '(' . $this->emission->phpStringLiteral(addcslashes($property['openApiName'], '\.')) . ')]';
         }
 
+        // `?id=` for a uuid filter — a string whose schema refuses `""` — is a parameter not sent (5.3.3): its
+        // rules step aside for the empty string as for null, and `hasProperty()` reads it as absent
+        // (`OPENAPI_EMPTY_NOT_SENT`). The hydrator keeps a string as the string it is, so this one it can follow.
+        $emptyStringNotSent = ltrim($property['type'], '?') === 'string' && DtoParts::emptyQueryValueIsNotSent($property);
         foreach ($this->yii3ValidationAttributes($property, $ruleImports) as $attribute) {
+            if ($emptyStringNotSent && str_contains($attribute, 'new ' . $this->yii3Lib('WhenNull') . '()')) {
+                $ruleImports[] = self::YII3_LIBRARY_CLASSES['WhenEmpty'];
+                $attribute = str_replace('new ' . $this->yii3Lib('WhenNull') . '()', 'new ' . $this->yii3Lib('WhenEmpty') . '()', $attribute);
+            }
             $attributes[] = $attribute;
         }
 
@@ -1032,7 +1040,8 @@ final class Yii3Emitter implements ModeEmitter
         // promoted constructor parameters (the hydrator stops filling a constructor the moment the
         // class declares properties of its own).
         $getterValue = $wireBoolean
-            ? sprintf("in_array(\$this->%s, [true, 'true', '1'], true)", $property['name'])
+            // As runtime reads a boolean parameter: `yes`/`on` true too (5.3.3).
+            ? sprintf("\$this->%1\$s === true || (is_string(\$this->%1\$s) && in_array(strtolower(\$this->%1\$s), ['true', '1', 'yes', 'on'], true))", $property['name'])
             : '$this->' . $property['name'];
         $getterDocType = $docType;
         $createValue = '$' . $property['name'];
@@ -1210,6 +1219,7 @@ final class Yii3Emitter implements ModeEmitter
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
             'writeOnly' => ($property['writeOnly'] ?? false) === true || ($property['readOnly'] ?? false) === true,
             'readOnly' => ($property['readOnly'] ?? false) === true,
+            'emptyNotSent' => ltrim($property['type'], '?') === 'string' && DtoParts::emptyQueryValueIsNotSent($property),
             'temporalFormat' => $this->yii3TemporalFormat($property, $propertyType),
             'wireShape' => $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []),
         ];
@@ -1644,6 +1654,18 @@ final class Yii3Emitter implements ModeEmitter
             $refusesNull = true;
         }
         $skip = $refusesNull ? 'WhenMissing' : 'WhenNull';
+        // `allowEmptyValue: false`: `?q=` is a mistake, refused on the raw value as runtime refuses it — a
+        // string and a list (read as `[]`) took it (5.3.3). A missing parameter is skipped.
+        if (($property['inQuery'] ?? false) === true && ($property['allowEmptyValue'] ?? null) === false) {
+            $ruleImports[] = $this->yii3RuleClass('Length');
+            $ruleImports[] = $this->yii3RuleClass('Count');
+            $attributes[] = $this->yii3RawRuleChain(
+                // A non-empty string, or a list (`?ids[]=…`): anything but the empty value.
+                rules: [['rule' => 'AnyRule', 'arguments' => [sprintf('[new %s(min: 1), new %s(min: 0)]', $this->yii3Lib('Length', $this->yii3RuleClass('Length')), $this->yii3Lib('Count', $this->yii3RuleClass('Count')))]]],
+                skip: 'WhenMissing',
+                ruleImports: $ruleImports,
+            );
+        }
         if ($typeRule !== null && $this->yii3TypeRuleApplies($property) && !($isParameter && $typeRule === 'BooleanValue')) {
             $typeRules = [['rule' => $typeRule, 'arguments' => $readsJson && $typeRule === 'BooleanValue' ? ['trueValue: true', 'falseValue: false', 'strict: true'] : []]];
             if ($readsJson && in_array($typeRule, ['Integer', 'Number'], true)) {
@@ -1686,9 +1708,7 @@ final class Yii3Emitter implements ModeEmitter
             // mode: the raw rule steps aside for it, the cast to the enum fails, and the property stays
             // uninitialised. A number or a boolean cannot follow: the hydrator casts `''` to 0 and false
             // before any of this class runs (README.support-matrix). Only where `allowEmptyValue` is not stated.
-            $emptyIsAbsent = ($property['inQuery'] ?? false) === true
-                && !$this->unions->propertyIsRequiredOnInput($property)
-                && ($property['allowEmptyValue'] ?? null) === null;
+            $emptyIsAbsent = DtoParts::emptyQueryValueIsNotSent($property);
             $attributes[] = $this->yii3RawRuleChain(
                 rules: [['rule' => 'In', 'arguments' => $arguments], ...$scalarRules],
                 skip: $emptyIsAbsent ? 'WhenEmpty' : $skip,
@@ -4640,7 +4660,7 @@ PHP;
             // them PHP_INT_MAX.
             'int' => "is_string(\$item) && preg_match('/^-?\\d+$/D', \$item) === 1 && is_int(\$item + 0) ? \$item + 0 : \$item",
             'float' => 'is_string($item) && is_numeric($item) ? (float)$item : $item',
-            'bool' => "match (\$item) { 'true', '1' => true, 'false', '0' => false, default => \$item }",
+            'bool' => "match (is_string(\$item) ? strtolower(\$item) : \$item) { 'true', '1', 'yes', 'on' => true, 'false', '0', 'no', 'off' => false, default => \$item }",
             default => null,
         };
         if ($cast === null) {

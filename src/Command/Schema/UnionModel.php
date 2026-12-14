@@ -71,11 +71,18 @@ final class UnionModel
     public function propertyIsRequiredOnInput(array $property): bool
     {
         // Laravel, laravel-data and yii3 mode: a required property with a schema default takes the default
-        // when the key is absent, as runtime and Symfony mode do — `present` refused a body without
-        // `perPage` there and nowhere else. The generation warning names the schema.
+        // when the key is absent, as runtime does — `present` refused a body without `perPage` there. Symfony
+        // does for a parameter (5.3.3: a required constructor argument refused a query without it), where only
+        // the serializer calls the constructor; a body keeps demanding the property (README.symfony). The
+        // generation warning names the schema.
+        $parameter = ($property['inQuery'] ?? false) === true || ($property['inPath'] ?? false) === true
+            || ($property['inHeader'] ?? false) === true || ($property['inCookie'] ?? false) === true;
         if (
-            in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
-            && ($property['default'] ?? null) !== null
+            ($property['default'] ?? null) !== null
+            && (
+                in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
+                || ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY && $parameter)
+            )
         ) {
             return false;
         }

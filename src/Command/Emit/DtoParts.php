@@ -18,6 +18,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
+use OpenapiPhpDtoGenerator\Service\DtoValidator;
 
 /**
  * Rendering decisions every attribute mode shares: the order properties are declared in, the union
@@ -48,6 +49,37 @@ final class DtoParts
         private readonly PropertyDetails $details,
         private readonly TypeResolver $types,
     ) {
+    }
+
+    /**
+     * Whether `?name=` — the empty value of the property as a query parameter — is a parameter not sent
+     * (5.3.2), as a form's empty filter means: an OPTIONAL query parameter whose `allowEmptyValue` is not
+     * stated, and whose schema the empty text is no value of — an enum, a number, a boolean, a date, a
+     * string with a `format`, a `pattern` or a `minLength` (5.3.3) the runtime validator refuses `""` by.
+     * A string the empty text is a value of keeps `""`, a list reads it as `[]`. The one rule every mode
+     * applies, each at the step its framework lets it.
+     *
+     * @param array<string, mixed> $property
+     */
+    public static function emptyQueryValueIsNotSent(array $property): bool
+    {
+        $type = ltrim((string)($property['type'] ?? ''), '?');
+        if (
+            ($property['inQuery'] ?? false) !== true
+            || ($property['required'] ?? true) !== false
+            || ($property['allowEmptyValue'] ?? null) !== null
+            || $type === 'mixed'
+            || $type === 'array'
+            || str_starts_with($type, 'array')
+        ) {
+            return false;
+        }
+        if ($type !== 'string') {
+            return true;
+        }
+        $constraints = is_array($property['constraints'] ?? null) ? $property['constraints'] : [];
+
+        return (new DtoValidator())->readingScalarsFromStrings()->validate('value', '', $constraints) !== [];
     }
 
     /**

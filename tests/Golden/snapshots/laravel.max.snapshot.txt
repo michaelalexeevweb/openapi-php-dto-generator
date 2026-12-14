@@ -1,4 +1,4 @@
-# laravel mode — 132 files, 28770 lines
+# laravel mode — 132 files, 28820 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -1417,10 +1417,13 @@ use JsonSerializable;
 use NoDiscard;
 
 use function array_diff_key;
+use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
+use function filter_var;
 use function in_array;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1504,9 +1507,17 @@ final class ApiTestCatsActionsGetQueryParams implements JsonSerializable
         if (($input['page'] ?? null) === '') {
             $input = array_diff_key($input, ['page' => true]);
         }
+        if (array_key_exists('page', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['page'] = is_string($input['page']) ? (filter_var($input['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['page']) : $input['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($input['limit'] ?? null) === '') {
             $input = array_diff_key($input, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['limit'] = is_string($input['limit']) ? (filter_var($input['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['limit']) : $input['limit'];
         }
 
         return $input;
@@ -1755,10 +1766,13 @@ use JsonSerializable;
 use NoDiscard;
 
 use function array_diff_key;
+use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
+use function filter_var;
 use function in_array;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1842,9 +1856,17 @@ final class ApiTestCatsActionsPostQueryParams implements JsonSerializable
         if (($input['page'] ?? null) === '') {
             $input = array_diff_key($input, ['page' => true]);
         }
+        if (array_key_exists('page', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['page'] = is_string($input['page']) ? (filter_var($input['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['page']) : $input['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($input['limit'] ?? null) === '') {
             $input = array_diff_key($input, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['limit'] = is_string($input['limit']) ? (filter_var($input['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['limit']) : $input['limit'];
         }
 
         return $input;
@@ -2093,10 +2115,13 @@ use JsonSerializable;
 use NoDiscard;
 
 use function array_diff_key;
+use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
+use function filter_var;
 use function in_array;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -2180,9 +2205,17 @@ final class ApiTestDogsTagsGetQueryParams implements JsonSerializable
         if (($input['page'] ?? null) === '') {
             $input = array_diff_key($input, ['page' => true]);
         }
+        if (array_key_exists('page', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['page'] = is_string($input['page']) ? (filter_var($input['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['page']) : $input['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($input['limit'] ?? null) === '') {
             $input = array_diff_key($input, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['limit'] = is_string($input['limit']) ? (filter_var($input['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['limit']) : $input['limit'];
         }
 
         return $input;
@@ -2431,10 +2464,13 @@ use JsonSerializable;
 use NoDiscard;
 
 use function array_diff_key;
+use function array_key_exists;
 use function array_keys;
 use function array_unique;
 use function array_values;
+use function filter_var;
 use function in_array;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -2518,9 +2554,17 @@ final class ApiTestDogsTagsPatchQueryParams implements JsonSerializable
         if (($input['page'] ?? null) === '') {
             $input = array_diff_key($input, ['page' => true]);
         }
+        if (array_key_exists('page', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['page'] = is_string($input['page']) ? (filter_var($input['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['page']) : $input['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($input['limit'] ?? null) === '') {
             $input = array_diff_key($input, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $input)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $input['limit'] = is_string($input['limit']) ? (filter_var($input['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $input['limit']) : $input['limit'];
         }
 
         return $input;
@@ -4369,6 +4413,7 @@ use function in_array;
 use function is_array;
 use function is_numeric;
 use function is_string;
+use function strtolower;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -4474,9 +4519,10 @@ final class ApiTestLegacyPostQueryParams implements JsonSerializable
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,
@@ -6599,6 +6645,7 @@ use function is_string;
 use function json_decode;
 use function property_exists;
 use function sprintf;
+use function strtolower;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -6794,9 +6841,10 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,
@@ -6830,7 +6878,7 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
                 'nested' => self::withOpenApiBlankStrings(['sometimes', 'array']),
                 'nested.*' => self::withOpenApiBlankStrings(['string']),
                 'flag' => self::withOpenApiBlankStrings(['sometimes', 'boolean']),
-                'strict' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'strict' => self::withOpenApiBlankStrings(['sometimes', 'filled', 'string']),
                 'raw' => self::withOpenApiBlankStrings(['sometimes', 'string']),
                 'X-Codes' => self::withOpenApiBlankStrings(['sometimes', 'list']),
                 'X-Codes.*' => self::withOpenApiBlankStrings(['string']),
@@ -6895,7 +6943,7 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
                     $prefix . '.nested' => self::withOpenApiBlankStrings(['array']),
                     $prefix . '.nested.*' => self::withOpenApiBlankStrings(['string']),
                     $prefix . '.flag' => self::withOpenApiBlankStrings(['boolean']),
-                    $prefix . '.strict' => self::withOpenApiBlankStrings(['string']),
+                    $prefix . '.strict' => self::withOpenApiBlankStrings(['filled', 'string']),
                     $prefix . '.raw' => self::withOpenApiBlankStrings(['string']),
                     $prefix . '.X-Codes' => self::withOpenApiBlankStrings(['list']),
                     $prefix . '.X-Codes.*' => self::withOpenApiBlankStrings(['string']),
@@ -8087,6 +8135,7 @@ use function in_array;
 use function is_array;
 use function is_numeric;
 use function is_string;
+use function strtolower;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -8214,9 +8263,10 @@ final class ApiTestTenantsGetQueryParams implements JsonSerializable
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,

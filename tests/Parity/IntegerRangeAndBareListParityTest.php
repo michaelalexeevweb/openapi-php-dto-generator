@@ -296,6 +296,15 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             'flag=' => ['flag', $yii3 ? 'refused' : ($generationMode === GenerationMode::Symfony ? false : null)],
             'since=' => ['since', $yii3 ? 'refused' : null],
             'note=' => ['note', ''],
+            // A parameter with a schema `default` takes it, as when it is not sent — with a description too,
+            // which symfony writes as the property's docblock, read before the setter's type.
+            'order=' => ['order', 'desc'],
+            'pageSize=' => ['pageSize', $yii3 ? 'refused' : 20],
+            // A string whose schema refuses `""` — a uuid, a pattern — is not sent either (5.3.3).
+            'ownerId=' => ['ownerId', null],
+            'from=' => ['from', null],
+            'ownerId=3f2504e0-4f89-41d3-9a0c-0305e82c3301' => ['ownerId', '3f2504e0-4f89-41d3-9a0c-0305e82c3301'],
+            'ownerId=nope' => ['ownerId', 'refused'],
             // `allowEmptyValue: false` says the empty value is a mistake, and every mode says so.
             'hue=' => ['note', 'refused'],
             'tint=azure' => ['tint', 'azure'],
@@ -375,7 +384,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             return 'refused';
         }
 
-        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId(), 'tint' => $dto->getTint()?->value, 'shade' => $dto->getShade()?->value, 'note' => $dto->getNote(), 'flag' => $dto->getFlag(), 'since' => $dto->getSince() instanceof DateTimeInterface ? $dto->getSince()->format('Y-m-d') : $dto->getSince()];
+        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId(), 'tint' => $dto->getTint()?->value, 'shade' => $dto->getShade()?->value, 'note' => $dto->getNote(), 'flag' => $dto->getFlag(), 'order' => $dto->getOrder()?->value, 'pageSize' => $dto->getPageSize(), 'ownerId' => $dto->getOwnerId(), 'from' => $dto->getFrom(), 'since' => $dto->getSince() instanceof DateTimeInterface ? $dto->getSince()->format('Y-m-d') : $dto->getSince()];
     }
 
     /**
@@ -418,7 +427,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         $this->assertInstanceOf($class, $query);
         $this->assertInstanceOf($pathClass, $path);
 
-        return ['perPage' => $query->getPerPage(), 'colourIds' => $query->getColourIds(), 'sizes' => $query->getSizes(), 'labels' => $query->getLabels(), 'gadgetId' => $path->getGadgetId(), 'tint' => $query->getTint()?->value, 'shade' => $query->getShade()?->value, 'note' => $query->getNote(), 'flag' => $query->getFlag(), 'since' => $query->getSince() instanceof DateTimeInterface ? $query->getSince()->format('Y-m-d') : $query->getSince()];
+        return ['perPage' => $query->getPerPage(), 'colourIds' => $query->getColourIds(), 'sizes' => $query->getSizes(), 'labels' => $query->getLabels(), 'gadgetId' => $path->getGadgetId(), 'tint' => $query->getTint()?->value, 'shade' => $query->getShade()?->value, 'note' => $query->getNote(), 'flag' => $query->getFlag(), 'order' => $query->getOrder()?->value, 'pageSize' => $query->getPageSize(), 'ownerId' => $query->getOwnerId(), 'from' => $query->getFrom(), 'since' => $query->getSince() instanceof DateTimeInterface ? $query->getSince()->format('Y-m-d') : $query->getSince()];
     }
 
     /**
@@ -446,7 +455,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         }
         $dto = call_user_func([$class, 'fromValidated'], $validator->validated());
 
-        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId(), 'tint' => $dto->getTint()?->value, 'shade' => $dto->getShade()?->value, 'note' => $dto->getNote(), 'flag' => $dto->getFlag(), 'since' => $dto->getSince() instanceof DateTimeInterface ? $dto->getSince()->format('Y-m-d') : $dto->getSince()];
+        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId(), 'tint' => $dto->getTint()?->value, 'shade' => $dto->getShade()?->value, 'note' => $dto->getNote(), 'flag' => $dto->getFlag(), 'order' => $dto->getOrder()?->value, 'pageSize' => $dto->getPageSize(), 'ownerId' => $dto->getOwnerId(), 'from' => $dto->getFrom(), 'since' => $dto->getSince() instanceof DateTimeInterface ? $dto->getSince()->format('Y-m-d') : $dto->getSince()];
     }
 
     /**
@@ -473,7 +482,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         }
         $read = static fn(mixed $value): mixed => is_object($value) ? null : $value;
 
-        return ['perPage' => $read($data->perPage), 'colourIds' => $read($data->colourIds), 'sizes' => $read($data->sizes), 'labels' => $read($data->labels), 'gadgetId' => $data->gadgetId, 'tint' => $data->tint instanceof BackedEnum ? $data->tint->value : $read($data->tint), 'shade' => $data->shade instanceof BackedEnum ? $data->shade->value : $read($data->shade), 'note' => $read($data->note), 'flag' => $read($data->flag), 'since' => $data->since instanceof DateTimeInterface ? $data->since->format('Y-m-d') : $read($data->since)];
+        return ['perPage' => $read($data->perPage), 'colourIds' => $read($data->colourIds), 'sizes' => $read($data->sizes), 'labels' => $read($data->labels), 'gadgetId' => $data->gadgetId, 'tint' => $data->tint instanceof BackedEnum ? $data->tint->value : $read($data->tint), 'shade' => $data->shade instanceof BackedEnum ? $data->shade->value : $read($data->shade), 'note' => $read($data->note), 'flag' => $read($data->flag), 'order' => $data->order instanceof BackedEnum ? $data->order->value : $read($data->order), 'pageSize' => $read($data->pageSize), 'ownerId' => $read($data->ownerId), 'from' => $read($data->from), 'since' => $data->since instanceof DateTimeInterface ? $data->since->format('Y-m-d') : $read($data->since)];
     }
 
     /**
@@ -500,7 +509,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         }
         $this->assertTrue(method_exists($input, 'getPerPage') && method_exists($input, 'getSizes') && method_exists($input, 'getGadgetId'));
 
-        return ['perPage' => $input->getPerPage(), 'colourIds' => $input->getColourIds(), 'sizes' => $input->getSizes(), 'labels' => $input->getLabels(), 'gadgetId' => $input->getGadgetId(), 'tint' => $input->getTint()?->value, 'shade' => $input->getShade()?->value, 'note' => $input->getNote(), 'flag' => $input->getFlag(), 'since' => $input->getSince() instanceof DateTimeInterface ? $input->getSince()->format('Y-m-d') : $input->getSince()];
+        return ['perPage' => $input->getPerPage(), 'colourIds' => $input->getColourIds(), 'sizes' => $input->getSizes(), 'labels' => $input->getLabels(), 'gadgetId' => $input->getGadgetId(), 'tint' => $input->getTint()?->value, 'shade' => $input->getShade()?->value, 'note' => $input->getNote(), 'flag' => $input->getFlag(), 'order' => $input->getOrder()?->value, 'pageSize' => $input->getPageSize(), 'ownerId' => $input->getOwnerId(), 'from' => $input->getFrom(), 'since' => $input->getSince() instanceof DateTimeInterface ? $input->getSince()->format('Y-m-d') : $input->getSince()];
     }
 
     private function symfonySerializer(): Serializer
@@ -573,11 +582,15 @@ final class IntegerRangeAndBareListParityTest extends TestCase
                     ],
                     ['name' => 'labels', 'in' => 'query', 'schema' => ['type' => 'array', 'items' => ['type' => 'string']]],
                     ['name' => 'tint', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['crimson', 'azure'], 'nullable' => true]],
-                    ['name' => 'shade', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['light', 'dark']]],
+                    ['name' => 'shade', 'in' => 'query', 'required' => false, 'description' => 'A shade', 'schema' => ['type' => 'string', 'enum' => ['light', 'dark']]],
                     ['name' => 'note', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']],
-                    ['name' => 'flag', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'boolean']],
+                    ['name' => 'flag', 'in' => 'query', 'required' => false, 'description' => 'A flag', 'schema' => ['type' => 'boolean']],
+                    ['name' => 'order', 'in' => 'query', 'required' => false, 'description' => 'Sort direction', 'schema' => ['type' => 'string', 'enum' => ['asc', 'desc'], 'default' => 'desc']],
+                    ['name' => 'pageSize', 'in' => 'query', 'required' => false, 'description' => 'Page size', 'schema' => ['type' => 'integer', 'default' => 20]],
+                    ['name' => 'ownerId', 'in' => 'query', 'required' => false, 'description' => 'An owner', 'schema' => ['type' => 'string', 'format' => 'uuid']],
+                    ['name' => 'from', 'in' => 'query', 'required' => false, 'description' => 'From', 'schema' => ['type' => 'string', 'pattern' => '^\d{4}-\d{2}-\d{2}$']],
                     ['name' => 'hue', 'in' => 'query', 'required' => false, 'allowEmptyValue' => false, 'schema' => ['type' => 'string', 'enum' => ['warm', 'cool']]],
-                    ['name' => 'since', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'format' => 'date']],
+                    ['name' => 'since', 'in' => 'query', 'required' => false, 'description' => 'Since when', 'schema' => ['type' => 'string', 'format' => 'date']],
                 ],
                 'responses' => ['200' => ['description' => 'ok']],
             ]]],

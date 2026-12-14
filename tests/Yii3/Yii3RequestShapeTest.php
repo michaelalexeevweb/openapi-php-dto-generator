@@ -252,7 +252,10 @@ final class Yii3RequestShapeTest extends TestCase
         self::assertSame([true, []], $read('true'));
         self::assertSame([false, []], $read('0'));
         self::assertSame([true, []], $read('1'));
-        self::assertArrayHasKey('force', $read('yes')[1]);
+        // As runtime reads a boolean parameter (5.3.3): `yes`/`on` true, `no`/`off` false; `maybe` is none.
+        self::assertSame([true, []], $read('yes'));
+        self::assertSame([false, []], $read('off'));
+        self::assertArrayHasKey('force', $read('maybe')[1]);
     }
 
     public function testAValueTheCastWouldCorruptIsRefused(): void

@@ -5,9 +5,15 @@
             ${{ parameterVariable }} = array_diff_key(${{ parameterVariable }}, ['{{ read.wireName|php_string }}' => true]);
         }
 {% else %}
-        if (array_key_exists('{{ read.wireName|php_string }}', ${{ parameterVariable }})) {
+        if (array_key_exists('{{ read.wireName|php_string }}', ${{ parameterVariable }}){% if read.keepEmpty|default(false) %} && ${{ parameterVariable }}['{{ read.wireName|php_string }}'] !== ''{% endif %}) {
 {% if read.list %}
             ${{ parameterVariable }}['{{ read.wireName|php_string }}'] = self::openApiParameterList(${{ parameterVariable }}['{{ read.wireName|php_string }}'], {% if read.delimiter is null %}null{% else %}'{{ read.delimiter|php_string }}'{% endif %}, '{{ read.kind|php_string }}');
+{% elseif read.kind == 'int' %}
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            ${{ parameterVariable }}['{{ read.wireName|php_string }}'] = is_string(${{ parameterVariable }}['{{ read.wireName|php_string }}']) ? (filter_var(${{ parameterVariable }}['{{ read.wireName|php_string }}'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? ${{ parameterVariable }}['{{ read.wireName|php_string }}']) : ${{ parameterVariable }}['{{ read.wireName|php_string }}'];
+{% elseif read.kind == 'float' %}
+            // The number it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            ${{ parameterVariable }}['{{ read.wireName|php_string }}'] = is_string(${{ parameterVariable }}['{{ read.wireName|php_string }}']) && is_numeric(${{ parameterVariable }}['{{ read.wireName|php_string }}']) ? ${{ parameterVariable }}['{{ read.wireName|php_string }}'] + 0 : ${{ parameterVariable }}['{{ read.wireName|php_string }}'];
 {% else %}
             ${{ parameterVariable }}['{{ read.wireName|php_string }}'] = self::openApiParameterValue(${{ parameterVariable }}['{{ read.wireName|php_string }}'], '{{ read.kind|php_string }}');
 {% endif %}
@@ -17,7 +23,7 @@
 
         return ${{ parameterVariable }};
     }
-{% if parameterReads|filter(read => read.kind != 'absentWhenEmpty') is not empty %}
+{% if parameterReads|filter(read => read.list or read.kind == 'bool') is not empty %}
 
     /**
      * A list parameter as its `style` sends it: joined by the delimiter — `?ids=1,2` — or, for `form`
@@ -53,9 +59,10 @@
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,

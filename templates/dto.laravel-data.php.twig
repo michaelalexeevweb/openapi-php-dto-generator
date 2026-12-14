@@ -409,7 +409,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
     }
 {% endfor %}
 {% endif %}
-{% if parameterReads|default([]) is not empty %}
+{% if parameterReads|default([]) is not empty or routeParameters|default([]) is not empty %}
 
     /**
      * The query and path parameters as the document serializes them, read before laravel-data validates
@@ -421,7 +421,24 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      */
     public static function prepareForPipeline(array $properties): array
     {
+{% if routeParameters|default([]) is not empty %}
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = \Illuminate\Container\Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof \Illuminate\Http\Request ? $request->route() : null;
+        foreach ($route instanceof \Illuminate\Routing\Route ? [{% for name in routeParameters %}'{{ name|php_string }}'{% if not loop.last %}, {% endif %}{% endfor %}] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
+{% endif %}
+{% if parameterReads|default([]) is not empty %}
 {% include 'laravel.parameters.php.twig' with {parameterVariable: 'properties'} %}
+{% else %}
+        return $properties;
+    }
+{% endif %}
 {% endif %}
 {% if temporalUnionCast|default(null) is not null or untypedAbsence|default(null) is not null %}
 

@@ -610,6 +610,10 @@ final class LaravelDataEmitter implements ModeEmitter
                 'tracksJsonObjects' => $jsonObjectsLiteral !== null,
                 'jsonObjectsLiteral' => $jsonObjectsLiteral,
                 'parameterReads' => $this->laravelRules->laravelParameterReads($properties),
+                'routeParameters' => array_values(array_map(
+                    static fn(array $property): string => $property['openApiName'],
+                    array_filter($properties, static fn(array $property): bool => ($property['inPath'] ?? null) === true),
+                )),
                 'rulesKeyType' => $this->laravelRules->laravelRulesKeyType(array_column($rules, 'path')),
                 'morphBase' => null,
                 'implementedInterfaces' => $implementedInterfaces,
@@ -1328,20 +1332,10 @@ final class LaravelDataEmitter implements ModeEmitter
             );
         }
 
-        // A path parameter is not in `$request->all()`, which is all `Data::from($request)` reads: the
-        // `present` rule failed on every request. laravel-data's own attribute brings it in from the
-        // route before the rules run.
-        if (($property['inPath'] ?? null) === true) {
-            $attributes[] = sprintf(
-                '#[%s(%s)]',
-                $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Attributes\FromRouteParameter',
-                    namespace: $namespace,
-                    useStatements: $attributeImports,
-                ),
-                $this->emission->phpStringLiteral($property['openApiName']),
-            );
-        }
+        // A path parameter is not in `$request->all()`, which is all `Data::from($request)` reads.
+        // `prepareForPipeline()` brings it in from the route and reads it as the query is read: laravel-data's
+        // own `#[FromRouteParameter]` handed the route's string over after that, unread — `/items/true` was
+        // refused for a boolean, `/items/1,2` for a list, and `/items/11` passed a `maximum: 10` (5.3.3).
 
         foreach ($this->laravelDataTemporalAttributes($property, $namespace) as $temporal) {
             $attributes[] = $temporal['source'];

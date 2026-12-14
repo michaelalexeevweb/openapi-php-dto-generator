@@ -134,6 +134,15 @@ final class {{ className }} extends {{ libAbstractInput }} implements {{ impleme
 {% endfor %}
     ];
 
+{% if params|filter(param => param.emptyNotSent) is not empty %}
+    /** PHP property names whose empty query value (`?id=`) is a parameter not sent: `hasProperty()` reads it so. */
+    private const array OPENAPI_EMPTY_NOT_SENT = [
+{% for param in params|filter(param => param.emptyNotSent) %}
+        '{{ param.name|php_string }}' => true,
+{% endfor %}
+    ];
+
+{% endif %}
     /** Names not written out: writeOnly by definition, readOnly because a client may not set them. */
 {% if params|filter(param => param.writeOnly) is empty %}
     private const array OPENAPI_WRITE_ONLY = [];

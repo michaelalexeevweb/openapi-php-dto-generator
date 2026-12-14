@@ -1,4 +1,4 @@
-# laravel-data mode — 14 files, 7379 lines
+# laravel-data mode — 14 files, 7403 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -23,7 +23,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 
 /**
@@ -47,9 +49,31 @@ final class ApiTestGalleriesGetQueryParams extends Data
     use OpenApiLaravelDataWireFormat;
 
     public function __construct(
-        #[FromRouteParameter('galleryId')]
         public readonly int $galleryId,
     ) {
+    }
+
+    /**
+     * The query and path parameters as the document serializes them, read before laravel-data validates
+     * or hydrates anything: `?ids=1,2` for an `explode: false` list, `?active=true` for a boolean,
+     * `?levels[]=2` for a list of ints. Its own pipeline hands everything over as strings.
+     *
+     * @param array<array-key, mixed> $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['galleryId'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
+        return $properties;
     }
 
     /**

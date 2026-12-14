@@ -1,4 +1,4 @@
-# laravel-data mode — 104 files, 21084 lines
+# laravel-data mode — 104 files, 21280 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -949,11 +949,16 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
 
 use function array_diff_key;
+use function array_key_exists;
+use function filter_var;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -984,9 +989,7 @@ final class ApiTestCatsActionsGetQueryParams extends Data
      * @param string $id Example: 00000000-1111-4222-8333-444455556666
      */
     public function __construct(
-        #[FromRouteParameter('id')]
         public readonly string $id,
-        #[FromRouteParameter('actionId')]
         public readonly int $actionId,
         public readonly int|Optional $page = new Optional(),
         public readonly int|Optional $limit = new Optional(),
@@ -1003,13 +1006,31 @@ final class ApiTestCatsActionsGetQueryParams extends Data
      */
     public static function prepareForPipeline(array $properties): array
     {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['id', 'actionId'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
         // `?page=`, an empty value, is a parameter not sent.
         if (($properties['page'] ?? null) === '') {
             $properties = array_diff_key($properties, ['page' => true]);
         }
+        if (array_key_exists('page', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['page'] = is_string($properties['page']) ? (filter_var($properties['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['page']) : $properties['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($properties['limit'] ?? null) === '') {
             $properties = array_diff_key($properties, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['limit'] = is_string($properties['limit']) ? (filter_var($properties['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['limit']) : $properties['limit'];
         }
 
         return $properties;
@@ -1072,11 +1093,16 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
 
 use function array_diff_key;
+use function array_key_exists;
+use function filter_var;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1107,9 +1133,7 @@ final class ApiTestCatsActionsPostQueryParams extends Data
      * @param string $id Example: 00000000-1111-4222-8333-444455556666
      */
     public function __construct(
-        #[FromRouteParameter('id')]
         public readonly string $id,
-        #[FromRouteParameter('actionId')]
         public readonly int $actionId,
         public readonly int|Optional $page = new Optional(),
         public readonly int|Optional $limit = new Optional(),
@@ -1126,13 +1150,31 @@ final class ApiTestCatsActionsPostQueryParams extends Data
      */
     public static function prepareForPipeline(array $properties): array
     {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['id', 'actionId'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
         // `?page=`, an empty value, is a parameter not sent.
         if (($properties['page'] ?? null) === '') {
             $properties = array_diff_key($properties, ['page' => true]);
         }
+        if (array_key_exists('page', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['page'] = is_string($properties['page']) ? (filter_var($properties['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['page']) : $properties['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($properties['limit'] ?? null) === '') {
             $properties = array_diff_key($properties, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['limit'] = is_string($properties['limit']) ? (filter_var($properties['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['limit']) : $properties['limit'];
         }
 
         return $properties;
@@ -1195,11 +1237,16 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
 
 use function array_diff_key;
+use function array_key_exists;
+use function filter_var;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1230,9 +1277,7 @@ final class ApiTestDogsTagsGetQueryParams extends Data
      * @param string $id Example: 00000000-1111-4222-8333-444455556666
      */
     public function __construct(
-        #[FromRouteParameter('id')]
         public readonly string $id,
-        #[FromRouteParameter('tagId')]
         public readonly int $tagId,
         public readonly int|Optional $page = new Optional(),
         public readonly int|Optional $limit = new Optional(),
@@ -1249,13 +1294,31 @@ final class ApiTestDogsTagsGetQueryParams extends Data
      */
     public static function prepareForPipeline(array $properties): array
     {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['id', 'tagId'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
         // `?page=`, an empty value, is a parameter not sent.
         if (($properties['page'] ?? null) === '') {
             $properties = array_diff_key($properties, ['page' => true]);
         }
+        if (array_key_exists('page', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['page'] = is_string($properties['page']) ? (filter_var($properties['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['page']) : $properties['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($properties['limit'] ?? null) === '') {
             $properties = array_diff_key($properties, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['limit'] = is_string($properties['limit']) ? (filter_var($properties['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['limit']) : $properties['limit'];
         }
 
         return $properties;
@@ -1318,11 +1381,16 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
 
 use function array_diff_key;
+use function array_key_exists;
+use function filter_var;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1353,9 +1421,7 @@ final class ApiTestDogsTagsPatchQueryParams extends Data
      * @param string $id Example: 00000000-1111-4222-8333-444455556666
      */
     public function __construct(
-        #[FromRouteParameter('id')]
         public readonly string $id,
-        #[FromRouteParameter('tagId')]
         public readonly int $tagId,
         public readonly int|Optional $page = new Optional(),
         public readonly int|Optional $limit = new Optional(),
@@ -1372,13 +1438,31 @@ final class ApiTestDogsTagsPatchQueryParams extends Data
      */
     public static function prepareForPipeline(array $properties): array
     {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['id', 'tagId'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
         // `?page=`, an empty value, is a parameter not sent.
         if (($properties['page'] ?? null) === '') {
             $properties = array_diff_key($properties, ['page' => true]);
         }
+        if (array_key_exists('page', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['page'] = is_string($properties['page']) ? (filter_var($properties['page'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['page']) : $properties['page'];
+        }
         // `?limit=`, an empty value, is a parameter not sent.
         if (($properties['limit'] ?? null) === '') {
             $properties = array_diff_key($properties, ['limit' => true]);
+        }
+        if (array_key_exists('limit', $properties)) {
+            // The int it spells, for the interpreter's bounds; anything else stays, for the rules to refuse.
+            $properties['limit'] = is_string($properties['limit']) ? (filter_var($properties['limit'], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $properties['limit']) : $properties['limit'];
         }
 
         return $properties;
@@ -1441,7 +1525,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 
 /**
@@ -1467,9 +1553,31 @@ final class ApiTestFileDeleteQueryParams extends Data
      * @param string $id Example: 00000000-1111-4222-8333-444455556666
      */
     public function __construct(
-        #[FromRouteParameter('id')]
         public readonly string $id,
     ) {
+    }
+
+    /**
+     * The query and path parameters as the document serializes them, read before laravel-data validates
+     * or hydrates anything: `?ids=1,2` for an `explode: false` list, `?active=true` for a boolean,
+     * `?levels[]=2` for a list of ints. Its own pipeline hands everything over as strings.
+     *
+     * @param array<array-key, mixed> $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['id'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
+        return $properties;
     }
 
     /**
@@ -1520,7 +1628,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 
 /**
@@ -1546,9 +1656,31 @@ final class ApiTestFilePatchQueryParams extends Data
      * @param string $id Example: 00000000-1111-4222-8333-444455556666
      */
     public function __construct(
-        #[FromRouteParameter('id')]
         public readonly string $id,
     ) {
+    }
+
+    /**
+     * The query and path parameters as the document serializes them, read before laravel-data validates
+     * or hydrates anything: `?ids=1,2` for an `explode: false` list, `?active=true` for a boolean,
+     * `?levels[]=2` for a list of ints. Its own pipeline hands everything over as strings.
+     *
+     * @param array<array-key, mixed> $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['id'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
+        return $properties;
     }
 
     /**
@@ -2382,6 +2514,7 @@ use function filter_var;
 use function is_array;
 use function is_numeric;
 use function is_string;
+use function strtolower;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -2470,9 +2603,10 @@ final class ApiTestLegacyPostQueryParams extends Data
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,
@@ -3481,7 +3615,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Data;
 
 /**
@@ -3508,11 +3644,32 @@ final class ApiTestSerializationByMatrixIdsLabelIdsGetQueryParams extends Data
      * @param array<string> $labelIds
      */
     public function __construct(
-        #[FromRouteParameter('matrixIds')]
         public readonly array $matrixIds,
-        #[FromRouteParameter('labelIds')]
         public readonly array $labelIds,
     ) {
+    }
+
+    /**
+     * The query and path parameters as the document serializes them, read before laravel-data validates
+     * or hydrates anything: `?ids=1,2` for an `explode: false` list, `?active=true` for a boolean,
+     * `?levels[]=2` for a list of ints. Its own pipeline hands everything over as strings.
+     *
+     * @param array<array-key, mixed> $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['matrixIds', 'labelIds'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
+        return $properties;
     }
 
     /**
@@ -3597,6 +3754,7 @@ use function is_string;
 use function json_decode;
 use function property_exists;
 use function sprintf;
+use function strtolower;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -3728,9 +3886,10 @@ final class ApiTestSerializationGetQueryParams extends Data
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,
@@ -3801,7 +3960,7 @@ final class ApiTestSerializationGetQueryParams extends Data
                 'nested' => self::withOpenApiBlankStrings(['sometimes', 'array']),
                 'nested.*' => self::withOpenApiBlankStrings(['string']),
                 'flag' => self::withOpenApiBlankStrings(['sometimes', 'boolean']),
-                'strict' => self::withOpenApiBlankStrings(['sometimes', 'string']),
+                'strict' => self::withOpenApiBlankStrings(['sometimes', 'filled', 'string']),
                 'raw' => self::withOpenApiBlankStrings(['sometimes', 'string']),
                 'X-Codes' => self::withOpenApiBlankStrings(['sometimes', 'list']),
                 'X-Codes.*' => self::withOpenApiBlankStrings(['string']),
@@ -3866,7 +4025,7 @@ final class ApiTestSerializationGetQueryParams extends Data
                     $prefix . '.nested' => self::withOpenApiBlankStrings(['array']),
                     $prefix . '.nested.*' => self::withOpenApiBlankStrings(['string']),
                     $prefix . '.flag' => self::withOpenApiBlankStrings(['boolean']),
-                    $prefix . '.strict' => self::withOpenApiBlankStrings(['string']),
+                    $prefix . '.strict' => self::withOpenApiBlankStrings(['filled', 'string']),
                     $prefix . '.raw' => self::withOpenApiBlankStrings(['string']),
                     $prefix . '.X-Codes' => self::withOpenApiBlankStrings(['list']),
                     $prefix . '.X-Codes.*' => self::withOpenApiBlankStrings(['string']),
@@ -4165,7 +4324,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Attributes\MapName;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
@@ -4196,12 +4357,34 @@ final class ApiTestTenantsDeleteQueryParams extends Data
     use OpenApiLaravelDataWireFormat;
 
     public function __construct(
-        #[FromRouteParameter('tenant')]
         public readonly int $tenant,
         public readonly string|Optional $region = new Optional(),
         #[MapName('tenant')]
         public readonly string|Optional $tenantQuery = new Optional(),
     ) {
+    }
+
+    /**
+     * The query and path parameters as the document serializes them, read before laravel-data validates
+     * or hydrates anything: `?ids=1,2` for an `explode: false` list, `?active=true` for a boolean,
+     * `?levels[]=2` for a list of ints. Its own pipeline hands everything over as strings.
+     *
+     * @param array<array-key, mixed> $properties
+     * @return array<array-key, mixed>
+     */
+    public static function prepareForPipeline(array $properties): array
+    {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['tenant'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
+        return $properties;
     }
 
     /**
@@ -4257,7 +4440,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
-use Spatie\LaravelData\Attributes\FromRouteParameter;
+use Illuminate\Container\Container;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Spatie\LaravelData\Attributes\MapName;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\Optional;
@@ -4270,6 +4455,7 @@ use function filter_var;
 use function is_array;
 use function is_numeric;
 use function is_string;
+use function strtolower;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -4297,7 +4483,6 @@ final class ApiTestTenantsGetQueryParams extends Data
     use OpenApiLaravelDataWireFormat;
 
     public function __construct(
-        #[FromRouteParameter('tenant')]
         public readonly int $tenant,
         public readonly int|Optional $region = new Optional(),
         #[MapName('tenant')]
@@ -4316,6 +4501,16 @@ final class ApiTestTenantsGetQueryParams extends Data
      */
     public static function prepareForPipeline(array $properties): array
     {
+        // The path parameters, off the route of the request being read: `$request->all()` has none.
+        $container = Container::getInstance();
+        $request = $container->bound('request') ? $container->make('request') : null;
+        $route = $request instanceof Request ? $request->route() : null;
+        foreach ($route instanceof Route ? ['tenant'] : [] as $name) {
+            if ($route->hasParameter($name)) {
+                $properties[$name] = $route->originalParameter($name);
+            }
+        }
+
         // `?region=`, an empty value, is a parameter not sent.
         if (($properties['region'] ?? null) === '') {
             $properties = array_diff_key($properties, ['region' => true]);
@@ -4365,9 +4560,10 @@ final class ApiTestTenantsGetQueryParams extends Data
         return match ($kind) {
             'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE) ?? $value,
             'float' => is_numeric($value) ? $value + 0 : $value,
-            'bool' => match ($value) {
-                'true', '1' => true,
-                'false', '0' => false,
+            // As runtime reads a boolean parameter: `yes`/`on` true, `no`/`off` and the empty value false.
+            'bool' => match (strtolower($value)) {
+                'true', '1', 'yes', 'on' => true,
+                'false', '0', 'no', 'off', '' => false,
                 default => $value,
             },
             default => $value,

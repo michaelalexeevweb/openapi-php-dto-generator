@@ -251,7 +251,7 @@ the payload is before any generated code runs:
 
 | | runtime | symfony | laravel | laravel-data | yii3 |
 |---|:--:|:--:|:--:|:--:|:--:|
-| parameter sources — `path` / `query` / `header` / `cookie` | ✅ | ➖ query; path via `--symfony-path-params` | ➖ query, path, header, cookie via the FormRequest | ➖ query; path via `#[FromRouteParameter]` | ➖ body, query, path only |
+| parameter sources — `path` / `query` / `header` / `cookie` | ✅ | ➖ query; path via `--symfony-path-params` | ➖ query, path, header, cookie via the FormRequest | ➖ query; path off the route | ➖ body, query, path only |
 | `style` / `explode` / `allowReserved` / `allowEmptyValue` | ✅ | ➖ a query list's `style` / `explode`; not a repeated key | ➖ form, pipe, space delimiters for query and path | ➖ form, pipe, space delimiters for query | ❌ |
 | multipart `encoding` | ✅ | ❌ | ❌ | ❌ | ❌ |
 

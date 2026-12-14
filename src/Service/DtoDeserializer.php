@@ -1257,7 +1257,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $formData = [];
             $readsUploadedFiles = false;
         }
-        $queryData = self::withoutEmptyOptionalQueryValues(queryData: $queryData, params: $classMeta['params']);
+        $queryData = $this->withoutEmptyOptionalQueryValues(queryData: $queryData, params: $classMeta['params']);
 
         if (!$classMeta['hasConstructor']) {
             throw new RuntimeException(
@@ -1466,6 +1466,19 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 }
             }
 
+            // A cookie list in the default `form` style sent with no value is the empty list, as `?ids=` is
+            // in a query (RFC 6570): it was refused as no list at all, where laravel read it as `[]` (5.3.3).
+            if (
+                $rawWasProvided
+                && $rawSource === 'cookie'
+                && $rawValue === ''
+                && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
+                && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
+                && !$paramMeta['allowsAssociativeArray']
+            ) {
+                $rawValue = [];
+            }
+
             // OpenAPI's DEFAULT array serialization is `style: form, explode: true` — the key
             // REPEATED: `?ids=1&ids=2` in a query string, `tags=a&tags=b` in a form body. PHP does
             // not keep the repeats. `$_GET` and `$_POST` — and Symfony's `$request->query` and
@@ -1490,6 +1503,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
             // A single occurrence still yields a one-element list, which is what the style means;
             // a valueless `?ids=` yields the empty array, matching what the delimiter branch does
             // with `''`.
+            // The value as sent, before a list reads `?ids=` as `[]`: `allowEmptyValue: false` judges that one.
+            $sentEmpty = $rawWasProvided && $rawValue === '';
             if (
                 $request !== null
                 && $rawWasProvided
@@ -1542,9 +1557,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 // missing entry means the spec is silent — those keep the historical behaviour of
                 // casting the empty string (e.g. `?verified=` -> false for a bool).
                 if (
-                    $rawWasProvided
+                    $sentEmpty
                     && $rawSource === 'query'
-                    && $rawValue === ''
                     && $paramMeta['allowEmptyValue'] === false
                 ) {
                     $errors[] = sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
@@ -1855,15 +1869,16 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
     /**
      * The query without the empty values (`?tint=`) of the optional parameters the empty text is no value of —
-     * an enum, a number, a boolean, a date: such a parameter is not sent, as a form's empty filter means.
-     * 5.3.1 and before refused `?tint=` for an enum. A string keeps `""`, a list reads `?ids=` as `[]`, and
+     * an enum, a number, a boolean, a date, a string whose schema refuses `""`: such a parameter is not sent,
+     * as a form's empty filter means (`DtoParts::emptyQueryValueIsNotSent()` for the framework modes). 5.3.1
+     * and before refused `?tint=` for an enum. A string `""` is valid for keeps it, a list reads `?ids=` as `[]`, and
      * `allowEmptyValue`, where stated, decides instead: `false` refuses the empty value, `true` keeps it as a value.
      *
      * @param array<array-key, mixed> $queryData
      * @param list<array<string, mixed>> $params
      * @return array<array-key, mixed>
      */
-    private static function withoutEmptyOptionalQueryValues(array $queryData, array $params): array
+    private function withoutEmptyOptionalQueryValues(array $queryData, array $params): array
     {
         if (!in_array('', $queryData, true)) {
             return $queryData;
@@ -1873,16 +1888,23 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $name = $param['requestFieldName'] ?? null;
             $typeNames = is_array($param['typeNames'] ?? null) ? $param['typeNames'] : [];
             if (
-                (is_string($name) || is_int($name))
-                && ($queryData[$name] ?? null) === ''
-                && in_array($param['sourceConstraint'] ?? null, [null, 'query'], true)
-                && ($param['isRequired'] ?? true) === false
-                && ($param['allowEmptyValue'] ?? null) === null
-                && $typeNames !== []
-                && array_intersect($typeNames, ['string', 'mixed', 'array', 'iterable']) === []
+                !(is_string($name) || is_int($name))
+                || ($queryData[$name] ?? null) !== ''
+                || !in_array($param['sourceConstraint'] ?? null, [null, 'query'], true)
+                || ($param['isRequired'] ?? true) !== false
+                || ($param['allowEmptyValue'] ?? null) !== null
+                || $typeNames === []
+                || array_intersect($typeNames, ['mixed', 'array', 'iterable']) !== []
             ) {
-                $notSent[$name] = true;
+                continue;
             }
+            // A string the empty text is a value of keeps it; one its `format`, `pattern` or `minLength`
+            // refuses `""` by — a uuid filter — is not sent (5.3.3).
+            $constraints = is_array($param['fieldConstraints'] ?? null) ? $param['fieldConstraints'] : [];
+            if (in_array('string', $typeNames, true) && $this->constraintValidator->readingScalarsFromStrings()->validate('value', '', $constraints) === []) {
+                continue;
+            }
+            $notSent[$name] = true;
         }
         if ($notSent === []) {
             return $queryData;

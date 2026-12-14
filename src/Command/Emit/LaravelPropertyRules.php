@@ -212,6 +212,10 @@ final class LaravelPropertyRules
         // that the client send a server-owned field, so it is `sometimes` like any optional key.
         $rules = [$this->unions->propertyIsRequiredOnInput($property) ? "'present'" : "'sometimes'"];
         $consumed = ['required'];
+        // `allowEmptyValue: false`: `?q=` is a mistake, refused as runtime refuses it — a string took it (5.3.3).
+        if (($property['inQuery'] ?? false) === true && ($property['allowEmptyValue'] ?? null) === false) {
+            $rules[] = "'filled'";
+        }
 
         // ONLY when the schema says so. Optional is not nullable: `sometimes` already covers the
         // absent key, while a key that IS there carrying `null` is a value the schema never allowed.

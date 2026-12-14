@@ -3,6 +3,36 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.3 — 2026-12-14
+
+- empty filter with a `default`, a `format`: not sent
+- parameters soak: every mode against runtime
+- query, path, header, cookie: 9 readings aligned
+
+**Empty filters, all of them.** 5.3.2 read `?tint=` as a parameter not sent for an enum, a number, a boolean
+or a date — but not where the parameter had a `default` and a description (symfony read the property's
+docblock type before its setter's) and not for a string whose schema refuses `""`: a `uuid` filter, a
+`pattern`, a `minLength`. Both are not sent now, and a defaulted one takes its default.
+
+**A soak of the parameters.** `ParameterSoakTest` (run on 100 000 documents, 1.6 million requests, before
+this release) generates random query, path, header and cookie
+parameters — numbers with bounds, booleans, enums, dates, formats, patterns, lists in their `style`,
+`default`, `description`, `allowEmptyValue` — and random values for them, and every mode must read them as
+runtime does but where README.support-matrix documents its framework. What it found, fixed here:
+
+- symfony: a required query or path parameter with a `default` was refused when absent — the default
+  wins, as in every mode (a request body still demands it, README.symfony); a nullable query value took `?x=` and an invalid boolean as null, past
+  `allowEmptyValue: false` and a required parameter; `allowEmptyValue: false` refused `?flag=0`;
+- laravel, laravel-data: a boolean `yes`/`on`/`no`/`off`, and an empty required one, read as runtime reads
+  them; a query number the interpreter judges (`maximum`, `exclusiveMinimum`, `multipleOf`) passed every
+  bound as a string; `allowEmptyValue: false` let a string's and a list's empty value through;
+- laravel-data: a path parameter came in after `prepareForPipeline()`, unread: a boolean, a list and a
+  bounded number in the path were refused or let through — it is read off the route there now;
+- yii3: a boolean `yes`/`on`/`no`/`off` read as runtime reads it; `allowEmptyValue: false` let a string's
+  empty value through;
+- runtime: `allowEmptyValue: false` let an exploded list's `?ids=` through as `[]`; a cookie list sent
+  empty was refused where it is the empty list.
+
 ## 5.3.2 — 2026-12-14
 
 - an empty optional query value is not sent

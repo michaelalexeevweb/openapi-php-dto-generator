@@ -122,7 +122,15 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {# Declared in schema order, not promoted: once a class carries an #[Ignore], Symfony's serializer
    writes keys in property DECLARATION order, and promoted properties sat after every optional one. #}
 {% for param in params %}
-{% if param.docType is not null or param.docDescription is not null %}
+{% if param.emptyQueryIsAbsent or param.queryScalarDoc %}
+{# The serializer reads a property's `@var` before its setter or constructor, and their type is the one
+   that says how `?{{ param.name }}=` reads: the description alone, no type tag. #}
+{% if param.docDescription is not null %}
+    /**
+     * {{ param.docDescription|php_doc }}
+     */
+{% endif %}
+{% elseif param.docType is not null or param.docDescription is not null %}
     /**
      * @var {{ param.docType ?? param.declaredType }}{{ param.docDescription is not null ? ' ' ~ (param.docDescription|php_doc) : '' }}
      */
@@ -223,7 +231,7 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     {
 {% if param.emptyQueryIsAbsent %}
         // `?{{ param.name }}=`, an empty value, is a parameter not sent.
-        if (${{ param.name }} === null) {
+        if (${{ param.name }} === null{% if param.declaredType|trim('?', 'left') == 'string' %} || ${{ param.name }} === ''{% endif %}) {
             return;
         }
 {% endif %}

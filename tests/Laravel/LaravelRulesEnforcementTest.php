@@ -659,7 +659,9 @@ final class LaravelRulesEnforcementTest extends TestCase
         $this->assertTrue($dto->getActive());
         $this->assertFalse(call_user_func([$dtoClass, 'fromValidated'], $validate('/api/widgets?active=false')->validated())->getActive());
 
-        $failed = array_keys($validate('/api/widgets?ids=1,x&active=yes')->errors()->toArray());
+        // `yes` reads as true, as runtime reads it (5.3.3); `maybe` is no boolean.
+        $this->assertTrue(call_user_func([$dtoClass, 'fromValidated'], $validate('/api/widgets?active=yes')->validated())->getActive());
+        $failed = array_keys($validate('/api/widgets?ids=1,x&active=maybe')->errors()->toArray());
         sort($failed);
         $this->assertSame(['active', 'ids.1'], $failed);
     }

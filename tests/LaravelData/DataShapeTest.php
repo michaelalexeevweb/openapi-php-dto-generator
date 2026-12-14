@@ -324,7 +324,8 @@ final class DataShapeTest extends TestCase
         $this->assertFalse($build('active=false')->active);
 
         try {
-            $build('ids=1,x&active=yes');
+            // `yes` reads as true, as runtime reads it (5.3.3); `maybe` is no boolean.
+            $build('ids=1,x&active=maybe');
             $this->fail('A value its type cannot hold was accepted.');
         } catch (ValidationException $exception) {
             $failed = array_keys($exception->errors());

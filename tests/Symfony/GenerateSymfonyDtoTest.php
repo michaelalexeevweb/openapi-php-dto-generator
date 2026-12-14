@@ -1100,7 +1100,10 @@ final class GenerateSymfonyDtoTest extends TestCase
 
         // `deprecated`/`description` on a Parameter Object (not on its schema) travel too.
         $params = (string)file_get_contents($this->outputDirectory . '/LegacyGetQueryParams.php');
-        $this->assertStringContainsString(' * @var ?string Deprecated. Old filter', $params);
+        // A query scalar's docblock is its description alone (5.3.3): the serializer read its `@var` before the
+        // setter's type, which says how `?old=` reads.
+        $this->assertStringContainsString(' * Deprecated. Old filter', $params);
+        $this->assertStringNotContainsString('@var ?string Deprecated. Old filter', $params);
     }
 
     public function testWebhookPayloadGetsAttributeDecoratedDto(): void

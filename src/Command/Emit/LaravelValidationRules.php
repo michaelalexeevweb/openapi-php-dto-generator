@@ -295,18 +295,20 @@ final class LaravelValidationRules
             // `?tint=` — the empty value of an optional query parameter the empty text is no value of (an
             // enum, a number, a boolean, a date) — is a parameter not sent (5.3.2), as in every mode.
             // Only where `allowEmptyValue` is not stated: `false` refuses it, `true` keeps it as a value.
-            if (
-                $location === 'query'
-                && $property['required'] === false
-                && ($property['allowEmptyValue'] ?? null) === null
-                && !in_array($type, ['string', 'mixed', 'array'], true)
-                && !str_starts_with($type, 'array')
-            ) {
+            if (DtoParts::emptyQueryValueIsNotSent($property)) {
                 $reads[] = ['wireName' => $property['openApiName'], 'list' => false, 'delimiter' => null, 'kind' => 'absentWhenEmpty'];
             }
             if (preg_match('/^array<\??([A-Za-z_\\\][\w\\\]*)(?:\|null)?>$/', $type, $itemMatch) !== 1) {
                 if ($type === 'bool') {
-                    $reads[] = ['wireName' => $property['openApiName'], 'list' => false, 'delimiter' => null, 'kind' => 'bool'];
+                    $reads[] = ['wireName' => $property['openApiName'], 'list' => false, 'delimiter' => null, 'kind' => 'bool', 'keepEmpty' => ($property['allowEmptyValue'] ?? null) === false];
+                }
+                // A number as the number it spells: the interpreter judges `maximum`, `exclusiveMinimum` and
+                // `multipleOf` of a number, and `"11"` passed them all as a string (5.3.3). One it does not
+                // spell stays the string, for the rules to refuse.
+                $constraints = is_array($property['constraints'] ?? null) ? $property['constraints'] : [];
+                $bounded = array_intersect_key($constraints, array_flip(['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'])) !== [];
+                if ($bounded && in_array($type, ['int', 'float'], true)) {
+                    $reads[] = ['wireName' => $property['openApiName'], 'list' => false, 'delimiter' => null, 'kind' => $type];
                 }
                 continue;
             }
@@ -336,7 +338,8 @@ final class LaravelValidationRules
                 continue;
             }
 
-            $reads[] = ['wireName' => $property['openApiName'], 'list' => true, 'delimiter' => $delimiter, 'kind' => $kind];
+            // `allowEmptyValue: false`: `?ids=` stays the empty value, for the rules to refuse — read as `[]`, it passed.
+            $reads[] = ['wireName' => $property['openApiName'], 'list' => true, 'delimiter' => $delimiter, 'kind' => $kind, 'keepEmpty' => ($property['allowEmptyValue'] ?? null) === false];
         }
 
         return $reads;

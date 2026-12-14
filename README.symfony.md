@@ -91,8 +91,9 @@ response that leaves a key out](#a-response-that-leaves-a-key-out)). A class who
 required is built with `new`.
 
 A required property with a schema `default` may be left out of `create()`, which fills the default.
-The constructor still demands it: that is what the serializer calls, so a request that omits the
-field is refused as before. The generator warns about such a property: `required` and `default`
+The constructor still demands it: that is what the serializer calls, so a request body that omits the
+field is refused as before. A query or path parameter is not (5.3.3): its class is built by the serializer
+alone, and the default wins, as in every other mode. The generator warns about such a property: `required` and `default`
 contradict each other.
 
 ```php

@@ -1,4 +1,4 @@
-# yii3 mode — 15 files, 9520 lines
+# yii3 mode — 15 files, 9538 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -5911,7 +5911,10 @@ use stdClass;
 
 use function abs;
 use function array_is_list;
+use function array_key_exists;
 use function array_map;
+use function constant;
+use function defined;
 use function explode;
 use function in_array;
 use function is_array;
@@ -5934,6 +5937,7 @@ use function str_split;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strtolower;
 use function substr;
 
 /**
@@ -5969,9 +5973,14 @@ trait OpenApiYii3WireFormat
     public function hasProperty(string $property): bool
     {
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+        if (!property_exists($this, $name) || !new ReflectionProperty($this, $name)->isInitialized($this)) {
+            return false;
+        }
 
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
+        // `?id=` for a string whose schema refuses `""` is a parameter not sent (`OPENAPI_EMPTY_NOT_SENT`).
+        return !(defined(self::class . '::OPENAPI_EMPTY_NOT_SENT')
+            && array_key_exists($name, constant(self::class . '::OPENAPI_EMPTY_NOT_SENT'))
+            && $this->{$name} === '');
     }
 
     public function getPropertyValue(string $property): mixed
@@ -6020,11 +6029,11 @@ trait OpenApiYii3WireFormat
         }
 
         return match ($read) {
-            'bool' => match ($value) { 'true', '1' => true, 'false', '0' => false, default => $value },
+            'bool' => match (is_string($value) ? strtolower($value) : $value) { 'true', '1', 'yes', 'on' => true, 'false', '0', 'no', 'off' => false, default => $value },
             'int' => is_float($value) && abs($value) < 9.2E+18 ? (int)$value : $value,
             'intItems' => array_map(static fn(mixed $item): mixed => is_string($item) && preg_match('/^-?\d+$/D', $item) === 1 && is_int($item + 0) ? $item + 0 : $item, $value),
             'floatItems' => array_map(static fn(mixed $item): mixed => is_string($item) && is_numeric($item) ? (float)$item : $item, $value),
-            'boolItems' => array_map(static fn(mixed $item): mixed => match ($item) { 'true', '1' => true, 'false', '0' => false, default => $item }, $value),
+            'boolItems' => array_map(static fn(mixed $item): mixed => match (is_string($item) ? strtolower($item) : $item) { 'true', '1', 'yes', 'on' => true, 'false', '0', 'no', 'off' => false, default => $item }, $value),
             'data' => $value instanceof DataSetInterface ? $value->getData() : $value,
             'dataItems' => array_map(static fn(mixed $item): mixed => $item instanceof DataSetInterface ? $item->getData() : $item, $value),
         };
@@ -8870,7 +8879,10 @@ use stdClass;
 
 use function abs;
 use function array_is_list;
+use function array_key_exists;
 use function array_map;
+use function constant;
+use function defined;
 use function explode;
 use function in_array;
 use function is_array;
@@ -8893,6 +8905,7 @@ use function str_split;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strtolower;
 use function substr;
 
 /**
@@ -8928,9 +8941,14 @@ trait OpenApiYii3WireFormat
     public function hasProperty(string $property): bool
     {
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
+        if (!property_exists($this, $name) || !new ReflectionProperty($this, $name)->isInitialized($this)) {
+            return false;
+        }
 
-        return property_exists($this, $name)
-            && new ReflectionProperty($this, $name)->isInitialized($this);
+        // `?id=` for a string whose schema refuses `""` is a parameter not sent (`OPENAPI_EMPTY_NOT_SENT`).
+        return !(defined(self::class . '::OPENAPI_EMPTY_NOT_SENT')
+            && array_key_exists($name, constant(self::class . '::OPENAPI_EMPTY_NOT_SENT'))
+            && $this->{$name} === '');
     }
 
     public function getPropertyValue(string $property): mixed
@@ -8979,11 +8997,11 @@ trait OpenApiYii3WireFormat
         }
 
         return match ($read) {
-            'bool' => match ($value) { 'true', '1' => true, 'false', '0' => false, default => $value },
+            'bool' => match (is_string($value) ? strtolower($value) : $value) { 'true', '1', 'yes', 'on' => true, 'false', '0', 'no', 'off' => false, default => $value },
             'int' => is_float($value) && abs($value) < 9.2E+18 ? (int)$value : $value,
             'intItems' => array_map(static fn(mixed $item): mixed => is_string($item) && preg_match('/^-?\d+$/D', $item) === 1 && is_int($item + 0) ? $item + 0 : $item, $value),
             'floatItems' => array_map(static fn(mixed $item): mixed => is_string($item) && is_numeric($item) ? (float)$item : $item, $value),
-            'boolItems' => array_map(static fn(mixed $item): mixed => match ($item) { 'true', '1' => true, 'false', '0' => false, default => $item }, $value),
+            'boolItems' => array_map(static fn(mixed $item): mixed => match (is_string($item) ? strtolower($item) : $item) { 'true', '1', 'yes', 'on' => true, 'false', '0', 'no', 'off' => false, default => $item }, $value),
             'data' => $value instanceof DataSetInterface ? $value->getData() : $value,
             'dataItems' => array_map(static fn(mixed $item): mixed => $item instanceof DataSetInterface ? $item->getData() : $item, $value),
         };

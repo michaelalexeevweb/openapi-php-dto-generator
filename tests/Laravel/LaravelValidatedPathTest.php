@@ -434,7 +434,7 @@ final class LaravelValidatedPathTest extends TestCase
             actual: call_user_func([$dtoClass, 'fromValidated'], $validator->validated())->toArray(),
         );
 
-        $failed = array_keys($validate('/api/shapes/true', ['HTTP_X_FLAG' => 'maybe', 'HTTP_X_IDS' => '1,x', 'HTTP_X_RATIO' => 'many'], ['crisp' => 'yes'])->errors()->toArray());
+        $failed = array_keys($validate('/api/shapes/true', ['HTTP_X_FLAG' => 'maybe', 'HTTP_X_IDS' => '1,x', 'HTTP_X_RATIO' => 'many'], ['crisp' => 'maybe'])->errors()->toArray());
         sort($failed);
         $this->assertSame(['X-Flag', 'X-Ids.1', 'X-Ratio', 'crisp'], $failed);
     }
