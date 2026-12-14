@@ -1,4 +1,10 @@
 {% for read in parameterReads %}
+{% if read.kind == 'absentWhenEmpty' %}
+        // `?{{ read.wireName }}=`, an empty value, is a parameter not sent.
+        if (({{ '$' ~ parameterVariable }}['{{ read.wireName|php_string }}'] ?? null) === '') {
+            ${{ parameterVariable }} = array_diff_key(${{ parameterVariable }}, ['{{ read.wireName|php_string }}' => true]);
+        }
+{% else %}
         if (array_key_exists('{{ read.wireName|php_string }}', ${{ parameterVariable }})) {
 {% if read.list %}
             ${{ parameterVariable }}['{{ read.wireName|php_string }}'] = self::openApiParameterList(${{ parameterVariable }}['{{ read.wireName|php_string }}'], {% if read.delimiter is null %}null{% else %}'{{ read.delimiter|php_string }}'{% endif %}, '{{ read.kind|php_string }}');
@@ -6,10 +12,12 @@
             ${{ parameterVariable }}['{{ read.wireName|php_string }}'] = self::openApiParameterValue(${{ parameterVariable }}['{{ read.wireName|php_string }}'], '{{ read.kind|php_string }}');
 {% endif %}
         }
+{% endif %}
 {% endfor %}
 
         return ${{ parameterVariable }};
     }
+{% if parameterReads|filter(read => read.kind != 'absentWhenEmpty') is not empty %}
 
     /**
      * A list parameter as its `style` sends it: joined by the delimiter — `?ids=1,2` — or, for `form`
@@ -53,3 +61,4 @@
             default => $value,
         };
     }
+{% endif %}

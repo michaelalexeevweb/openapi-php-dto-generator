@@ -1,4 +1,4 @@
-# laravel mode — 132 files, 28647 lines
+# laravel mode — 132 files, 28770 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -1416,6 +1416,7 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_diff_key;
 use function array_keys;
 use function array_unique;
 use function array_values;
@@ -1486,6 +1487,29 @@ final class ApiTestCatsActionsGetQueryParams implements JsonSerializable
         if ($limit !== null) {
             $this->providedOpenApiKeys[] = 'limit';
         }
+    }
+
+    /**
+     * The query, path, header and cookie parameters as the document serializes them: `?ids=1,2` for an
+     * `explode: false` list, `?active=true` for a boolean, `?levels[]=2` for a list of ints. Laravel
+     * hands them over as strings, and its `boolean` and `list` rules refuse those spellings. The
+     * FormRequest calls this on the data it validates; validating without it, call it first.
+     *
+     * @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public static function normalizeOpenApiParameters(array $input): array
+    {
+        // `?page=`, an empty value, is a parameter not sent.
+        if (($input['page'] ?? null) === '') {
+            $input = array_diff_key($input, ['page' => true]);
+        }
+        // `?limit=`, an empty value, is a parameter not sent.
+        if (($input['limit'] ?? null) === '') {
+            $input = array_diff_key($input, ['limit' => true]);
+        }
+
+        return $input;
     }
 
     /**
@@ -1685,6 +1709,8 @@ final class ApiTestCatsActionsGetQueryParamsFormRequest extends FormRequest
      * Laravel validates the query string and the body; a path, header or cookie parameter lives
      * elsewhere and is added here, under its OpenAPI name. A path parameter is taken as it appeared in
      * the URL — `originalParameter()` — so route model binding cannot hand the rules a model instead.
+     * The parameters are then read as the document serializes them — `?ids=1,2`, `?active=true` —
+     * which the rules alone refuse.
      *
      * @return array<string, mixed>
      */
@@ -1700,7 +1726,7 @@ final class ApiTestCatsActionsGetQueryParamsFormRequest extends FormRequest
             $data['actionId'] = $value;
         }
 
-        return $data;
+        return ApiTestCatsActionsGetQueryParams::normalizeOpenApiParameters($data);
     }
 
     /**
@@ -1728,6 +1754,7 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_diff_key;
 use function array_keys;
 use function array_unique;
 use function array_values;
@@ -1798,6 +1825,29 @@ final class ApiTestCatsActionsPostQueryParams implements JsonSerializable
         if ($limit !== null) {
             $this->providedOpenApiKeys[] = 'limit';
         }
+    }
+
+    /**
+     * The query, path, header and cookie parameters as the document serializes them: `?ids=1,2` for an
+     * `explode: false` list, `?active=true` for a boolean, `?levels[]=2` for a list of ints. Laravel
+     * hands them over as strings, and its `boolean` and `list` rules refuse those spellings. The
+     * FormRequest calls this on the data it validates; validating without it, call it first.
+     *
+     * @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public static function normalizeOpenApiParameters(array $input): array
+    {
+        // `?page=`, an empty value, is a parameter not sent.
+        if (($input['page'] ?? null) === '') {
+            $input = array_diff_key($input, ['page' => true]);
+        }
+        // `?limit=`, an empty value, is a parameter not sent.
+        if (($input['limit'] ?? null) === '') {
+            $input = array_diff_key($input, ['limit' => true]);
+        }
+
+        return $input;
     }
 
     /**
@@ -1997,6 +2047,8 @@ final class ApiTestCatsActionsPostQueryParamsFormRequest extends FormRequest
      * Laravel validates the query string and the body; a path, header or cookie parameter lives
      * elsewhere and is added here, under its OpenAPI name. A path parameter is taken as it appeared in
      * the URL — `originalParameter()` — so route model binding cannot hand the rules a model instead.
+     * The parameters are then read as the document serializes them — `?ids=1,2`, `?active=true` —
+     * which the rules alone refuse.
      *
      * @return array<string, mixed>
      */
@@ -2012,7 +2064,7 @@ final class ApiTestCatsActionsPostQueryParamsFormRequest extends FormRequest
             $data['actionId'] = $value;
         }
 
-        return $data;
+        return ApiTestCatsActionsPostQueryParams::normalizeOpenApiParameters($data);
     }
 
     /**
@@ -2040,6 +2092,7 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_diff_key;
 use function array_keys;
 use function array_unique;
 use function array_values;
@@ -2110,6 +2163,29 @@ final class ApiTestDogsTagsGetQueryParams implements JsonSerializable
         if ($limit !== null) {
             $this->providedOpenApiKeys[] = 'limit';
         }
+    }
+
+    /**
+     * The query, path, header and cookie parameters as the document serializes them: `?ids=1,2` for an
+     * `explode: false` list, `?active=true` for a boolean, `?levels[]=2` for a list of ints. Laravel
+     * hands them over as strings, and its `boolean` and `list` rules refuse those spellings. The
+     * FormRequest calls this on the data it validates; validating without it, call it first.
+     *
+     * @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public static function normalizeOpenApiParameters(array $input): array
+    {
+        // `?page=`, an empty value, is a parameter not sent.
+        if (($input['page'] ?? null) === '') {
+            $input = array_diff_key($input, ['page' => true]);
+        }
+        // `?limit=`, an empty value, is a parameter not sent.
+        if (($input['limit'] ?? null) === '') {
+            $input = array_diff_key($input, ['limit' => true]);
+        }
+
+        return $input;
     }
 
     /**
@@ -2309,6 +2385,8 @@ final class ApiTestDogsTagsGetQueryParamsFormRequest extends FormRequest
      * Laravel validates the query string and the body; a path, header or cookie parameter lives
      * elsewhere and is added here, under its OpenAPI name. A path parameter is taken as it appeared in
      * the URL — `originalParameter()` — so route model binding cannot hand the rules a model instead.
+     * The parameters are then read as the document serializes them — `?ids=1,2`, `?active=true` —
+     * which the rules alone refuse.
      *
      * @return array<string, mixed>
      */
@@ -2324,7 +2402,7 @@ final class ApiTestDogsTagsGetQueryParamsFormRequest extends FormRequest
             $data['tagId'] = $value;
         }
 
-        return $data;
+        return ApiTestDogsTagsGetQueryParams::normalizeOpenApiParameters($data);
     }
 
     /**
@@ -2352,6 +2430,7 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_diff_key;
 use function array_keys;
 use function array_unique;
 use function array_values;
@@ -2422,6 +2501,29 @@ final class ApiTestDogsTagsPatchQueryParams implements JsonSerializable
         if ($limit !== null) {
             $this->providedOpenApiKeys[] = 'limit';
         }
+    }
+
+    /**
+     * The query, path, header and cookie parameters as the document serializes them: `?ids=1,2` for an
+     * `explode: false` list, `?active=true` for a boolean, `?levels[]=2` for a list of ints. Laravel
+     * hands them over as strings, and its `boolean` and `list` rules refuse those spellings. The
+     * FormRequest calls this on the data it validates; validating without it, call it first.
+     *
+     * @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public static function normalizeOpenApiParameters(array $input): array
+    {
+        // `?page=`, an empty value, is a parameter not sent.
+        if (($input['page'] ?? null) === '') {
+            $input = array_diff_key($input, ['page' => true]);
+        }
+        // `?limit=`, an empty value, is a parameter not sent.
+        if (($input['limit'] ?? null) === '') {
+            $input = array_diff_key($input, ['limit' => true]);
+        }
+
+        return $input;
     }
 
     /**
@@ -2621,6 +2723,8 @@ final class ApiTestDogsTagsPatchQueryParamsFormRequest extends FormRequest
      * Laravel validates the query string and the body; a path, header or cookie parameter lives
      * elsewhere and is added here, under its OpenAPI name. A path parameter is taken as it appeared in
      * the URL — `originalParameter()` — so route model binding cannot hand the rules a model instead.
+     * The parameters are then read as the document serializes them — `?ids=1,2`, `?active=true` —
+     * which the rules alone refuse.
      *
      * @return array<string, mixed>
      */
@@ -2636,7 +2740,7 @@ final class ApiTestDogsTagsPatchQueryParamsFormRequest extends FormRequest
             $data['tagId'] = $value;
         }
 
-        return $data;
+        return ApiTestDogsTagsPatchQueryParams::normalizeOpenApiParameters($data);
     }
 
     /**
@@ -4253,6 +4357,7 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_diff_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -4324,6 +4429,10 @@ final class ApiTestLegacyPostQueryParams implements JsonSerializable
      */
     public static function normalizeOpenApiParameters(array $input): array
     {
+        // `?legacyFlag=`, an empty value, is a parameter not sent.
+        if (($input['legacyFlag'] ?? null) === '') {
+            $input = array_diff_key($input, ['legacyFlag' => true]);
+        }
         if (array_key_exists('legacyFlag', $input)) {
             $input['legacyFlag'] = self::openApiParameterValue($input['legacyFlag'], 'bool');
         }
@@ -6471,6 +6580,7 @@ use NoDiscard;
 use stdClass;
 
 use function array_column;
+use function array_diff_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -6641,6 +6751,10 @@ final class ApiTestSerializationGetQueryParams implements JsonSerializable
         }
         if (array_key_exists('X-Codes', $input)) {
             $input['X-Codes'] = self::openApiParameterList($input['X-Codes'], ',', 'string');
+        }
+        // `?filter=`, an empty value, is a parameter not sent.
+        if (($input['filter'] ?? null) === '') {
+            $input = array_diff_key($input, ['filter' => true]);
         }
 
         return $input;
@@ -7961,6 +8075,7 @@ use Illuminate\Validation\Validator;
 use JsonSerializable;
 use NoDiscard;
 
+use function array_diff_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -8050,6 +8165,14 @@ final class ApiTestTenantsGetQueryParams implements JsonSerializable
      */
     public static function normalizeOpenApiParameters(array $input): array
     {
+        // `?region=`, an empty value, is a parameter not sent.
+        if (($input['region'] ?? null) === '') {
+            $input = array_diff_key($input, ['region' => true]);
+        }
+        // `?verbose=`, an empty value, is a parameter not sent.
+        if (($input['verbose'] ?? null) === '') {
+            $input = array_diff_key($input, ['verbose' => true]);
+        }
         if (array_key_exists('verbose', $input)) {
             $input['verbose'] = self::openApiParameterValue($input['verbose'], 'bool');
         }

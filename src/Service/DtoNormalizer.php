@@ -218,7 +218,10 @@ final class DtoNormalizer implements DtoNormalizerInterface
                     continue;
                 }
                 $normalized = $this->normalizeValue(
-                    value: $this->coerceEmptyStringToNull($value, $getterMeta, $meta),
+                    value: self::asDateOfSchema(
+                        value: $this->coerceEmptyStringToNull($value, $getterMeta, $meta),
+                        schema: is_array($schema['properties'][$propertyName] ?? null) ? $schema['properties'][$propertyName] : [],
+                    ),
                     visited: [spl_object_id($dto) => true],
                 );
                 if ($getterMeta['isMap'] && is_array($normalized)) {
@@ -264,6 +267,30 @@ final class DtoNormalizer implements DtoNormalizerInterface
         }
 
         return $label . ' ' . DtoServiceSupport::quotedName($names[$name]) . substr($rest, strlen($spelled));
+    }
+
+    /**
+     * A parameter's date as the class writes it (`toArray()`): `Y-m-d` where its schema says `format: date` —
+     * one date, or a list of them — and the full date-time otherwise. Before 5.3.2 every date was judged
+     * as a date-time here, so a parameters class holding `?since=2024-01-02` was refused by its own
+     * `format: date`.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private static function asDateOfSchema(mixed $value, array $schema): mixed
+    {
+        if ($value instanceof DateTimeInterface) {
+            return ($schema['format'] ?? null) === 'date' ? $value->format('Y-m-d') : $value;
+        }
+        $items = $schema['items'] ?? null;
+        if (!is_array($value) || !is_array($items) || ($items['format'] ?? null) !== 'date') {
+            return $value;
+        }
+
+        return array_map(
+            static fn(mixed $item): mixed => $item instanceof DateTimeInterface ? $item->format('Y-m-d') : $item,
+            $value,
+        );
     }
 
     private static function finalized(string $message): string

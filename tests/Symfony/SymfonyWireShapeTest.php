@@ -858,7 +858,7 @@ final class SymfonyWireShapeTest extends TestCase
     /**
      * Null comes in only where the schema allows it. A required nullable property still has to be
      * present — the serializer would pass null for a missing typed nullable argument — and an optional
-     * one that may not be null refuses an explicit null and an empty query value alike.
+     * one that may not be null refuses an explicit null; an empty query value is a parameter not sent.
      */
     public function testNullIsTakenOnlyWhereTheSchemaAllowsIt(): void
     {
@@ -904,14 +904,11 @@ final class SymfonyWireShapeTest extends TestCase
             }
         }
 
-        try {
-            $this->resolveQuery(\WireNull\RatingsGetQueryParams::class, '/ratings?limit=');
-            $this->fail('an empty query value must not pass as "not given"');
-        } catch (HttpException $exception) {
-            $failure = $exception->getPrevious();
-            $this->assertInstanceOf(ValidationFailedException::class, $failure);
-            $this->assertSame('limit', $failure->getViolations()->get(0)->getPropertyPath());
-        }
+        // An empty query value of an optional parameter is a parameter not sent (5.3.2), as in every mode:
+        // a form's empty filter. Not null held as a value — the parameter is simply absent.
+        $query = $this->resolveQuery(\WireNull\RatingsGetQueryParams::class, '/ratings?limit=');
+        $this->assertNull($query->getLimit());
+        $this->assertFalse($query->isLimitProvided());
     }
 
     /**

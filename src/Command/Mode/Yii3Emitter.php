@@ -242,6 +242,7 @@ final class Yii3Emitter implements ModeEmitter
         'UploadedFiles' => 'Yiisoft\Input\Http\Attribute\Parameter\UploadedFiles',
         'Validate' => 'Yiisoft\Hydrator\Validator\Attribute\Validate',
         'ValidationContext' => 'Yiisoft\Validator\ValidationContext',
+        'WhenEmpty' => 'Yiisoft\Validator\EmptyCondition\WhenEmpty',
         'WhenNull' => 'Yiisoft\Validator\EmptyCondition\WhenNull',
     ];
 
@@ -1681,9 +1682,16 @@ final class Yii3Emitter implements ModeEmitter
             if ($readsJson) {
                 $arguments[] = 'strict: true';
             }
+            // `?tint=` — the empty value of an optional query enum — is a parameter not sent (5.3.2), as in every
+            // mode: the raw rule steps aside for it, the cast to the enum fails, and the property stays
+            // uninitialised. A number or a boolean cannot follow: the hydrator casts `''` to 0 and false
+            // before any of this class runs (README.support-matrix). Only where `allowEmptyValue` is not stated.
+            $emptyIsAbsent = ($property['inQuery'] ?? false) === true
+                && !$this->unions->propertyIsRequiredOnInput($property)
+                && ($property['allowEmptyValue'] ?? null) === null;
             $attributes[] = $this->yii3RawRuleChain(
                 rules: [['rule' => 'In', 'arguments' => $arguments], ...$scalarRules],
-                skip: $skip,
+                skip: $emptyIsAbsent ? 'WhenEmpty' : $skip,
                 ruleImports: $ruleImports,
             );
         }

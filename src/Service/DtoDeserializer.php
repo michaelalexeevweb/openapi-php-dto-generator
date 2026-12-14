@@ -1257,6 +1257,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $formData = [];
             $readsUploadedFiles = false;
         }
+        $queryData = self::withoutEmptyOptionalQueryValues(queryData: $queryData, params: $classMeta['params']);
 
         if (!$classMeta['hasConstructor']) {
             throw new RuntimeException(
@@ -1850,6 +1851,50 @@ final class DtoDeserializer implements DtoDeserializerInterface
             'DTO %s declares validation rules but no wire schema (getOpenApiSchema()): it was generated before 5.0 or written by hand. Regenerate the DTOs with openapi-php-dto-generator 5.0 (see UPGRADE-5.0.md).',
             $dtoClass,
         ));
+    }
+
+    /**
+     * The query without the empty values (`?tint=`) of the optional parameters the empty text is no value of —
+     * an enum, a number, a boolean, a date: such a parameter is not sent, as a form's empty filter means.
+     * 5.3.1 and before refused `?tint=` for an enum. A string keeps `""`, a list reads `?ids=` as `[]`, and
+     * `allowEmptyValue`, where stated, decides instead: `false` refuses the empty value, `true` keeps it as a value.
+     *
+     * @param array<array-key, mixed> $queryData
+     * @param list<array<string, mixed>> $params
+     * @return array<array-key, mixed>
+     */
+    private static function withoutEmptyOptionalQueryValues(array $queryData, array $params): array
+    {
+        if (!in_array('', $queryData, true)) {
+            return $queryData;
+        }
+        $notSent = [];
+        foreach ($params as $param) {
+            $name = $param['requestFieldName'] ?? null;
+            $typeNames = is_array($param['typeNames'] ?? null) ? $param['typeNames'] : [];
+            if (
+                (is_string($name) || is_int($name))
+                && ($queryData[$name] ?? null) === ''
+                && in_array($param['sourceConstraint'] ?? null, [null, 'query'], true)
+                && ($param['isRequired'] ?? true) === false
+                && ($param['allowEmptyValue'] ?? null) === null
+                && $typeNames !== []
+                && array_intersect($typeNames, ['string', 'mixed', 'array', 'iterable']) === []
+            ) {
+                $notSent[$name] = true;
+            }
+        }
+        if ($notSent === []) {
+            return $queryData;
+        }
+        $kept = [];
+        foreach ($queryData as $key => $value) {
+            if (!array_key_exists($key, $notSent)) {
+                $kept[$key] = $value;
+            }
+        }
+
+        return $kept;
     }
 
     /**

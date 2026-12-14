@@ -3,6 +3,23 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.2 — 2026-12-14
+
+- an empty optional query value is not sent
+- runtime: a `format: date` parameter judged as a date
+
+**Empty filters.** `?tint=` — the empty value of an optional query parameter the empty text is no value of
+(an enum, a number, a boolean, a date) — is a parameter not sent, as a form's empty "all" filter means, and
+as 2.x read it. 4.0 to 5.3.1 refused it in every mode (but symfony's nullable enum). A string keeps `""`, a
+list is `[]`, and a stated `allowEmptyValue` decides as before: `false` refuses the empty value, `true` keeps it
+as a value. Two framework steps run before
+any generated code (README.support-matrix): Symfony reads an empty query boolean as `false`, and yii3 refuses
+an empty number, boolean or date rather than store the `0` its hydrator casts it to.
+
+**Dates of a parameters class.** `validateAndNormalizeToArray()` of a runtime class holding a `format: date`
+parameter judged the date as a date-time and refused it (`param "since" must match format date`). It is
+judged as the class writes it, `2024-01-02`.
+
 ## 5.3.1 — 2026-12-14
 
 - a quote in a top-level name escaped

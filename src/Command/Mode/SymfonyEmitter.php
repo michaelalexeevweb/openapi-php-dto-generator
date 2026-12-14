@@ -1691,6 +1691,20 @@ PHP;
                 $nullRefusedByCallback = true;
             }
         }
+        // `?tint=` — the empty value of an optional query parameter the empty text is no value of (an enum, a
+        // number, a boolean, a date) — is a parameter not sent (5.3.2), as in every mode. The serializer
+        // reads a query value as CSV, where an empty string is null for a nullable type: the setter takes
+        // null, and null leaves the parameter unset. Only a query class, which holds no JSON body: there
+        // `{"limit": null}` stays refused. Only where `allowEmptyValue` is not stated.
+        $emptyQueryIsAbsent = ($property['inQuery'] ?? false) === true
+            && !$required
+            && !$schemaNullable
+            && ($property['allowEmptyValue'] ?? null) === null
+            && !in_array(ltrim($phpType, '?'), ['string', 'mixed', 'array'], true)
+            && !str_starts_with(ltrim($phpType, '?'), 'array');
+        if ($emptyQueryIsAbsent) {
+            $inputType = $this->details->composePhpTypeHint($phpType, true);
+        }
         $queryReader = null;
         $inputDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $schemaNullable) : null;
         $factoryDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $required ? $declaredNullable : true) : null;
@@ -1775,6 +1789,7 @@ PHP;
             'assignedValue' => $assignedValue,
             'constructorValue' => $constructorValue,
             'setter' => 'set' . ucfirst($property['name']),
+            'emptyQueryIsAbsent' => $emptyQueryIsAbsent,
             'providedFlag' => $property['name'] . 'Provided',
             'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
             // Symfony's PropertyNormalizer writes the private property by reflection and never calls

@@ -221,6 +221,12 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% endif %}
     public function {{ param.setter }}({{ param.inputType }} ${{ param.name }}): void
     {
+{% if param.emptyQueryIsAbsent %}
+        // `?{{ param.name }}=`, an empty value, is a parameter not sent.
+        if (${{ param.name }} === null) {
+            return;
+        }
+{% endif %}
         $this->{{ param.name }} = {{ param.assignedValue|raw }};
         $this->{{ param.providedFlag }} = true;
     }

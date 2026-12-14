@@ -292,6 +292,18 @@ final class LaravelValidationRules
             }
 
             $type = ltrim($property['type'], '?');
+            // `?tint=` — the empty value of an optional query parameter the empty text is no value of (an
+            // enum, a number, a boolean, a date) — is a parameter not sent (5.3.2), as in every mode.
+            // Only where `allowEmptyValue` is not stated: `false` refuses it, `true` keeps it as a value.
+            if (
+                $location === 'query'
+                && $property['required'] === false
+                && ($property['allowEmptyValue'] ?? null) === null
+                && !in_array($type, ['string', 'mixed', 'array'], true)
+                && !str_starts_with($type, 'array')
+            ) {
+                $reads[] = ['wireName' => $property['openApiName'], 'list' => false, 'delimiter' => null, 'kind' => 'absentWhenEmpty'];
+            }
             if (preg_match('/^array<\??([A-Za-z_\\\][\w\\\]*)(?:\|null)?>$/', $type, $itemMatch) !== 1) {
                 if ($type === 'bool') {
                     $reads[] = ['wireName' => $property['openApiName'], 'list' => false, 'delimiter' => null, 'kind' => 'bool'];

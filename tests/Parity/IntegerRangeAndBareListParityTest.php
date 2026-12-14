@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Parity;
 
+use BackedEnum;
+use DateTimeInterface;
 use Illuminate\Container\Container;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Request as LaravelRequest;
@@ -39,6 +41,7 @@ use Symfony\Component\Serializer\Mapping\Loader\AttributeLoader;
 use Symfony\Component\Serializer\NameConverter\MetadataAwareNameConverter;
 use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\BackedEnumNormalizer;
+use Symfony\Component\Serializer\Normalizer\DateTimeNormalizer;
 use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
 use Symfony\Component\Serializer\Serializer;
 use Symfony\Component\Validator\Validation;
@@ -274,6 +277,42 @@ final class IntegerRangeAndBareListParityTest extends TestCase
     }
 
     /**
+     * `?tint=` — the empty value of an optional query parameter the empty text is no value of — is a parameter
+     * not sent (5.3.2), as a form's empty filter means: an enum, a number, a boolean, a date. A string keeps
+     * `""`. Before, every mode refused it, but symfony's nullable enum, which took it as null. Two framework
+     * steps run before any DTO code and keep their reading (README.support-matrix): Symfony's serializer reads
+     * an empty boolean as false, and the yii3 hydrator casts an empty number, boolean or date before the
+     * rules see it — refused there rather than stored as 0.
+     */
+    #[DataProvider('modes')]
+    public function testAnEmptyValueOfAnOptionalQueryParameterIsNotSent(string $mode): void
+    {
+        $generationMode = GenerationMode::from($mode);
+        $yii3 = $generationMode === GenerationMode::Yii3;
+        $cases = [
+            'tint=' => ['tint', null],
+            'shade=' => ['shade', null],
+            'perPage=' => ['perPage', $yii3 ? 'refused' : null],
+            'flag=' => ['flag', $yii3 ? 'refused' : ($generationMode === GenerationMode::Symfony ? false : null)],
+            'since=' => ['since', $yii3 ? 'refused' : null],
+            'note=' => ['note', ''],
+            // `allowEmptyValue: false` says the empty value is a mistake, and every mode says so.
+            'hue=' => ['note', 'refused'],
+            'tint=azure' => ['tint', 'azure'],
+            'flag=true' => ['flag', true],
+            'since=2024-01-02' => ['since', '2024-01-02'],
+        ];
+
+        $actual = [];
+        foreach ($cases as $query => [$name]) {
+            $outcome = $this->parameterOutcome($generationMode, $query, '7');
+            $actual[$query] = [$name, $outcome === 'refused' ? 'refused' : $outcome[$name]];
+        }
+
+        $this->assertSame($cases, $actual);
+    }
+
+    /**
      * @return iterable<string, array{string}>
      */
     public static function modes(): iterable
@@ -336,7 +375,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             return 'refused';
         }
 
-        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId()];
+        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId(), 'tint' => $dto->getTint()?->value, 'shade' => $dto->getShade()?->value, 'note' => $dto->getNote(), 'flag' => $dto->getFlag(), 'since' => $dto->getSince() instanceof DateTimeInterface ? $dto->getSince()->format('Y-m-d') : $dto->getSince()];
     }
 
     /**
@@ -379,7 +418,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         $this->assertInstanceOf($class, $query);
         $this->assertInstanceOf($pathClass, $path);
 
-        return ['perPage' => $query->getPerPage(), 'colourIds' => $query->getColourIds(), 'sizes' => $query->getSizes(), 'labels' => $query->getLabels(), 'gadgetId' => $path->getGadgetId()];
+        return ['perPage' => $query->getPerPage(), 'colourIds' => $query->getColourIds(), 'sizes' => $query->getSizes(), 'labels' => $query->getLabels(), 'gadgetId' => $path->getGadgetId(), 'tint' => $query->getTint()?->value, 'shade' => $query->getShade()?->value, 'note' => $query->getNote(), 'flag' => $query->getFlag(), 'since' => $query->getSince() instanceof DateTimeInterface ? $query->getSince()->format('Y-m-d') : $query->getSince()];
     }
 
     /**
@@ -407,7 +446,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         }
         $dto = call_user_func([$class, 'fromValidated'], $validator->validated());
 
-        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId()];
+        return ['perPage' => $dto->getPerPage(), 'colourIds' => $dto->getColourIds(), 'sizes' => $dto->getSizes(), 'labels' => $dto->getLabels(), 'gadgetId' => $dto->getGadgetId(), 'tint' => $dto->getTint()?->value, 'shade' => $dto->getShade()?->value, 'note' => $dto->getNote(), 'flag' => $dto->getFlag(), 'since' => $dto->getSince() instanceof DateTimeInterface ? $dto->getSince()->format('Y-m-d') : $dto->getSince()];
     }
 
     /**
@@ -434,7 +473,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         }
         $read = static fn(mixed $value): mixed => is_object($value) ? null : $value;
 
-        return ['perPage' => $read($data->perPage), 'colourIds' => $read($data->colourIds), 'sizes' => $read($data->sizes), 'labels' => $read($data->labels), 'gadgetId' => $data->gadgetId];
+        return ['perPage' => $read($data->perPage), 'colourIds' => $read($data->colourIds), 'sizes' => $read($data->sizes), 'labels' => $read($data->labels), 'gadgetId' => $data->gadgetId, 'tint' => $data->tint instanceof BackedEnum ? $data->tint->value : $read($data->tint), 'shade' => $data->shade instanceof BackedEnum ? $data->shade->value : $read($data->shade), 'note' => $read($data->note), 'flag' => $read($data->flag), 'since' => $data->since instanceof DateTimeInterface ? $data->since->format('Y-m-d') : $read($data->since)];
     }
 
     /**
@@ -461,7 +500,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         }
         $this->assertTrue(method_exists($input, 'getPerPage') && method_exists($input, 'getSizes') && method_exists($input, 'getGadgetId'));
 
-        return ['perPage' => $input->getPerPage(), 'colourIds' => $input->getColourIds(), 'sizes' => $input->getSizes(), 'labels' => $input->getLabels(), 'gadgetId' => $input->getGadgetId()];
+        return ['perPage' => $input->getPerPage(), 'colourIds' => $input->getColourIds(), 'sizes' => $input->getSizes(), 'labels' => $input->getLabels(), 'gadgetId' => $input->getGadgetId(), 'tint' => $input->getTint()?->value, 'shade' => $input->getShade()?->value, 'note' => $input->getNote(), 'flag' => $input->getFlag(), 'since' => $input->getSince() instanceof DateTimeInterface ? $input->getSince()->format('Y-m-d') : $input->getSince()];
     }
 
     private function symfonySerializer(): Serializer
@@ -471,6 +510,8 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         return new Serializer(
             normalizers: [
                 new BackedEnumNormalizer(),
+                // A Symfony application has it: without it a `format: date` parameter cannot be read at all.
+                new DateTimeNormalizer(),
                 new ObjectNormalizer(
                     classMetadataFactory: $classMetadataFactory,
                     nameConverter: new MetadataAwareNameConverter($classMetadataFactory),
@@ -531,6 +572,12 @@ final class IntegerRangeAndBareListParityTest extends TestCase
                         'schema' => ['type' => 'array', 'items' => ['type' => 'integer']],
                     ],
                     ['name' => 'labels', 'in' => 'query', 'schema' => ['type' => 'array', 'items' => ['type' => 'string']]],
+                    ['name' => 'tint', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['crimson', 'azure'], 'nullable' => true]],
+                    ['name' => 'shade', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['light', 'dark']]],
+                    ['name' => 'note', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']],
+                    ['name' => 'flag', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'boolean']],
+                    ['name' => 'hue', 'in' => 'query', 'required' => false, 'allowEmptyValue' => false, 'schema' => ['type' => 'string', 'enum' => ['warm', 'cool']]],
+                    ['name' => 'since', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'format' => 'date']],
                 ],
                 'responses' => ['200' => ['description' => 'ok']],
             ]]],
