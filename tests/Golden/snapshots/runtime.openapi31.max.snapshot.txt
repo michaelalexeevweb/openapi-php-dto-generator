@@ -4095,10 +4095,10 @@ final class Mount implements GeneratedDtoInterface, Stringable
     public static function getConstraints(): array
     {
         $constraints = [];
-        $constraints['figure'] = ['nullable' => true, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\Disc'], ['x-php-instanceof' => 'GoldenCorpus\Cube'], ['type' => 'null']], 'x-discriminator-property' => 'kind', 'x-discriminator-php-property' => 'kind', 'x-discriminator-map' => ['Disc' => 'Disc', 'Cube' => 'Cube']];
+        $constraints['figure'] = ['nullable' => true, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\Disc'], ['x-php-instanceof' => 'GoldenCorpus\Cube'], ['type' => 'null', 'nullable' => true]], 'x-discriminator-property' => 'kind', 'x-discriminator-php-property' => 'kind', 'x-discriminator-map' => ['Disc' => 'Disc', 'Cube' => 'Cube']];
         $constraints['pieces'] = ['type' => 'array', 'items' => ['nullable' => true, 'anyOf' => [['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['type' => 'string', 'enum' => ['Disc']], 'radius' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['size'], 'properties' => ['size' => ['type' => 'integer']]], ['type' => 'null']]]];
-        $constraints['marks'] = ['type' => 'object', 'additionalProperties' => ['nullable' => true, 'oneOf' => [['type' => 'object', 'required' => ['width'], 'properties' => ['width' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['depth'], 'properties' => ['depth' => ['type' => 'integer']]], ['type' => 'null']]]];
-        $constraints['tile'] = ['nullable' => true, 'minProperties' => 2, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf1'], ['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf2'], ['type' => 'null']]];
+        $constraints['marks'] = ['type' => 'object', 'additionalProperties' => ['nullable' => true, 'oneOf' => [['type' => 'object', 'required' => ['width'], 'properties' => ['width' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['depth'], 'properties' => ['depth' => ['type' => 'integer']]], ['type' => 'null', 'nullable' => true]]]];
+        $constraints['tile'] = ['nullable' => true, 'minProperties' => 2, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf1'], ['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf2'], ['type' => 'null', 'nullable' => true]]];
         $constraints['slabs'] = ['type' => 'array', 'items' => ['nullable' => true, 'maxProperties' => 2, 'anyOf' => [['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['type' => 'string', 'enum' => ['Disc']], 'radius' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['size'], 'properties' => ['size' => ['type' => 'integer']]], ['type' => 'null']]]];
 
         return $constraints;

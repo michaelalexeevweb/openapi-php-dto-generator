@@ -302,7 +302,7 @@ serialization rules before casting:
 | the same array in an `application/x-www-form-urlencoded` BODY | collected the same way, from the raw body: `tags=a&tags=b` is `['a', 'b']` (since 2.15.28). A MULTIPART body is not — its parts are not `&`-separated pairs, and a field PHP collapsed there still reports `must be of type array` rather than silently becoming a one-element array |
 | `allowReserved` | literal `+` and reserved characters are preserved in the raw query string |
 | `allowEmptyValue: false` | an empty value is rejected; `true` and silence both accept it |
-| an empty value of an OPTIONAL query parameter (`?tint=`) | where the empty text is no value of it — an enum, a number, a boolean, a date — it is a parameter not sent (5.3.2), as a form's empty filter means; a string keeps `""`, a list is `[]`; where `allowEmptyValue` is stated it decides: `false` refuses the empty value, `true` keeps it as a value |
+| an empty value of an OPTIONAL query parameter (`?tint=`) | where the empty text is no value of it — an enum, a number, a boolean, a date (5.3.2), a string with a `format`, a `pattern` or a `minLength` (5.3.3) — it is a parameter not sent, as a form's empty filter means, and one with a `default` takes it; any other string keeps `""`, a list is `[]`; where `allowEmptyValue` is stated it decides: `false` refuses the empty value, `true` keeps it as a value |
 | `in: querystring` (OAS 3.2) | the whole raw query string is decoded per its single `content` media type |
 | `content: {application/json: …}` on a parameter | the JSON string is decoded before validation and casting |
 | Encoding Object on a multipart body | a JSON part is decoded, a `style`-carrying part is split |

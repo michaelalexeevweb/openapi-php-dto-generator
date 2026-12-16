@@ -783,13 +783,68 @@ final class SymfonySchemaDecisions
 
                 return $this->symfonyWithRawObjectSchemasAttached(
                     constraints: $this->constraints->extractValidationConstraints(
-                        propertySchema: $this->symfonyWithDiscriminatedUnionPropertiesSpelledOut($classSchema),
+                        propertySchema: $this->symfonyWithDiscriminatedUnionPropertiesSpelledOut($this->symfonyNestedClassRefsSpelledOut($classSchema, $className)),
                         unmaterializedProperties: $mixedProperties,
                     ),
                     rawObjectSchemas: $rawObjectSchemas,
                 );
             },
         );
+    }
+
+    /**
+     * The class's own composition with every `$ref` to a class NESTED in a branch (`oneOf: [{oneOf: [$ref
+     * Four]}]`) written out as that class's schema. What the class's callback judges is the class's own view,
+     * never an instance of Four, so "is a Four" failed every value: `{"x": 1}` for `allOf: [$ref Two, {oneOf:
+     * [{oneOf: [$ref Four]}]}]` matched no branch (5.3.4). A class-level union written directly beside the
+     * properties (`oneOf: [$ref A, $ref B]`) keeps its own reading; `properties` are the properties' own.
+     *
+     * @param array<string, mixed> $schema
+     * @param list<string> $visiting
+     * @return array<string, mixed>
+     */
+    private function symfonyNestedClassRefsSpelledOut(array $schema, string $className, int $depth = 0, array $visiting = []): array
+    {
+        if ($depth > 6) {
+            return $schema;
+        }
+        $ref = $schema['$ref'] ?? null;
+        if ($depth >= 2 && is_string($ref) && count($schema) === 1) {
+            $refClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+            $definition = $this->run->dtoSchemas[$refClass] ?? null;
+            if (
+                is_array($definition)
+                && !in_array($refClass, $visiting, true)
+                && !$this->shapes->rendersAsUnion($definition)
+                && !array_key_exists($refClass, $this->run->discriminatorSchemas)
+            ) {
+                return $this->symfonyNestedClassRefsSpelledOut(
+                    schema: $this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $definition, className: $refClass),
+                    className: $refClass,
+                    depth: $depth,
+                    visiting: [...$visiting, $refClass],
+                );
+            }
+
+            return $schema;
+        }
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            if (!is_array($schema[$keyword] ?? null)) {
+                continue;
+            }
+            foreach ($schema[$keyword] as $index => $branch) {
+                if (is_array($branch)) {
+                    $schema[$keyword][$index] = $this->symfonyNestedClassRefsSpelledOut($branch, $className, $depth + 1, $visiting);
+                }
+            }
+        }
+        foreach (['not', 'if', 'then', 'else'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null)) {
+                $schema[$keyword] = $this->symfonyNestedClassRefsSpelledOut($schema[$keyword], $className, $depth + 1, $visiting);
+            }
+        }
+
+        return $schema;
     }
 
     /**
@@ -1058,7 +1113,10 @@ final class SymfonySchemaDecisions
                     heldMembers: $heldMembers,
                     depth: $depth + 1,
                 );
-                if (is_array($branch['allOf'] ?? null) && $this->interpreter->interpreterShadowType($branch) === 'object') {
+                // An `allOf` with a `false` member admits nothing, and merged it lost the `false` (5.3.4).
+                if (is_array($branch['allOf'] ?? null) && in_array(false, $branch['allOf'], true)) {
+                    $branch = false;
+                } elseif (is_array($branch['allOf'] ?? null) && $this->interpreter->interpreterShadowType($branch) === 'object') {
                     $branch = $this->symfonyRawContainerInlined($this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $branch, className: $className));
                 }
                 $schema[$keyword][$index] = $branch;
@@ -1612,7 +1670,8 @@ final class SymfonySchemaDecisions
                     'name' => 'Regex',
                     'args' => "pattern: '/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D', message: 'This is not a valid UUID.'",
                 ],
-                'hostname' => ['name' => 'Hostname', 'args' => ''],
+                // No TLD asked: a single label (`abc`, `12`) is a hostname (RFC 1123), as the callback reads it.
+                'hostname' => ['name' => 'Hostname', 'args' => 'requireTld: false'],
                 'ipv4' => ['name' => 'Ip', 'args' => "version: '4'"],
                 'ipv6' => ['name' => 'Ip', 'args' => "version: '6'"],
                 default => null,
@@ -1888,18 +1947,19 @@ final class SymfonySchemaDecisions
      */
     public function shouldCallbackValidateObjectPropertyBounds(array $property): bool
     {
-        $constraints = is_array($property['constraints'] ?? null) ? $property['constraints'] : [];
+        // What the attributes read, an `allOf` of scalar fragments folded: `{allOf: [$ref Three,
+        // {minProperties: 1}]}` holds its bound in a fragment.
+        $constraints = $this->symfonyAttributeConstraints($property);
         if (
             $this->symfonyIntegralCount($constraints['minProperties'] ?? null) === null
             && $this->symfonyIntegralCount($constraints['maxProperties'] ?? null) === null
         ) {
             return false;
         }
-        if (!$this->symfonyPropertyCascades($property)) {
-            return false;
-        }
-
-        return preg_match('/^array<.+>$/', $property['type']) !== 1;
+        // `Assert\Count` counts a PHP array. A property held as anything else — a generated class (an
+        // `allOf: [$ref Three, {minProperties: 1}]` the class merge did not reach), `mixed` — was refused
+        // as "of type array|\Countable" however many keys it had (5.3.4): the callback counts it instead.
+        return preg_match('/^\??array(<.+>)?$/', $property['type']) !== 1;
     }
 
     /**
@@ -2049,6 +2109,59 @@ final class SymfonySchemaDecisions
     }
 
     /**
+     * Whether a branch of the `anyOf` admits integers by its `type`.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private function anyOfBranchIsInteger(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            if (is_array($branch) && in_array('integer', (array)($branch['type'] ?? []), true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a branch of the `anyOf` holds a composition or a conditional of its own — `{type: integer, oneOf:
+     * [{type: [string, number, null]}]}` — which no `Assert\*` beside the branch's `type` spells: read as
+     * `Type('int')` alone, `0` was refused (5.3.4).
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private function anyOfBranchComposes(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            if (is_array($branch) && array_intersect(array_keys($branch), ['oneOf', 'anyOf', 'allOf', 'not', 'if']) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a branch of the `anyOf` names two or more types beside null (`type: [string, array]`). Its
+     * keywords spell as attributes of ONE type — `Length` for a string — which Symfony applies to any
+     * value: `{type: [string, array, null], minLength: 0}` refused `[1]` as "of type string" (5.3.4).
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private function anyOfBranchListsSeveralTypes(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            $types = is_array($branch) && is_array($branch['type'] ?? null) ? $branch['type'] : [];
+            if (count(array_filter($types, static fn(mixed $type): bool => $type !== 'null')) > 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The `Assert\AtLeastOneOf` attribute a property-level `anyOf` is checked by, or null when none
      * spells it: a single branch, a branch with no `Assert\*` expression, a pattern, a container
      * keyword or an unspelled enum — and on a `mixed` property. Such an `anyOf` is the callback's.
@@ -2070,6 +2183,11 @@ final class SymfonySchemaDecisions
             || $this->anyOfBranchRequiresAnUndeclaredName($anyOf)
             || $this->symfonyUnionHasFreeFormObjectMember(['anyOf' => $anyOf])
             || $this->symfonyAnyOfBranchNamesUnionHeldDecoded($anyOf)
+            || $this->anyOfBranchListsSeveralTypes($anyOf)
+            || $this->anyOfBranchComposes($anyOf)
+            // `int|float` is hydrated as a float, and `Assert\Type('int')` refuses the `0.0` an `integer` branch
+            // takes (JSON Schema §6.1.1): `0` was refused (5.3.4). The callback reads it as the integer it is.
+            || (in_array('float', explode('|', ltrim($property['type'], '?')), true) && $this->anyOfBranchIsInteger($anyOf))
             || $property['type'] === 'mixed'
         ) {
             return null;
@@ -2112,6 +2230,16 @@ final class SymfonySchemaDecisions
                 default => [],
             };
             if ($expressions === []) {
+                return null;
+            }
+            // An object branch the value is held as no PHP array for — a property typed `One|Three|ProbeF`,
+            // the branch spelled out rather than "is that class" — has no `Assert\*` spelling: `Type('array')`
+            // refused every valid object, built by then (5.3.4). The callback judges the union.
+            if (
+                array_filter($expressions, static fn(string $expression): bool => str_contains($expression, "Type('array')")) !== []
+                && !in_array('array', explode('|', ltrim($property['type'], '?')), true)
+                && preg_match('/^\??array</', $property['type']) !== 1
+            ) {
                 return null;
             }
             $branches[] = count($expressions) === 1

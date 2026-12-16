@@ -1,5 +1,7 @@
 # How it works: from a schema to a DTO
 
+[← back to the main README](README.md) · [support matrix](README.support-matrix.md) · [performance](README.performance.md) · mode guides: [runtime](README.runtime.md) · [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [yii3](README.yii3.md)
+
 Since 5.0 the generator keeps two jobs apart: **judging** a request and **building** a DTO from it. Each
 schema is first turned into one reference form, the *wire schema*. Every request is judged against that
 form before anything is built, and the PHP types the DTO is built with are checked against it at
@@ -170,7 +172,7 @@ differently: a value refused while building though the schema took it, or the ot
 ## How the pipeline is checked
 
 Every answer above is checked against an independent JSON Schema validator ([opis/json-schema](https://github.com/opis/json-schema)) on random
-schemas, by three soak tests:
+schemas, by three soak tests; three more hold every framework mode to runtime's answers:
 
 ```mermaid
 flowchart LR
@@ -190,6 +192,9 @@ flowchart LR
 | `CompositionSoakTest` | `allOf` / `anyOf` / `oneOf` over components; the verdict, and the DTO written back |
 | `KeywordSoakTest` | every keyword, alone and combined |
 | `VersionSpellingSoakTest` | the 3.0 spelling of a schema against its 3.1 spelling: both must answer alike |
+| `FrameworkCompositionSoakTest` | the same compositions in all five modes, runtime the reference: each must generate, and answer each body as runtime does (since 5.3.4) |
+| `FrameworkKeywordSoakTest` | every keyword in all five modes, as a property and as a list item, judged against runtime (since 5.3.4) |
+| `ParameterSoakTest` | query, path, header and cookie parameters in every mode against runtime (since 5.3.3) |
 
 Each soak takes `SOAK_SCHEMAS` (how many schemas) and `SOAK_SEED` (which ones), and fails on any
 finding that is not a documented reading (`SOAK_STRICT=1`). A release needs several 100 000-schema runs

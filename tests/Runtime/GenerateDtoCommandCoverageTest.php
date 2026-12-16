@@ -719,7 +719,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'NsEnumCollide');
     }
 
-    public function testPropertyOverrideConflictIsGeneratedInRuntimeAndRefusedElsewhere(): void
+    public function testPropertyOverrideConflictIsGeneratedInEveryMode(): void
     {
         $openApi = [
             'openapi' => '3.0.0',
@@ -746,16 +746,18 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         ];
 
         // Since 5.0 runtime generates it: the child keeps the parent's slot, and the wire schema, which holds
-        // both declarations, refuses every body that sends the field. A mode still judging the built object
-        // refuses the document.
+        // both declarations, refuses every body that sends the field. Since 5.3.4 every mode does, the field a
+        // `mixed` slot judged by both declarations — laravel refused the document ("Property merge conflict").
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'NsOverride');
         $this->assertFileExists($this->outputDirectory . '/OverrideChild.php');
 
-        $this->expectException(RuntimeException::class);
-        // Laravel merges the restatement into the class and says so in its own words.
-        $this->expectExceptionMessageMatches('/Property (override|merge) conflict/');
-
-        (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/laravel', 'NsOverrideLaravel', 'laravel');
+        ob_start();
+        try {
+            (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/laravel', 'NsOverrideLaravel', 'laravel');
+        } finally {
+            ob_end_clean();
+        }
+        $this->assertStringContainsString('mixed $field', (string)file_get_contents($this->outputDirectory . '/laravel/OverrideChild.php'));
     }
 
     /**
@@ -1727,8 +1729,8 @@ final class GenerateDtoCommandCoverageTest extends TestCase
             actual: $this->resolveUnion(['oneOf' => [['type' => 'string', 'nullable' => true], ['type' => 'integer']]], 'oneOf'),
         );
 
-        // A branch that resolves to mixed collapses the whole union to mixed.
-        $this->assertSame(['mixed', false], $this->resolveUnion(['oneOf' => [[], ['type' => 'string']]], 'oneOf'));
+        // A branch that takes every value collapses the whole union to mixed — null among them (5.3.4).
+        $this->assertSame(['mixed', true], $this->resolveUnion(['oneOf' => [[], ['type' => 'string']]], 'oneOf'));
 
         // An array-typed branch is flattened to the bare `array` type in the union.
         $this->assertSame(

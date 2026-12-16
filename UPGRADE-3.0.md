@@ -1,5 +1,7 @@
 # Upgrading from 2.x to 3.0
 
+[← back to the main README](README.md)
+
 3.0 is a cleanup release. It reads every schema in one canonical spelling before it generates anything,
 so the same schema written two ways now gives the same class. It also removes the compatibility layers 2.x
 kept and makes each mode easier to use. This guide starts from **2.15.169**, the last 2.x release. If you

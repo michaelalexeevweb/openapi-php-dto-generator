@@ -239,7 +239,13 @@ return [
                 '{"x":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
                 '{"b":1}' => [
@@ -248,7 +254,19 @@ return [
                 '{"b":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"b":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"z":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"z":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
             ],
@@ -259,7 +277,13 @@ return [
                 '{"x":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
                 '{"b":1}' => [
@@ -268,7 +292,19 @@ return [
                 '{"b":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"b":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"z":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"z":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
             ],
@@ -279,7 +315,13 @@ return [
                 '{"x":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
                 '{"b":1}' => [
@@ -288,7 +330,19 @@ return [
                 '{"b":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"b":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"z":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"z":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
             ],
@@ -299,7 +353,13 @@ return [
                 '{"x":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
                 '{"b":1}' => [
@@ -308,7 +368,19 @@ return [
                 '{"b":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"b":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"z":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"z":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
             ],
@@ -319,7 +391,13 @@ return [
                 '{"x":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"y":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
                 '{"b":1}' => [
@@ -328,7 +406,19 @@ return [
                 '{"b":"s"}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
+                '{"a":1,"b":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
                 '{"z":1}' => [
+                    'symfony' => 'accepts -> refuses',
+                ],
+                '{"a":1,"z":1}' => [
                     'symfony' => 'accepts -> refuses',
                 ],
             ],
@@ -520,228 +610,144 @@ return [
         ],
         '{"oneOf":[{"oneOf":[{"type":"object","properties":{"b":{"type":"integer"}}},{"$ref":"#/components/schemas/Two"},{"$ref":"#/components/schemas/One"}]},{"allOf":[{"$ref":"#/components/schemas/Two"},{"type":"object","properties":{"b":{"type":"integer"}}}]}]}' => [
             'component' => [
-                '{}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
                 '{"a":"s"}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
-                '{"x":"s"}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"b":"s"}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"b":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
             ],
             'item' => [
-                '{}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
                 '{"a":"s"}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
-                '{"x":"s"}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"b":"s"}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"b":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
             ],
             'component item' => [
-                '{}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
                 '{"a":"s"}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
-                '{"x":"s"}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"b":"s"}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"b":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
             ],
             'nested component' => [
-                '{}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
                 '{"a":"s"}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
-                '{"x":"s"}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"b":"s"}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"b":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
             ],
             'external' => [
-                '{}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
                 '{"a":"s"}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
-                '{"x":"s"}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"b":"s"}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"b":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"z":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"b":1,"x":1,"y":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
             ],
         ],
         '{"oneOf":[{"allOf":[{"type":"object","properties":{"b":{"type":"integer"}}},{"required":["y"],"properties":{"y":true}},{"$ref":"#/components/schemas/Two"}]},{"allOf":[{"properties":{"a":{"minimum":0}}},{"$ref":"#/components/schemas/Two"}]}]}' => [
             'component' => [
-                '{"a":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"a":1,"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
             ],
             'item' => [
-                '{"a":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
                 ],
-                '{"a":1,"b":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-            ],
-            'component item' => [
-                '{"a":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"b":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-            ],
-            'nested component' => [
-                '{"a":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"b":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-            ],
-            'external' => [
-                '{"a":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-                '{"a":1,"b":1,"x":1,"y":1}' => [
-                    'symfony' => 'accepts -> refuses',
-                ],
-            ],
-        ],
-    ],
-    'anyOf.json' => [
-        'anyOf with boolean schemas, all false' => [
-            'component' => [
-                'any value is invalid' => [
+                '{"a":1,"x":1}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
             ],
             'component item' => [
-                'any value is invalid' => [
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
+                ],
+                '{"a":1,"x":1}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
             ],
             'nested component' => [
-                'any value is invalid' => [
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
+                ],
+                '{"a":1,"x":1}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
             ],
             'external' => [
-                'any value is invalid' => [
+                '{"x":1}' => [
+                    'symfony' => 'refuses -> accepts',
+                ],
+                '{"a":1,"x":1}' => [
                     'symfony' => 'refuses -> accepts',
                 ],
             ],
@@ -820,16 +826,6 @@ return [
     'oneOf.json' => [
         'oneOf with required' => [
             'component' => [
-                'first valid - valid' => [
-                    'symfony' => 'accepts -> refuses',
-                    'yii3' => 'accepts -> refuses',
-                ],
-                'second valid - valid' => [
-                    'symfony' => 'accepts -> refuses',
-                    'yii3' => 'accepts -> refuses',
-                ],
-            ],
-            'item' => [
                 'first valid - valid' => [
                     'symfony' => 'accepts -> refuses',
                     'yii3' => 'accepts -> refuses',
@@ -1014,18 +1010,6 @@ return [
             ],
             'component item' => [
                 'a float with zero fractional part is an integer' => [
-                    'symfony' => 'refuses -> accepts',
-                ],
-            ],
-        ],
-        'type: array, object or null' => [
-            'item' => [
-                'null is valid' => [
-                    'symfony' => 'refuses -> accepts',
-                ],
-            ],
-            'component item' => [
-                'null is valid' => [
                     'symfony' => 'refuses -> accepts',
                 ],
             ],

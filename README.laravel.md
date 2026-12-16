@@ -327,11 +327,12 @@ property with a default stays required: the default does not make the key option
   `response()->json($dto)` write `toArray()`, an object with nothing to write as `{}`. A discriminated
   union's interface extends it, so a value typed as the union encodes the same way.
 
-A `readOnly` property listed under `required` is typed nullable with a `null` default, and its rule is
-`sometimes` rather than `present`. OpenAPI puts that requirement on the RESPONSE alone, so demanding it
-of a request was wrong twice over: the rule asked the client for a field it does not own, and
-`fromValidated()` then fed `null` to a `readonly int` parameter — a `TypeError` on every hydration,
-valid payload or not (fixed in 2.15.36).
+A `readOnly` property listed under `required` is typed nullable with a `null` default, and a request may
+leave it out: OpenAPI puts that requirement on the RESPONSE alone, so the judge does not ask a request for
+it, and its key in `rules()` only carries the value like every other (`sometimes`; Laravel's own `present`
+is written for a parameters class alone, see [One judge in the rules](#one-judge-in-the-rules)). Until
+2.15.36 the request was asked for a field the client does not own, and `fromValidated()` then fed `null`
+to a `readonly int` parameter — a `TypeError` on every hydration, valid payload or not.
 
 On the way OUT the same property is written whenever it HAS a value: a response your code builds
 carries the field it set, and one hydrated from a request — which never carries a readOnly field —
@@ -453,8 +454,8 @@ $validator = Validator::make($data, WidgetsQueryParams::rules());
 A request body sent as a non-empty JSON array is refused under `payload` with `payload must be of type
 object.` (4.x: `JSON body must be an object, got array.`). It decodes to the PHP array an object keyed 0..n-1 does, so with every property
 optional it passed before 2.15.101. At the root `[]` is the empty object: Laravel's `postJson()` with no
-data sends it. Nested, `[]` is refused since 3.0 (see above), as runtime mode refuses it; runtime mode
-refuses it at the root too — it decodes the body itself and still tells `[]` from `{}`.
+data sends it. Nested, `[]` is the empty object too (see above; 3.0.0 to 4.0.0 refused it). Runtime mode
+refuses it nested and at the root — it decodes the body itself and still tells `[]` from `{}`.
 
 ### Errors about the object itself
 

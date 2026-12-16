@@ -1,4 +1,4 @@
-# laravel mode — 37 files, 10948 lines
+# laravel mode — 37 files, 11240 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -102,6 +102,9 @@ final class Badge implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         private readonly int $size,
@@ -354,6 +357,9 @@ final class Brush implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -634,6 +640,9 @@ final class Crate implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -871,6 +880,9 @@ final class Cube implements Figure, JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -1124,6 +1136,9 @@ final class Disc implements Figure, JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -1406,6 +1421,9 @@ final class Easel implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -2049,6 +2067,9 @@ final class Frame implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -2203,7 +2224,7 @@ final class Frame implements JsonSerializable
             tally: ($data['tally'] ?? null) === null ? null : array_map(self::openApiIntValue(...), $data['tally']),
             badge: ($data['badge'] ?? null) === null ? null : (is_array($data['badge']) ? Badge::fromValidated($data['badge']) : ($data['badge'])),
             figureOrNothing: ($data['figureOrNothing'] ?? null) === null ? null : match ($data['figureOrNothing']['kind'] ?? null) { 'Disc' => Disc::fromValidated($data['figureOrNothing']), 'Cube' => Cube::fromValidated($data['figureOrNothing']), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($data['figureOrNothing']['kind'] ?? ''))) },
-            figureOrPlate: ($data['figureOrPlate'] ?? null) === null ? null : (is_array($data['figureOrPlate']) ? match (true) { self::validateOpenApiNode($data['figureOrPlate'], ['x-openapi-recurse' => 'Figure'], '', 0) === [] => match ($data['figureOrPlate']['kind'] ?? null) { 'Disc' => Disc::fromValidated($data['figureOrPlate']), 'Cube' => Cube::fromValidated($data['figureOrPlate']), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($data['figureOrPlate']['kind'] ?? ''))) }, default => Plate::fromValidated($data['figureOrPlate']) } : ($data['figureOrPlate'])),
+            figureOrPlate: ($data['figureOrPlate'] ?? null) === null ? null : (is_array($data['figureOrPlate']) ? match (true) { (self::validateOpenApiNode($data['figureOrPlate'], ['x-openapi-recurse' => 'Figure'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($data['figureOrPlate']), ['x-openapi-recurse' => 'Figure'], '', 0) === []) => match ($data['figureOrPlate']['kind'] ?? null) { 'Disc' => Disc::fromValidated($data['figureOrPlate']), 'Cube' => Cube::fromValidated($data['figureOrPlate']), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($data['figureOrPlate']['kind'] ?? ''))) }, default => Plate::fromValidated($data['figureOrPlate']) } : ($data['figureOrPlate'])),
         );
         $dto->providedOpenApiKeys = array_keys($data);
 
@@ -2692,6 +2713,9 @@ final class Gauge implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -2923,9 +2947,9 @@ final class Gauge implements JsonSerializable
         $dto = new self(
             reading: ($data['reading'] ?? null) === null ? null : $data['reading'],
             readings: ($data['readings'] ?? null) === null ? null : $data['readings'],
-            dial: ($data['dial'] ?? null) === null ? null : (is_array($data['dial']) ? match (true) { self::validateOpenApiNode($data['dial'], ['x-openapi-recurse' => 'GaugeDial'], '', 0) === [] => GaugeDial::fromValidated($data['dial']), default => Plate::fromValidated($data['dial']) } : ($data['dial'])),
-            vane: ($data['vane'] ?? null) === null ? null : (is_array($data['vane']) && !array_is_list($data['vane']) ? match (true) { self::validateOpenApiNode($data['vane'], ['x-openapi-recurse' => 'GaugeVane'], '', 0) === [] => GaugeVane::fromValidated($data['vane']), default => Lantern::fromValidated($data['vane']) } : ($data['vane'])),
-            beacon: ($data['beacon'] ?? null) === null ? null : (is_array($data['beacon']) ? match (true) { self::validateOpenApiNode($data['beacon'], ['x-openapi-recurse' => 'Plate'], '', 0) === [] => Plate::fromValidated($data['beacon']), default => Lantern::fromValidated($data['beacon']) } : ($data['beacon'])),
+            dial: ($data['dial'] ?? null) === null ? null : (is_array($data['dial']) ? match (true) { (self::validateOpenApiNode($data['dial'], ['x-openapi-recurse' => 'GaugeDial'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($data['dial']), ['x-openapi-recurse' => 'GaugeDial'], '', 0) === []) => GaugeDial::fromValidated($data['dial']), default => Plate::fromValidated($data['dial']) } : ($data['dial'])),
+            vane: ($data['vane'] ?? null) === null ? null : (is_array($data['vane']) && !array_is_list($data['vane']) ? match (true) { (self::validateOpenApiNode($data['vane'], ['x-openapi-recurse' => 'GaugeVane'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($data['vane']), ['x-openapi-recurse' => 'GaugeVane'], '', 0) === []) => GaugeVane::fromValidated($data['vane']), (self::validateOpenApiNode($data['vane'], ['x-openapi-recurse' => 'Lantern'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($data['vane']), ['x-openapi-recurse' => 'Lantern'], '', 0) === []) => Lantern::fromValidated($data['vane']), default => $data['vane'] } : ($data['vane'])),
+            beacon: ($data['beacon'] ?? null) === null ? null : (is_array($data['beacon']) ? match (true) { (self::validateOpenApiNode($data['beacon'], ['x-openapi-recurse' => 'Plate'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($data['beacon']), ['x-openapi-recurse' => 'Plate'], '', 0) === []) => Plate::fromValidated($data['beacon']), default => Lantern::fromValidated($data['beacon']) } : ($data['beacon'])),
         );
         $dto->receivedJsonObjectKeys = $receivedJsonObjectKeys;
         $dto->providedOpenApiKeys = array_keys($data);
@@ -3818,6 +3842,9 @@ final class Gradient implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -4103,6 +4130,9 @@ final class Hood implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -4324,6 +4354,9 @@ final class Lantern implements Beacon, JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         private readonly bool $lit,
     ) {
@@ -4530,6 +4563,9 @@ final class Mosaic implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -4883,6 +4919,7 @@ final class Mount implements JsonSerializable
                         ],
                         [
                             'type' => 'null',
+                            'nullable' => true,
                         ],
                     ],
                 ],
@@ -4914,6 +4951,7 @@ final class Mount implements JsonSerializable
                     ],
                     [
                         'type' => 'null',
+                        'nullable' => true,
                     ],
                 ],
             ],
@@ -5180,6 +5218,9 @@ final class Mount implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -5343,7 +5384,7 @@ final class Mount implements JsonSerializable
             figure: ($data['figure'] ?? null) === null ? null : match ($data['figure']['kind'] ?? null) { 'Disc' => Disc::fromValidated($data['figure']), 'Cube' => Cube::fromValidated($data['figure']), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($data['figure']['kind'] ?? ''))) },
             pieces: ($data['pieces'] ?? null) === null ? null : $data['pieces'],
             marks: ($data['marks'] ?? null) === null ? null : $data['marks'],
-            tile: ($data['tile'] ?? null) === null ? null : (is_array($data['tile']) ? match (true) { self::validateOpenApiNode($data['tile'], ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] => MountTileOneOf1::fromValidated($data['tile']), default => MountTileOneOf2::fromValidated($data['tile']) } : ($data['tile'])),
+            tile: ($data['tile'] ?? null) === null ? null : (is_array($data['tile']) ? match (true) { (self::validateOpenApiNode($data['tile'], ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($data['tile']), ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === []) => MountTileOneOf1::fromValidated($data['tile']), default => MountTileOneOf2::fromValidated($data['tile']) } : ($data['tile'])),
             slabs: ($data['slabs'] ?? null) === null ? null : $data['slabs'],
         );
         $dto->providedOpenApiKeys = array_keys($data);
@@ -6360,6 +6401,7 @@ use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
 use LogicException;
 use OverflowException;
+use UnitEnum;
 use stdClass;
 
 use function abs;
@@ -6452,6 +6494,29 @@ use function var_export;
 trait OpenApiLaravelValidation
 {
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
+
+    /**
+     * The validated data with every empty `[]` read as the `{}` it most likely was: the validator judged the raw
+     * JSON, but `validated()` holds `{}` as `[]`, so a union member is matched against both readings — read as a
+     * list alone, `{"b": {}}` failed a member's `b: {not: {type: array}}` and was built as the next one (5.3.4).
+     *
+     * @internal
+     */
+    public static function openApiEmptyArraysAsObjects(mixed $value): mixed
+    {
+        if ($value === []) {
+            return new stdClass();
+        }
+        if (!is_array($value)) {
+            return $value;
+        }
+        $read = [];
+        foreach ($value as $key => $item) {
+            $read[$key] = self::openApiEmptyArraysAsObjects($item);
+        }
+
+        return $read;
+    }
 
     /**
      * The body's failures against the class's wire schema, each with the validator key it is reported under —
@@ -6580,6 +6645,102 @@ trait OpenApiLaravelValidation
     }
 
     /**
+     * Whether a node lets a value of `$kind` (`object`, `array`) through as far as its `type` and the `type`s of its
+     * `allOf` members and `oneOf` / `anyOf` branches tell — every member, and one branch at least. A keyword it
+     * cannot weigh this way lets it through.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function openApiAdmitsKind(array $schema, string $kind, int $depth = 0): bool
+    {
+        if ($depth > 16) {
+            return true;
+        }
+        $type = (array)($schema['type'] ?? []);
+        if ($type !== [] && !in_array($kind, $type, true)) {
+            return false;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            if ($member === false || (is_array($member) && !self::openApiAdmitsKind(self::openApiWithWireSchemaOf($member), $kind, $depth + 1))) {
+                return false;
+            }
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches) || $branches === []) {
+                continue;
+            }
+            $admitted = false;
+            foreach ($branches as $branch) {
+                if ($branch === true || (is_array($branch) && self::openApiAdmitsKind(self::openApiWithWireSchemaOf($branch), $kind, $depth + 1))) {
+                    $admitted = true;
+                    break;
+                }
+            }
+            if (!$admitted) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a node asks for an object alone — its `type`, or, where it states none, an `allOf` member's
+     * or every branch of a `oneOf` / `anyOf`, a generated class named by `x-php-schema-of` included. There
+     * `[]` is the empty object a PHP client sends (`json_encode([])`), and the node's own `minProperties` /
+     * `required` judge it as one: beside `allOf: [$ref One]` the member took `[]` as the empty object while
+     * `minProperties: 2` beside it read the list and let it through (5.3.4).
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function openApiPinsObjectAlone(array $schema, int $depth = 0): bool
+    {
+        $type = (array)($schema['type'] ?? []);
+        if ($type !== []) {
+            return in_array('object', $type, true) && !in_array('array', $type, true);
+        }
+        if ($depth > 16) {
+            return false;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            if (is_array($member) && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($member), $depth + 1)) {
+                return true;
+            }
+        }
+        // An `if` that asks for an object alone beside an `else` that does too: a value either matched the `if`, an
+        // object, or must pass the `else`, an object as well. `if` read `[]` as the object and `then` judged it
+        // as the list, so `then: {required: [b]}` passed (5.3.4).
+        if (
+            is_array($schema['if'] ?? null)
+            && is_array($schema['else'] ?? null)
+            && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($schema['if']), $depth + 1)
+            && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($schema['else']), $depth + 1)
+        ) {
+            return true;
+        }
+        // A union every branch of which asks for an object alone asks for one too.
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches) || $branches === []) {
+                continue;
+            }
+            $allObjects = true;
+            foreach ($branches as $branch) {
+                if (!is_array($branch) || !self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($branch), $depth + 1)) {
+                    $allObjects = false;
+                    break;
+                }
+            }
+            if ($allObjects) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
      * `allOf` member, to what stands beside it — for the validation walk and for the walk that collects
      * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys. A node
@@ -6648,7 +6809,16 @@ trait OpenApiLaravelValidation
             return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
         }
         try {
-            return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            $errors = self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            if ($errors === []) {
+                return [];
+            }
+            self::openApiListsAreArrays(true);
+            try {
+                return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : $errors;
+            } finally {
+                self::openApiListsAreArrays(false);
+            }
         } catch (OverflowException $error) {
             return [$error->getMessage()];
         }
@@ -6683,6 +6853,33 @@ trait OpenApiLaravelValidation
             throw new LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
         }
         $schema = self::openApiWithWireSchemaOf($schema);
+        // `[]` where the node asks for an object alone is the empty object a PHP client sends, for the node and
+        // for every applicator below it alike: read as a list by an `allOf` member that states no `type`, it
+        // passed that member's `minProperties` while the member beside it took it as the object (5.3.4).
+        if (
+            $value === []
+            && property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown
+            && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)
+            // The class member of a union beside a list member says `not: {type: array}`: `[]` is the list there.
+            && !in_array('array', (array)(is_array($schema['not'] ?? null) ? ($schema['not']['type'] ?? []) : []), true)
+            // Not in the second reading, where `[]` is the list it says (`validateOpenApiNode()`).
+            && !self::openApiListsAreArrays()
+        ) {
+            // One value is one JSON value, decided here, where the value meets the node, for every applicator below
+            // alike: the empty object where the node takes an object and no list, the list everywhere else — each
+            // deciding for itself, `type: array` beside `oneOf: [{type: object}]` passed `[]` as both (5.3.4). An
+            // empty value holds nothing deeper, so the second reading's flag says "list" for the subtree.
+            if (self::openApiPinsObjectAlone($schema) || (self::openApiAdmitsKind($schema, 'object') && !self::openApiAdmitsKind($schema, 'array'))) {
+                $value = new stdClass();
+            } elseif (self::openApiListsAreArrays(true)) {
+                // Only where the class keeps the flag: without it nothing changes, and the node met itself again.
+                try {
+                    return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+                } finally {
+                    self::openApiListsAreArrays(false);
+                }
+            }
+        }
         if ($schema === []) {
             return [];
         }
@@ -6696,7 +6893,7 @@ trait OpenApiLaravelValidation
         $structuredValue = self::normalizeOpenApiStructuralValue($value);
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
             $structuredValue = is_array($value)
-                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                && ($value !== [] || self::openApiListsAreArrays() || !self::openApiPinsObjectAlone($schema))
                 ? null
                 : $structuredValue;
         } elseif (
@@ -6732,6 +6929,10 @@ trait OpenApiLaravelValidation
             }
             $branchErrors = [];
             foreach ($schema['oneOf'] as $branchIndex => $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -6771,12 +6972,14 @@ trait OpenApiLaravelValidation
                     continue;
                 }
 
-                // `nullable: true` says "or null": it admits null, and never makes null match twice.
+                // `nullable: true` says "or null": it admits null, and never makes null match twice — save where
+                // the branch's own `type` lists null (`x-null-is-typed`): judged whole, null is a match like any other.
                 if ($normalizedValue === null && ($branch['nullable'] ?? false) === true) {
-                    $nullableBranchAdmitsNull = true;
-                    continue;
-                }
-                if (array_key_exists('type', $branch) && !self::matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
+                    if (($branch['x-null-is-typed'] ?? false) !== true) {
+                        $nullableBranchAdmitsNull = true;
+                        continue;
+                    }
+                } elseif (array_key_exists('type', $branch) && !self::matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
                     continue;
                 }
                 if (self::openApiListBelongsToArrayBranch($normalizedValue, $schema['oneOf'], $branch)) {
@@ -6958,6 +7161,9 @@ trait OpenApiLaravelValidation
             // Presence belongs to the payload view. Null remains a real list item/object value.
             $valueArray = is_array($structural) ? $structural : [];
             $count = count($valueArray);
+            // An enum case or a date the DTO built is the scalar it was sent as: no properties to count — read as
+            // an empty object, `1` failed `contains: {minProperties: 1}` (5.3.4).
+            $countsProperties = is_array($structural) || is_object($structural);
             // The item keywords speak about a LIST. A JSON object reaches this point as an array with
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
@@ -6968,19 +7174,19 @@ trait OpenApiLaravelValidation
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
             // `$structuredValue`.
-            $countsProperties = !$isList
+            $countsProperties = $countsProperties && (!$isList
                 || $valueArray === []
-                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)));
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
                 $countsProperties = !is_array($value)
-                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                    || ($value === [] && self::openApiPinsObjectAlone($schema));
             }
             if ($countsProperties) {
                 $errors = [...$errors, ...self::openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $errors = [...$errors, ...self::openApiUniqueItemsErrors($path, $valueArray)];
+                $errors = [...$errors, ...self::openApiUniqueItemsErrors($path, self::openApiListsAreArrays() ? $valueArray : array_map(static fn(mixed $item): mixed => $item === [] ? new stdClass() : $item, $valueArray))];
             }
         }
 
@@ -6999,6 +7205,15 @@ trait OpenApiLaravelValidation
             foreach ($schema['properties'] as $propertyName => $propertySchema) {
                 // A property named by digits arrives as an int key; it is still a name.
                 $propertyName = (string)$propertyName;
+                // A boolean entry declares its name too (`b: true`): skipped before it was counted, `b` was
+                // additional to an `additionalProperties` beside it (5.3.4). `false` admits no value.
+                if (is_bool($propertySchema)) {
+                $definedProperties[$propertyName] = true;
+                    if ($propertySchema === false && array_key_exists($propertyName, $structuredValue)) {
+                        $errors[] = sprintf('%s is not allowed by the schema', self::openApiChildPath($path, $propertyName));
+                    }
+                    continue;
+                }
                 if (!is_array($propertySchema)) {
                     continue;
                 }
@@ -7015,6 +7230,11 @@ trait OpenApiLaravelValidation
 
         if (is_array($schema['patternProperties'] ?? null) && is_array($structuredValue)) {
             foreach ($schema['patternProperties'] as $pattern => $propertySchema) {
+                // A boolean schema: `true` takes every value — the key is still one the pattern matched, which
+                // `additionalProperties` leaves alone — and `false` none (5.3.4).
+                if (is_bool($propertySchema)) {
+                    $propertySchema = $propertySchema ? [] : ['not' => []];
+                }
                 if (!is_string($pattern) || !is_array($propertySchema)) {
                     continue;
                 }
@@ -7085,17 +7305,33 @@ trait OpenApiLaravelValidation
             }
         }
 
-        if (is_array($schema['not'] ?? null) && self::matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
+        // `not: true` is `false`: the never schema spelled as a keyword, as a property beside `allOf: [false]` writes it (5.3.4).
+        if (($schema['not'] ?? null) === true) {
+            $errors[] = self::openApiNotError($path, []);
+        } elseif (
+            is_array($schema['not'] ?? null)
+            && self::matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)
+            && !(
+                $value === []
+                && !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown)
+                && !self::openApiListsAreArrays()
+                && !self::matchesOpenApiNode(new stdClass(), $schema['not'], $path, $depth + 1)
+            )
+        ) {
             $errors[] = self::openApiNotError($path, $schema['not']);
         }
 
-        if (is_array($schema['if'] ?? null)) {
-            if (self::matchesOpenApiNode($value, $schema['if'], $path, $depth + 1)) {
-                if (is_array($schema['then'] ?? null)) {
-                    $errors = [...$errors, ...self::validateOpenApiNode($value, $schema['then'], $path, $depth + 1)];
-                }
-            } elseif (is_array($schema['else'] ?? null)) {
-                $errors = [...$errors, ...self::validateOpenApiNode($value, $schema['else'], $path, $depth + 1)];
+        // A boolean is a whole schema in all three: `if: false` applies `else` to every value, `then: false` refuses
+        // what matched — dropped, `not: {if: false, else: {type: string}}` refused every object (5.3.4).
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            $outcome = (is_bool($schema['if']) ? $schema['if'] : self::matchesOpenApiNode($value, $schema['if'], $path, $depth + 1))
+                ? ($schema['then'] ?? null)
+                : ($schema['else'] ?? null);
+            if (is_bool($outcome)) {
+                $outcome = $outcome ? [] : ['not' => []];
+            }
+            if (is_array($outcome)) {
+                $errors = [...$errors, ...self::validateOpenApiNode($value, $outcome, $path, $depth + 1)];
             }
         }
 
@@ -7153,6 +7389,10 @@ trait OpenApiLaravelValidation
 
         if (is_array($schema['allOf'] ?? null)) {
             foreach ($schema['allOf'] as $branch) {
+                // A boolean member: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -7165,6 +7405,10 @@ trait OpenApiLaravelValidation
             $anyOfMatched = false;
             $anyOfErrors = [];
             foreach ($schema['anyOf'] as $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -7334,6 +7578,9 @@ trait OpenApiLaravelValidation
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
             $evaluatedProperties = $definedProperties + $patternMatchedProperties;
+            // `additionalProperties` reads its siblings alone: a name an applicator evaluates (`dependentSchemas`,
+            // `allOf`) is still additional to it (5.3.4).
+            $adjacentProperties = $evaluatedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += self::collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -7341,7 +7588,7 @@ trait OpenApiLaravelValidation
 
             if ($extraPropertySchema === false || is_array($extraPropertySchema)) {
                 foreach ($structuredValue as $propertyName => $propertyValue) {
-                    if (array_key_exists($propertyName, $evaluatedProperties)) {
+                    if (array_key_exists($propertyName, $adjacentProperties)) {
                         continue;
                     }
                     $propertyName = (string)$propertyName;
@@ -7712,7 +7959,7 @@ trait OpenApiLaravelValidation
             'string' => is_string($value),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_object($value) || (is_array($value) && ($value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown))),
+            'object' => is_object($value) || (is_array($value) && (($value === [] && !self::openApiListsAreArrays() && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown))),
             'null' => $value === null,
             default => true,
         };
@@ -7803,9 +8050,31 @@ trait OpenApiLaravelValidation
         if (is_array($value) || !is_object($value)) {
             return $value;
         }
+        // An enum case or a date the DTO built from a string is that string on the wire, no object: read
+        // as one, an enum's `name` and `value` were unevaluated properties of `"one"` (5.3.4).
+        if ($value instanceof UnitEnum || $value instanceof DateTimeInterface) {
+            return $value instanceof BackedEnum ? $value->value : $value;
+        }
 
         // Any other object: only its public state is visible, under PHP property names.
         return get_object_vars($value);
+    }
+
+    /**
+     * Whether a non-empty PHP list is read as the JSON array it most likely was rather than also as a map keyed
+     * 0, 1, … — the second reading `validateOpenApiNode()` tries before it refuses. Per class, reset after use.
+     */
+    private static function openApiListsAreArrays(?bool $set = null): bool
+    {
+        // The flag is the DTO's own (a trait declares no static state); a class without it reads once.
+        if (!property_exists(self::class, 'openApiListsAreArrays')) {
+            return false;
+        }
+        if ($set !== null) {
+            self::$openApiListsAreArrays = $set;
+        }
+
+        return self::$openApiListsAreArrays;
     }
 
     /**
@@ -8589,9 +8858,11 @@ trait OpenApiLaravelValidation
                 }
             }
         }
-        if (is_array($schema['if'] ?? null)) {
-            if (self::validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
-                $branches[] = $schema['if'];
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            if (is_bool($schema['if']) ? $schema['if'] : self::validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
+                if (is_array($schema['if'])) {
+                    $branches[] = $schema['if'];
+                }
                 if (is_array($schema['then'] ?? null)) {
                     $branches[] = $schema['then'];
                 }
@@ -9376,6 +9647,9 @@ final class Palette implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
      * reads. `fromValidated()` sets it from the payload exactly, so an absent key stays out of the
@@ -9712,6 +9986,9 @@ final class Plate implements Beacon, JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         private readonly int $size,
     ) {
@@ -9929,6 +10206,9 @@ final class Podium implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -10183,6 +10463,9 @@ final class ShortTally implements JsonSerializable
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct()
     {
     }
@@ -10346,6 +10629,9 @@ final class Swatch implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         private readonly string $hue,
@@ -10526,6 +10812,9 @@ final class Tally implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct()
     {
@@ -10782,6 +11071,9 @@ final class Tint implements JsonSerializable
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —

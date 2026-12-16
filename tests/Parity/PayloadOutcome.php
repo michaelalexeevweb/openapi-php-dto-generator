@@ -43,7 +43,10 @@ final readonly class PayloadOutcome
         );
     }
 
-    public static function refused(string $stage, string $detail, ?Throwable $throwable = null): self
+    /**
+     * @param object|null $dto what the framework built before its validation refused it, where it got that far
+     */
+    public static function refused(string $stage, string $detail, ?Throwable $throwable = null, ?object $dto = null): self
     {
         return new self(
             verdict: PayloadVerdict::Refused,
@@ -51,6 +54,7 @@ final readonly class PayloadOutcome
             throwable: $throwable,
             detail: $detail,
             fromValidationEngine: false,
+            dto: $dto,
         );
     }
 

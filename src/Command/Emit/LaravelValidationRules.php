@@ -378,7 +378,8 @@ final class LaravelValidationRules
             . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
             . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ';'
             . ($declaresShapesFlag ? '' : "\n\n    /** Whether the JSON objects of the body being judged are `\\stdClass`. Set by `openApiJudgeWire()`. */\n    private static bool \$openApiJsonShapesKnown = false;")
-            . "\n\n    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */\n    private static bool \$openApiScalarsFromStrings = false;";
+            . "\n\n    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */\n    private static bool \$openApiScalarsFromStrings = false;"
+            . "\n\n    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */\n    private static bool \$openApiListsAreArrays = false;";
     }
 
     /**
@@ -2105,7 +2106,9 @@ PHP;
                 $depth < 8
                 && is_array($nested)
                 && !array_key_exists('$ref', $member)
-                && !array_key_exists('type', $member)
+                // `type: object` beside the union says no more than its object members do (5.3.4: `{oneOf: [{properties},
+                // {type: object}], type: object}` hid the free-form one, and every object was built into the class).
+                && (!array_key_exists('type', $member) || in_array('object', (array)$member['type'], true))
                 && !array_key_exists('properties', $member)
             ) {
                 $flattened = [...$flattened, ...$this->laravelUnionMembersFlattened($nested, $depth + 1)];
@@ -2128,9 +2131,9 @@ PHP;
     {
         $class = $this->laravelUnionClassBesideFreeFormObject($property);
 
-        return $class === null
-            ? null
-            : sprintf("self::validateOpenApiNode(%s, ['x-openapi-recurse' => %s], '', 0) === []", $valueAccess, $this->emission->phpStringLiteral($class));
+        // Through the member condition, which records the fold it points at — or says `true` where the fold checks
+        // nothing: written directly, the pointer named a fold never stored, an undefined constant (5.3.4).
+        return $class === null ? null : $this->laravelUnionMemberMatchCondition($class, $valueAccess);
     }
 
     /**
@@ -2151,7 +2154,23 @@ PHP;
      */
     public function laravelUnionMemberMatchCondition(string $className, string $valueAccess): string
     {
-        return sprintf("self::validateOpenApiNode(%s, ['x-openapi-recurse' => %s], '', 0) === []", $valueAccess, $this->emission->phpStringLiteral($className));
+        // A member whose fold checks nothing (`{properties: {z: true}}`) takes every object; it is never
+        // written among the folds, so pointing at it was an undefined constant (5.3.4).
+        $this->laravelRecordRecursiveFold($className);
+        if (($this->laravelRecursiveFolds[$className] ?? null) === []) {
+            return 'true';
+        }
+
+        // `validated()` holds every `{}` as `[]`: the member is matched as the data reads and with each `[]` read as
+        // `{}` (`openApiEmptyArraysAsObjects()`) — read as a list alone, `{}` failed the member's `not: {type: array}`
+        // and was built as the next member, a crash (5.3.4).
+        $fold = sprintf("['x-openapi-recurse' => %s]", $this->emission->phpStringLiteral($className));
+
+        return sprintf(
+            "(self::validateOpenApiNode(%1\$s, %2\$s, '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects(%1\$s), %2\$s, '', 0) === [])",
+            $valueAccess,
+            $fold,
+        );
     }
 
     /**

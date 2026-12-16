@@ -1097,7 +1097,18 @@ final class LaravelEmitter implements ModeEmitter
                     $this->laravelNestedDtoExpression(dtoClass: $memberClass, rawAccess: $access, wireName: $property['openApiName']),
                 );
             }
-            $arms[] = 'default => ' . $this->laravelNestedDtoExpression(dtoClass: $lastClass, rawAccess: $access, wireName: $property['openApiName']);
+            // Beside a free-form object branch (`ProbeOlive|array|ProbeTeal`), an object no member takes is that
+            // branch's, held as sent: built as the last member, `{"a": "a"}` lacked its required key, a TypeError (5.3.4).
+            if (in_array('array', explode('|', ltrim($property['type'], '?')), true)) {
+                $arms[] = sprintf(
+                    '%s => %s',
+                    $this->laravelRules->laravelUnionMemberMatchCondition($lastClass, $access),
+                    $this->laravelNestedDtoExpression(dtoClass: $lastClass, rawAccess: $access, wireName: $property['openApiName']),
+                );
+                $arms[] = 'default => ' . $access;
+            } else {
+                $arms[] = 'default => ' . $this->laravelNestedDtoExpression(dtoClass: $lastClass, rawAccess: $access, wireName: $property['openApiName']);
+            }
             $raw = sprintf(
                 '(%s ? match (true) { %s } : (%s))',
                 $this->laravelRules->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $access),
@@ -1986,7 +1997,28 @@ final class LaravelEmitter implements ModeEmitter
                     $rawAccess,
                 );
             }
-            $arms[] = sprintf('default => %s::fromValidated(%s)', PhpEmission::shortClassName($lastMember), $rawAccess);
+            // A branch of assertions alone names no class: a value only it takes is refused by name rather than
+            // built into the last member, a TypeError (5.3.4).
+            if ($this->unions->laravelUnionComponentHasClasslessBranch($dtoClass)) {
+                $arms[] = sprintf(
+                    '%s => %s::fromValidated(%s)',
+                    $this->laravelRules->laravelUnionMemberMatchCondition($lastMember, $rawAccess),
+                    PhpEmission::shortClassName($lastMember),
+                    $rawAccess,
+                );
+                $arms[] = sprintf(
+                    'default => throw new \RuntimeException(%s)',
+                    $this->emission->phpStringLiteral(sprintf(
+                        'Property "%s" holds a value only a branch of %s that names no class takes (a branch of '
+                            . 'assertions alone): there is no class to build it as. Give that branch properties, or '
+                            . 'type the property as one member.',
+                        $wireName,
+                        PhpEmission::shortClassName($dtoClass),
+                    )),
+                );
+            } else {
+                $arms[] = sprintf('default => %s::fromValidated(%s)', PhpEmission::shortClassName($lastMember), $rawAccess);
+            }
 
             return sprintf('match (true) { %s }', implode(', ', $arms));
         }

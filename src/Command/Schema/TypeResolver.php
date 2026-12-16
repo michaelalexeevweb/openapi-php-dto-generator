@@ -615,6 +615,11 @@ final class TypeResolver
         }
 
         if (array_key_exists('allOf', $propertySchema) && is_array($propertySchema['allOf'])) {
+            // Every member taking null takes it for the whole: `{allOf: [{type: [object, null]}], unevaluatedProperties:
+            // false}` built a class that refused the null its schema takes (5.3.4).
+            if (!$nullable) {
+                $nullable = $this->schemaClassifier->componentAdmitsNull($propertySchema);
+            }
             // A BOOLEAN member is a legal subschema — `true` is the empty schema, `false` is the one
             // nothing satisfies — and neither carries a type. Every reader below assumes an array:
             // `array_key_exists('$ref', false)` is a TypeError, and it was an uncaught one, so a
@@ -893,8 +898,13 @@ final class TypeResolver
             }
 
             // An item that names a nullable array alias admits null like the alias does.
+            // So does an inline `allOf` item each of whose members admits null (5.3.4).
             $itemNullable = $this->schemaClassifier->declaresNull($items) || $this->registry->arrayAliasAllowsNull(
                 ref: is_string($items['$ref'] ?? null) ? $items['$ref'] : null,
+            ) || (
+                is_array($items['allOf'] ?? null)
+                && !array_key_exists('$ref', $items)
+                && $this->schemaClassifier->componentAdmitsNull($items)
             );
             $itemPrefix = $itemNullable ? '?' : '';
 
@@ -1019,7 +1029,17 @@ final class TypeResolver
                 // Free-form / pattern-keyed item objects have no fixed properties: synthesizing a
                 // DTO for them would yield a class with an empty constructor and the payload data
                 // would be dropped at deserialization. Keep them as maps instead.
-                if ($this->shapes->isPatternPropertiesOnlyObjectSchema($items) || $this->shapes->isMapLikeObjectSchema($items)) {
+                // So is an item union none of whose branches is an object of its own — `{type: object, anyOf: [{oneOf:
+                // [{else: true}, {type: number}]}]}`: the interface it became had no member to build (5.3.4).
+                if (
+                    $this->shapes->isPatternPropertiesOnlyObjectSchema($items)
+                    || $this->shapes->isMapLikeObjectSchema($items)
+                    || ($this->shapes->rendersAsUnion($items) && !array_key_exists('discriminator', $items) && !array_key_exists('properties', $items) && !$this->aBranchIsAnObjectOfItsOwn([...(is_array($items['oneOf'] ?? null) ? $items['oneOf'] : []), ...(is_array($items['anyOf'] ?? null) ? $items['anyOf'] : [])]))
+                    // …or one of whose branches takes an object and names no class (`{properties: {}}`, `{if: …, then:
+                    // …}`): an item only that branch takes has no class to be built as — laravel threw "a union with
+                    // no discriminator" for `{}` (5.3.4).
+                    || ($this->shapes->rendersAsUnion($items) && !array_key_exists('discriminator', $items) && !array_key_exists('properties', $items) && $this->aBranchIsAClasslessObject([...(is_array($items['oneOf'] ?? null) ? $items['oneOf'] : []), ...(is_array($items['anyOf'] ?? null) ? $items['anyOf'] : [])]))
+                ) {
                     return [
                         'array<' . $itemPrefix . $this->details->resolveNestedContainerDocType(
                             schema: $items,
@@ -1163,6 +1183,102 @@ final class TypeResolver
     }
 
     /**
+     * Whether a union branch, or a branch of a pure union nested in one, is an object a class is made of.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private function aBranchIsAnObjectOfItsOwn(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            if (!is_array($branch)) {
+                continue;
+            }
+            // A nested union that admits a value besides an object is a value too: it gets no class.
+            if ((is_array($branch['oneOf'] ?? null) || is_array($branch['anyOf'] ?? null)) && $this->registry->isScalarAliasSchema($branch)) {
+                continue;
+            }
+            if (array_key_exists('$ref', $branch) || (is_array($branch['properties'] ?? null) && $branch['properties'] !== [])) {
+                return true;
+            }
+            // An `allOf` makes a class only of a member that is one: `allOf: [{type: object}, {type: string}]` makes none.
+            if (is_array($branch['allOf'] ?? null) && $this->aBranchIsAnObjectOfItsOwn($branch['allOf'])) {
+                return true;
+            }
+            if ($this->aBranchIsAnObjectOfItsOwn([...(is_array($branch['oneOf'] ?? null) ? $branch['oneOf'] : []), ...(is_array($branch['anyOf'] ?? null) ? $branch['anyOf'] : [])])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a union branch can be an object no class is made of: `true`, or a branch that admits an object (no
+     * `type`, or one listing `object`) and is no object of its own (`aBranchIsAnObjectOfItsOwn()`). A nested union
+     * of nothing else is asked of its own branches.
+     *
+     * @param array<mixed> $branches
+     */
+    private function aBranchIsAClasslessObject(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            if ($branch === true) {
+                return true;
+            }
+            if (!is_array($branch)) {
+                continue;
+            }
+            $nestedUnion = [...(is_array($branch['oneOf'] ?? null) ? $branch['oneOf'] : []), ...(is_array($branch['anyOf'] ?? null) ? $branch['anyOf'] : [])];
+            if ($nestedUnion !== [] && array_diff(array_keys($branch), ['oneOf', 'anyOf', 'type', 'nullable', 'description', 'title']) === []) {
+                if ($this->aBranchIsAClasslessObject($nestedUnion)) {
+                    return true;
+                }
+
+                continue;
+            }
+            $type = $branch['type'] ?? null;
+            if ($type !== null && !in_array('object', (array)$type, true)) {
+                continue;
+            }
+            if (SchemaBranches::isNullUnionBranch($this->schemaClassifier, $branch)) {
+                continue;
+            }
+            if (!$this->aBranchIsAnObjectOfItsOwn([$branch])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a branch of a union takes every value: `true`, the empty schema, or a union of its own (alone,
+     * annotations aside) with such a branch.
+     *
+     * @param array<array-key, mixed> $branches
+     */
+    private static function aBranchTakesAnything(array $branches): bool
+    {
+        foreach ($branches as $branch) {
+            // `then` / `else` without an `if` and annotations assert nothing either (5.3.4: `{else: true}`).
+            // So does an empty `properties` (`{properties: {}}`).
+            if ($branch === true || (is_array($branch) && ($branch['properties'] ?? []) === [] && array_diff(array_keys($branch), ['then', 'else', 'properties', 'description', 'title', '$comment', 'default', 'examples', 'deprecated']) === [])) {
+                return true;
+            }
+            if (!is_array($branch) || array_diff(array_keys($branch), ['anyOf', 'oneOf', 'description', 'title']) !== []) {
+                continue;
+            }
+            foreach (['anyOf', 'oneOf'] as $keyword) {
+                if (is_array($branch[$keyword] ?? null) && self::aBranchTakesAnything($branch[$keyword])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $propertySchema
      * @return array{0: string, 1: bool}
      */
@@ -1175,6 +1291,13 @@ final class TypeResolver
         $variants = $propertySchema[$keyword] ?? null;
         if (!is_array($variants)) {
             return ['mixed', $this->schemaClassifier->honoursNullable($propertySchema)];
+        }
+
+        // A branch that takes every value — `true`, `{}`, a union holding one — leaves no PHP type narrower than
+        // `mixed`: typed as the other branches, `{oneOf: [true, {const: 2.5}]}` died on `[1, 1]` in the Laravel
+        // modes and symfony refused `"2024-13-01"` as no case of an enum (5.3.4). The validator judges the rest.
+        if (self::aBranchTakesAnything($variants)) {
+            return ['mixed', true];
         }
 
         $nullable = $this->schemaClassifier->honoursNullable($propertySchema);
@@ -1217,7 +1340,15 @@ final class TypeResolver
             // A branch no value satisfies (`{type: string, oneOf: [{type: integer}, {type: object}]}`) holds
             // nothing: a class built from the object inside it stood for no value, and was taken for the
             // class of another branch.
-            if (SchemaKinds::intersect($ownKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false)) === []) {
+            $sharedKinds = SchemaKinds::intersect($ownKinds, SchemaKinds::admitted(schema: $variant, target: $this->registry->kindTargetClosure(), convention: false));
+            if ($sharedKinds === []) {
+                continue;
+            }
+            // …and one that shares null alone with it holds null alone: `{type: [string, null]}` beside `type:
+            // [array, null]` typed the property `?string`, and the `[]` laravel reads as `{}` died on it (5.3.4).
+            if ($sharedKinds === ['null']) {
+                $nullable = true;
+
                 continue;
             }
 
@@ -1270,18 +1401,30 @@ final class TypeResolver
         if (!is_array($patternProperties) || $patternProperties === []) {
             return 'mixed';
         }
+        // A key no pattern matches is free, or `additionalProperties`'s: only where the map admits no other key
+        // is every value of the pattern's type. Typed as the pattern's class, `{"a": 1}` beside `^x` died in
+        // laravel and laravel-data, which built the class out of the 1 (5.3.4).
+        if (($propertySchema['additionalProperties'] ?? true) !== false) {
+            return 'mixed';
+        }
 
         $valueTypes = [];
         foreach ($patternProperties as $schema) {
             if (!is_array($schema)) {
                 continue;
             }
-            [$resolvedType] = $this->resolvePropertyType(
+            [$resolvedType, $resolvedNullable] = $this->resolvePropertyType(
                 propertySchema: $schema,
                 ownerClassName: $ownerClassName,
                 propertyName: $propertyName . 'PatternValue',
             );
-            $valueTypes[$resolvedType] = true;
+            // A union is a claim no single value type can carry, as for `additionalProperties`: laravel-data built
+            // `ProbeFPatternValue` out of the `[1]` its `|array` member takes (5.3.4).
+            if (str_contains($resolvedType, '|') || str_contains($resolvedType, '<')) {
+                return 'mixed';
+            }
+            // A value the pattern admits null for is one: `{"x1": null}` reached a closure taking an array (5.3.4).
+            $valueTypes[$this->details->composePhpTypeHint($resolvedType, $resolvedNullable || $this->schemaClassifier->declaresNull($schema))] = true;
         }
 
         $resolved = array_keys($valueTypes);
@@ -1302,7 +1445,9 @@ final class TypeResolver
     ): string {
         $additionalProperties = $propertySchema['additionalProperties'] ?? true;
 
-        if ($additionalProperties === true) {
+        // A key a `patternProperties` pattern matches is judged by that pattern's schema, not by
+        // `additionalProperties`: typed as the class the latter makes, `{"x1": "zz"}` was built as one (5.3.4).
+        if ($additionalProperties === true || (is_array($propertySchema['patternProperties'] ?? null) && $propertySchema['patternProperties'] !== [])) {
             return 'mixed';
         }
 
@@ -1321,6 +1466,12 @@ final class TypeResolver
         if (!$valueNullable && is_string($valueRef) && str_starts_with($valueRef, '#/components/schemas/')) {
             $valueComponent = $this->run->dtoSchemas[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($valueRef))] ?? null;
             $valueNullable = is_array($valueComponent) && $this->schemaClassifier->componentAdmitsNull($valueComponent);
+        }
+
+        // An `allOf` every member of which admits null admits it as a value: `allOf: [{type: [object, null]},
+        // {properties: {}}]` was declared as the class alone, and `{"z": null}` crashed the builder (5.3.4).
+        if (!$valueNullable && is_array($additionalProperties['allOf'] ?? null)) {
+            $valueNullable = $this->schemaClassifier->componentAdmitsNull($additionalProperties);
         }
 
         // A map whose values are themselves containers. Resolved WITHOUT the general resolver, which

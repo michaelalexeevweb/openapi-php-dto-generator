@@ -1267,6 +1267,13 @@ final class LaravelDataEmitter implements ModeEmitter
         if ($docType !== null && $this->parts->propertyHasTemporalItems($property)) {
             $docType = str_replace('DateTimeImmutable', 'string', $docType);
         }
+        // A date beside a plain `string` (`anyOf: [{type: string}, {format: date}]`) is that string: the string
+        // member already takes every date, and laravel-data casts EVERY value of a union naming a date —
+        // `-0.5` beside `float` died in `CannotCastDate`, `"ab"` too (5.3.4).
+        $phpMembers = explode('|', $phpType);
+        if (in_array('string', $phpMembers, true) && in_array('DateTimeImmutable', array_map(PhpEmission::shortClassName(...), $phpMembers), true)) {
+            $phpType = implode('|', array_values(array_filter($phpMembers, static fn(string $member): bool => PhpEmission::shortClassName($member) !== 'DateTimeImmutable')));
+        }
         if ($docType !== null) {
             $docType = $this->laravelDataHeldTwoContainersDeep($docType);
         }
@@ -1437,7 +1444,18 @@ final class LaravelDataEmitter implements ModeEmitter
                     $this->laravelDataBuildExpression(className: $memberClass, variable: $variable),
                 );
             }
-            $arms[] = 'default => ' . $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable);
+            // Beside a free-form object branch (`ProbeOlive|array|ProbeTeal`), an object no member takes is held as
+            // sent: built as the last member, `{"a": "a"}` lacked its required key (5.3.4).
+            if (in_array('array', explode('|', ltrim($property['type'], '?')), true)) {
+                $arms[] = sprintf(
+                    '%s => %s',
+                    $this->laravelRules->laravelUnionMemberMatchCondition($lastDataClass, $variable),
+                    $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable),
+                );
+                $arms[] = 'default => ' . $variable;
+            } else {
+                $arms[] = 'default => ' . $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable);
+            }
             $enumCast = sprintf(
                 '%s ? match (true) { %s } : (%s)',
                 $this->laravelRules->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $variable),
@@ -1929,6 +1947,11 @@ final class LaravelDataEmitter implements ModeEmitter
             ];
             // The transformer below writes any value it is handed as a date, a `true` included.
             $temporalFormat = null;
+        } elseif (count($property['unionTemporalFormats'] ?? []) > 1) {
+            // Branches naming both formats, one of them inside an `allOf` the property took its own format
+            // from: cast with the date-time patterns alone, a valid `1999-12-31` crashed in `CannotCastDate`
+            // (5.3.4). The cast takes the first pattern that parses, and a date never parses as a date-time.
+            $castFormats = [...$dateCastFormats, ...$dateTimeCastFormats];
         } elseif (is_string($temporalFormat)) {
             $castFormats = $temporalFormat === 'Y-m-d' ? $dateCastFormats : $dateTimeCastFormats;
         } elseif (($property['unionTemporalFormats'] ?? []) === ['date']) {

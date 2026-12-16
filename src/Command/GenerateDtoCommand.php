@@ -368,7 +368,7 @@ final class GenerateDtoCommand extends Command
         $this->addOption(
             name: 'traits-directory',
             mode: InputOption::VALUE_REQUIRED,
-            description: 'With a framework mode: write the shared traits (OpenApi<Mode>Validation, OpenApi<Mode>WireFormat) once into this directory (absolute, or relative to the working directory) instead of one copy next to the DTOs of every namespace',
+            description: 'With a framework mode: write the shared traits (OpenApi<Mode>Validation — OpenApiLaravelValidation for laravel-data —, OpenApi<Mode>WireFormat, and OpenApiWireValidation with --wire-validation) once into this directory (absolute, or relative to the working directory) instead of one copy next to the DTOs of every namespace',
         );
         $this->addOption(
             name: 'traits-namespace',

@@ -5064,7 +5064,8 @@ final class GenerateDtoCommandTest extends TestCase
      * Two `allOf` members declaring one property with types no value satisfies at once: the key can only be
      * absent. Since 5.0 runtime generates the document — the body is judged by its wire schema, where both
      * declarations hold, so a body that sends the key is refused and one that leaves it out passes; the
-     * class holds the property as `mixed`. A mode still judging the built object refuses the document.
+     * class holds the property as `mixed`. Since 5.3.4 every mode does: symfony, laravel-data and yii3 refused
+     * the document ("Property merge conflict"), a valid one — `FrameworkCompositionSoakTest` judges the bodies.
      */
     public function testMultiRefAllOfMergeOfConflictingPropertyTypesAdmitsOnlyTheAbsentKey(): void
     {
@@ -5103,9 +5104,13 @@ final class GenerateDtoCommandTest extends TestCase
             actual: ['{}' => $accepts('{}'), '{"id":1}' => $accepts('{"id":1}'), '{"id":"a"}' => $accepts('{"id":"a"}')],
         );
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Property merge conflict in Merged for $id');
-        (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/symfony', 'MergeConflictSf', 'symfony');
+        ob_start();
+        try {
+            (new GenerateDtoCommand())->generateFromArray($openApi, $this->outputDirectory . '/symfony', 'MergeConflictSf', 'symfony');
+        } finally {
+            ob_end_clean();
+        }
+        $this->assertStringContainsString('mixed $id', (string)file_get_contents($this->outputDirectory . '/symfony/Merged.php'));
     }
 
     public function testQueryParametersWithDefaults(): void

@@ -522,6 +522,7 @@ final class DtoGenerator
         $this->run->rootOpenApiVersion = $rootOpenApiVersion;
         $warningsBeforePreparation = count($this->run->warnings());
         $data = $this->documents->preparedDocument(document: $data, sourceFile: $realFilePath);
+        $data = $this->withYii3NestedPayloadTwins($data);
         // What preparing the document found is the run's to report, and `initializeGeneration()` starts
         // the run afresh: carried over, or the CLI — which generates from a file — never printed the
         // warnings a document handed over as an array got.
@@ -563,7 +564,7 @@ final class DtoGenerator
         $this->readDocumentLevelFields($openApi);
         $openApi = (new SchemaResourceResolver())->resolve(document: $openApi, documentBase: SchemaResourceResolver::ARRAY_DOCUMENT_BASE);
         $this->run->rootOpenApiVersion = is_string($openApi['openapi'] ?? null) ? $openApi['openapi'] : null;
-        $openApi = $this->documents->preparedDocument($openApi);
+        $openApi = $this->withYii3NestedPayloadTwins($this->documents->preparedDocument($openApi));
         $this->run->preparedDocuments[''] = $openApi;
         $openApi = $this->documents->rewriteSchemaPointers(document: $openApi, sourceFile: null, isRootDocument: true);
         $schemas = $this->documents->extractSchemas($openApi);
@@ -1018,6 +1019,18 @@ final class DtoGenerator
     }
 
     /**
+     * Yii3: a request body nested in another schema is named there by a twin without `#[FromBody]`
+     * ({@see Yii3NestedPayloadTwins}).
+     *
+     * @param array<mixed> $document
+     * @return array<mixed>
+     */
+    private function withYii3NestedPayloadTwins(array $document): array
+    {
+        return $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3 ? Yii3NestedPayloadTwins::withTwins($document) : $document;
+    }
+
+    /**
      * A property that is a `$ref` to the null schema gets that schema inline.
      *
      * Such a component materializes nothing and no framework rule carries `type: null`, so only the
@@ -1047,6 +1060,9 @@ final class DtoGenerator
         $this->inheritance->resolvePendingAllOfDiscriminators();
         $this->inheritance->detectParentClasses();
         $this->inheritance->detectUnionInterfaces();
+        // The union members `detectUnionInterfaces()` registered hold inline objects of their own: a list
+        // item `oneOf: [{properties: {c: {type: object, …}}}]` typed `c` with a class nobody wrote (5.3.4).
+        $this->types->expandNestedSchemas();
         // Again: the union members `detectUnionInterfaces()` registered may extend a component —
         // `anyOf: [{type: object, allOf: [{$ref: Base}]}]` — and a parent nobody listed was emitted
         // `final`, a fatal the moment the member class loads.

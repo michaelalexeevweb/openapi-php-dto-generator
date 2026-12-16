@@ -36,6 +36,12 @@ use OpenapiPhpDtoGenerator\Service\DtoValidator;
  */
 final class DtoParts
 {
+    /**
+     * Marks an `allOf` fragment kept apart from its class (`allOfFragmentSplit()`): no nested class checks
+     * it, the interpreter does.
+     */
+    public const string JUDGED_HERE = 'x-php-judged-here';
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -192,9 +198,14 @@ final class DtoParts
      */
     public function redeclaresUnionMemberList(string $className): bool
     {
+        // Every undiscriminated union interface the class implements may list its members — the list is
+        // written from the branches as the document names them, a member twice (`anyOf: [$ref Four, $ref
+        // Four]`) or beside a nested union, which no count of the class's own links tells apart. Asked that
+        // way, such interfaces did not count, the class did not redeclare the constant, and loading it was a
+        // fatal error (5.3.4). Redeclaring it is harmless where only one interface lists.
         $listing = 0;
         foreach ($this->run->unionInterfacesByClass[$className] ?? [] as $interface) {
-            if ($this->undiscriminatedUnionMemberList($interface, $this->unionInterfaceMembers($interface)) !== null) {
+            if (!array_key_exists($interface, $this->run->discriminatorSchemas)) {
                 $listing++;
             }
         }
@@ -617,6 +628,7 @@ final class DtoParts
             }
         }
         $inherited = [];
+        $residual = [];
         foreach ($allOf as $branch) {
             if (!is_array($branch)) {
                 continue;
@@ -651,13 +663,20 @@ final class DtoParts
                 properties: is_array($merged['properties'] ?? null) ? $merged['properties'] : [],
                 restated: is_array($branch['properties'] ?? null) ? $branch['properties'] : [],
             );
-            $merged = [...$merged, ...$branch];
+            [$flat, $kept] = self::allOfFragmentSplit(merged: $merged, fragment: $branch);
+            $merged = [...$merged, ...$flat];
+            if ($kept !== []) {
+                $residual[] = $kept;
+            }
             if ($required !== []) {
                 $merged['required'] = array_values(array_unique($required));
             }
             if ($properties !== []) {
                 $merged['properties'] = $properties;
             }
+        }
+        if ($residual !== []) {
+            $merged['allOf'] = $residual;
         }
 
         if ($inherited !== []) {
@@ -668,6 +687,58 @@ final class DtoParts
         }
 
         return $merged;
+    }
+
+    /**
+     * What of an `allOf` fragment merges flat into the class schema, and what has to stay a fragment of its
+     * own under `allOf` (5.3.4). A keyword the schema already holds with another value — two fragments'
+     * `oneOf`, `anyOf`, `not` — cannot be one key: the later replaced the earlier, whose union was then judged
+     * by nothing. A fragment with its own `unevaluatedProperties` / `unevaluatedItems` sees only what IT
+     * evaluates: merged flat, it saw the other fragments' keys too and refused `{"a": 2}` its own `anyOf`
+     * evaluates. Such a fragment stays whole (its `properties` and `required` still merge for the class's
+     * shape; judged twice, they say the same).
+     *
+     * @param array<mixed> $merged
+     * @param array<mixed> $fragment
+     * @param bool $intoBuiltObject false where the merged schema judges the value as decoded, never a built object
+     * @return array{0: array<mixed>, 1: array<mixed>} what merges flat, what stays a fragment
+     */
+    public static function allOfFragmentSplit(array $merged, array $fragment, bool $intoBuiltObject = true): array
+    {
+        if (!$intoBuiltObject && (array_key_exists('unevaluatedProperties', $fragment) || array_key_exists('unevaluatedItems', $fragment))) {
+            // Over the value as decoded — yii3's held union — the fragment is judged whole, its own evaluation with it.
+            return [array_intersect_key($fragment, ['type' => true]), [...$fragment, self::JUDGED_HERE => true]];
+        }
+        if (array_key_exists('unevaluatedProperties', $fragment) || array_key_exists('unevaluatedItems', $fragment)) {
+            // The fragment's own `unevaluated*` is not judged: what its subschemas evaluate is read off the
+            // built object, which holds the declared keys only, and an evaluation the class cannot reproduce
+            // refused keys the fragment evaluates (`{"x": -1}` beside an `anyOf` declaring `x`). The closed-object
+            // limitation covers it (README.support-matrix); the rest of the fragment is judged where it stands.
+            $rest = array_diff_key($fragment, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+            return [array_intersect_key($fragment, ['type' => true]), $rest === [] ? [] : [...$rest, self::JUDGED_HERE => true]];
+        }
+        $flat = [];
+        $kept = [];
+        // `if` / `then` / `else` speak as one: a fragment's `then` merged beside another fragment's `if` answered
+        // the wrong condition. Where both hold any of the three, the fragment keeps all of its own.
+        $conditional = ['if' => true, 'then' => true, 'else' => true];
+        if (array_intersect_key($fragment, $conditional) !== [] && array_intersect_key($merged, $conditional) !== []) {
+            $kept = array_intersect_key($fragment, $conditional);
+            $fragment = array_diff_key($fragment, $conditional);
+        }
+        // `additionalProperties` reads the `properties` beside it, and those always merge: kept apart, the clashing
+        // one stood with none and judged every key — `{"b": 1}` refused by `additionalProperties: false` beside a
+        // fragment declaring `b`. The later one wins, over the merged `properties`, as runtime reads it.
+        foreach ($fragment as $keyword => $value) {
+            if (!in_array($keyword, ['required', 'properties', 'additionalProperties'], true) && array_key_exists($keyword, $merged) && $merged[$keyword] !== $value) {
+                $kept[$keyword] = $value;
+                continue;
+            }
+            $flat[$keyword] = $value;
+        }
+
+        return [$flat, $kept === [] ? [] : [...$kept, self::JUDGED_HERE => true]];
     }
 
     /**
@@ -710,6 +781,39 @@ final class DtoParts
     public function withoutKeywordsTheTypeDoesNotPin(array $schema, string $phpType): array
     {
         $phpMembers = array_values(array_diff(explode('|', ltrim($phpType, '?')), ['null']));
+        // A PHP type of one scalar or `array` says which JSON types the value can be: a keyword about none of them
+        // judges nothing. An `array` holds a list or an object, never the number or string a keyword of those speaks
+        // about — `allOf: [{multipleOf: 2}, {oneOf: [array, object]}]` put `DivisibleBy` on the object it holds — and
+        // `allOf: [{maxLength: 5}, {type: integer}]` put yii3's `Length` on the int (5.3.4).
+        $heldJsonTypes = [];
+        foreach ($phpMembers as $phpMember) {
+            $heldJsonTypes = [...$heldJsonTypes, ...match ($phpMember) {
+                'int' => ['integer'],
+                'float' => ['number', 'integer'],
+                'string' => ['string'],
+                'bool', 'true', 'false' => ['boolean'],
+                'array' => ['array', 'object'],
+                // A generated DTO holds the object it was built from: `allOf: [{anyOf: [array, object]},
+                // {type: [integer, object], multipleOf: 3}]` put `DivisibleBy` on it (5.3.4).
+                default => array_key_exists(ltrim((string)strrchr('\\' . $phpMember, '\\'), '\\'), $this->run->dtoSchemas)
+                    ? ['object']
+                    : ['?'],
+            }];
+        }
+        // One member alone: beside others (`string|int`) a keyword about one of them is still a rule on the rest,
+        // which the type-pinned reading below answers.
+        if (count($phpMembers) === 1 && !in_array('?', $heldJsonTypes, true)) {
+            $kept = [];
+            foreach ($schema as $keyword => $value) {
+                $speaksAbout = $this->jsonTypesAKeywordSpeaksAbout(keyword: $keyword, value: $value);
+                if ($speaksAbout !== [] && array_intersect($speaksAbout, $heldJsonTypes) === []) {
+                    continue;
+                }
+                $kept[$keyword] = $value;
+            }
+
+            return $kept;
+        }
         if (count($phpMembers) === 1 && !in_array($phpMembers[0], ['', 'mixed'], true)) {
             return $schema;
         }
@@ -1140,11 +1244,19 @@ final class DtoParts
         };
         if (!$judgeable($evaluation)) {
             $kept = [];
+            $droppedAnApplicator = false;
             foreach ($constraints as $keyword => $value) {
                 if (in_array($keyword, ['allOf', 'anyOf', 'oneOf', 'if', 'then', 'else', 'dependentSchemas', 'not'], true) && !$judgeable([$keyword => $value])) {
+                    $droppedAnApplicator = true;
                     continue;
                 }
                 $kept[$keyword] = $value;
+            }
+            // What a dropped applicator evaluated is gone with it, so `unevaluatedProperties` would refuse the
+            // very keys it evaluates — `{"a": -1}` for `allOf: [$ref Four, {anyOf: [{properties: {a}}, …]}]`
+            // (5.3.4). It goes too: the closed-object limitation covers it (README.support-matrix).
+            if ($droppedAnApplicator) {
+                $kept = array_diff_key($kept, ['unevaluatedProperties' => true]);
             }
 
             return $kept;

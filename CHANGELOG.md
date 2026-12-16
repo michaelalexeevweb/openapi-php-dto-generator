@@ -3,6 +3,132 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.4 — 2026-12-16
+
+- allOf narrowing an item class: no merge conflict
+- compositions soak: every mode against runtime
+- keywords soak: every mode against runtime
+- oneOf / anyOf / allOf: 20 readings aligned
+- not / if / unevaluated*: readings aligned
+- boolean subschemas, empty `[]`: aligned
+- recursive union branch: no crash
+- yii3: nested request body twin
+
+**A narrower item class.** An `allOf` branch that restates a property with a class that `allOf`-includes the
+parent's — `items: WidgetRead` over `items: Widget`, where `WidgetRead` is `allOf: [Widget, {required:
+[tint]}]` — narrows it: every WidgetRead is a Widget. The four framework modes stopped generation with
+"Property merge conflict … array<Widget> vs array<WidgetRead>" and wrote nothing; the class holds the
+narrower type now, as 2.x did, through `array<…>` and a nullable type alike.
+
+**Two declarations no value is both.** `a: string` beside `a: integer` under one `allOf` leaves the key only
+absent. symfony, laravel-data and yii3 refused to generate the document ("Property merge conflict"); every mode
+now holds a `mixed` slot judged by both declarations, which refuses a value that does not satisfy both, and warns.
+
+**A soak of the compositions in every mode.** `FrameworkCompositionSoakTest` takes the random `allOf` / `anyOf`
+/ `oneOf` compositions `CompositionSoakTest` judged in runtime alone — nested three deep, with `required`,
+`not`, `if` / `then`, `minProperties`, `unevaluatedProperties`, closed objects — and restated properties, and
+generates each in all five modes, as a property and as a list item; every mode must generate where runtime
+does and answer each body as runtime does (symfony and yii3 through `validateOpenApiBody()`, then the
+framework). Documented framework readings are recognised by what they did, not by their wording: a union
+built as the class whose name sorts first, keys a built class does not declare dropped, `[]` and `{}` one
+value. It ran on 100 000 + 100 000 + 1 000 000 compositions before this release; every disagreement it found,
+shrunk to the schema and the body that showed it, is fixed here and stays in `testEveryFindingStaysFixed()`:
+
+- symfony, yii3: an `allOf` inside a `oneOf` / `anyOf` branch was left to a class nothing builds there — the
+  branch kept `type: object` and matched every object (`{}` for `oneOf: [{allOf: [Two, Four]}, One]` refused as
+  matching twice); judged where it stands now, a single `$ref` beside other fragments spelled out;
+- every framework mode: a `oneOf` / `anyOf` branch asserting nothing (`{properties: {}}`) dropped the whole
+  keyword as "unjudgeable" — it matches every value, and counts;
+- yii3: the union branches it holds as the decoded array were written out at the top only — a `$ref` to a
+  class one union down, and a union inside an `allOf` member, went unchecked;
+- symfony, yii3: an `allOf` class merged its fragments into one map, a later fragment's `oneOf` / `anyOf` /
+  `not` replacing the earlier one's, a `then` landing beside another fragment's `if`, and a fragment's own
+  `unevaluatedProperties: false` seeing the other fragments' keys; such keywords stay fragments of their own;
+- symfony, yii3: an `unevaluatedProperties` whose applicator had to be left out (it requires a key the class
+  does not declare) refused the keys that applicator evaluates — it is left out with it;
+- symfony: a `$ref` nested in the class's own composition was "is an instance of" a class never built there;
+  `minProperties` beside a class was `Assert\Count`, refusing every object as "of type array|\Countable";
+  an object branch of an `anyOf` became `Assert\Type('array')`, refusing the object built by then;
+- laravel: a list item or map value of an undiscriminated union threw "a union with no discriminator" when a
+  member was an inline union with keywords beside it, an `allOf` of a reference, an `allOf` of a reference and
+  a union, or a branch of assertions alone; it is built as its member, and a value only an assertions-only
+  branch takes is refused by name;
+- laravel, laravel-data: `[]` where an `allOf` member or every branch of a union asks for an object read as
+  the empty object for one keyword and as a list for the one beside it, passing a `minProperties`;
+- every mode: a property merged from two `allOf` fragments admitted `null` where only one did, and the class
+  typed `int` died on it.
+
+**A soak of the keywords in every mode.** `FrameworkKeywordSoakTest` does for every keyword what the
+compositions soak does for `allOf` / `anyOf` / `oneOf`: random schemas of `not`, `if` / `then` / `else`,
+`dependentSchemas`, `patternProperties`, `additionalProperties`, `unevaluatedProperties` / `unevaluatedItems`,
+`prefixItems`, `contains`, formats, bounds and boolean subschemas, nested in one another and in unions, each
+generated in all five modes as a property and as a list item and judged against runtime. It ran on 100 000 +
+100 000 + 1 000 000 + 1 000 000 schemas before this release; what it found is fixed here and stays in
+`testEveryFindingStaysFixed()`:
+
+- every framework mode: a subschema that asserts nothing in a roundabout way — `{not: false}`, `{allOf:
+  [true]}`, an `anyOf` with such a member — was dropped as unjudgeable, and the keyword above it went with it:
+  `not: {not: {not: false}}` forbade nothing, `if: {allOf: [true]}` lost its `then`;
+- every framework mode: a boolean `if` / `then` / `else` was skipped — `if: false` never applied `else`;
+- every framework mode: `additionalProperties` took a name `dependentSchemas` or `allOf` evaluates as one of
+  its own — it reads its sibling `properties` / `patternProperties` alone; a pattern whose schema checks
+  nothing still evaluates its keys;
+- every framework mode: a `oneOf` branch whose `null` comes from `type: [.., null]` or a `{type: null}` member
+  of its own union is a match for null, not the 3.0 "or null" — null matching it and another branch matches twice;
+- symfony, yii3: a built class inside `not`, `if` or a union branch was skipped as "checked by itself", so
+  `not: {properties: {a: {type: integer}}}` took a built `a` for an integer;
+- symfony, yii3: a PHP list is read twice — as the JSON array and as the object keyed 0, 1, … — and refused
+  only when both readings fail; laravel, laravel-data read the raw JSON the same way;
+- symfony: `format: hostname` in an `anyOf` branch asked for a TLD — a single label (`abc`) is a hostname;
+  `NotNull` beside a union whose branches admit null; `AtLeastOneOf` beside a composed or integer branch;
+- yii3: `maxLength` beside `type: integer` became `Length` on the int;
+- laravel, laravel-data: a list item or property of a union with a branch that takes an object and names
+  no class — `{properties: {}}`, `{if, then}`, a free-form `{type: object}` inside a nested union — threw "a
+  union with no discriminator" or was built into the class beside it; such an item is held as sent, and a
+  member is built only when the value matches it (`[]` read as the `{}` it stands for);
+- every mode: `unevaluatedProperties: {enum: […]}` lost its members;
+- every framework mode: an `enum` under `if` / `then` / `else`, `not` or `contains`, and inside a union branch
+  held as the decoded array, was dropped as a PHP enum's business — nothing builds one there;
+- every framework mode: a boolean member of `allOf` / `anyOf` / `oneOf` or a boolean `patternProperties`
+  schema was skipped — `anyOf: [true]` matched nothing, `^x: true` left its keys to `additionalProperties:
+  false`; an `allOf` with a `false` member, a union of `false` alone, and a `type` no `enum` / `const` beside
+  it shares admit nothing, where merging had kept the rest;
+- every framework mode: a branch whose `not` takes null was counted as the union's null branch;
+- symfony, yii3: an item, a map value or an `unevaluated*` value inside `not`, `if` or a union branch was
+  skipped when it was a built class — `if: {items: {type: integer}}` took a list of objects for integers;
+- symfony, yii3: an enum case or a date the DTO built was counted as an empty object by `minProperties`;
+- laravel, laravel-data: `[]` is read once, where the value meets the schema, for every keyword below alike —
+  as the empty object where the node takes an object and no list, as the list everywhere else: `type: array`
+  beside `oneOf: [{type: object}]` passed it as both, and `if: {type: object}` beside `then: {required: [b]}`
+  passed it; `uniqueItems` reads `[[], {}]` as two empty objects in that reading; a `not` lets the empty
+  value through where it passes as the other one, as `{"b": {}, "x1": []}` beside `b: {not: {type: array}}`;
+- laravel, laravel-data: a key no value may hold (`allOf: [false, …]`) passed the check of the union member
+  that declares it, and that member was built from a payload it refuses;
+- laravel, laravel-data: a map value of an `allOf` every member of which admits null was typed non-null, and
+  a `null` value crashed the builder;
+- laravel-data: a union of a `format: date` and a `format: date-time` branch, one of them inside an `allOf`,
+  was cast with the date-time patterns alone — a valid date crashed in `CannotCastDate`;
+- every mode: a union branch made of an `allOf` every member of which takes null — `{allOf: [{type: [object,
+  null]}], unevaluatedProperties: false}` — was built as a class that refused the null, runtime included;
+- symfony, yii3: an `anyOf` branch holding a `oneOf` two of whose members take null was counted as the null
+  branch of the `oneOf` around it, and null was refused as matching twice;
+- symfony: `multipleOf` of an `allOf` member that names `object` beside `integer` became `DivisibleBy` on the
+  built class.
+
+**A review of the change.** What the soaks cannot build — recursive components, fragments that disagree, a
+class used twice over — was read and probed by hand, each case against runtime:
+
+- symfony, yii3, and runtime before them: a component whose union branch is `allOf: [{$ref: itself}, …]` —
+  `child: {oneOf: [{allOf: [{$ref: Tree}, {required: [v]}]}, {type: null}]}` inside `Tree`, directly or through
+  another class — spelled the branch out afresh on every level and generation died with a segfault; a
+  reference re-entered through its own body is judged there by its class;
+- every framework mode: inline `allOf` fragments that disagree on `additionalProperties` read it fragment by
+  fragment — `{"b": 1}` refused by one fragment's `false` beside the fragment that declares `b`; the last one
+  decides, over every key the fragments declare, as the class runtime builds from them;
+- yii3: a request body that also sits in another schema — a list item, a property — re-read the whole request
+  body through its `#[FromBody]` every time it was built there, and saw none of its keys; the nested places a
+  request hydrates name a twin without the attribute, `<Name>Nested`, and the body keeps its name.
+
 ## 5.3.3 — 2026-12-14
 
 - empty filter with a `default`, a `format`: not sent

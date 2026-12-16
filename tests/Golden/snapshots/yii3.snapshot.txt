@@ -1,4 +1,4 @@
-# yii3 mode — 105 files, 15803 lines
+# yii3 mode — 105 files, 16229 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -227,6 +227,9 @@ final class Animal2AnyOf4 extends AbstractInput implements Animal2, DataSetInter
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $test2;
@@ -314,6 +317,9 @@ final class AnimalOneOf3 extends AbstractInput implements Animal, DataSetInterfa
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $test;
@@ -399,6 +405,9 @@ final class ApiTest2403 extends AbstractInput implements DataSetInterface, Rules
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
@@ -503,6 +512,9 @@ final class ApiTest2PatchRequest extends AbstractInput implements DataSetInterfa
             'namePatchTest2' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -621,6 +633,9 @@ final class ApiTest2PostRequest extends AbstractInput implements DataSetInterfac
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $idPostTest2;
@@ -737,6 +752,9 @@ final class ApiTest403 extends AbstractInput implements DataSetInterface, RulesP
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
     public readonly ?string $message;
@@ -851,6 +869,9 @@ final class ApiTestCatsActionsGetQueryParams extends AbstractInput implements Da
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Request('id')]
     #[StringValue(skipOnEmpty: new WhenNull())]
@@ -1024,6 +1045,9 @@ final class ApiTestCatsActionsPostQueryParams extends AbstractInput implements D
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Request('id')]
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -1195,6 +1219,9 @@ final class ApiTestDogsTagsGetQueryParams extends AbstractInput implements DataS
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Request('id')]
     #[StringValue(skipOnEmpty: new WhenNull())]
@@ -1368,6 +1395,9 @@ final class ApiTestDogsTagsPatchQueryParams extends AbstractInput implements Dat
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Request('id')]
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -1525,6 +1555,9 @@ final class ApiTestFileDeleteQueryParams extends AbstractInput implements DataSe
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Request('id')]
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -1621,6 +1654,9 @@ final class ApiTestFilePatchQueryParams extends AbstractInput implements DataSet
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Request('id')]
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -1707,6 +1743,9 @@ final class ApiTestFilePostRequest extends AbstractInput implements DataSetInter
             'file',
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[UploadedFiles('file')]
     public readonly UploadedFileInterface $file;
@@ -1795,6 +1834,9 @@ final class ApiTestJobs200 extends AbstractInput implements DataSetInterface, Ru
             'accepted' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[BooleanValue(skipOnEmpty: new WhenNull())]
     #[Validate(new BooleanValue(trueValue: true, falseValue: false, strict: true, skipOnEmpty: new WhenMissing()))]
@@ -1885,6 +1927,9 @@ final class ApiTestJobs404 extends AbstractInput implements DataSetInterface, Ru
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $reason;
@@ -1973,6 +2018,9 @@ final class ApiTestJobsDefault extends AbstractInput implements DataSetInterface
             'message' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -2065,6 +2113,9 @@ final class ApiTestJobsPostRequest extends AbstractInput implements DataSetInter
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $callbackUrl;
@@ -2155,6 +2206,9 @@ final class ApiTestLegacy200 extends AbstractInput implements DataSetInterface, 
             'ok' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[BooleanValue(skipOnEmpty: new WhenNull())]
     #[Validate(new BooleanValue(trueValue: true, falseValue: false, strict: true, skipOnEmpty: new WhenMissing()))]
@@ -2251,6 +2305,9 @@ final class ApiTestLegacyPostQueryParams extends AbstractInput implements DataSe
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Query('legacyFlag')]
     public readonly bool|string|null $legacyFlag;
@@ -2349,6 +2406,9 @@ final class ApiTestLegacyPostRequest extends AbstractInput implements DataSetInt
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $payload;
@@ -2446,6 +2506,9 @@ final class ApiTestNotesPostRequest extends AbstractInput implements DataSetInte
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
@@ -2581,6 +2644,9 @@ final class ApiTestRepresentations200 extends AbstractInput implements DataSetIn
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[BooleanValue(skipOnEmpty: new WhenNull())]
     #[Validate(new BooleanValue(trueValue: true, falseValue: false, strict: true, skipOnEmpty: new WhenMissing()))]
     public readonly bool $ok;
@@ -2669,6 +2735,9 @@ final class ApiTestRepresentations200Csv extends AbstractInput implements DataSe
             'row' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -2761,6 +2830,9 @@ final class ApiTestRepresentationsPostRequest extends AbstractInput implements D
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $payload;
@@ -2852,6 +2924,9 @@ final class ApiTestRepresentationsPostRequestForm extends AbstractInput implemen
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $field;
@@ -2942,6 +3017,9 @@ final class ApiTestRepresentationsPostRequestXml extends AbstractInput implement
             'element' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -3051,6 +3129,9 @@ final class ApiTestSerializationByMatrixIdsLabelIdsGetQueryParams extends Abstra
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var array<int|string> */
     #[Request('matrixIds')]
@@ -3264,6 +3345,9 @@ final class ApiTestSerializationGetQueryParams extends AbstractInput implements 
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var ?array<int|string> */
     #[Query('exploded')]
@@ -3644,6 +3728,9 @@ final class ApiTestSerializationGetQueryParamsFilter extends AbstractInput imple
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Date(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()), new Composite([new Regex('/^\d{4}-\d{2}-\d{2}$/', message: 'Since must be a date.'), new Date(format: 'php:Y-m-d', skipOnError: true)], skipOnEmpty: new WhenNull(), skipOnError: true))]
     #[ToDateTime(format: 'php:Y-m-d')]
@@ -3740,6 +3827,9 @@ final class ApiTestSharedPathGetQueryParams extends AbstractInput implements Dat
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Query('cursor')]
     #[StringValue(skipOnEmpty: new WhenNull())]
@@ -3849,6 +3939,9 @@ final class ApiTestTenantsDeleteQueryParams extends AbstractInput implements Dat
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Request('tenant')]
     #[Integer(skipOnEmpty: new WhenNull())]
@@ -4005,6 +4098,9 @@ final class ApiTestTenantsGetQueryParams extends AbstractInput implements DataSe
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Request('tenant')]
     #[Integer(skipOnEmpty: new WhenNull())]
@@ -4236,11 +4332,7 @@ final class ApplicatorRefs extends AbstractInput implements DataSetInterface, Ru
                 ],
             ],
             'impossible' => [
-                'allOf' => [
-                    [
-                        'not' => [],
-                    ],
-                ],
+                'not' => [],
             ],
             'vacuous' => [
                 'type' => 'string',
@@ -4293,6 +4385,7 @@ final class ApplicatorRefs extends AbstractInput implements DataSetInterface, Ru
                         'label' => [
                             'type' => 'string',
                             'minLength' => 2,
+                            'x-php-around-dto' => true,
                         ],
                     ],
                 ],
@@ -4324,6 +4417,7 @@ final class ApplicatorRefs extends AbstractInput implements DataSetInterface, Ru
                             'label' => [
                                 'type' => 'string',
                                 'minLength' => 2,
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -4331,6 +4425,9 @@ final class ApplicatorRefs extends AbstractInput implements DataSetInterface, Ru
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var array<array<string, mixed>> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
@@ -4675,6 +4772,7 @@ final class ApplicatorRefsConditional extends AbstractInput implements DataSetIn
                 'label' => [
                     'type' => 'string',
                     'minLength' => 2,
+                    'x-php-around-dto' => true,
                 ],
             ],
         ],
@@ -4689,6 +4787,9 @@ final class ApplicatorRefsConditional extends AbstractInput implements DataSetIn
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
@@ -4789,11 +4890,15 @@ final class ApplicatorRefsKeyed extends AbstractInput implements DataSetInterfac
                     'label' => [
                         'type' => 'string',
                         'minLength' => 2,
+                        'x-php-around-dto' => true,
                     ],
                 ],
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
@@ -4890,6 +4995,9 @@ final class ApplicatorRefsPoisonedKey extends AbstractInput implements DataSetIn
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
@@ -5018,6 +5126,9 @@ final class AwkwardNames extends AbstractInput implements DataSetInterface, Rule
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -5170,6 +5281,9 @@ final class CallbackJobDonePostRequest extends AbstractInput implements DataSetI
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $state;
@@ -5260,6 +5374,9 @@ final class CallbackJobFailedPostRequest extends AbstractInput implements DataSe
             'failure' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -5353,6 +5470,9 @@ final class Cat extends AbstractInput implements Animal, Animal2, DataSetInterfa
             'meow' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -5465,6 +5585,9 @@ final class ChainLink extends AbstractInput implements DataSetInterface, RulesPr
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Length(min: 3, skipOnEmpty: new WhenNull())]
@@ -5587,6 +5710,9 @@ final class ChainMiddle extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /** @var array<ChainLink> */
     #[Each(new Nested(), skipOnEmpty: new WhenNull())]
     #[Validate(new Each([new Callback(callback: [self::class, 'validateOpenApiObjectItem'])], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()), new Callback(callback: [self::class, 'validateOpenApiListShape'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -5681,6 +5807,9 @@ final class ChainTag extends AbstractInput implements DataSetInterface, RulesPro
             'label' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Length(min: 2, skipOnEmpty: new WhenNull())]
@@ -5777,6 +5906,9 @@ final class Circle extends AbstractInput implements DataSetInterface, RulesProvi
             'radius' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -5921,6 +6053,9 @@ final class ContainerAliases extends AbstractInput implements DataSetInterface, 
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var array<array<string>> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
@@ -6128,6 +6263,7 @@ final class Containers extends AbstractInput implements DataSetInterface, RulesP
                         'properties' => [
                             'kind' => [
                                 'const' => 'circle',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -6140,9 +6276,11 @@ final class Containers extends AbstractInput implements DataSetInterface, RulesP
                         'properties' => [
                             'kind' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                             'radius' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -6155,6 +6293,7 @@ final class Containers extends AbstractInput implements DataSetInterface, RulesP
                             'properties' => [
                                 'kind' => [
                                     'const' => 'square',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -6167,9 +6306,11 @@ final class Containers extends AbstractInput implements DataSetInterface, RulesP
                             'properties' => [
                                 'kind' => [
                                     'type' => 'string',
+                                    'x-php-around-dto' => true,
                                 ],
                                 'side' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -6207,6 +6348,9 @@ final class Containers extends AbstractInput implements DataSetInterface, RulesP
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var array<string> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
@@ -6378,6 +6522,9 @@ final class CountMap extends AbstractInput implements DataSetInterface, RulesPro
             'minimum' => 0,
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 }
 
 ===== Discriminator.php =====
@@ -6489,6 +6636,9 @@ final class Discriminator1 extends AbstractInput implements Discriminator, DataS
             'id' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Validate(new In(['discriminator1', 'discriminator2'], strict: true, skipOnEmpty: new WhenMissing()))]
     public readonly DiscriminatorType|array $type;
@@ -6625,6 +6775,9 @@ final class Discriminator2 extends AbstractInput implements Discriminator, DataS
             'NAme' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Validate(new In(['discriminator1', 'discriminator2'], strict: true, skipOnEmpty: new WhenMissing()))]
     public readonly DiscriminatorType|array $type;
@@ -6783,6 +6936,9 @@ final class Dog extends AbstractInput implements Animal, Animal2, DataSetInterfa
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $name;
@@ -6888,6 +7044,9 @@ final class Dog2 extends AbstractInput implements Animal2, DataSetInterface, Rul
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $name;
@@ -6991,6 +7150,9 @@ final class Easel extends AbstractInput implements DataSetInterface, RulesProvid
             'backdrop',
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Nested(skipOnEmpty: new WhenNull())]
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an object. {type} given.', skipOnEmpty: new WhenMissing()))]
@@ -7110,6 +7272,9 @@ final class EaselMargin extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenNull()), new Integer(skipOnEmpty: new WhenNull(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
     public readonly int|float|null $width;
@@ -7210,6 +7375,9 @@ final class FileRequest extends AbstractInput implements DataSetInterface, Rules
             'surname' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[UploadedFiles('file')]
     public readonly UploadedFileInterface $file;
@@ -7351,6 +7519,9 @@ final class ItemBounds extends AbstractInput implements DataSetInterface, RulesP
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var array<int> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
@@ -7567,18 +7738,23 @@ final class Keepsake extends AbstractInput implements DataSetInterface, RulesPro
                         'type' => 'array',
                         'items' => [
                             'type' => 'integer',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                     [
                         'type' => 'object',
                         'additionalProperties' => [
                             'type' => 'integer',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                 ],
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[DateTime(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()), new Composite([new Regex('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', message: 'Stamp must be a date.'), new AnyRule([new DateTime(format: 'php:Y-m-d\TH:i:sP'), new DateTime(format: 'php:Y-m-d\TH:i:s.up'), new DateTime(format: 'php:Y-m-d H:i:s'), new DateTime(format: 'php:Y-m-d\TH:i:s')], message: 'Stamp must be a date.', skipOnError: true)], skipOnEmpty: new WhenNull(), skipOnError: true))]
@@ -7852,6 +8028,9 @@ final class MedleyTally extends AbstractInput implements DataSetInterface, Rules
             'type' => 'integer',
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 }
 
 ===== Mount.php =====
@@ -7925,6 +8104,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                     'properties' => [
                         'kind' => [
                             'const' => 'Circle',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                 ],
@@ -7937,9 +8117,11 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                     'properties' => [
                         'kind' => [
                             'type' => 'string',
+                            'x-php-around-dto' => true,
                         ],
                         'radius' => [
                             'type' => 'integer',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                 ],
@@ -7952,6 +8134,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                         'properties' => [
                             'kind' => [
                                 'const' => 'Square',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -7964,9 +8147,11 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                         'properties' => [
                             'kind' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                             'side' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -7998,6 +8183,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                                     'properties' => [
                                         'name' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8009,6 +8195,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                                     'properties' => [
                                         'meow' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8024,6 +8211,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                                     'properties' => [
                                         'name' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8035,6 +8223,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                                     'properties' => [
                                         'bark' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8059,6 +8248,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                             'properties' => [
                                 'width' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -8070,11 +8260,13 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                             'properties' => [
                                 'depth' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
                         [
                             'type' => 'null',
+                            'nullable' => true,
                         ],
                     ],
                 ],
@@ -8091,6 +8283,7 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                         'properties' => [
                             'width' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -8102,11 +8295,13 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                         'properties' => [
                             'depth' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
                     [
                         'type' => 'null',
+                        'nullable' => true,
                     ],
                 ],
             ],
@@ -8125,9 +8320,11 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                             'properties' => [
                                 'kind' => [
                                     'type' => 'string',
+                                    'x-php-around-dto' => true,
                                 ],
                                 'radius' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -8140,9 +8337,11 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
                             'properties' => [
                                 'kind' => [
                                     'type' => 'string',
+                                    'x-php-around-dto' => true,
                                 ],
                                 'side' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -8154,6 +8353,9 @@ final class Mount extends AbstractInput implements DataSetInterface, RulesProvid
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var MountShape|array<string, mixed> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an object. {type} given.', skipOnEmpty: new WhenNull()))]
@@ -8342,6 +8544,9 @@ final class MountMarksValueOneOf1 extends AbstractInput implements DataSetInterf
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $width;
@@ -8434,6 +8639,9 @@ final class MountMarksValueOneOf2 extends AbstractInput implements DataSetInterf
             'depth' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -8553,6 +8761,9 @@ final class MountTileOneOf1 extends AbstractInput implements DataSetInterface, R
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $width;
@@ -8645,6 +8856,9 @@ final class MountTileOneOf2 extends AbstractInput implements DataSetInterface, R
             'depth' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -8858,6 +9072,7 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                                 'circle',
                                                 'square',
                                             ],
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8871,6 +9086,7 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'const' => 'circle',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8883,9 +9099,11 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                         'radius' => [
                                             'type' => 'integer',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8899,6 +9117,7 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'const' => 'square',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8911,9 +9130,11 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                         'side' => [
                                             'type' => 'integer',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8944,6 +9165,7 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                                 'circle',
                                                 'square',
                                             ],
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8957,6 +9179,7 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'const' => 'circle',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8969,9 +9192,11 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                         'radius' => [
                                             'type' => 'integer',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8985,6 +9210,7 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'const' => 'square',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -8997,9 +9223,11 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
                                     'properties' => [
                                         'kind' => [
                                             'type' => 'string',
+                                            'x-php-around-dto' => true,
                                         ],
                                         'side' => [
                                             'type' => 'integer',
+                                            'x-php-around-dto' => true,
                                         ],
                                     ],
                                 ],
@@ -9010,6 +9238,9 @@ final class NestedContainers extends AbstractInput implements DataSetInterface, 
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var array<array<int>> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
@@ -9340,6 +9571,9 @@ final class NullableContainerValues extends AbstractInput implements DataSetInte
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /** @var array<?string> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
     public readonly array $listOfNullable;
@@ -9510,6 +9744,9 @@ final class NullableTag extends AbstractInput implements DataSetInterface, Rules
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $id;
@@ -9616,6 +9853,7 @@ final class ObjectWideRules extends AbstractInput implements DataSetInterface, R
                 'code' => [
                     'type' => 'string',
                     'minLength' => 3,
+                    'x-php-around-dto' => true,
                 ],
             ],
         ],
@@ -9643,6 +9881,9 @@ final class ObjectWideRules extends AbstractInput implements DataSetInterface, R
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
@@ -9727,6 +9968,7 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
 use OverflowException;
+use UnitEnum;
 use Yiisoft\Validator\Result;
 use Yiisoft\Validator\Rule\Callback;
 use Yiisoft\Validator\ValidationContext;
@@ -9782,6 +10024,7 @@ use function preg_last_error;
 use function preg_match;
 use function preg_replace;
 use function preg_split;
+use function property_exists;
 use function quoted_printable_decode;
 use function restore_error_handler;
 use function round;
@@ -9868,7 +10111,16 @@ trait OpenApiYii3Validation
             return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
         }
         try {
-            return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            $errors = $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            if ($errors === []) {
+                return [];
+            }
+            self::openApiListsAreArrays(true);
+            try {
+                return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : $errors;
+            } finally {
+                self::openApiListsAreArrays(false);
+            }
         } catch (OverflowException $error) {
             return [$error->getMessage()];
         }
@@ -9930,6 +10182,10 @@ trait OpenApiYii3Validation
             }
             $branchErrors = [];
             foreach ($schema['oneOf'] as $branchIndex => $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -9969,12 +10225,14 @@ trait OpenApiYii3Validation
                     continue;
                 }
 
-                // `nullable: true` says "or null": it admits null, and never makes null match twice.
+                // `nullable: true` says "or null": it admits null, and never makes null match twice — save where
+                // the branch's own `type` lists null (`x-null-is-typed`): judged whole, null is a match like any other.
                 if ($normalizedValue === null && ($branch['nullable'] ?? false) === true) {
-                    $nullableBranchAdmitsNull = true;
-                    continue;
-                }
-                if (array_key_exists('type', $branch) && !$this->matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
+                    if (($branch['x-null-is-typed'] ?? false) !== true) {
+                        $nullableBranchAdmitsNull = true;
+                        continue;
+                    }
+                } elseif (array_key_exists('type', $branch) && !$this->matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
                     continue;
                 }
                 if ($this->openApiListBelongsToArrayBranch($normalizedValue, $schema['oneOf'], $branch)) {
@@ -10164,6 +10422,9 @@ trait OpenApiYii3Validation
             // Presence belongs to the payload view. Null remains a real list item/object value.
             $valueArray = is_array($structural) ? $structural : [];
             $count = count($valueArray);
+            // An enum case or a date the DTO built is the scalar it was sent as: no properties to count — read as
+            // an empty object, `1` failed `contains: {minProperties: 1}` (5.3.4).
+            $countsProperties = is_array($structural) || is_object($structural);
             // The item keywords speak about a LIST. A JSON object reaches this point as an array with
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
@@ -10174,9 +10435,9 @@ trait OpenApiYii3Validation
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
             // `$structuredValue`.
-            $countsProperties = !$isList
+            $countsProperties = $countsProperties && (!$isList
                 || $valueArray === []
-                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)));
             if ($countsProperties) {
                 $errors = [...$errors, ...$this->openApiPropertyCountErrors($path, $count, $schema)];
             }
@@ -10201,6 +10462,15 @@ trait OpenApiYii3Validation
             foreach ($schema['properties'] as $propertyName => $propertySchema) {
                 // A property named by digits arrives as an int key; it is still a name.
                 $propertyName = (string)$propertyName;
+                // A boolean entry declares its name too (`b: true`): skipped before it was counted, `b` was
+                // additional to an `additionalProperties` beside it (5.3.4). `false` admits no value.
+                if (is_bool($propertySchema)) {
+                $definedProperties[$propertyName] = true;
+                    if ($propertySchema === false && array_key_exists($propertyName, $structuredValue)) {
+                        $errors[] = sprintf('%s is not allowed by the schema', $this->openApiChildPath($path, $propertyName));
+                    }
+                    continue;
+                }
                 if (!is_array($propertySchema)) {
                     continue;
                 }
@@ -10220,6 +10490,11 @@ trait OpenApiYii3Validation
 
         if (is_array($schema['patternProperties'] ?? null) && is_array($structuredValue)) {
             foreach ($schema['patternProperties'] as $pattern => $propertySchema) {
+                // A boolean schema: `true` takes every value — the key is still one the pattern matched, which
+                // `additionalProperties` leaves alone — and `false` none (5.3.4).
+                if (is_bool($propertySchema)) {
+                    $propertySchema = $propertySchema ? [] : ['not' => []];
+                }
                 if (!is_string($pattern) || !is_array($propertySchema)) {
                     continue;
                 }
@@ -10290,17 +10565,27 @@ trait OpenApiYii3Validation
             }
         }
 
-        if (is_array($schema['not'] ?? null) && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
+        // `not: true` is `false`: the never schema spelled as a keyword, as a property beside `allOf: [false]` writes it (5.3.4).
+        if (($schema['not'] ?? null) === true) {
+            $errors[] = $this->openApiNotError($path, []);
+        } elseif (
+            is_array($schema['not'] ?? null)
+            && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)
+        ) {
             $errors[] = $this->openApiNotError($path, $schema['not']);
         }
 
-        if (is_array($schema['if'] ?? null)) {
-            if ($this->matchesOpenApiNode($value, $schema['if'], $path, $depth + 1)) {
-                if (is_array($schema['then'] ?? null)) {
-                    $errors = [...$errors, ...$this->validateOpenApiNode($value, $schema['then'], $path, $depth + 1)];
-                }
-            } elseif (is_array($schema['else'] ?? null)) {
-                $errors = [...$errors, ...$this->validateOpenApiNode($value, $schema['else'], $path, $depth + 1)];
+        // A boolean is a whole schema in all three: `if: false` applies `else` to every value, `then: false` refuses
+        // what matched — dropped, `not: {if: false, else: {type: string}}` refused every object (5.3.4).
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            $outcome = (is_bool($schema['if']) ? $schema['if'] : $this->matchesOpenApiNode($value, $schema['if'], $path, $depth + 1))
+                ? ($schema['then'] ?? null)
+                : ($schema['else'] ?? null);
+            if (is_bool($outcome)) {
+                $outcome = $outcome ? [] : ['not' => []];
+            }
+            if (is_array($outcome)) {
+                $errors = [...$errors, ...$this->validateOpenApiNode($value, $outcome, $path, $depth + 1)];
             }
         }
 
@@ -10364,6 +10649,10 @@ trait OpenApiYii3Validation
 
         if (is_array($schema['allOf'] ?? null)) {
             foreach ($schema['allOf'] as $branch) {
+                // A boolean member: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -10376,6 +10665,10 @@ trait OpenApiYii3Validation
             $anyOfMatched = false;
             $anyOfErrors = [];
             foreach ($schema['anyOf'] as $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -10548,6 +10841,9 @@ trait OpenApiYii3Validation
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
             $evaluatedProperties = $definedProperties + $patternMatchedProperties;
+            // `additionalProperties` reads its siblings alone: a name an applicator evaluates (`dependentSchemas`,
+            // `allOf`) is still additional to it (5.3.4).
+            $adjacentProperties = $evaluatedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += $this->collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -10555,7 +10851,7 @@ trait OpenApiYii3Validation
 
             if ($extraPropertySchema === false || is_array($extraPropertySchema)) {
                 foreach ($structuredValue as $propertyName => $propertyValue) {
-                    if (array_key_exists($propertyName, $evaluatedProperties)) {
+                    if (array_key_exists($propertyName, $adjacentProperties)) {
                         continue;
                     }
                     $propertyName = (string)$propertyName;
@@ -10936,7 +11232,7 @@ trait OpenApiYii3Validation
             'string' => is_string($value),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_array($value) || is_object($value),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !array_is_list($value) || !self::openApiListsAreArrays())),
             'null' => $value === null,
             default => true,
         };
@@ -11047,6 +11343,11 @@ trait OpenApiYii3Validation
         if (is_array($value) || !is_object($value)) {
             return $value;
         }
+        // An enum case or a date the DTO built from a string is that string on the wire, no object: read
+        // as one, an enum's `name` and `value` were unevaluated properties of `"one"` (5.3.4).
+        if ($value instanceof UnitEnum || $value instanceof DateTimeInterface) {
+            return $value instanceof BackedEnum ? $value->value : $value;
+        }
 
         // Generated DTOs expose their OpenAPI-named payload themselves.
         if (method_exists($value, 'toOpenApiValidationPayload')) {
@@ -11054,6 +11355,23 @@ trait OpenApiYii3Validation
         }
         // Any other object: only its public state is visible, under PHP property names.
         return get_object_vars($value);
+    }
+
+    /**
+     * Whether a non-empty PHP list is read as the JSON array it most likely was rather than also as a map keyed
+     * 0, 1, … — the second reading `validateOpenApiNode()` tries before it refuses. Per class, reset after use.
+     */
+    private static function openApiListsAreArrays(?bool $set = null): bool
+    {
+        // The flag is the DTO's own (a trait declares no static state); a class without it reads once.
+        if (!property_exists(self::class, 'openApiListsAreArrays')) {
+            return false;
+        }
+        if ($set !== null) {
+            self::$openApiListsAreArrays = $set;
+        }
+
+        return self::$openApiListsAreArrays;
     }
 
     /**
@@ -11145,7 +11463,7 @@ trait OpenApiYii3Validation
 
     private function openApiListStandsForObject(mixed $value): bool
     {
-        return is_array($value) && array_is_list($value);
+        return is_array($value) && array_is_list($value) && !self::openApiListsAreArrays();
     }
 
     private function isGeneratedOpenApiDtoObject(mixed $value): bool
@@ -11876,9 +12194,11 @@ trait OpenApiYii3Validation
                 }
             }
         }
-        if (is_array($schema['if'] ?? null)) {
-            if ($this->validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
-                $branches[] = $schema['if'];
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            if (is_bool($schema['if']) ? $schema['if'] : $this->validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
+                if (is_array($schema['if'])) {
+                    $branches[] = $schema['if'];
+                }
                 if (is_array($schema['then'] ?? null)) {
                     $branches[] = $schema['then'];
                 }
@@ -12594,6 +12914,9 @@ final class Pet extends AbstractInput implements DataSetInterface, RulesProvider
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $name;
@@ -12715,6 +13038,9 @@ final class ReadOnlyFields extends AbstractInput implements DataSetInterface, Ru
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenNull()), new Integer(skipOnEmpty: new WhenNull(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
@@ -12873,6 +13199,9 @@ final class RetiredShape extends AbstractInput implements DataSetInterface, Rule
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $legacyId;
@@ -13001,6 +13330,9 @@ final class ShelfBin extends AbstractInput implements DataSetInterface, RulesPro
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Data('1')]
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -13109,6 +13441,9 @@ final class ShelfBinValue2 extends AbstractInput implements DataSetInterface, Ru
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Data('3')]
     #[BooleanValue(skipOnEmpty: new WhenNull())]
@@ -13240,6 +13575,9 @@ final class ShelfSlots extends AbstractInput implements DataSetInterface, RulesP
         ],
         'additionalProperties' => false,
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Data('7')]
     #[Validate(new In(['north', 'east'], strict: true, skipOnEmpty: new WhenMissing()))]
@@ -13470,6 +13808,9 @@ final class Square extends AbstractInput implements DataSetInterface, RulesProvi
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $kind;
@@ -13624,6 +13965,9 @@ final class Swatch extends AbstractInput implements DataSetInterface, RulesProvi
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Validate(new In(['red', 'green'], strict: true, skipOnEmpty: new WhenNull()))]
     public readonly SwatchColor|array|null $color;
@@ -13885,6 +14229,9 @@ final class Tag extends AbstractInput implements DataSetInterface, RulesProvider
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $id;
@@ -13990,6 +14337,9 @@ final class Test extends AbstractInput implements DataSetInterface, RulesProvide
             'id' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -14112,6 +14462,9 @@ final class Test2 extends AbstractInput implements DataSetInterface, RulesProvid
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenNull()), new Integer(skipOnEmpty: new WhenNull(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenNull(), skipOnError: true))]
@@ -14314,6 +14667,9 @@ final class Test2UserType extends AbstractInput implements DataSetInterface, Rul
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenNull()))]
     public readonly ?string $region;
@@ -14418,6 +14774,9 @@ final class TestPatchRequest extends AbstractInput implements DataSetInterface, 
             'surname' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -14571,6 +14930,9 @@ final class TestPostRequest extends AbstractInput implements DataSetInterface, R
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -14762,6 +15124,7 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                 'label' => [
                                     'type' => 'string',
                                     'minLength' => 1,
+                                    'x-php-around-dto' => true,
                                 ],
                                 'children' => [
                                     'type' => 'object',
@@ -14777,6 +15140,7 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                                     'label' => [
                                                         'type' => 'string',
                                                         'minLength' => 1,
+                                                        'x-php-around-dto' => true,
                                                     ],
                                                     'children' => [
                                                         'type' => 'object',
@@ -14792,6 +15156,7 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                                                         'label' => [
                                                                             'type' => 'string',
                                                                             'minLength' => 1,
+                                                                            'x-php-around-dto' => true,
                                                                         ],
                                                                         'children' => [
                                                                             'type' => 'object',
@@ -14807,11 +15172,14 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                                                                             'label' => [
                                                                                                 'type' => 'string',
                                                                                                 'minLength' => 1,
+                                                                                                'x-php-around-dto' => true,
                                                                                             ],
                                                                                             'children' => [
                                                                                                 'type' => 'object',
+                                                                                                'x-php-around-dto' => true,
                                                                                             ],
                                                                                         ],
+                                                                                        'x-php-around-dto' => true,
                                                                                     ],
                                                                                     [
                                                                                         'type' => 'object',
@@ -14824,17 +15192,24 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                                                                             'properties' => [
                                                                                                 'id' => [
                                                                                                     'type' => 'integer',
+                                                                                                    'x-php-around-dto' => true,
                                                                                                 ],
                                                                                                 'name' => [
                                                                                                     'type' => 'string',
+                                                                                                    'x-php-around-dto' => true,
                                                                                                 ],
                                                                                             ],
+                                                                                            'x-php-around-dto' => true,
                                                                                         ],
+                                                                                        'x-php-around-dto' => true,
                                                                                     ],
                                                                                 ],
+                                                                                'x-php-around-dto' => true,
                                                                             ],
+                                                                            'x-php-around-dto' => true,
                                                                         ],
                                                                     ],
+                                                                    'x-php-around-dto' => true,
                                                                 ],
                                                                 [
                                                                     'type' => 'object',
@@ -14847,17 +15222,24 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                                                         'properties' => [
                                                                             'id' => [
                                                                                 'type' => 'integer',
+                                                                                'x-php-around-dto' => true,
                                                                             ],
                                                                             'name' => [
                                                                                 'type' => 'string',
+                                                                                'x-php-around-dto' => true,
                                                                             ],
                                                                         ],
+                                                                        'x-php-around-dto' => true,
                                                                     ],
+                                                                    'x-php-around-dto' => true,
                                                                 ],
                                                             ],
+                                                            'x-php-around-dto' => true,
                                                         ],
+                                                        'x-php-around-dto' => true,
                                                     ],
                                                 ],
+                                                'x-php-around-dto' => true,
                                             ],
                                             [
                                                 'type' => 'object',
@@ -14870,15 +15252,21 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                                     'properties' => [
                                                         'id' => [
                                                             'type' => 'integer',
+                                                            'x-php-around-dto' => true,
                                                         ],
                                                         'name' => [
                                                             'type' => 'string',
+                                                            'x-php-around-dto' => true,
                                                         ],
                                                     ],
+                                                    'x-php-around-dto' => true,
                                                 ],
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
+                                        'x-php-around-dto' => true,
                                     ],
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -14893,11 +15281,14 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                                 'properties' => [
                                     'id' => [
                                         'type' => 'integer',
+                                        'x-php-around-dto' => true,
                                     ],
                                     'name' => [
                                         'type' => 'string',
+                                        'x-php-around-dto' => true,
                                     ],
                                 ],
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -14905,6 +15296,9 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Length(min: 1, skipOnEmpty: new WhenNull())]
@@ -15066,9 +15460,11 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
                             'properties' => [
                                 'id' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                                 'name' => [
                                     'type' => 'string',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -15105,9 +15501,11 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
                             'properties' => [
                                 'id' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                                 'name' => [
                                     'type' => 'string',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -15168,6 +15566,7 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
                         'type' => 'array',
                         'items' => [
                             'type' => 'integer',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                     [
@@ -15178,15 +15577,20 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
                         'type' => 'object',
                         'additionalProperties' => [
                             'type' => 'integer',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                     [
                         'type' => 'null',
+                        'nullable' => true,
                     ],
                 ],
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /** @var ?array<ChainMiddle> */
     #[Each(new Nested(), skipOnEmpty: new WhenNull())]
@@ -15456,6 +15860,9 @@ final class UniqueScalars extends AbstractInput implements DataSetInterface, Rul
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /** @var array<string> */
     #[Validate(new Each([], incorrectInputMessage: '{Property} must be an array. {type} given.', skipOnEmpty: new WhenMissing()))]
     public readonly array $tags;
@@ -15581,9 +15988,11 @@ final class User extends AbstractInput implements DataSetInterface, RulesProvide
                         'properties' => [
                             'name' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                             'meow' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -15596,9 +16005,11 @@ final class User extends AbstractInput implements DataSetInterface, RulesProvide
                         'properties' => [
                             'name' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                             'bark' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -15611,9 +16022,11 @@ final class User extends AbstractInput implements DataSetInterface, RulesProvide
                         'properties' => [
                             'name' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                             'bark' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -15625,6 +16038,7 @@ final class User extends AbstractInput implements DataSetInterface, RulesProvide
                         'properties' => [
                             'test2' => [
                                 'type' => 'string',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -15638,6 +16052,9 @@ final class User extends AbstractInput implements DataSetInterface, RulesProvide
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
@@ -15807,6 +16224,9 @@ final class User2 extends AbstractInput implements DataSetInterface, RulesProvid
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Integer(skipOnEmpty: new WhenNull())]
     #[Validate(new Callback(callback: [self::class, 'validateOpenApiJsonNumber'], skipOnEmpty: new WhenMissing()), new Integer(skipOnEmpty: new WhenMissing(), skipOnError: true), new Callback(callback: [self::class, 'validateOpenApiIntegerRange'], skipOnEmpty: new WhenMissing(), skipOnError: true))]
     public readonly int|float $id;
@@ -15952,6 +16372,9 @@ final class User2Pet extends AbstractInput implements DataSetInterface, RulesPro
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]
     public readonly string $name;
@@ -16087,6 +16510,9 @@ final class WebhookOrderPlacedPostRequest extends AbstractInput implements DataS
             'orderId' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[StringValue(skipOnEmpty: new WhenNull())]
     #[Validate(new StringValue(skipOnEmpty: new WhenMissing()))]

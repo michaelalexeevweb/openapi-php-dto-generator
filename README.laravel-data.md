@@ -23,7 +23,7 @@ public function store(Request $request): JsonResponse
 }
 ```
 
-**This is the only mode whose output needs a third-party package.** That is why it is opt-in and why
+**Of the two Laravel modes, this is the one whose output needs a third-party package.** That is why it is opt-in and why
 `--mode=laravel` remains the default Laravel target: `FormRequest` and the validator ship with the
 framework, so first-party output runs with nothing installed. Reach for this mode when your application
 already uses laravel-data and you want generated classes to look like the ones you write by hand.
@@ -58,9 +58,9 @@ final class UserPostRequestData extends Data
     ) {
     }
 
-    public static function rules(): array { /* the schema, as Laravel rules */ }
+    public static function rules(): array { /* one judge on the first key, `sometimes` on the rest */ }
 
-    public static function withValidator(Validator $validator): void { /* everything else */ }
+    public static function withValidator(Validator $validator): void { /* runs the judge with the raw body */ }
 }
 ```
 
@@ -85,10 +85,10 @@ if (! $dto->nickname instanceof Optional) {
 ```
 
 This is the mode's main attraction. Everywhere else, "absent" needs some inhabitable value and `null` is
-the only candidate, so an optional property has to be declared nullable — and the Laravel rule builder
-then emitted a matching `nullable`, which accepted an explicit `null` the schema never allowed. Here
-absence has its own type, so `nullable` follows the document alone: `['sometimes', 'string']` refuses an
-explicit null while still allowing the key to be missing.
+the only candidate, so an optional property has to be declared nullable in PHP. Here absence has its own
+type, so the property's type follows the document alone. The verdict does too: the judge reads the
+class's wire schema (below), so an explicit `null` is refused for an optional property the schema does
+not let be null, while the key may still be missing — its rule is `sometimes`, which only carries the key.
 
 A free-form property (no `type`) is plain `mixed`, which cannot take part in a union type — but it takes
 an `Optional` instance as it is. Since 2.15.168 an absent one IS `Optional`, as for every typed optional
@@ -120,9 +120,9 @@ The class's `pipeline()` hands the constructor the names the payload left out, i
 built in code has every such property provided.
 
 A `readOnly` property listed under `required` is `Optional` too, for the same reason: OpenAPI puts that
-requirement on the response alone, so a request may omit it. Until 2.15.36 it was emitted as plainly
-required, and the generated `rules()` said `['present', 'integer']` — a rule asking the client to send
-a field the client does not own.
+requirement on the response alone, so a request may omit it: the judge does not ask a request for a
+`readOnly` key. Until 2.15.36 it was emitted as plainly required, and the request had to send a field the
+client does not own.
 
 ### A response that leaves a key out
 
@@ -505,10 +505,11 @@ property in the document instead if you rely on partials there.
 All measured and pinned; the full table with reasons is in
 [README.support-matrix.md](README.support-matrix.md#divergences). In short, laravel-data:
 
-- ignores an inline `discriminator` written on a property (`oneOf` + `discriminator` with no component
-  base): the first member is validated and built. laravel-data dispatches through an abstract morph base,
-  and only a component union gets one — write the union as a component and reference it. Any
-  discriminated union of classes is read that way, at any depth, an inline object's property included. A
+- dispatches an inline `discriminator` written on a property (`oneOf` + `discriminator` with no component
+  base) by the tag since 2.15.153: the interpreter checks the member the tag names and the constructor
+  builds it, at any depth, an inline object's property included — before, the first member was validated
+  and built. laravel-data's own morph base is for a component union only, and its message resolver still
+  walks the FIRST member of such a property (see the [support matrix](README.support-matrix.md#divergences)). A
   union of classes with NO discriminator (`anyOf: [$ref Olive, $ref Teal]`) on a property is built as the
   first member whose own schema the value matches: the class takes the property away from laravel-data's
   inferred rules and its cast pipe, and builds the member in its constructor — below the root too, where

@@ -1,13 +1,15 @@
 # Security policy
 
+[← back to the main README](README.md)
+
 ## Supported versions
 
-Fixes are released on the latest `4.x` minor line only. Upgrade to the newest release before reporting —
+Fixes are released on the latest `5.x` minor line only. Upgrade to the newest release before reporting —
 the issue may already be fixed.
 
 | Version         | Supported |
 |-----------------|-----------|
-| latest `4.0.x`  | ✅        |
+| latest `5.x`    | ✅        |
 | anything older  | ❌        |
 
 ## Reporting a vulnerability

@@ -35,7 +35,7 @@ draws it: read, judged by one schema, then built.
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^5.3
+composer require michaelalexeevweb/openapi-php-dto-generator:^5.3.4
 ```
 
 ---
@@ -281,6 +281,7 @@ from the parity test suites, so a row that stops being true fails a test.
 | [CLI reference](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.cli.md) | every option, vendoring the runtime, external `$ref` mapping, what the document is refused or warned for |
 | [runtime](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.runtime.md) · [symfony](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.symfony.md) · [laravel](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.laravel.md) · [laravel-data](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.laravel-data.md) · [yii3](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.yii3.md) | one guide per mode: what it does, how to wire it, where it stops |
 | [CHANGELOG](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/CHANGELOG.md) | every release, what it breaks, and what to do about it |
+| [Security policy](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/SECURITY.md) | supported versions, and how to report a vulnerability privately |
 
 ---
 
@@ -296,7 +297,7 @@ Safe under FrankenPHP worker mode, RoadRunner and Swoole coroutines: the only st
 caches keyed by class or document pattern — bounded by your API, never by traffic, with no request data —
 and since 3.0 the per-request notes live in the DTO, not in a static map. A test guards every static
 against an allow-list, and another serves 1500 mixed requests in one process against fresh-process
-answers — [details](README.runtime.md#long-running-servers-frankenphp-worker-roadrunner-swoole).
+answers — [details](https://github.com/michaelalexeevweb/openapi-php-dto-generator/blob/master/README.runtime.md#long-running-servers-frankenphp-worker-roadrunner-swoole).
 
 ## What it does not do
 

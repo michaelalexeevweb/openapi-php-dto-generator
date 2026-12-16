@@ -1,5 +1,7 @@
 # Upgrading from 3.x to 4.0
 
+[← back to the main README](README.md)
+
 4.0 adds one method to `DtoDeserializerInterface`, and that is the only reason it is a major release:
 a class of your own that implements the interface must add it. Generated code, the options and every
 mode's output for an existing document are otherwise unchanged — except that a list body whose items

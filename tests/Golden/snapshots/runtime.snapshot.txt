@@ -7930,7 +7930,7 @@ final class ApplicatorRefs implements GeneratedDtoInterface, Stringable
         $constraints['positions'] = ['type' => 'array', 'prefixItems' => [['type' => 'object', 'required' => ['label'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 2]]]]];
         $constraints['rest'] = ['type' => 'array', 'prefixItems' => [['type' => 'string']], 'unevaluatedItems' => ['type' => 'object', 'required' => ['label'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 2]]]];
         $constraints['closedPair'] = ['type' => 'array', 'items' => false, 'prefixItems' => [['type' => 'string'], ['type' => 'integer']]];
-        $constraints['impossible'] = ['allOf' => [false]];
+        $constraints['impossible'] = ['not' => true];
         $constraints['vacuous'] = ['allOf' => [['type' => 'string', 'minLength' => 3]]];
         $constraints['имя'] = ['type' => 'string'];
         $constraints['名前'] = ['type' => 'string'];
@@ -14703,10 +14703,10 @@ final class Mount implements GeneratedDtoInterface, Stringable
     public static function getConstraints(): array
     {
         $constraints = [];
-        $constraints['shape'] = ['nullable' => true, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\Circle'], ['x-php-instanceof' => 'GoldenCorpus\Square'], ['type' => 'null']], 'x-discriminator-property' => 'kind', 'x-discriminator-php-property' => 'kind', 'x-discriminator-map' => ['Circle' => 'Circle', 'Square' => 'Square']];
+        $constraints['shape'] = ['nullable' => true, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\Circle'], ['x-php-instanceof' => 'GoldenCorpus\Square'], ['type' => 'null', 'nullable' => true]], 'x-discriminator-property' => 'kind', 'x-discriminator-php-property' => 'kind', 'x-discriminator-map' => ['Circle' => 'Circle', 'Square' => 'Square']];
         $constraints['pets'] = ['type' => 'array', 'items' => ['nullable' => true, 'anyOf' => [['allOf' => [['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]], ['type' => 'object', 'required' => ['meow'], 'properties' => ['meow' => ['type' => 'string']]]]], ['allOf' => [['type' => 'object', 'required' => ['name'], 'properties' => ['name' => ['type' => 'string']]], ['type' => 'object', 'required' => ['bark'], 'properties' => ['bark' => ['type' => 'string']]]]], ['type' => 'null']]]];
-        $constraints['marks'] = ['type' => 'object', 'additionalProperties' => ['nullable' => true, 'oneOf' => [['type' => 'object', 'required' => ['width'], 'properties' => ['width' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['depth'], 'properties' => ['depth' => ['type' => 'integer']]], ['type' => 'null']]]];
-        $constraints['tile'] = ['nullable' => true, 'minProperties' => 2, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf1'], ['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf2'], ['type' => 'null']]];
+        $constraints['marks'] = ['type' => 'object', 'additionalProperties' => ['nullable' => true, 'oneOf' => [['type' => 'object', 'required' => ['width'], 'properties' => ['width' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['depth'], 'properties' => ['depth' => ['type' => 'integer']]], ['type' => 'null', 'nullable' => true]]]];
+        $constraints['tile'] = ['nullable' => true, 'minProperties' => 2, 'oneOf' => [['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf1'], ['x-php-instanceof' => 'GoldenCorpus\MountTileOneOf2'], ['type' => 'null', 'nullable' => true]]];
         $constraints['slabs'] = ['type' => 'array', 'items' => ['nullable' => true, 'maxProperties' => 2, 'anyOf' => [['type' => 'object', 'required' => ['kind', 'radius'], 'properties' => ['kind' => ['type' => 'string'], 'radius' => ['type' => 'integer']]], ['type' => 'object', 'required' => ['kind', 'side'], 'properties' => ['kind' => ['type' => 'string'], 'side' => ['type' => 'integer']]], ['type' => 'null']]]];
 
         return $constraints;
@@ -22361,7 +22361,7 @@ final class UnionUnderContainer implements GeneratedDtoInterface, Stringable
         $constraints['boundedUnionItems'] = ['type' => 'array', 'items' => ['minimum' => 1, 'oneOf' => [['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]], ['type' => 'integer']]]];
         $constraints['nullableTagGrid'] = ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'nullable' => true, 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]];
         $constraints['nullableTagAliasGrid'] = ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'nullable' => true, 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]];
-        $constraints['maybeMedley'] = ['nullable' => true, 'oneOf' => [['type' => 'array', 'items' => ['type' => 'integer']], ['type' => 'string', 'maxLength' => 2], ['type' => 'object', 'additionalProperties' => ['type' => 'integer']], ['type' => 'null']]];
+        $constraints['maybeMedley'] = ['nullable' => true, 'oneOf' => [['type' => 'array', 'items' => ['type' => 'integer']], ['type' => 'string', 'maxLength' => 2], ['type' => 'object', 'additionalProperties' => ['type' => 'integer']], ['type' => 'null', 'nullable' => true]]];
 
         return $constraints;
     }

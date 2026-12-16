@@ -58,6 +58,11 @@ final class SchemaBranches
         if ($type === 'null' || $type === ['null']) {
             return NullStance::of(schema: $variant) === true;
         }
+        // `{enum: [null]}` and `{const: null}` are the same schema spelled by value: read as a member with no
+        // class, laravel threw "a union with no discriminator" for a list of them beside an object (5.3.4).
+        if ($type === null && (($variant['enum'] ?? null) === [null] || (array_key_exists('const', $variant) && $variant['const'] === null))) {
+            return array_diff(array_keys($variant), ['enum', 'const', 'description', 'title']) === [];
+        }
 
         return $schemaClassifier->honoursNullable($variant) && self::isNullOnlyBranch($variant);
     }

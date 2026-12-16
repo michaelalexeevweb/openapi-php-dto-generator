@@ -11,6 +11,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Command\Rendering\GlobalFunctionImports;
 use OpenapiPhpDtoGenerator\Command\Rendering\QualifiedNameImports;
+use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
@@ -177,7 +178,13 @@ PHP;
         }
         $this->renderedClassTraits[$this->interpreterTraitName()] = true;
 
-        return "    private const array OPENAPI_VALIDATION_CONSTRAINTS = {$constraintsLiteral};{$recursiveSchemaConsts}";
+        // The second reading's flag (`openApiListsAreArrays()`), the class's own: symfony and yii3 judge here. The
+        // Laravel modes declare it beside their wire schema (`LaravelValidationRules::renderLaravelWireSchemaMembers()`).
+        $listsFlag = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
+            ? "\n\n    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */\n    private static bool \$openApiListsAreArrays = false;"
+            : '';
+
+        return "    private const array OPENAPI_VALIDATION_CONSTRAINTS = {$constraintsLiteral};{$recursiveSchemaConsts}{$listsFlag}";
     }
 
     /**
@@ -512,6 +519,9 @@ PHP,
 
     /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `validate()`. */
     private static bool $openApiJsonShapesKnown = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * `[]` is the JSON array it was, never the empty object a PHP client may have meant — the body is judged
@@ -922,10 +932,62 @@ PHP
             throw new \LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
         }
         $schema = self::openApiWithWireSchemaOf($schema);
+        // `[]` where the node asks for an object alone is the empty object a PHP client sends, for the node and
+        // for every applicator below it alike: read as a list by an `allOf` member that states no `type`, it
+        // passed that member's `minProperties` while the member beside it took it as the object (5.3.4).
+        if (
+            $value === []
+            && property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown
+            && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)
+            // The class member of a union beside a list member says `not: {type: array}`: `[]` is the list there.
+            && !in_array('array', (array)(is_array($schema['not'] ?? null) ? ($schema['not']['type'] ?? []) : []), true)
+            // Not in the second reading, where `[]` is the list it says (`validateOpenApiNode()`).
+            && !self::openApiListsAreArrays()
+        ) {
+            // One value is one JSON value, decided here, where the value meets the node, for every applicator below
+            // alike: the empty object where the node takes an object and no list, the list everywhere else — each
+            // deciding for itself, `type: array` beside `oneOf: [{type: object}]` passed `[]` as both (5.3.4). An
+            // empty value holds nothing deeper, so the second reading's flag says "list" for the subtree.
+            if (self::openApiPinsObjectAlone($schema) || (self::openApiAdmitsKind($schema, 'object') && !self::openApiAdmitsKind($schema, 'array'))) {
+                $value = new \stdClass();
+            } elseif (self::openApiListsAreArrays(true)) {
+                // Only where the class keeps the flag: without it nothing changes, and the node met itself again.
+                try {
+                    return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+                } finally {
+                    self::openApiListsAreArrays(false);
+                }
+            }
+        }
 PHP;
         }
 
         if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
+            $sections[] = <<<'PHP'
+    /**
+     * The validated data with every empty `[]` read as the `{}` it most likely was: the validator judged the raw
+     * JSON, but `validated()` holds `{}` as `[]`, so a union member is matched against both readings — read as a
+     * list alone, `{"b": {}}` failed a member's `b: {not: {type: array}}` and was built as the next one (5.3.4).
+     *
+     * @internal
+     */
+    public static function openApiEmptyArraysAsObjects(mixed $value): mixed
+    {
+        if ($value === []) {
+            return new \stdClass();
+        }
+        if (!is_array($value)) {
+            return $value;
+        }
+        $read = [];
+        foreach ($value as $key => $item) {
+            $read[$key] = self::openApiEmptyArraysAsObjects($item);
+        }
+
+        return $read;
+    }
+
+PHP;
             $sections[] = <<<'PHP'
     /**
      * The body's failures against the class's wire schema, each with the validator key it is reported under —
@@ -1057,6 +1119,102 @@ PHP;
         if ($this->walkReadsWireSchemas()) {
             $sections[] = <<<'PHP'
     /**
+     * Whether a node lets a value of `$kind` (`object`, `array`) through as far as its `type` and the `type`s of its
+     * `allOf` members and `oneOf` / `anyOf` branches tell — every member, and one branch at least. A keyword it
+     * cannot weigh this way lets it through.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function openApiAdmitsKind(array $schema, string $kind, int $depth = 0): bool
+    {
+        if ($depth > 16) {
+            return true;
+        }
+        $type = (array)($schema['type'] ?? []);
+        if ($type !== [] && !in_array($kind, $type, true)) {
+            return false;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            if ($member === false || (is_array($member) && !self::openApiAdmitsKind(self::openApiWithWireSchemaOf($member), $kind, $depth + 1))) {
+                return false;
+            }
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches) || $branches === []) {
+                continue;
+            }
+            $admitted = false;
+            foreach ($branches as $branch) {
+                if ($branch === true || (is_array($branch) && self::openApiAdmitsKind(self::openApiWithWireSchemaOf($branch), $kind, $depth + 1))) {
+                    $admitted = true;
+                    break;
+                }
+            }
+            if (!$admitted) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a node asks for an object alone — its `type`, or, where it states none, an `allOf` member's
+     * or every branch of a `oneOf` / `anyOf`, a generated class named by `x-php-schema-of` included. There
+     * `[]` is the empty object a PHP client sends (`json_encode([])`), and the node's own `minProperties` /
+     * `required` judge it as one: beside `allOf: [$ref One]` the member took `[]` as the empty object while
+     * `minProperties: 2` beside it read the list and let it through (5.3.4).
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function openApiPinsObjectAlone(array $schema, int $depth = 0): bool
+    {
+        $type = (array)($schema['type'] ?? []);
+        if ($type !== []) {
+            return in_array('object', $type, true) && !in_array('array', $type, true);
+        }
+        if ($depth > 16) {
+            return false;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            if (is_array($member) && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($member), $depth + 1)) {
+                return true;
+            }
+        }
+        // An `if` that asks for an object alone beside an `else` that does too: a value either matched the `if`, an
+        // object, or must pass the `else`, an object as well. `if` read `[]` as the object and `then` judged it
+        // as the list, so `then: {required: [b]}` passed (5.3.4).
+        if (
+            is_array($schema['if'] ?? null)
+            && is_array($schema['else'] ?? null)
+            && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($schema['if']), $depth + 1)
+            && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($schema['else']), $depth + 1)
+        ) {
+            return true;
+        }
+        // A union every branch of which asks for an object alone asks for one too.
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches) || $branches === []) {
+                continue;
+            }
+            $allObjects = true;
+            foreach ($branches as $branch) {
+                if (!is_array($branch) || !self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($branch), $depth + 1)) {
+                    $allObjects = false;
+                    break;
+                }
+            }
+            if ($allObjects) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
      * `allOf` member, to what stands beside it — for the validation walk and for the walk that collects
      * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys. A node
@@ -1137,6 +1295,39 @@ PHP;
 PHP;
         }
         $scalarTypeFastPath .= "\n";
+        // symfony and yii3 judge the values PHP built, where the JSON `[1]` and `{"0": 1}` are one array: read
+        // only as a map, a list failed `not: {type: object}`, an `if` or a `oneOf` that runtime, reading the body
+        // as sent, passes. A value is refused only when it fails read both ways — a non-empty list as a map
+        // first, as it always was, then as the JSON array it most likely was (README.support-matrix).
+        $readsListsBothWays = !$readsRawJsonShapes
+            && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true);
+        // laravel and laravel-data read `[]` both ways as well: the `{}` a PHP client sends, and the empty list —
+        // inside the list branch of a union, `not: {type: object}` refused the `[]` runtime passes (5.3.4).
+        $readsTwice = $readsListsBothWays || $readsRawJsonShapes;
+        $entryBody = $readsTwice
+            ? <<<'PHP'
+        try {
+            $errors = $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            if ($errors === []) {
+                return [];
+            }
+            self::openApiListsAreArrays(true);
+            try {
+                return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : $errors;
+            } finally {
+                self::openApiListsAreArrays(false);
+            }
+        } catch (\OverflowException $error) {
+            return [$error->getMessage()];
+        }
+PHP
+            : <<<'PHP'
+        try {
+            return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+        } catch (\OverflowException $error) {
+            return [$error->getMessage()];
+        }
+PHP;
         $sections[] = <<<PHP
     /**
      * @param array<string, mixed> \$schema
@@ -1147,11 +1338,7 @@ PHP;
         if (\$depth > 0) {
             return \$this->validateOpenApiNodeUnchecked(\$value, \$schema, \$path, \$depth);
         }
-        try {
-            return \$this->validateOpenApiNodeUnchecked(\$value, \$schema, \$path, \$depth);
-        } catch (\\OverflowException \$error) {
-            return [\$error->getMessage()];
-        }
+{$entryBody}
     }
 
     /**
@@ -1195,7 +1382,7 @@ PHP;
             $prologue[] = ($readsRawJsonShapes ? <<<'PHP'
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
             $structuredValue = is_array($value)
-                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true)
+                && ($value !== [] || self::openApiListsAreArrays() || !self::openApiPinsObjectAlone($schema)
                     || (defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST))
                 ? null
                 : $structuredValue;
@@ -1336,12 +1523,14 @@ PHP . $decodedDiscriminatorCheck;
             // instead of contributing a misleading "must be of type ..." reason.
             $oneOfTypeGate = $needsTypeMatcher
                 ? <<<'PHP'
-                // `nullable: true` says "or null": it admits null, and never makes null match twice.
+                // `nullable: true` says "or null": it admits null, and never makes null match twice — save where
+                // the branch's own `type` lists null (`x-null-is-typed`): judged whole, null is a match like any other.
                 if ($normalizedValue === null && ($branch['nullable'] ?? false) === true) {
-                    $nullableBranchAdmitsNull = true;
-                    continue;
-                }
-                if (array_key_exists('type', $branch) && !$this->matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
+                    if (($branch['x-null-is-typed'] ?? false) !== true) {
+                        $nullableBranchAdmitsNull = true;
+                        continue;
+                    }
+                } elseif (array_key_exists('type', $branch) && !$this->matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
                     continue;
                 }
 
@@ -1455,6 +1644,10 @@ PHP
             \$matchingBranches = 0;{$temporalMatchInit}{$nullableInit}{$undecidedInit}{$matchedBranchInit}{$decodedRouteInit}
             \$branchErrors = [];
             foreach (\$schema['oneOf'] as {$branchLoopKey}\$branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool(\$branch)) {
+                    \$branch = \$branch ? [] : ['not' => []];
+                }
                 if (!is_array(\$branch)) {
                     continue;
                 }
@@ -1656,7 +1849,7 @@ PHP;
 
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
                 $countsProperties = !is_array($value)
-                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)
+                    || ($value === [] && self::openApiPinsObjectAlone($schema)
                         && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST));
             }
 PHP : '';
@@ -1666,6 +1859,9 @@ PHP : '';
             // Presence belongs to the payload view. Null remains a real list item/object value.
             $valueArray = is_array($structural) ? $structural : [];
             $count = count($valueArray);
+            // An enum case or a date the DTO built is the scalar it was sent as: no properties to count — read as
+            // an empty object, `1` failed `contains: {minProperties: 1}` (5.3.4).
+            $countsProperties = is_array($structural) || is_object($structural);
             // The item keywords speak about a LIST. A JSON object reaches this point as an array with
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
@@ -1676,19 +1872,28 @@ PHP : '';
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
             // `$structuredValue`.
-            $countsProperties = !$isList
+            $countsProperties = $countsProperties && (!$isList
                 || $valueArray === []
-                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));RAW_SHAPE_COUNT
+                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)));RAW_SHAPE_COUNT
             if ($countsProperties) {
                 $errors = [...$errors, ...$this->openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $errors = [...$errors, ...$this->openApiUniqueItemsErrors($path, $valueArray)];
+                $errors = [...$errors, ...$this->openApiUniqueItemsErrors($path, RAW_UNIQUE_ITEMS)];
             }
         }
 PHP;
             $sections[array_key_last($sections)] = str_replace('RAW_SHAPE_COUNT', $rawShapeCount, $sections[array_key_last($sections)]);
+            // Laravel's first reading takes an empty `[]` item for the `{}` a PHP client sends: as `{}` it is the twin
+            // of a `{}` beside it — compared as a list, `[[], {}]` passed `uniqueItems` (5.3.4).
+            $sections[array_key_last($sections)] = str_replace(
+                search: 'RAW_UNIQUE_ITEMS',
+                replace: $readsRawJsonShapes
+                    ? 'self::openApiListsAreArrays() ? $valueArray : array_map(static fn(mixed $item): mixed => $item === [] ? new \stdClass() : $item, $valueArray)'
+                    : '$valueArray',
+                subject: $sections[array_key_last($sections)],
+            );
         }
 
         if ($hasRequired) {
@@ -1730,6 +1935,14 @@ PHP;
             foreach (\$schema['properties'] as \$propertyName => \$propertySchema) {
                 // A property named by digits arrives as an int key; it is still a name.
                 \$propertyName = (string)\$propertyName;
+                // A boolean entry declares its name too (`b: true`): skipped before it was counted, `b` was
+                // additional to an `additionalProperties` beside it (5.3.4). `false` admits no value.
+                if (is_bool(\$propertySchema)) {
+{$trackDefined}                    if (\$propertySchema === false && array_key_exists(\$propertyName, \$structuredValue)) {
+                        \$errors[] = sprintf('%s is not allowed by the schema', \$this->openApiChildPath(\$path, \$propertyName));
+                    }
+                    continue;
+                }
                 if (!is_array(\$propertySchema)) {
                     continue;
                 }
@@ -1752,6 +1965,11 @@ PHP;
             $sections[] = <<<PHP
         if (is_array(\$schema['patternProperties'] ?? null) && is_array(\$structuredValue)) {
             foreach (\$schema['patternProperties'] as \$pattern => \$propertySchema) {
+                // A boolean schema: `true` takes every value — the key is still one the pattern matched, which
+                // `additionalProperties` leaves alone — and `false` none (5.3.4).
+                if (is_bool(\$propertySchema)) {
+                    \$propertySchema = \$propertySchema ? [] : ['not' => []];
+                }
                 if (!is_string(\$pattern) || !is_array(\$propertySchema)) {
                     continue;
                 }
@@ -1836,22 +2054,47 @@ PHP;
         }
 
         if ($hasNot) {
-            $sections[] = <<<'PHP'
-        if (is_array($schema['not'] ?? null) && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
-            $errors[] = $this->openApiNotError($path, $schema['not']);
+            // Laravel builds from the validator's data, where `{}` and `[]` are both `[]`: the empty value that
+            // the `not` refuses as one is let through as the other. `{"b": {}, "x1": []}` beside `b: {not: {type:
+            // array}}` and `^x: {type: array}` matched no reading of the two, and the class built was the other
+            // branch's (5.3.4).
+            $emptyEitherWay = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)
+                ? <<<'PHP'
+
+            && !(
+                $value === []
+                && !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown)
+                && !self::openApiListsAreArrays()
+                && !$this->matchesOpenApiNode(new \stdClass(), $schema['not'], $path, $depth + 1)
+            )
+PHP
+                : '';
+            $sections[] = <<<PHP
+        // `not: true` is `false`: the never schema spelled as a keyword, as a property beside `allOf: [false]` writes it (5.3.4).
+        if ((\$schema['not'] ?? null) === true) {
+            \$errors[] = \$this->openApiNotError(\$path, []);
+        } elseif (
+            is_array(\$schema['not'] ?? null)
+            && \$this->matchesOpenApiNode(\$value, \$schema['not'], \$path, \$depth + 1){$emptyEitherWay}
+        ) {
+            \$errors[] = \$this->openApiNotError(\$path, \$schema['not']);
         }
 PHP;
         }
 
         if ($hasIf) {
             $sections[] = <<<'PHP'
-        if (is_array($schema['if'] ?? null)) {
-            if ($this->matchesOpenApiNode($value, $schema['if'], $path, $depth + 1)) {
-                if (is_array($schema['then'] ?? null)) {
-                    $errors = [...$errors, ...$this->validateOpenApiNode($value, $schema['then'], $path, $depth + 1)];
-                }
-            } elseif (is_array($schema['else'] ?? null)) {
-                $errors = [...$errors, ...$this->validateOpenApiNode($value, $schema['else'], $path, $depth + 1)];
+        // A boolean is a whole schema in all three: `if: false` applies `else` to every value, `then: false` refuses
+        // what matched — dropped, `not: {if: false, else: {type: string}}` refused every object (5.3.4).
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            $outcome = (is_bool($schema['if']) ? $schema['if'] : $this->matchesOpenApiNode($value, $schema['if'], $path, $depth + 1))
+                ? ($schema['then'] ?? null)
+                : ($schema['else'] ?? null);
+            if (is_bool($outcome)) {
+                $outcome = $outcome ? [] : ['not' => []];
+            }
+            if (is_array($outcome)) {
+                $errors = [...$errors, ...$this->validateOpenApiNode($value, $outcome, $path, $depth + 1)];
             }
         }
 PHP;
@@ -1959,6 +2202,10 @@ PHP;
             $sections[] = <<<'PHP'
         if (is_array($schema['allOf'] ?? null)) {
             foreach ($schema['allOf'] as $branch) {
+                // A boolean member: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -2062,6 +2309,10 @@ PHP
             \$anyOfMatched = false;
             \$anyOfErrors = [];
             foreach (\$schema['anyOf'] as \$branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool(\$branch)) {
+                    \$branch = \$branch ? [] : ['not' => []];
+                }
                 if (!is_array(\$branch)) {
                     continue;
                 }
@@ -2143,6 +2394,9 @@ PHP,
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
             $evaluatedProperties = $definedProperties + $patternMatchedProperties;
+            // `additionalProperties` reads its siblings alone: a name an applicator evaluates (`dependentSchemas`,
+            // `allOf`) is still additional to it (5.3.4).
+            $adjacentProperties = $evaluatedProperties;
 PHP;
             if ($needsApplicatorProperties) {
                 // Only where this node reads `unevaluatedProperties`: `additionalProperties` never sees
@@ -2166,7 +2420,7 @@ PHP;
                 $sections[] = <<<PHP
             if (\$extraPropertySchema === false || is_array(\$extraPropertySchema)) {
                 foreach (\$structuredValue as \$propertyName => \$propertyValue) {
-                    if (array_key_exists(\$propertyName, \$evaluatedProperties)) {
+                    if (array_key_exists(\$propertyName, \$adjacentProperties)) {
                         continue;
                     }
                     \$propertyName = (string)\$propertyName;
@@ -2299,8 +2553,10 @@ PHP;
                 // The flag is the DTO's own (a trait declares no static state), and only a DTO that reads
                 // the raw body declares it: without it no JSON object shape is known.
                 'object' => $readsRawJsonShapes
-                    ? "is_object(\$value) || (is_array(\$value) && ((\$value === [] && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
-                    : 'is_array($value) || is_object($value)',
+                    ? "is_object(\$value) || (is_array(\$value) && ((\$value === [] && !self::openApiListsAreArrays() && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
+                    : ($readsListsBothWays
+                        ? 'is_object($value) || (is_array($value) && ($value === [] || !array_is_list($value) || !self::openApiListsAreArrays()))'
+                        : 'is_array($value) || is_object($value)'),
                 'null' => '$value === null',
             ];
             $typeArms = '';
@@ -2516,6 +2772,11 @@ PHP
         if (is_array(\$value) || !is_object(\$value)) {
             return \$value;
         }
+        // An enum case or a date the DTO built from a string is that string on the wire, no object: read
+        // as one, an enum's `name` and `value` were unevaluated properties of `"one"` (5.3.4).
+        if (\$value instanceof \\UnitEnum || \$value instanceof \\DateTimeInterface) {
+            return \$value instanceof \\BackedEnum ? \$value->value : \$value;
+        }
 {$dtoPayloadView}
         // Any other object: only its public state is visible, under PHP property names.
         return get_object_vars(\$value);
@@ -2523,12 +2784,33 @@ PHP
 PHP;
         }
 
+        if ($readsTwice) {
+            $sections[] = <<<'PHP'
+
+    /**
+     * Whether a non-empty PHP list is read as the JSON array it most likely was rather than also as a map keyed
+     * 0, 1, … — the second reading `validateOpenApiNode()` tries before it refuses. Per class, reset after use.
+     */
+    private static function openApiListsAreArrays(?bool $set = null): bool
+    {
+        // The flag is the DTO's own (a trait declares no static state); a class without it reads once.
+        if (!property_exists(self::class, 'openApiListsAreArrays')) {
+            return false;
+        }
+        if ($set !== null) {
+            self::$openApiListsAreArrays = $set;
+        }
+
+        return self::$openApiListsAreArrays;
+    }
+PHP;
+        }
         if ($hasConst || $hasEnum || $hasUniqueItems) {
             $sections[] = $this->kernel->methods('jsonValueFingerprint');
         }
         if ($hasConst || $hasEnum) {
             $sections[] = $this->kernel->methods('equalsSchemaValue', 'schemaValue');
-            $sections[] = $this->renderOpenApiListStandsForObjectMethod();
+            $sections[] = $this->renderOpenApiListStandsForObjectMethod($readsListsBothWays);
         }
 
         if ($needsGeneratedDtoSkip) {
@@ -2798,9 +3080,11 @@ PHP
                 }
             }
         }
-        if (is_array($schema['if'] ?? null)) {
-            if ($this->validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
-                $branches[] = $schema['if'];
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            if (is_bool($schema['if']) ? $schema['if'] : $this->validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
+                if (is_array($schema['if'])) {
+                    $branches[] = $schema['if'];
+                }
                 if (is_array($schema['then'] ?? null)) {
                     $branches[] = $schema['then'];
                 }
@@ -3266,6 +3550,15 @@ PHP;
             if ($key === $keyword) {
                 return true;
             }
+            // A `false` member of a union or an `allOf`, or a `false` pattern schema, is judged as `not: {}` (5.3.4).
+            if (
+                $keyword === 'not'
+                && in_array($key, ['allOf', 'anyOf', 'oneOf', 'patternProperties'], true)
+                && is_array($value)
+                && in_array(false, $value, true)
+            ) {
+                return true;
+            }
             if (is_array($value) && $this->schemaUsesKeyword($value, $keyword)) {
                 return true;
             }
@@ -3341,11 +3634,13 @@ PHP;
      * DTO's values as PHP built them, where `{"0": "a"}` is the list `["a"]` — the same reason they take
      * a list for a `type: object` (README.support-matrix). The Laravel modes judge the body as decoded.
      */
-    private function renderOpenApiListStandsForObjectMethod(): string
+    private function renderOpenApiListStandsForObjectMethod(bool $readsListsBothWays): string
     {
-        $answer = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
-            ? 'is_array($value) && array_is_list($value)'
-            : 'false';
+        $answer = match (true) {
+            $readsListsBothWays => 'is_array($value) && array_is_list($value) && !self::openApiListsAreArrays()',
+            in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true) => 'is_array($value) && array_is_list($value)',
+            default => 'false',
+        };
 
         return <<<PHP
 
@@ -3534,9 +3829,11 @@ PHP;
         array $unmaterializedProperties = [],
         array $aroundNestedDtoProperties = [],
         array $requiredCheckedOnInput = [],
+        bool $insideApplicator = false,
     ): array {
         $constraints = $this->foldScalarAllOfConstraints($constraints);
         $filtered = [];
+        $unevaluatedUnknowable = false;
 
         foreach ($constraints as $key => $value) {
             // A scalar keyword (`KeywordCoverage::SCALAR_KEYWORDS`) is the interpreter's only where the
@@ -3579,12 +3876,19 @@ PHP;
                             continue;
                         }
                         if (is_array($schema)) {
-                            $filtered[$key][$name] = $this->filterInterpreterConstraints(
+                            $filteredProperty = $this->filterInterpreterConstraints(
                                 constraints: $schema,
                                 allowScalarKeywords: $allowScalarKeywords || array_key_exists($name, $forceScalarOnProperties),
                                 isPropertySchema: true,
                                 belowContainer: $belowContainer || array_key_exists($name, $unmaterializedProperties),
                             );
+                            // Inside `not`, `if` or a union the property's value may be a built class, which
+                            // knows nothing of this subschema: judged through its payload, not skipped as the
+                            // class's own — skipped, `not: {properties: {a: {type: integer}}}` took a built `a`
+                            // for an integer and refused it (5.3.4).
+                            $filtered[$key][$name] = $insideApplicator
+                                ? $this->markedAroundANestedDto(schema: $filteredProperty, evenTypeAlone: true)
+                                : $filteredProperty;
                         }
                     }
                     break;
@@ -3602,13 +3906,16 @@ PHP;
 
                             continue;
                         }
-                        $filtered[$key][] = is_array($schema)
+                        $member = is_array($schema)
                             ? $this->filterInterpreterConstraints(
                                 constraints: $schema,
                                 allowScalarKeywords: true,
                                 belowContainer: true,
                             )
                             : [];
+                        $filtered[$key][] = $insideApplicator && $member !== []
+                            ? $this->markedAroundANestedDto(schema: $member, evenTypeAlone: true)
+                            : $member;
                     }
                     break;
                 case 'items':
@@ -3621,6 +3928,12 @@ PHP;
                             allowScalarKeywords: true,
                             belowContainer: true,
                         );
+                        // Inside `not`, `if` or a union an item may be a built class as well: judged through its
+                        // payload, not skipped as the class's own — `if: {items: {type: integer}}` took a list
+                        // of built objects for integers (5.3.4).
+                        if ($insideApplicator && $nested !== []) {
+                            $nested = $this->markedAroundANestedDto(schema: $nested, evenTypeAlone: true);
+                        }
                         if ($nested !== []) {
                             $filtered[$key] = $nested;
                         }
@@ -3644,7 +3957,9 @@ PHP;
                             belowContainer: true,
                         );
                         if ($nested !== []) {
-                            $filtered[$key] = $nested;
+                            $filtered[$key] = $insideApplicator
+                                ? $this->markedAroundANestedDto(schema: $nested, evenTypeAlone: true)
+                                : $nested;
                         }
                     } elseif (is_bool($value)) {
                         $filtered[$key] = $value;
@@ -3667,6 +3982,7 @@ PHP;
                             constraints: $value,
                             allowScalarKeywords: true,
                             belowContainer: true,
+                            insideApplicator: in_array($key, ['not', 'if', 'then', 'else'], true),
                         );
                         if ($nested !== []) {
                             $filtered[$key] = $nested;
@@ -3701,7 +4017,9 @@ PHP;
                     // false]` types the property `mixed`. Left to the cascade, the branch was checked by
                     // nothing and every value passed; it goes to the interpreter below like a plain one.
                     $holdsFalse = is_array($value) && in_array(false, $value, true);
-                    if ($key === 'allOf' && !$belowContainer && !$holdsFalse && (!is_array($value) || !$this->allOfHasPlainBranches($value))) {
+                    // A fragment the class merge kept apart (`DtoParts::JUDGED_HERE`) has no class to check it.
+                    $judgedHere = is_array($value) && array_filter($value, static fn(mixed $branch): bool => is_array($branch) && ($branch[DtoParts::JUDGED_HERE] ?? false) === true) !== [];
+                    if ($key === 'allOf' && !$belowContainer && !$holdsFalse && !$judgedHere && (!is_array($value) || !$this->allOfHasPlainBranches($value))) {
                         // The nested DTO checks these branches, but an `unevaluated*` beside them still
                         // needs what they EVALUATED: keep that shadow, every subschema `true`.
                         if (
@@ -3709,6 +4027,14 @@ PHP;
                             && (array_key_exists('unevaluatedProperties', $constraints) || array_key_exists('unevaluatedItems', $constraints))
                         ) {
                             $filtered[$key] = array_map($this->evaluationShadow(...), $value);
+                            // A shadow keeps the names a branch evaluates for certain; what an `anyOf` / `oneOf` /
+                            // `if` / reference inside it evaluates depends on which part matched, and the shadow
+                            // has none of it — `{"y": null}` for `allOf: [$ref One, {anyOf: [$ref Four, …]}]`
+                            // beside `unevaluatedProperties: false` was refused for its `y` (5.3.4).
+                            $branchesJson = (string)json_encode($value);
+                            foreach (['"anyOf"', '"oneOf"', '"if"', '"dependentSchemas"', '"$ref"', '"x-php-schema-of"', '"x-php-instanceof"'] as $matchDependent) {
+                                $unevaluatedUnknowable = $unevaluatedUnknowable || str_contains($branchesJson, $matchDependent);
+                            }
                         }
                         break;
                     }
@@ -3733,7 +4059,18 @@ PHP;
                         $nested = $this->filterInterpreterConstraints(
                             constraints: $branch,
                             allowScalarKeywords: true,
-                            belowContainer: $belowContainer,
+                            // yii3 holds a union as the decoded array and builds no branch's class, so an
+                            // `allOf` inside a `oneOf` / `anyOf` branch has no nested DTO to check it: the
+                            // branch kept only `type: object` and matched every object — `{}` for `oneOf:
+                            // [{allOf: [Two, Four]}, One]` was refused as matching twice (5.3.4). Symfony
+                            // builds ONE member, so a branch's `allOf` left to the branch's class was judged by
+                            // nothing whenever another member was built: `oneOf: [$ref One, {allOf: [{required:
+                            // [y]}]}]` took `{"a": 1}` as matching both. Judged here over what was built, it says
+                            // what the class would.
+                            belowContainer: $belowContainer
+                                || ($key !== 'allOf' && $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3)
+                                || ($key !== 'allOf' && $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY),
+                            insideApplicator: true,
                         );
                         // Symfony: an object branch whose `allOf` was left to the class it hydrates into is
                         // that class's to judge as a whole: `{type: object, allOf: [{required: [hyena]}]}`
@@ -3782,9 +4119,13 @@ PHP;
                             continue;
                         }
                         if (is_array($schema)) {
-                            $nested = $this->filterInterpreterConstraints($schema, allowScalarKeywords: true);
+                            $nested = $this->filterInterpreterConstraints($schema, allowScalarKeywords: true, insideApplicator: $key === 'dependentSchemas');
                             if ($nested !== []) {
                                 $filtered[$key][$name] = $nested;
+                            } elseif ($key === 'patternProperties' && (array_key_exists('additionalProperties', $constraints) || array_key_exists('unevaluatedProperties', $constraints))) {
+                                // A pattern whose schema checks nothing here still evaluates its keys: dropped,
+                                // `additionalProperties: false` refused every `x1` the pattern takes (5.3.4).
+                                $filtered[$key][$name] = true;
                             }
                         }
                     }
@@ -3838,6 +4179,7 @@ PHP;
                 case 'x-php-instanceof':
                 case 'x-php-raw-object':
                 case 'x-php-checked-by-class':
+                case ConstraintExtractor::NULL_IS_TYPED:
                 case 'x-discriminator-property':
                 case 'x-discriminator-php-property':
                 case 'x-discriminator-map':
@@ -3887,6 +4229,24 @@ PHP;
                 if (!$hasMeaningfulPropertyConstraints) {
                     $filtered = array_diff_key($filtered, ['properties' => true]);
                 }
+            }
+        }
+
+        // Symfony and yii3 judge the built object: a branch read as "is that class" (`x-php-instanceof`) or
+        // left to a class (`x-php-checked-by-class`) evaluates no names, so an `unevaluatedProperties` beside
+        // it refused the very keys that branch's schema evaluates — `{"y": null}` for `allOf: [$ref One,
+        // {anyOf: [$ref Four, …]}]` (5.3.4). Not judged there; the closed-object limitation covers it.
+        if ($unevaluatedUnknowable && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)) {
+            $filtered = array_diff_key($filtered, ['unevaluatedProperties' => true]);
+        }
+        if (
+            array_key_exists('unevaluatedProperties', $filtered)
+            && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
+        ) {
+            $applicators = array_intersect_key($filtered, array_flip(['allOf', 'anyOf', 'oneOf', 'if', 'then', 'else', 'dependentSchemas', 'not']));
+            $applicatorJson = (string)json_encode($applicators);
+            if (str_contains($applicatorJson, '"x-php-instanceof"') || str_contains($applicatorJson, '"x-php-checked-by-class"')) {
+                $filtered = array_diff_key($filtered, ['unevaluatedProperties' => true]);
             }
         }
 
@@ -3978,9 +4338,9 @@ PHP;
      * @param array<mixed> $schema
      * @return array<mixed>
      */
-    private function markedAroundANestedDto(array $schema, int $depth = 0): array
+    private function markedAroundANestedDto(array $schema, int $depth = 0, bool $evenTypeAlone = false): array
     {
-        if ($schema === [] || $depth >= 64 || ($depth === 0 && array_diff(array_keys($schema), ['type', 'nullable']) === [])) {
+        if ($schema === [] || $depth >= 64 || ($depth === 0 && !$evenTypeAlone && array_diff(array_keys($schema), ['type', 'nullable']) === [])) {
             return $schema;
         }
         $marked = [];

@@ -2465,7 +2465,10 @@ PHP;
         $typeAdmitsNull = $property['type'] === 'mixed'
             || str_starts_with($property['type'], '?')
             || in_array('null', explode('|', $property['type']), true);
-        if ($this->unions->propertyIsRequiredOnInput($property) && !$property['nullable'] && !$untyped && $typeAdmitsNull) {
+        // A `type` list naming null (`[integer, object, null]`) admits it as well, where the PHP type fell back
+        // to `mixed` and the property's own `nullable` was never set: `{"b": null}` was refused (5.3.4).
+        $constraintsAdmitNull = ($constraints['nullable'] ?? false) === true;
+        if ($this->unions->propertyIsRequiredOnInput($property) && !$property['nullable'] && !$constraintsAdmitNull && !$untyped && $typeAdmitsNull) {
             $attributes[] = '#[Assert\NotNull]';
         }
 

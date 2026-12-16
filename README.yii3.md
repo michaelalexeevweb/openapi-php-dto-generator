@@ -1,6 +1,6 @@
 # yii3 mode
 
-[← back to the main README](README.md) · [support matrix](README.support-matrix.md) · other mode guides: [runtime](README.runtime.md) · [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md)
+[← back to the main README](README.md) · [support matrix](README.support-matrix.md) · other mode guides: [runtime](README.runtime.md) · [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [performance](README.performance.md)
 
 ```bash
 vendor/bin/console openapi:generate-dto \
@@ -605,6 +605,13 @@ arguments or the static `create()` — see [Building a response](#building-a-res
 `#[FromBody]` (or `#[FromQuery]`) appears only on classes that ARE a request payload. A nested schema
 carries no source attribute — with one, it would re-read the whole request body instead of the value
 it is being hydrated from.
+
+A schema that is a request body AND sits inside another schema (a list item, a property) is generated
+twice: `Widget`, the body, with `#[FromBody]`, and `WidgetNested`, the same DTO without it, which every
+nested place a request hydrates names (`/** @var ?array<WidgetNested> */`). The body keeps its name, so an
+action's signature does not change; a name already taken gets a number (`WidgetNested2`). A response is
+built in code, not hydrated, and a schema that extends the body through `allOf` merges it: both keep
+naming `Widget`.
 
 ## Presence tracking (PATCH / partial updates)
 

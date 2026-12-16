@@ -903,6 +903,38 @@ final class PropertyDetails
     }
 
     /**
+     * Two declarations no value satisfies at once — `a: string` and `a: integer` under one `allOf`: the key can
+     * only be absent. Every mode keeps a `mixed` slot judged by BOTH declarations, which refuses any value sent
+     * (5.3.4; symfony, laravel-data, yii3 stopped the whole generation with "Property merge conflict" before,
+     * a valid document — every body that leaves the key out — generating nothing). Warned: it is rarely meant.
+     *
+     * @param SchemaProperty $earlier
+     * @param SchemaProperty $later
+     * @return SchemaProperty
+     */
+    private function mergeIrreconcilableRestatement(array $earlier, array $later, string $className): array
+    {
+        $this->run->warnOnce(sprintf(
+            'Property %s::$%s is declared as %s and as %s under one allOf: a value sent must satisfy both; it is generated as mixed and judged by both declarations.',
+            $className,
+            $earlier['name'],
+            $this->describePropertyType($earlier),
+            $this->describePropertyType($later),
+        ));
+        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
+            return [...$earlier, 'type' => 'mixed', 'nullable' => false, 'required' => $earlier['required'] || $later['required']];
+        }
+
+        return [
+            ...$earlier,
+            'type' => 'mixed',
+            'nullable' => false,
+            'required' => $earlier['required'] || $later['required'],
+            'constraints' => ['allOf' => [$earlier['constraints'] ?? [], $later['constraints'] ?? []]],
+        ];
+    }
+
+    /**
      * The property both declarations describe at once.
      *
      * @param SchemaProperty $earlier
@@ -916,17 +948,8 @@ final class PropertyDetails
         // satisfies them at once, so the key can only be absent, and the class needs no more than a slot
         // that holds whatever is built. Refused, a valid document — every body that leaves the key out —
         // generated nothing.
-        if ($type === null && $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
-            return [...$earlier, 'type' => 'mixed', 'nullable' => false, 'required' => $earlier['required'] || $later['required']];
-        }
         if ($type === null) {
-            throw new RuntimeException(sprintf(
-                'Property merge conflict in %s for $%s: type %s vs %s.',
-                $className,
-                $earlier['name'],
-                $this->describePropertyType($earlier),
-                $this->describePropertyType($later),
-            ));
+            return $this->mergeIrreconcilableRestatement(earlier: $earlier, later: $later, className: $className);
         }
 
         // The declaration that carries the narrower type also carries what belongs to it — a temporal
@@ -945,6 +968,12 @@ final class PropertyDetails
         $property['description'] = $later['description'] ?? $earlier['description'];
         $property['example'] = $later['example'] ?? $earlier['example'];
         $property['constraints'] = $this->mergeRestatedConstraints($earlier['constraints'] ?? [], $later['constraints'] ?? []);
+        // The joined keywords admit null only where both declarations do: `a: [integer, null]` beside
+        // `a: integer` kept the first one's `nullable`, the validation took `{"a": null}` and the class,
+        // typed `int`, died on it (5.3.4).
+        if (!$schemaNullable && ($property['constraints']['nullable'] ?? false) === true) {
+            $property['constraints'] = array_diff_key($property['constraints'], ['nullable' => true]);
+        }
         foreach (['readOnly', 'writeOnly', 'deprecated'] as $flag) {
             $property[$flag] = ($earlier[$flag] ?? false) || ($later[$flag] ?? false);
         }
@@ -971,8 +1000,62 @@ final class PropertyDetails
         if (($this->run->enumSchemas[$later]['type'] ?? null) === $earlier) {
             return $later;
         }
+        // A class restated as one that `allOf`-includes it — `items: WidgetRead` over `items: Widget`, where
+        // `WidgetRead` is `allOf: [Widget, {required: [tint]}]` — narrows it: every WidgetRead is a Widget,
+        // and the narrower is what the class holds (5.3.4; a "merge conflict" before, where 2.x took it).
+        // Through `array<…>` and `?…` alike, the same wrapper on both sides.
+        $innerEarlier = self::restatedTypeCore($earlier);
+        $innerLater = self::restatedTypeCore($later);
+        if ($innerEarlier['wrapper'] === $innerLater['wrapper']) {
+            if ($this->dtoIncludes(class: $innerLater['class'], included: $innerEarlier['class'], depth: 0)) {
+                return $later;
+            }
+            if ($this->dtoIncludes(class: $innerEarlier['class'], included: $innerLater['class'], depth: 0)) {
+                return $earlier;
+            }
+        }
 
         return null;
+    }
+
+    /**
+     * A property type as its class and what wraps it: `?array<Widget>` is `Widget` in `array<…>`.
+     *
+     * @return array{class: string, wrapper: string}
+     */
+    private static function restatedTypeCore(string $type): array
+    {
+        $core = ltrim($type, '?');
+        $wrapper = '';
+        while (preg_match('/^array<\??(.+?)(\|null)?>$/', $core, $match) === 1) {
+            $wrapper .= 'array<';
+            $core = $match[1];
+        }
+
+        return ['class' => ltrim($core, '\\'), 'wrapper' => $wrapper];
+    }
+
+    /**
+     * Whether the schema of DTO `$class` includes the schema of DTO `$included` through `allOf`, at any depth.
+     */
+    private function dtoIncludes(string $class, string $included, int $depth): bool
+    {
+        if ($depth > 16 || !array_key_exists($class, $this->run->dtoSchemas) || !array_key_exists($included, $this->run->dtoSchemas)) {
+            return false;
+        }
+        $allOf = $this->run->dtoSchemas[$class]['allOf'] ?? null;
+        foreach (is_array($allOf) ? $allOf : [] as $member) {
+            $ref = is_array($member) ? ($member['$ref'] ?? null) : null;
+            if (!is_string($ref)) {
+                continue;
+            }
+            $member = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($class));
+            if ($member === $included || $this->dtoIncludes(class: $member, included: $included, depth: $depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

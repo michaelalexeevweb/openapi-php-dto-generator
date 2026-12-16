@@ -1,4 +1,4 @@
-# symfony mode — 38 files, 5560 lines
+# symfony mode — 38 files, 5706 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -147,6 +147,9 @@ final class Brush
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?int $width = null;
 
@@ -273,6 +276,9 @@ final class Crate
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Assert\Valid]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true, AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true])]
@@ -649,6 +655,9 @@ final class Frame
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * @var ?array<string, int>
      */
@@ -862,6 +871,7 @@ final class Gauge
                                 'properties' => [
                                     'size' => [
                                         'type' => 'integer',
+                                        'x-php-around-dto' => true,
                                     ],
                                 ],
                             ],
@@ -892,6 +902,7 @@ final class Gauge
                                 'properties' => [
                                     'lit' => [
                                         'type' => 'boolean',
+                                        'x-php-around-dto' => true,
                                     ],
                                     'notch' => [
                                         'anyOf' => [
@@ -902,11 +913,14 @@ final class Gauge
                                                     -10,
                                                     4,
                                                 ],
+                                                'x-php-around-dto' => true,
                                             ],
                                             [
                                                 'type' => 'string',
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
+                                        'x-php-around-dto' => true,
                                     ],
                                 ],
                                 'additionalProperties' => false,
@@ -919,6 +933,7 @@ final class Gauge
                                 'properties' => [
                                     'lit' => [
                                         'type' => 'boolean',
+                                        'x-php-around-dto' => true,
                                     ],
                                 ],
                                 'additionalProperties' => false,
@@ -929,6 +944,7 @@ final class Gauge
                         'type' => 'array',
                         'items' => [
                             'type' => 'boolean',
+                            'x-php-around-dto' => true,
                         ],
                     ],
                 ],
@@ -943,6 +959,7 @@ final class Gauge
                         'properties' => [
                             'size' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -954,6 +971,7 @@ final class Gauge
                         'properties' => [
                             'lit' => [
                                 'type' => 'boolean',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                         'additionalProperties' => false,
@@ -962,6 +980,9 @@ final class Gauge
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Assert\AtLeastOneOf([new Assert\Sequentially([new Assert\Type('float'), new Assert\Range(min: -PHP_FLOAT_MAX, max: PHP_FLOAT_MAX)]), new Assert\Type('string')])]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
@@ -1242,6 +1263,9 @@ final class GaugeVane
         'type' => 'object',
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     private readonly bool $lit;
 
     #[Assert\AtLeastOneOf([new Assert\Type(Tier::class), new Assert\Type('string')])]
@@ -1320,6 +1344,9 @@ final class Gradient
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * @var Swatch The first stop of the gradient
@@ -1582,6 +1609,9 @@ final class Lantern implements Beacon
         'type' => 'object',
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     private readonly bool $lit;
 
     public function __construct(
@@ -1641,6 +1671,9 @@ final class Mosaic
         'unevaluatedProperties' => false,
         'type' => 'object',
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?string $title = null;
@@ -1745,6 +1778,7 @@ final class Mount
                                                     'Disc',
                                                     'Cube',
                                                 ],
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
                                     ],
@@ -1758,6 +1792,7 @@ final class Mount
                                         'properties' => [
                                             'kind' => [
                                                 'const' => 'Disc',
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
                                     ],
@@ -1772,9 +1807,11 @@ final class Mount
                                                 'enum' => [
                                                     'Disc',
                                                 ],
+                                                'x-php-around-dto' => true,
                                             ],
                                             'radius' => [
                                                 'type' => 'integer',
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
                                     ],
@@ -1788,6 +1825,7 @@ final class Mount
                                         'properties' => [
                                             'kind' => [
                                                 'const' => 'Cube',
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
                                     ],
@@ -1802,9 +1840,11 @@ final class Mount
                                                 'enum' => [
                                                     'Cube',
                                                 ],
+                                                'x-php-around-dto' => true,
                                             ],
                                             'edge' => [
                                                 'type' => 'integer',
+                                                'x-php-around-dto' => true,
                                             ],
                                         ],
                                     ],
@@ -1833,9 +1873,11 @@ final class Mount
                                     'enum' => [
                                         'Disc',
                                     ],
+                                    'x-php-around-dto' => true,
                                 ],
                                 'radius' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -1847,6 +1889,7 @@ final class Mount
                             'properties' => [
                                 'size' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -1868,6 +1911,7 @@ final class Mount
                             'properties' => [
                                 'width' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -1879,11 +1923,13 @@ final class Mount
                             'properties' => [
                                 'depth' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
                         [
                             'type' => 'null',
+                            'nullable' => true,
                         ],
                     ],
                 ],
@@ -1901,6 +1947,7 @@ final class Mount
                         'properties' => [
                             'width' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
@@ -1912,11 +1959,13 @@ final class Mount
                         'properties' => [
                             'depth' => [
                                 'type' => 'integer',
+                                'x-php-around-dto' => true,
                             ],
                         ],
                     ],
                     [
                         'type' => 'null',
+                        'nullable' => true,
                     ],
                 ],
             ],
@@ -1936,9 +1985,11 @@ final class Mount
                                     'enum' => [
                                         'Disc',
                                     ],
+                                    'x-php-around-dto' => true,
                                 ],
                                 'radius' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -1950,6 +2001,7 @@ final class Mount
                             'properties' => [
                                 'size' => [
                                     'type' => 'integer',
+                                    'x-php-around-dto' => true,
                                 ],
                             ],
                         ],
@@ -1961,6 +2013,9 @@ final class Mount
             ],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     #[Assert\Valid]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => false, AbstractObjectNormalizer::PRESERVE_EMPTY_OBJECTS => true])]
@@ -2312,6 +2367,7 @@ use DateTimeInterface;
 use OverflowException;
 use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
+use UnitEnum;
 use stdClass;
 
 use function abs;
@@ -2361,6 +2417,7 @@ use function pack;
 use function preg_last_error;
 use function preg_match;
 use function preg_replace;
+use function property_exists;
 use function quoted_printable_decode;
 use function restore_error_handler;
 use function round;
@@ -2438,7 +2495,16 @@ trait OpenApiSymfonyValidation
             return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
         }
         try {
-            return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            $errors = $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            if ($errors === []) {
+                return [];
+            }
+            self::openApiListsAreArrays(true);
+            try {
+                return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : $errors;
+            } finally {
+                self::openApiListsAreArrays(false);
+            }
         } catch (OverflowException $error) {
             return [$error->getMessage()];
         }
@@ -2500,6 +2566,10 @@ trait OpenApiSymfonyValidation
             }
             $branchErrors = [];
             foreach ($schema['oneOf'] as $branchIndex => $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -2539,12 +2609,14 @@ trait OpenApiSymfonyValidation
                     continue;
                 }
 
-                // `nullable: true` says "or null": it admits null, and never makes null match twice.
+                // `nullable: true` says "or null": it admits null, and never makes null match twice — save where
+                // the branch's own `type` lists null (`x-null-is-typed`): judged whole, null is a match like any other.
                 if ($normalizedValue === null && ($branch['nullable'] ?? false) === true) {
-                    $nullableBranchAdmitsNull = true;
-                    continue;
-                }
-                if (array_key_exists('type', $branch) && !$this->matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
+                    if (($branch['x-null-is-typed'] ?? false) !== true) {
+                        $nullableBranchAdmitsNull = true;
+                        continue;
+                    }
+                } elseif (array_key_exists('type', $branch) && !$this->matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
                     continue;
                 }
                 if ($this->openApiListBelongsToArrayBranch($normalizedValue, $schema['oneOf'], $branch)) {
@@ -2734,6 +2806,9 @@ trait OpenApiSymfonyValidation
             // Presence belongs to the payload view. Null remains a real list item/object value.
             $valueArray = is_array($structural) ? $structural : [];
             $count = count($valueArray);
+            // An enum case or a date the DTO built is the scalar it was sent as: no properties to count — read as
+            // an empty object, `1` failed `contains: {minProperties: 1}` (5.3.4).
+            $countsProperties = is_array($structural) || is_object($structural);
             // The item keywords speak about a LIST. A JSON object reaches this point as an array with
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
@@ -2744,9 +2819,9 @@ trait OpenApiSymfonyValidation
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
             // `$structuredValue`.
-            $countsProperties = !$isList
+            $countsProperties = $countsProperties && (!$isList
                 || $valueArray === []
-                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)));
             if ($countsProperties) {
                 $errors = [...$errors, ...$this->openApiPropertyCountErrors($path, $count, $schema)];
             }
@@ -2771,6 +2846,15 @@ trait OpenApiSymfonyValidation
             foreach ($schema['properties'] as $propertyName => $propertySchema) {
                 // A property named by digits arrives as an int key; it is still a name.
                 $propertyName = (string)$propertyName;
+                // A boolean entry declares its name too (`b: true`): skipped before it was counted, `b` was
+                // additional to an `additionalProperties` beside it (5.3.4). `false` admits no value.
+                if (is_bool($propertySchema)) {
+                $definedProperties[$propertyName] = true;
+                    if ($propertySchema === false && array_key_exists($propertyName, $structuredValue)) {
+                        $errors[] = sprintf('%s is not allowed by the schema', $this->openApiChildPath($path, $propertyName));
+                    }
+                    continue;
+                }
                 if (!is_array($propertySchema)) {
                     continue;
                 }
@@ -2791,6 +2875,11 @@ trait OpenApiSymfonyValidation
 
         if (is_array($schema['patternProperties'] ?? null) && is_array($structuredValue)) {
             foreach ($schema['patternProperties'] as $pattern => $propertySchema) {
+                // A boolean schema: `true` takes every value — the key is still one the pattern matched, which
+                // `additionalProperties` leaves alone — and `false` none (5.3.4).
+                if (is_bool($propertySchema)) {
+                    $propertySchema = $propertySchema ? [] : ['not' => []];
+                }
                 if (!is_string($pattern) || !is_array($propertySchema)) {
                     continue;
                 }
@@ -2861,17 +2950,27 @@ trait OpenApiSymfonyValidation
             }
         }
 
-        if (is_array($schema['not'] ?? null) && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
+        // `not: true` is `false`: the never schema spelled as a keyword, as a property beside `allOf: [false]` writes it (5.3.4).
+        if (($schema['not'] ?? null) === true) {
+            $errors[] = $this->openApiNotError($path, []);
+        } elseif (
+            is_array($schema['not'] ?? null)
+            && $this->matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)
+        ) {
             $errors[] = $this->openApiNotError($path, $schema['not']);
         }
 
-        if (is_array($schema['if'] ?? null)) {
-            if ($this->matchesOpenApiNode($value, $schema['if'], $path, $depth + 1)) {
-                if (is_array($schema['then'] ?? null)) {
-                    $errors = [...$errors, ...$this->validateOpenApiNode($value, $schema['then'], $path, $depth + 1)];
-                }
-            } elseif (is_array($schema['else'] ?? null)) {
-                $errors = [...$errors, ...$this->validateOpenApiNode($value, $schema['else'], $path, $depth + 1)];
+        // A boolean is a whole schema in all three: `if: false` applies `else` to every value, `then: false` refuses
+        // what matched — dropped, `not: {if: false, else: {type: string}}` refused every object (5.3.4).
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            $outcome = (is_bool($schema['if']) ? $schema['if'] : $this->matchesOpenApiNode($value, $schema['if'], $path, $depth + 1))
+                ? ($schema['then'] ?? null)
+                : ($schema['else'] ?? null);
+            if (is_bool($outcome)) {
+                $outcome = $outcome ? [] : ['not' => []];
+            }
+            if (is_array($outcome)) {
+                $errors = [...$errors, ...$this->validateOpenApiNode($value, $outcome, $path, $depth + 1)];
             }
         }
 
@@ -2937,6 +3036,10 @@ trait OpenApiSymfonyValidation
 
         if (is_array($schema['allOf'] ?? null)) {
             foreach ($schema['allOf'] as $branch) {
+                // A boolean member: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -2949,6 +3052,10 @@ trait OpenApiSymfonyValidation
             $anyOfMatched = false;
             $anyOfErrors = [];
             foreach ($schema['anyOf'] as $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -3122,6 +3229,9 @@ trait OpenApiSymfonyValidation
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
             $evaluatedProperties = $definedProperties + $patternMatchedProperties;
+            // `additionalProperties` reads its siblings alone: a name an applicator evaluates (`dependentSchemas`,
+            // `allOf`) is still additional to it (5.3.4).
+            $adjacentProperties = $evaluatedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += $this->collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -3129,7 +3239,7 @@ trait OpenApiSymfonyValidation
 
             if ($extraPropertySchema === false || is_array($extraPropertySchema)) {
                 foreach ($structuredValue as $propertyName => $propertyValue) {
-                    if (array_key_exists($propertyName, $evaluatedProperties)) {
+                    if (array_key_exists($propertyName, $adjacentProperties)) {
                         continue;
                     }
                     $propertyName = (string)$propertyName;
@@ -3512,7 +3622,7 @@ trait OpenApiSymfonyValidation
             'string' => is_string($value),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_array($value) || is_object($value),
+            'object' => is_object($value) || (is_array($value) && ($value === [] || !array_is_list($value) || !self::openApiListsAreArrays())),
             'null' => $value === null,
             default => true,
         };
@@ -3623,6 +3733,11 @@ trait OpenApiSymfonyValidation
         if (is_array($value) || !is_object($value)) {
             return $value;
         }
+        // An enum case or a date the DTO built from a string is that string on the wire, no object: read
+        // as one, an enum's `name` and `value` were unevaluated properties of `"one"` (5.3.4).
+        if ($value instanceof UnitEnum || $value instanceof DateTimeInterface) {
+            return $value instanceof BackedEnum ? $value->value : $value;
+        }
 
         // Generated DTOs expose their OpenAPI-named payload themselves.
         if (method_exists($value, 'toOpenApiValidationPayload')) {
@@ -3630,6 +3745,23 @@ trait OpenApiSymfonyValidation
         }
         // Any other object: only its public state is visible, under PHP property names.
         return get_object_vars($value);
+    }
+
+    /**
+     * Whether a non-empty PHP list is read as the JSON array it most likely was rather than also as a map keyed
+     * 0, 1, … — the second reading `validateOpenApiNode()` tries before it refuses. Per class, reset after use.
+     */
+    private static function openApiListsAreArrays(?bool $set = null): bool
+    {
+        // The flag is the DTO's own (a trait declares no static state); a class without it reads once.
+        if (!property_exists(self::class, 'openApiListsAreArrays')) {
+            return false;
+        }
+        if ($set !== null) {
+            self::$openApiListsAreArrays = $set;
+        }
+
+        return self::$openApiListsAreArrays;
     }
 
     /**
@@ -3721,7 +3853,7 @@ trait OpenApiSymfonyValidation
 
     private function openApiListStandsForObject(mixed $value): bool
     {
-        return is_array($value) && array_is_list($value);
+        return is_array($value) && array_is_list($value) && !self::openApiListsAreArrays();
     }
 
     private function isGeneratedOpenApiDtoObject(mixed $value): bool
@@ -4465,9 +4597,11 @@ trait OpenApiSymfonyValidation
                 }
             }
         }
-        if (is_array($schema['if'] ?? null)) {
-            if ($this->validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
-                $branches[] = $schema['if'];
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            if (is_bool($schema['if']) ? $schema['if'] : $this->validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
+                if (is_array($schema['if'])) {
+                    $branches[] = $schema['if'];
+                }
                 if (is_array($schema['then'] ?? null)) {
                     $branches[] = $schema['then'];
                 }
@@ -5267,6 +5401,9 @@ final class Podium
         ],
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[Assert\Type('list')]
     #[Context(normalizationContext: [AbstractObjectNormalizer::SKIP_NULL_VALUES => true])]
     private ?array $places = null;
@@ -5371,6 +5508,9 @@ final class ShortTally
         'type' => 'object',
     ];
 
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct()
     {
     }
@@ -5435,6 +5575,9 @@ final class Tally
         ],
         'type' => 'object',
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct()
     {
@@ -5508,6 +5651,9 @@ final class Tint
             'depth' => [],
         ],
     ];
+
+    /** Whether the walk reads a PHP list as the JSON array it most likely was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     private readonly string $kind;
 

@@ -1407,6 +1407,17 @@ final class SchemaRegistry
         if (!array_key_exists('nullable', $propertySchema) && $this->unionHasNullAdmittingRefBranch($propertySchema)) {
             $propertySchema['nullable'] = true;
         }
+        // An inline `allOf` admits null where each member does — `allOf: [{properties: {}}, {type: [object,
+        // null]}]` — and the class merged from it has to as well: yii3 refused the null, laravel and
+        // laravel-data died on it (5.3.4).
+        if (
+            !is_string($wrappedRef)
+            && !array_key_exists('nullable', $propertySchema)
+            && is_array($propertySchema['allOf'] ?? null)
+            && $this->schemaClassifier->componentAdmitsNull($propertySchema)
+        ) {
+            $propertySchema['nullable'] = true;
+        }
         $alias = is_string($ref) ? $this->scalarAliasDefinition($ref, $sourceFile) : null;
         if ($alias === null || !in_array($alias['type'] ?? null, ['null', ['null']], true)) {
             return $propertySchema;

@@ -497,12 +497,6 @@ return [
                 'yii3' => ['diverges', 'documented: the framework hands the body over decoded, [] and {} one empty array (README.support-matrix, empty JSON array row)'],
             ],
         ],
-        'type: array, object or null' => [
-            'null is valid' => [
-                'symfony' => ['diverges', 'generator: a type list of array/object (and null) is not enforced in this mode'],
-                'symfony with recipe' => ['diverges', 'the framework, after the recipe: generator: a type list of array/object (and null) is not enforced in this mode'],
-            ],
-        ],
     ],
     'unevaluatedProperties.json' => [
         'unevaluatedProperties with $ref' => [
@@ -535,6 +529,11 @@ return [
             'Unevaluated on 3rd level is invalid' => [
                 'symfony' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
                 'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
+            ],
+        ],
+        'dynamic evaluation inside nested refs' => [
+            'xx + foo is invalid' => [
+                'symfony' => ['diverges', 'judges the built object: an `unevaluatedProperties` beside an `anyOf` / `oneOf` / `if` the class checks cannot know what matched, and is left out rather than refuse valid bodies (5.3.4; closed-object limitation, README.support-matrix) — `validateOpenApiBody()` refuses it'],
             ],
         ],
     ],

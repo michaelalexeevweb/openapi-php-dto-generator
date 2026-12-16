@@ -84,6 +84,68 @@ final class Yii3RequestShapeTest extends TestCase
     }
 
     /**
+     * A schema that is a request body AND nested in another body: the nested places name a twin without
+     * `#[FromBody]`, `<Name>Nested`, and the body keeps its name (5.3.4). One class with the attribute re-read
+     * the whole body for every list item, saw none of its keys, and `{"items": [{"a": 1}]}` was refused as
+     * missing `a` and `b`.
+     */
+    public function testABodyNestedInAnotherBodyIsNamedThereByATwinWithoutTheSourceAttribute(): void
+    {
+        $body = static fn(string $name): array => [
+            'post' => [
+                'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/' . $name]]]],
+                'responses' => ['204' => ['description' => 'none']],
+            ],
+        ];
+        $namespace = $this->generateSpec([
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [
+                '/api/test/widget' => $body('Widget'),
+                '/api/test/crate' => $body('Crate'),
+                '/api/test/shelf' => ['get' => ['responses' => ['200' => [
+                    'description' => 'ok',
+                    'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Shelf']]],
+                ]]]],
+            ],
+            'components' => [
+                'schemas' => [
+                    'Widget' => [
+                        'type' => 'object',
+                        'properties' => ['a' => ['type' => 'integer'], 'b' => ['type' => 'integer']],
+                        'anyOf' => [['required' => ['a']], ['required' => ['b']]],
+                    ],
+                    // A response holding the body, and a class extending it: neither is hydrated from a nested place.
+                    'Shelf' => ['type' => 'object', 'properties' => ['top' => ['$ref' => '#/components/schemas/Widget']]],
+                    'BigWidget' => ['allOf' => [['$ref' => '#/components/schemas/Widget'], ['type' => 'object', 'properties' => ['c' => ['type' => 'integer']]]]],
+                    'Crate' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'items' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Widget']],
+                            'one' => ['$ref' => '#/components/schemas/Widget'],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $fromBody = \Yiisoft\Input\Http\Attribute\Data\FromBody::class;
+        self::assertNotSame([], (new ReflectionClass($namespace . '\Widget'))->getAttributes($fromBody));
+        self::assertSame([], (new ReflectionClass($namespace . '\WidgetNested'))->getAttributes($fromBody));
+        self::assertSame($namespace . '\Widget', (string)(new ReflectionMethod($namespace . '\Shelf', 'getTop'))->getReturnType()?->getName());
+
+        $container = new Yii3Container();
+        $valid = $container->hydrate($namespace . '\Crate', ['items' => [['a' => 1], ['b' => 2]], 'one' => ['a' => 3]]);
+        self::assertTrue($container->validate($valid)->isValid());
+        self::assertInstanceOf($namespace . '\WidgetNested', $valid->getOne());
+
+        $invalid = $container->hydrate($namespace . '\Crate', ['items' => [[]]]);
+        self::assertFalse($container->validate($invalid)->isValid());
+        self::assertTrue($container->validate($container->hydrate($namespace . '\Widget', ['a' => 1]))->isValid());
+        self::assertSame([], (new ReflectionClass($namespace . '\BigWidget'))->getAttributes($fromBody));
+    }
+
+    /**
      * A DELETE (or GET) whose input is parameters rather than a body: `in: query` becomes `#[Query]`
      * and `in: path` becomes `#[Request]`, which reads PSR-7 request attributes — where routers put
      * path parameters.

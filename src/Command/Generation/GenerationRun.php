@@ -367,6 +367,16 @@ final class GenerationRun
     public int $constraintExtractionDepth = 0;
 
     /**
+     * The `$ref`s a union branch is spelling out right now (`ConstraintExtractor`): each spell-out
+     * inlines afresh, so a component whose own body holds the same branch spelled it out again
+     * without end — `child: {oneOf: [{allOf: [{$ref: Tree}, {required: [v]}]}, {type: null}]}`
+     * inside `Tree` overflowed the stack (5.3.4).
+     *
+     * @var array<string, true>
+     */
+    public array $refsBeingSpelledOut = [];
+
+    /**
      * Whether the property whose constraints are being extracted is typed `mixed` — nothing is
      * materialized below it, so the outermost extraction inlines every `$ref` it can resolve there.
      */

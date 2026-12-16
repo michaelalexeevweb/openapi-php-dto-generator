@@ -1,5 +1,7 @@
 # Upgrading from 4.x to 5.0
 
+[← back to the main README](README.md)
+
 5.0 separates validation from building. Every payload is judged against ONE schema — the class's wire
 schema, the document's schema with every `$ref` resolved — as the client sent it, and only then built;
 building checks nothing any more. A schema can no longer get a different verdict depending on how the
@@ -14,7 +16,8 @@ verdicts. **Regenerate everything after upgrading.**
 1. `composer require michaelalexeevweb/openapi-php-dto-generator:^5.0`.
 2. **Regenerate every DTO, in every mode.** Runtime mode refuses a class with validation rules that was
    generated before 5.0 ([below](#a-class-with-rules-and-no-wire-schema-is-refused)); the framework modes'
-   traits and classes changed too, and symfony and yii3 get a new generated class, `OpenApiWireValidator`.
+   traits and classes changed too, and symfony and yii3 get a new generated class, `OpenApiWireValidator`
+   (since 5.2 the trait `OpenApiWireValidation`, and since 5.3 generated only with `--wire-validation`).
 3. **Runtime mode: replace the copied services** (`--runtime-services-directory` does it). The contracts
    gained `ValidationError`, `Violation`, `ValidationFailedException` and
    `ValidationMessageTemplatesInterface`.
@@ -29,6 +32,7 @@ verdicts. **Regenerate everything after upgrading.**
    [below](#laravel-and-laravel-data).
 8. symfony and yii3: add the recipe that judges a JSON body before the framework builds it —
    [below](#symfony-and-yii3-judging-the-body-as-sent). Optional; without it everything works as in 4.x.
+   Since 5.3 the recipe needs `--wire-validation` in the generate command.
 
 ## Runtime mode
 
@@ -224,10 +228,11 @@ merged in, after `TrimStrings` and `ConvertEmptyStringsToNull` — with the JSON
 ## symfony and yii3: judging the body as sent
 
 The framework builds the DTO before any generated constraint runs, and what the class does not declare
-is gone by then: an unknown key, whether `[]` was an array or an object, a `null` built into an empty
-object. 5.0 gives every class a JSON body is read into its wire schema, `OPENAPI_WIRE_SCHEMA`, and a
+is gone by then: an unknown key, whether `[]` was an array or an object, a `null` item of a list or map of
+classes built into an empty object (symfony). 5.0 gives every class a JSON body is read into its wire schema, `OPENAPI_WIRE_SCHEMA`, and a
 static `validateOpenApiBody(string $json)` — asking the new generated `OpenApiWireValidator` class — that
-judges the body as sent: the runtime judge, the same sentences.
+judges the body as sent: the runtime judge, the same sentences. (Since 5.2 the class is the trait
+`OpenApiWireValidation`; since 5.3 all of it is generated only with `--wire-validation`.)
 
 ```php
 Pet::validateOpenApiBody('{"name": "a", "count": 1, "zz": 1}');
@@ -242,7 +247,7 @@ is not judged by the recipe.
 Nothing calls it for you: README.symfony and README.yii3 ("Judging the body as the client sent it") give
 the listener / middleware that runs it first. With it, the symfony and yii3 rows of the support matrix
 that the framework decided before generated code ran — a closed object, `minProperties`, `[]` for an
-object, `null` or a scalar built into an object, `"1"` for an integer enum, a loose `date-time`, an
+object, a `null` or scalar item built into an object, `"1"` for an integer enum, a loose `date-time`, an
 impossible date — are answered as runtime answers them. What the framework does with a body the check
 accepts is unchanged: Symfony's serializer still refuses `42.0` for an `int`. See
 [What each framework decides first](README.support-matrix.md#what-each-framework-decides-first).

@@ -3035,7 +3035,7 @@ PHP;
      * @param array<mixed> $schemaDefinition
      * @return array<mixed>
      */
-    private function yii3ClassSchemaWithInlineAllOfMerged(array $schemaDefinition, string $ownerClass): array
+    private function yii3ClassSchemaWithInlineAllOfMerged(array $schemaDefinition, string $ownerClass, bool $intoBuiltObject = true): array
     {
         $allOf = $schemaDefinition['allOf'] ?? null;
         if (!is_array($allOf) || $allOf === []) {
@@ -3044,6 +3044,7 @@ PHP;
 
         $merged = $schemaDefinition;
         $merged = array_diff_key($merged, ['allOf' => true]);
+        $residual = [];
 
         foreach ($allOf as $branch) {
             if (!is_array($branch)) {
@@ -3068,7 +3069,12 @@ PHP;
                 restated: is_array($branch['properties'] ?? null) ? $branch['properties'] : [],
             );
 
-            $merged = [...$merged, ...$branch];
+            // A clashing keyword, or a fragment with its own `unevaluated*`, stays a fragment of its own (5.3.4).
+            [$flat, $kept] = DtoParts::allOfFragmentSplit(merged: $merged, fragment: $branch, intoBuiltObject: $intoBuiltObject);
+            $merged = [...$merged, ...$flat];
+            if ($kept !== []) {
+                $residual[] = $kept;
+            }
             if ($required !== []) {
                 $merged['required'] = array_values(array_unique($required));
             }
@@ -3076,6 +3082,9 @@ PHP;
             if ($properties !== []) {
                 $merged['properties'] = $properties;
             }
+        }
+        if ($residual !== []) {
+            $merged['allOf'] = $residual;
         }
 
         return $merged;
@@ -3833,6 +3842,16 @@ PHP;
         if ($depth >= 8) {
             return $schema;
         }
+        // A union inside an `allOf` member is held as the same array (`oneOf: [{allOf: [{oneOf: [{…},
+        // $ref Four]}]}, …]`): left as written, its `$ref` branch went to a class never built and the
+        // union was dropped, so the outer branch matched every object (5.3.4).
+        if (is_array($schema['allOf'] ?? null)) {
+            foreach ($schema['allOf'] as $index => $member) {
+                if (is_array($member) && !array_key_exists('$ref', $member)) {
+                    $schema['allOf'][$index] = $this->yii3WithHeldObjectBranchesSpelledOut($member, $className, $depth + 1);
+                }
+            }
+        }
         foreach (['oneOf', 'anyOf'] as $keyword) {
             if (!is_array($schema[$keyword] ?? null)) {
                 continue;
@@ -3972,8 +3991,18 @@ PHP;
      */
     private function yii3WithAllOfFragmentsMerged(array $schema, string $ownerClass): array
     {
+        // A `false` fragment admits nothing, and merged it was lost (5.3.4): left as it stands, the interpreter
+        // judges it.
+        if (is_array($schema['allOf'] ?? null) && in_array(false, $schema['allOf'], true)) {
+            return $schema;
+        }
         for ($depth = 0; $depth < 8 && is_array($schema['allOf'] ?? null) && $schema['allOf'] !== []; $depth++) {
-            $schema = $this->yii3ClassSchemaWithInlineAllOfMerged($schema, $ownerClass);
+            $merged = $this->yii3ClassSchemaWithInlineAllOfMerged($schema, $ownerClass, intoBuiltObject: false);
+            // What is left under `allOf` clashes with what stands beside it: merging again changes nothing.
+            if ($merged === $schema) {
+                break;
+            }
+            $schema = $merged;
         }
 
         return $schema;

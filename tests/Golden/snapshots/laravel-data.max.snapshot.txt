@@ -1,4 +1,4 @@
-# laravel-data mode — 104 files, 21250 lines
+# laravel-data mode — 104 files, 21662 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -363,6 +363,9 @@ final class ApiTest2403 extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The properties with a schema `default` whose key the payload left out — they hold the default
      * all the same. Empty for an instance built in code. Read by `is<Name>Provided()`.
@@ -536,6 +539,9 @@ final class ApiTest2PatchRequest extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly int $idPatchTest2,
         public readonly string $namePatchTest2,
@@ -680,6 +686,9 @@ final class ApiTest2PostRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly int $idPostTest2,
@@ -827,6 +836,9 @@ final class ApiTest403 extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The properties with a schema `default` whose key the payload left out — they hold the default
@@ -1881,6 +1893,9 @@ final class ApiTestJobs200 extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly bool $accepted,
     ) {
@@ -2015,6 +2030,9 @@ final class ApiTestJobs404 extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $reason,
     ) {
@@ -2148,6 +2166,9 @@ final class ApiTestJobsDefault extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $message,
     ) {
@@ -2280,6 +2301,9 @@ final class ApiTestJobsPostRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $callbackUrl,
@@ -2416,6 +2440,9 @@ final class ApiTestLegacy200 extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly bool $ok,
@@ -2713,6 +2740,9 @@ final class ApiTestLegacyPostRequest extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $payload,
     ) {
@@ -2856,6 +2886,9 @@ final class ApiTestNotesPostRequest extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string|Optional $title = new Optional(),
         public readonly bool|Optional $pinned = new Optional(),
@@ -2997,6 +3030,9 @@ final class ApiTestRepresentations200 extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly bool $ok,
     ) {
@@ -3131,6 +3167,9 @@ final class ApiTestRepresentations200Csv extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $row,
     ) {
@@ -3263,6 +3302,9 @@ final class ApiTestRepresentationsPostRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $payload,
@@ -3397,6 +3439,9 @@ final class ApiTestRepresentationsPostRequestForm extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $field,
     ) {
@@ -3529,6 +3574,9 @@ final class ApiTestRepresentationsPostRequestXml extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $element,
@@ -4735,11 +4783,7 @@ final class ApplicatorRefs extends Data
                 ],
             ],
             'impossible' => [
-                'allOf' => [
-                    [
-                        'not' => [],
-                    ],
-                ],
+                'not' => [],
             ],
             'forbiddenKey' => [
                 'not' => [],
@@ -4998,6 +5042,9 @@ final class ApplicatorRefs extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * @param array<array<string, mixed>> $mustContain
@@ -5962,6 +6009,9 @@ final class AwkwardNames extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $plain,
         #[MapName('it\'s')]
@@ -6123,6 +6173,9 @@ final class CallbackJobDonePostRequest extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $state,
     ) {
@@ -6255,6 +6308,9 @@ final class CallbackJobFailedPostRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $failure,
@@ -6397,6 +6453,9 @@ final class Cat extends Data implements Animal, Animal2
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $name,
@@ -6582,6 +6641,9 @@ final class ChainLink extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * @param array<ChainTag>|Optional $tags
@@ -6819,6 +6881,9 @@ final class ChainMiddle extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * @param array<ChainLink> $links
      */
@@ -7001,6 +7066,9 @@ final class ChainTag extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $label,
     ) {
@@ -7137,6 +7205,9 @@ final class Circle extends Shape
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         string $kind,
@@ -7340,6 +7411,9 @@ final class ContainerAliases extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * @param array<array<string>> $listOfLists
@@ -7747,6 +7821,9 @@ final class Containers extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /** @var array<string> */
     public readonly array $dates;
 
@@ -8031,6 +8108,9 @@ final class CountMap extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct()
     {
@@ -8340,6 +8420,9 @@ final class Discriminator1 extends Discriminator
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly DiscriminatorType $type,
         public readonly string|null $name,
@@ -8514,6 +8597,9 @@ final class Discriminator2 extends Discriminator
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly DiscriminatorType $type,
@@ -8700,6 +8786,9 @@ final class Dog extends Data implements Animal, Animal2
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $name,
         public readonly string $bark,
@@ -8841,6 +8930,9 @@ final class Dog2 extends Data implements Animal2
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $name,
@@ -9075,6 +9167,9 @@ final class Easel extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         #[WithoutValidation]
         public readonly Swatch $frame,
@@ -9263,6 +9358,9 @@ final class EaselMargin extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly int|Optional $width = new Optional(),
     ) {
@@ -9404,6 +9502,9 @@ final class FileRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly UploadedFile $file,
@@ -9581,6 +9682,9 @@ final class ItemBounds extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * @param array<int> $scores
@@ -9912,6 +10016,9 @@ final class Keepsake extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The list-or-map properties the request body sent a JSON object for: held as a PHP list — `{}` as
@@ -10275,6 +10382,9 @@ final class MedleyTally extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct()
     {
     }
@@ -10574,6 +10684,7 @@ final class Mount extends Data
                         ],
                         [
                             'type' => 'null',
+                            'nullable' => true,
                         ],
                     ],
                 ],
@@ -10605,6 +10716,7 @@ final class Mount extends Data
                     ],
                     [
                         'type' => 'null',
+                        'nullable' => true,
                     ],
                 ],
             ],
@@ -10873,6 +10985,9 @@ final class Mount extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     #[WithoutValidation]
     public readonly Circle|Square|null|Optional $shape;
 
@@ -10899,7 +11014,7 @@ final class Mount extends Data
         $this->shape = is_array($shape) ? match ($shape['kind'] ?? null) { 'Circle' => Circle::from($shape), 'Square' => Square::from($shape), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($shape['kind'] ?? ''))) } : ($shape);
         $this->pets = $pets;
         $this->marks = $marks;
-        $this->tile = is_array($tile) ? match (true) { self::validateOpenApiNode($tile, ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] => MountTileOneOf1::from($tile), default => MountTileOneOf2::from($tile) } : ($tile);
+        $this->tile = is_array($tile) ? match (true) { (self::validateOpenApiNode($tile, ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($tile), ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === []) => MountTileOneOf1::from($tile), default => MountTileOneOf2::from($tile) } : ($tile);
         $this->slabs = $slabs;
     }
 
@@ -12347,6 +12462,9 @@ final class NestedContainers extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * @param array<array<int>> $matrix
      * @param array<array<string, string>> $rowsOfMaps
@@ -12624,6 +12742,9 @@ final class NullableContainerValues extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * @param array<?string> $listOfNullable
      * @param array<string, ?int>|Optional $mapOfNullable
@@ -12805,6 +12926,9 @@ final class NullableTag extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly int $id,
@@ -13007,6 +13131,9 @@ final class ObjectWideRules extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $kind,
@@ -13480,6 +13607,7 @@ use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
 use LogicException;
 use OverflowException;
+use UnitEnum;
 use stdClass;
 
 use function abs;
@@ -13573,6 +13701,29 @@ use function var_export;
 trait OpenApiLaravelValidation
 {
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
+
+    /**
+     * The validated data with every empty `[]` read as the `{}` it most likely was: the validator judged the raw
+     * JSON, but `validated()` holds `{}` as `[]`, so a union member is matched against both readings — read as a
+     * list alone, `{"b": {}}` failed a member's `b: {not: {type: array}}` and was built as the next one (5.3.4).
+     *
+     * @internal
+     */
+    public static function openApiEmptyArraysAsObjects(mixed $value): mixed
+    {
+        if ($value === []) {
+            return new stdClass();
+        }
+        if (!is_array($value)) {
+            return $value;
+        }
+        $read = [];
+        foreach ($value as $key => $item) {
+            $read[$key] = self::openApiEmptyArraysAsObjects($item);
+        }
+
+        return $read;
+    }
 
     /**
      * The body's failures against the class's wire schema, each with the validator key it is reported under —
@@ -13701,6 +13852,102 @@ trait OpenApiLaravelValidation
     }
 
     /**
+     * Whether a node lets a value of `$kind` (`object`, `array`) through as far as its `type` and the `type`s of its
+     * `allOf` members and `oneOf` / `anyOf` branches tell — every member, and one branch at least. A keyword it
+     * cannot weigh this way lets it through.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function openApiAdmitsKind(array $schema, string $kind, int $depth = 0): bool
+    {
+        if ($depth > 16) {
+            return true;
+        }
+        $type = (array)($schema['type'] ?? []);
+        if ($type !== [] && !in_array($kind, $type, true)) {
+            return false;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            if ($member === false || (is_array($member) && !self::openApiAdmitsKind(self::openApiWithWireSchemaOf($member), $kind, $depth + 1))) {
+                return false;
+            }
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches) || $branches === []) {
+                continue;
+            }
+            $admitted = false;
+            foreach ($branches as $branch) {
+                if ($branch === true || (is_array($branch) && self::openApiAdmitsKind(self::openApiWithWireSchemaOf($branch), $kind, $depth + 1))) {
+                    $admitted = true;
+                    break;
+                }
+            }
+            if (!$admitted) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a node asks for an object alone — its `type`, or, where it states none, an `allOf` member's
+     * or every branch of a `oneOf` / `anyOf`, a generated class named by `x-php-schema-of` included. There
+     * `[]` is the empty object a PHP client sends (`json_encode([])`), and the node's own `minProperties` /
+     * `required` judge it as one: beside `allOf: [$ref One]` the member took `[]` as the empty object while
+     * `minProperties: 2` beside it read the list and let it through (5.3.4).
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function openApiPinsObjectAlone(array $schema, int $depth = 0): bool
+    {
+        $type = (array)($schema['type'] ?? []);
+        if ($type !== []) {
+            return in_array('object', $type, true) && !in_array('array', $type, true);
+        }
+        if ($depth > 16) {
+            return false;
+        }
+        foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $member) {
+            if (is_array($member) && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($member), $depth + 1)) {
+                return true;
+            }
+        }
+        // An `if` that asks for an object alone beside an `else` that does too: a value either matched the `if`, an
+        // object, or must pass the `else`, an object as well. `if` read `[]` as the object and `then` judged it
+        // as the list, so `then: {required: [b]}` passed (5.3.4).
+        if (
+            is_array($schema['if'] ?? null)
+            && is_array($schema['else'] ?? null)
+            && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($schema['if']), $depth + 1)
+            && self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($schema['else']), $depth + 1)
+        ) {
+            return true;
+        }
+        // A union every branch of which asks for an object alone asks for one too.
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = $schema[$keyword] ?? null;
+            if (!is_array($branches) || $branches === []) {
+                continue;
+            }
+            $allObjects = true;
+            foreach ($branches as $branch) {
+                if (!is_array($branch) || !self::openApiPinsObjectAlone(self::openApiWithWireSchemaOf($branch), $depth + 1)) {
+                    $allObjects = false;
+                    break;
+                }
+            }
+            if ($allObjects) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * A node naming a generated class's wire schema (`x-php-schema-of`) as that schema joined, as one more
      * `allOf` member, to what stands beside it — for the validation walk and for the walk that collects
      * what an applicator evaluated alike, so an `unevaluated*` beside the reference sees its keys. A node
@@ -13769,7 +14016,16 @@ trait OpenApiLaravelValidation
             return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
         }
         try {
-            return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            $errors = self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            if ($errors === []) {
+                return [];
+            }
+            self::openApiListsAreArrays(true);
+            try {
+                return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : $errors;
+            } finally {
+                self::openApiListsAreArrays(false);
+            }
         } catch (OverflowException $error) {
             return [$error->getMessage()];
         }
@@ -13804,6 +14060,33 @@ trait OpenApiLaravelValidation
             throw new LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
         }
         $schema = self::openApiWithWireSchemaOf($schema);
+        // `[]` where the node asks for an object alone is the empty object a PHP client sends, for the node and
+        // for every applicator below it alike: read as a list by an `allOf` member that states no `type`, it
+        // passed that member's `minProperties` while the member beside it took it as the object (5.3.4).
+        if (
+            $value === []
+            && property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown
+            && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)
+            // The class member of a union beside a list member says `not: {type: array}`: `[]` is the list there.
+            && !in_array('array', (array)(is_array($schema['not'] ?? null) ? ($schema['not']['type'] ?? []) : []), true)
+            // Not in the second reading, where `[]` is the list it says (`validateOpenApiNode()`).
+            && !self::openApiListsAreArrays()
+        ) {
+            // One value is one JSON value, decided here, where the value meets the node, for every applicator below
+            // alike: the empty object where the node takes an object and no list, the list everywhere else — each
+            // deciding for itself, `type: array` beside `oneOf: [{type: object}]` passed `[]` as both (5.3.4). An
+            // empty value holds nothing deeper, so the second reading's flag says "list" for the subtree.
+            if (self::openApiPinsObjectAlone($schema) || (self::openApiAdmitsKind($schema, 'object') && !self::openApiAdmitsKind($schema, 'array'))) {
+                $value = new stdClass();
+            } elseif (self::openApiListsAreArrays(true)) {
+                // Only where the class keeps the flag: without it nothing changes, and the node met itself again.
+                try {
+                    return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+                } finally {
+                    self::openApiListsAreArrays(false);
+                }
+            }
+        }
         if ($schema === []) {
             return [];
         }
@@ -13817,7 +14100,7 @@ trait OpenApiLaravelValidation
         $structuredValue = self::normalizeOpenApiStructuralValue($value);
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
             $structuredValue = is_array($value)
-                && ($value !== [] || !in_array('object', (array)($schema['type'] ?? []), true) || in_array('array', (array)($schema['type'] ?? []), true))
+                && ($value !== [] || self::openApiListsAreArrays() || !self::openApiPinsObjectAlone($schema))
                 ? null
                 : $structuredValue;
         } elseif (
@@ -13853,6 +14136,10 @@ trait OpenApiLaravelValidation
             }
             $branchErrors = [];
             foreach ($schema['oneOf'] as $branchIndex => $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -13892,12 +14179,14 @@ trait OpenApiLaravelValidation
                     continue;
                 }
 
-                // `nullable: true` says "or null": it admits null, and never makes null match twice.
+                // `nullable: true` says "or null": it admits null, and never makes null match twice — save where
+                // the branch's own `type` lists null (`x-null-is-typed`): judged whole, null is a match like any other.
                 if ($normalizedValue === null && ($branch['nullable'] ?? false) === true) {
-                    $nullableBranchAdmitsNull = true;
-                    continue;
-                }
-                if (array_key_exists('type', $branch) && !self::matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
+                    if (($branch['x-null-is-typed'] ?? false) !== true) {
+                        $nullableBranchAdmitsNull = true;
+                        continue;
+                    }
+                } elseif (array_key_exists('type', $branch) && !self::matchesOpenApiCallbackType($normalizedValue, $branch['type'])) {
                     continue;
                 }
                 if (self::openApiListBelongsToArrayBranch($normalizedValue, $schema['oneOf'], $branch)) {
@@ -14072,6 +14361,9 @@ trait OpenApiLaravelValidation
             // Presence belongs to the payload view. Null remains a real list item/object value.
             $valueArray = is_array($structural) ? $structural : [];
             $count = count($valueArray);
+            // An enum case or a date the DTO built is the scalar it was sent as: no properties to count — read as
+            // an empty object, `1` failed `contains: {minProperties: 1}` (5.3.4).
+            $countsProperties = is_array($structural) || is_object($structural);
             // The item keywords speak about a LIST. A JSON object reaches this point as an array with
             // its member names for keys, and `minItems` beside no `type` counted those members as
             // items — refusing an object the keyword says nothing about.
@@ -14082,19 +14374,19 @@ trait OpenApiLaravelValidation
 
             // A non-empty list has no properties to count, unless `type` pins `object` — see
             // `$structuredValue`.
-            $countsProperties = !$isList
+            $countsProperties = $countsProperties && (!$isList
                 || $valueArray === []
-                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                || (in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true)));
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
                 $countsProperties = !is_array($value)
-                    || ($value === [] && in_array('object', (array)($schema['type'] ?? []), true) && !in_array('array', (array)($schema['type'] ?? []), true));
+                    || ($value === [] && self::openApiPinsObjectAlone($schema));
             }
             if ($countsProperties) {
                 $errors = [...$errors, ...self::openApiPropertyCountErrors($path, $count, $schema)];
             }
 
             if ($isList && ($schema['uniqueItems'] ?? false) === true) {
-                $errors = [...$errors, ...self::openApiUniqueItemsErrors($path, $valueArray)];
+                $errors = [...$errors, ...self::openApiUniqueItemsErrors($path, self::openApiListsAreArrays() ? $valueArray : array_map(static fn(mixed $item): mixed => $item === [] ? new stdClass() : $item, $valueArray))];
             }
         }
 
@@ -14113,6 +14405,15 @@ trait OpenApiLaravelValidation
             foreach ($schema['properties'] as $propertyName => $propertySchema) {
                 // A property named by digits arrives as an int key; it is still a name.
                 $propertyName = (string)$propertyName;
+                // A boolean entry declares its name too (`b: true`): skipped before it was counted, `b` was
+                // additional to an `additionalProperties` beside it (5.3.4). `false` admits no value.
+                if (is_bool($propertySchema)) {
+                $definedProperties[$propertyName] = true;
+                    if ($propertySchema === false && array_key_exists($propertyName, $structuredValue)) {
+                        $errors[] = sprintf('%s is not allowed by the schema', self::openApiChildPath($path, $propertyName));
+                    }
+                    continue;
+                }
                 if (!is_array($propertySchema)) {
                     continue;
                 }
@@ -14129,6 +14430,11 @@ trait OpenApiLaravelValidation
 
         if (is_array($schema['patternProperties'] ?? null) && is_array($structuredValue)) {
             foreach ($schema['patternProperties'] as $pattern => $propertySchema) {
+                // A boolean schema: `true` takes every value — the key is still one the pattern matched, which
+                // `additionalProperties` leaves alone — and `false` none (5.3.4).
+                if (is_bool($propertySchema)) {
+                    $propertySchema = $propertySchema ? [] : ['not' => []];
+                }
                 if (!is_string($pattern) || !is_array($propertySchema)) {
                     continue;
                 }
@@ -14199,17 +14505,33 @@ trait OpenApiLaravelValidation
             }
         }
 
-        if (is_array($schema['not'] ?? null) && self::matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)) {
+        // `not: true` is `false`: the never schema spelled as a keyword, as a property beside `allOf: [false]` writes it (5.3.4).
+        if (($schema['not'] ?? null) === true) {
+            $errors[] = self::openApiNotError($path, []);
+        } elseif (
+            is_array($schema['not'] ?? null)
+            && self::matchesOpenApiNode($value, $schema['not'], $path, $depth + 1)
+            && !(
+                $value === []
+                && !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown)
+                && !self::openApiListsAreArrays()
+                && !self::matchesOpenApiNode(new stdClass(), $schema['not'], $path, $depth + 1)
+            )
+        ) {
             $errors[] = self::openApiNotError($path, $schema['not']);
         }
 
-        if (is_array($schema['if'] ?? null)) {
-            if (self::matchesOpenApiNode($value, $schema['if'], $path, $depth + 1)) {
-                if (is_array($schema['then'] ?? null)) {
-                    $errors = [...$errors, ...self::validateOpenApiNode($value, $schema['then'], $path, $depth + 1)];
-                }
-            } elseif (is_array($schema['else'] ?? null)) {
-                $errors = [...$errors, ...self::validateOpenApiNode($value, $schema['else'], $path, $depth + 1)];
+        // A boolean is a whole schema in all three: `if: false` applies `else` to every value, `then: false` refuses
+        // what matched — dropped, `not: {if: false, else: {type: string}}` refused every object (5.3.4).
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            $outcome = (is_bool($schema['if']) ? $schema['if'] : self::matchesOpenApiNode($value, $schema['if'], $path, $depth + 1))
+                ? ($schema['then'] ?? null)
+                : ($schema['else'] ?? null);
+            if (is_bool($outcome)) {
+                $outcome = $outcome ? [] : ['not' => []];
+            }
+            if (is_array($outcome)) {
+                $errors = [...$errors, ...self::validateOpenApiNode($value, $outcome, $path, $depth + 1)];
             }
         }
 
@@ -14267,6 +14589,10 @@ trait OpenApiLaravelValidation
 
         if (is_array($schema['allOf'] ?? null)) {
             foreach ($schema['allOf'] as $branch) {
+                // A boolean member: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -14279,6 +14605,10 @@ trait OpenApiLaravelValidation
             $anyOfMatched = false;
             $anyOfErrors = [];
             foreach ($schema['anyOf'] as $branch) {
+                // A boolean branch: `true` takes every value, `false` none (5.3.4).
+                if (is_bool($branch)) {
+                    $branch = $branch ? [] : ['not' => []];
+                }
                 if (!is_array($branch)) {
                     continue;
                 }
@@ -14448,6 +14778,9 @@ trait OpenApiLaravelValidation
             $extraPropertySchema = $schema['additionalProperties'] ?? null;
             $unevaluatedProperties = $schema['unevaluatedProperties'] ?? null;
             $evaluatedProperties = $definedProperties + $patternMatchedProperties;
+            // `additionalProperties` reads its siblings alone: a name an applicator evaluates (`dependentSchemas`,
+            // `allOf`) is still additional to it (5.3.4).
+            $adjacentProperties = $evaluatedProperties;
 
             if ($unevaluatedProperties !== null) {
                 $evaluatedProperties += self::collectOpenApiApplicatorProperties($value, $structuredValue, $schema, $depth);
@@ -14455,7 +14788,7 @@ trait OpenApiLaravelValidation
 
             if ($extraPropertySchema === false || is_array($extraPropertySchema)) {
                 foreach ($structuredValue as $propertyName => $propertyValue) {
-                    if (array_key_exists($propertyName, $evaluatedProperties)) {
+                    if (array_key_exists($propertyName, $adjacentProperties)) {
                         continue;
                     }
                     $propertyName = (string)$propertyName;
@@ -14817,7 +15150,7 @@ trait OpenApiLaravelValidation
             'string' => is_string($value),
             'boolean' => is_bool($value),
             'array' => is_array($value) && array_is_list($value),
-            'object' => is_object($value) || (is_array($value) && ($value === [] || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown))),
+            'object' => is_object($value) || (is_array($value) && (($value === [] && !self::openApiListsAreArrays() && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown))),
             'null' => $value === null,
             default => true,
         };
@@ -14902,9 +15235,31 @@ trait OpenApiLaravelValidation
         if (is_array($value) || !is_object($value)) {
             return $value;
         }
+        // An enum case or a date the DTO built from a string is that string on the wire, no object: read
+        // as one, an enum's `name` and `value` were unevaluated properties of `"one"` (5.3.4).
+        if ($value instanceof UnitEnum || $value instanceof DateTimeInterface) {
+            return $value instanceof BackedEnum ? $value->value : $value;
+        }
 
         // Any other object: only its public state is visible, under PHP property names.
         return get_object_vars($value);
+    }
+
+    /**
+     * Whether a non-empty PHP list is read as the JSON array it most likely was rather than also as a map keyed
+     * 0, 1, … — the second reading `validateOpenApiNode()` tries before it refuses. Per class, reset after use.
+     */
+    private static function openApiListsAreArrays(?bool $set = null): bool
+    {
+        // The flag is the DTO's own (a trait declares no static state); a class without it reads once.
+        if (!property_exists(self::class, 'openApiListsAreArrays')) {
+            return false;
+        }
+        if ($set !== null) {
+            self::$openApiListsAreArrays = $set;
+        }
+
+        return self::$openApiListsAreArrays;
     }
 
     /**
@@ -15682,9 +16037,11 @@ trait OpenApiLaravelValidation
                 }
             }
         }
-        if (is_array($schema['if'] ?? null)) {
-            if (self::validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
-                $branches[] = $schema['if'];
+        if (is_array($schema['if'] ?? null) || is_bool($schema['if'] ?? null)) {
+            if (is_bool($schema['if']) ? $schema['if'] : self::validateOpenApiNode($value, $schema['if'], '', $depth + 1) === []) {
+                if (is_array($schema['if'])) {
+                    $branches[] = $schema['if'];
+                }
                 if (is_array($schema['then'] ?? null)) {
                     $branches[] = $schema['then'];
                 }
@@ -16001,6 +16358,9 @@ final class Pet extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly string $name,
     ) {
@@ -16181,6 +16541,9 @@ final class ReadOnlyFields extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public readonly int|Optional $serverId;
 
@@ -16364,6 +16727,9 @@ final class RetiredShape extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly int $legacyId,
@@ -16679,6 +17045,9 @@ final class ShelfBin extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         #[MapName('1')]
@@ -17254,6 +17623,9 @@ final class ShelfSlots extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * @param array<ShelfBin>|Optional $value13
      */
@@ -17534,6 +17906,9 @@ final class Square extends Shape
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         string $kind,
         public readonly int $side,
@@ -17813,6 +18188,9 @@ final class Swatch extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public readonly SwatchColor|null $color;
 
     public readonly SwatchHue|null|Optional $hue;
@@ -18082,6 +18460,9 @@ final class Tag extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly int $id,
         public readonly string $name,
@@ -18216,6 +18597,9 @@ final class Test extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly int $id,
@@ -18554,6 +18938,9 @@ final class Test2 extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * The properties with a schema `default` whose key the payload left out — they hold the default
@@ -18929,6 +19316,9 @@ final class TestPatchRequest extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly int $id,
         public readonly string $name,
@@ -19124,6 +19514,9 @@ final class TestPostRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly int $id,
@@ -19504,6 +19897,9 @@ final class TreeNode extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * @param array<string, mixed> $children
      */
@@ -19807,6 +20203,7 @@ final class UnionUnderContainer extends Data
                     ],
                     [
                         'type' => 'null',
+                        'nullable' => true,
                     ],
                 ],
             ],
@@ -20193,6 +20590,9 @@ final class UnionUnderContainer extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     /**
      * The list-or-map properties the request body sent a JSON object for: held as a PHP list — `{}` as
      * `[]`, `{"0": 1}` as `[1]` — each is written back as the object. Empty for an instance built in code
@@ -20535,6 +20935,9 @@ final class UniqueScalars extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     /**
      * @param array<string> $tags
@@ -20910,6 +21313,9 @@ final class User extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public readonly int $id;
 
     public readonly string $name;
@@ -20928,7 +21334,7 @@ final class User extends Data
     ) {
         $this->id = $id;
         $this->name = $name;
-        $this->pet = is_array($pet) ? match (true) { self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Cat'], '', 0) === [] => Cat::from($pet), self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog'], '', 0) === [] => Dog::from($pet), self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog2'], '', 0) === [] => Dog2::from($pet), default => Animal2AnyOf4::from($pet) } : ($pet);
+        $this->pet = is_array($pet) ? match (true) { (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Cat'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Cat'], '', 0) === []) => Cat::from($pet), (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Dog'], '', 0) === []) => Dog::from($pet), (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog2'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Dog2'], '', 0) === []) => Dog2::from($pet), default => Animal2AnyOf4::from($pet) } : ($pet);
         $this->createdAt = $createdAt;
     }
 
@@ -21221,6 +21627,9 @@ final class User2 extends Data
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
 
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
+
     public function __construct(
         public readonly int $id,
         public readonly string $name,
@@ -21485,6 +21894,9 @@ final class WebhookOrderPlacedPostRequest extends Data
 
     /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */
     private static bool $openApiScalarsFromStrings = false;
+
+    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */
+    private static bool $openApiListsAreArrays = false;
 
     public function __construct(
         public readonly string $orderId,

@@ -1,10 +1,11 @@
 # Validation notes
 
+[← back to the main README](README.md) · [support matrix](README.support-matrix.md) · [performance](README.performance.md) · mode guides: [runtime](README.runtime.md) · [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [yii3](README.yii3.md)
+
 How this library reads the parts of the OpenAPI and JSON Schema vocabulary where a careless reading and
 a correct one give different verdicts. Every item is pinned by a test.
 
 For the keyword-by-keyword answer per mode, see the [support matrix](README.support-matrix.md).
-Back to the [README](README.md).
 
 A few behaviours worth knowing when validating against the schema:
 

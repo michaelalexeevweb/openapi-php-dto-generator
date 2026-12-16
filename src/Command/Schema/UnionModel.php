@@ -28,6 +28,23 @@ use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
  */
 final class UnionModel
 {
+    /**
+     * The keywords a branch of assertions alone holds: none of them shapes an object, so nothing is built
+     * from such a branch ({@see laravelUnionComponentLeaves()}).
+     */
+    private const array CLASSLESS_BRANCH_KEYWORDS = [
+        'required', 'not', 'minProperties', 'maxProperties', 'dependentRequired', 'if', 'then', 'else', 'description', 'title',
+        'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'pattern', 'format',
+        'minItems', 'maxItems', 'uniqueItems', 'contains', 'minContains', 'maxContains', 'enum', 'const',
+        // A list's keywords judge no object either (5.3.4: `allOf: [{items: false}, …]`).
+        'items', 'prefixItems', 'unevaluatedItems',
+    ];
+
+    private bool $sawClasslessBranch = false;
+
+    /** @var array<string, bool> union component => whether a branch of it names no class */
+    private array $classlessBranchUnions = [];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -484,7 +501,9 @@ final class UnionModel
                     $marker['required'] = $undeclaredRequired;
                 }
                 $branch = $branches[$branchIndex];
-                if (is_array($branch) && $this->schemaClassifier->honoursNullable($branch)) {
+                // The class says nothing of null, its schema may: `{allOf: [{type: [object, null]}], …}` as a branch
+                // took the null as the class was built, and the marker refused it (5.3.4).
+                if (is_array($branch) && ($this->schemaClassifier->honoursNullable($branch) || $this->schemaClassifier->componentAdmitsNull($variant))) {
                     $marker['nullable'] = true;
                 }
                 $branches[$branchIndex] = $marker;
@@ -1300,8 +1319,24 @@ final class UnionModel
             if ($branch === false) {
                 continue;
             }
+            // A branch whose `not` takes null refuses it, whatever its `type` or `nullable` say: `{type: [object,
+            // null], not: {type: null}}` was taken for the null branch, none was added, and null was refused (5.3.4).
+            $not = $branch['not'] ?? null;
+            if ($not === true || (is_array($not) && (DtoSchemaKeywords::typeAdmitsNull($not['type'] ?? null) || in_array(null, is_array($not['enum'] ?? null) ? $not['enum'] : [], true)))) {
+                continue;
+            }
+            // A `oneOf` two of whose members take null refuses it, whatever `nullable` the branch carries: `{oneOf:
+            // [{type: null}, {maximum: 6}]}` was taken for the null branch, none was added, and null was refused (5.3.4).
+            if (is_array($branch['oneOf'] ?? null) && count(array_filter($branch['oneOf'], self::memberMatchesNull(...))) > 1) {
+                continue;
+            }
             $type = $branch['type'] ?? null;
             if (DtoSchemaKeywords::typeAdmitsNull($type)) {
+                return true;
+            }
+            // A branch of an `allOf` takes null where every member does: `{allOf: [{type: [object, null]}]}` was
+            // read as the object alone, and the runtime refused the null the branch takes (5.3.4).
+            if (is_array($branch['allOf'] ?? null) && $this->schemaClassifier->componentAdmitsNull($branch)) {
                 return true;
             }
             // A branch carrying `nullable` — an inline one, or a `$ref` to a component that admits
@@ -1312,6 +1347,31 @@ final class UnionModel
         }
 
         return false;
+    }
+
+    /**
+     * Whether a `oneOf` member counts null as a match, as the interpreters count it: through a `type` that lists
+     * null, or as an untyped member that asserts nothing of null. 3.0's "or null" (`nullable` alone) is no match.
+     */
+    private static function memberMatchesNull(mixed $member): bool
+    {
+        if (is_bool($member)) {
+            return $member;
+        }
+        if (!is_array($member)) {
+            return false;
+        }
+        if (array_key_exists('type', $member)) {
+            return DtoSchemaKeywords::typeAdmitsNull($member['type']) || ($member[ConstraintExtractor::NULL_IS_TYPED] ?? false) === true;
+        }
+        if (is_array($member['enum'] ?? null)) {
+            return in_array(null, $member['enum'], true);
+        }
+        if (array_key_exists('const', $member)) {
+            return $member['const'] === null;
+        }
+
+        return array_intersect(array_keys($member), ['not', 'oneOf', 'anyOf', 'allOf', 'if', '$ref', 'x-php-instanceof', 'x-php-checked-by-class']) === [];
     }
 
     /**
@@ -1509,11 +1569,78 @@ final class UnionModel
         if (!$this->isUnhydratableUnionClass($className)) {
             return [];
         }
+        $this->sawClasslessBranch = false;
         $members = $this->laravelUnionComponentLeaves(schema: $this->run->dtoSchemas[$className] ?? [], ownerClassName: $className, seen: [$className]);
+        $this->classlessBranchUnions[$className] = $this->sawClasslessBranch;
 
         // One class is enough: the union of one object branch (`{properties, anyOf: [{properties}]}`) is
         // that class, which the validator has already judged the value against.
         return $members !== null && $members !== [] ? $members : [];
+    }
+
+    /**
+     * Whether a union component's members (`laravelUnionComponentMembers()`) leave out a branch of assertions
+     * alone: a value only that branch takes has no class to be built as.
+     */
+    public function laravelUnionComponentHasClasslessBranch(string $className): bool
+    {
+        if (!array_key_exists($className, $this->classlessBranchUnions)) {
+            $this->laravelUnionComponentMembers($className);
+        }
+
+        return $this->classlessBranchUnions[$className] ?? false;
+    }
+
+    /**
+     * Whether a union branch is, or holds, an object a class is made of: a `$ref`, `properties` of its own, or
+     * such a member of an `allOf` / `oneOf` / `anyOf` in it. A free-form object (`{type: [integer, object]}`), a
+     * map (`{patternProperties: …}`) and a union of assertions alone are held as sent (5.3.4).
+     */
+    private static function branchNamesAClass(mixed $branch): bool
+    {
+        if (!is_array($branch)) {
+            return false;
+        }
+        // `properties` makes the class even empty: `collectUnionTypes()` builds one for `{properties: {}}`.
+        if (array_key_exists('$ref', $branch) || is_array($branch['properties'] ?? null)) {
+            return true;
+        }
+        foreach (['allOf', 'oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($branch[$keyword] ?? null) ? $branch[$keyword] : [] as $member) {
+                if (self::branchNamesAClass($member)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * `{allOf: [{enum: [null, 1]}, {multipleOf: 2}]}`: an `allOf` whose members only assert, naming no class.
+     *
+     * @param array<array-key, mixed> $branch
+     */
+    private function isAllOfOfAssertionsAlone(array $branch): bool
+    {
+        if (!is_array($branch['allOf'] ?? null) || $branch['allOf'] === [] || array_diff(array_keys($branch), [...self::CLASSLESS_BRANCH_KEYWORDS, 'allOf']) !== []) {
+            return false;
+        }
+        // A member typed other than object makes the `allOf` no object at all, whatever its siblings declare.
+        foreach ($branch['allOf'] as $member) {
+            if (is_array($member) && array_key_exists('type', $member) && !in_array('object', (array)$member['type'], true) && !array_key_exists('$ref', $member)) {
+                return true;
+            }
+        }
+        foreach ($branch['allOf'] as $member) {
+            // A member typed other than object (`{type: [string, number]}`) asserts as well.
+            $typedNoObject = is_array($member) && array_key_exists('type', $member) && !in_array('object', (array)$member['type'], true);
+            if (!is_array($member) || array_diff(array_keys($member), [...self::CLASSLESS_BRANCH_KEYWORDS, ...($typedNoObject ? ['type'] : [])]) !== []) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1541,7 +1668,18 @@ final class UnionModel
 
         $members = [];
         foreach (array_values($branches) as $index => $branch) {
-            if (!is_array($branch) || $branch === ['type' => 'null']) {
+            // The null schema in any spelling — `{type: null}`, `{enum: [null]}`, `{const: null}` — builds nothing,
+            // and the branch `false` takes no value at all.
+            if ($branch === false) {
+                continue;
+            }
+            // `true` takes any value and names no class: a branch of assertions alone, as `{}` is (5.3.4).
+            if ($branch === true || $branch === []) {
+                $this->sawClasslessBranch = true;
+
+                continue;
+            }
+            if (!is_array($branch) || $this->isNullBranch($branch)) {
                 if (is_array($branch)) {
                     continue;
                 }
@@ -1552,9 +1690,10 @@ final class UnionModel
             $keywords = array_keys($branch);
             $nestedKeywords = array_values(array_intersect($keywords, ['anyOf', 'oneOf']));
             if (count($nestedKeywords) === 1 && array_diff($keywords, ['anyOf', 'oneOf', 'nullable']) === []) {
+                $inlineMember = InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
                 $nested = $this->laravelUnionComponentLeaves(
                     schema: $branch,
-                    ownerClassName: InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index),
+                    ownerClassName: $inlineMember,
                     seen: $seen,
                 );
                 if ($nested === null) {
@@ -1567,14 +1706,72 @@ final class UnionModel
             // The 3.0 `{$ref: Olive, nullable: true}`, or `{$ref: Olive, title: …}`, is still the Olive
             // member; its null reaches the property through `SchemaClassifier::componentAdmitsNull()`.
             $ref = SchemaBranches::isAnnotatedReference($this->schemaClassifier, $branch) ? $branch['$ref'] : null;
+            // `{allOf: [$ref Two], not: {…}}`: one class, the rest assertions the validator has already judged
+            // the value by — the member is that class (5.3.4; laravel threw "a union with no discriminator"
+            // for every item of a list of it).
+            $allOfOnly = is_array($branch['allOf'] ?? null) && count($branch['allOf']) === 1 ? $branch['allOf'][array_key_first($branch['allOf'])] : null;
+            if (
+                $ref === null
+                && is_array($allOfOnly)
+                && SchemaBranches::isAnnotatedReference($this->schemaClassifier, $allOfOnly)
+                && array_diff(array_keys($branch), ['allOf', 'type', 'not', 'required', 'minProperties', 'maxProperties', 'if', 'then', 'else', 'dependentRequired', 'description', 'title', 'nullable']) === []
+                && in_array($branch['type'] ?? 'object', ['object', ['object', 'null'], ['null', 'object']], true)
+                && !array_key_exists(InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index), $this->run->dtoSchemas)
+            ) {
+                $ref = $allOfOnly['$ref'];
+            }
+            // A branch of assertions alone (`{required: [x]}`, `{not: {…}}`) names no class: nothing is built
+            // from it, the validator judged it, and the members are the other branches' classes (5.3.4;
+            // laravel threw "a union with no discriminator" for every item, `{"a": "s"}` of `Three` too).
+            // So does a branch of keywords that say nothing of an object's shape — numeric, string and array
+            // bounds, `enum` / `const` — and one whose `type` leaves object out (5.3.4; `{exclusiveMaximum:
+            // 10}` beside an object branch threw "a union with no discriminator").
+            $branchTypes = array_key_exists('type', $branch) ? (array)$branch['type'] : null;
+            if (
+                $ref === null
+                && (
+                    array_diff(array_keys($branch), self::CLASSLESS_BRANCH_KEYWORDS) === []
+                    || ($branchTypes !== null && !in_array('object', $branchTypes, true))
+                    // A map (`{additionalProperties: {type: array}}`) is held as its array, and an `allOf` of
+                    // assertions alone makes no class either: each was taken for a member, and every list
+                    // item was "a union with no discriminator" (5.3.4).
+                    || $this->shapes->isMapLikeObjectSchema($branch)
+                    || $this->shapes->isPatternPropertiesOnlyObjectSchema($branch)
+                    || $this->isAllOfOfAssertionsAlone($branch)
+                    // A free-form object, alone or beside scalars (`{type: [integer, object, null]}`), is held as sent.
+                    || !self::branchNamesAClass($branch)
+                )
+            ) {
+                $this->sawClasslessBranch = true;
+                continue;
+            }
             if (is_string($ref)) {
                 $member = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-            } elseif ($this->inheritance->isObjectUnionMemberOfItsOwn($branch, $ownerClassName)) {
+            } elseif (
+                $this->inheritance->isObjectUnionMemberOfItsOwn($branch, $ownerClassName)
+                // Any branch the generator registered a class for is that member — a nested inline union with
+                // other keywords beside it (`{oneOf: […], not: {…}}`), entered below like a `$ref` to one, or an
+                // `allOf` of a reference and a union (5.3.4; laravel threw "a union with no discriminator" for
+                // every item of a list of them).
+                || array_key_exists(InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index), $this->run->dtoSchemas)
+            ) {
                 $member = InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
             } else {
-                return null;
+                // No class was made of the branch (`{properties: {}, additionalProperties: false}` holds `{}` alone):
+                // it names none, and the members are the other branches' classes (5.3.4; laravel threw "a union
+                // with no discriminator" for an item only another branch takes).
+                $this->sawClasslessBranch = true;
+
+                continue;
             }
             $memberSchema = $this->run->dtoSchemas[$member] ?? null;
+            // An inline branch the generator made no class of (`{properties: {}, additionalProperties: false}` holds
+            // `{}` alone) names none: the members are the other branches' classes (5.3.4).
+            if ($memberSchema === null && !is_string($ref)) {
+                $this->sawClasslessBranch = true;
+
+                continue;
+            }
             if (!is_array($memberSchema) || array_key_exists($member, $this->run->discriminatorSchemas)) {
                 return null;
             }

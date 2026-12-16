@@ -1,5 +1,7 @@
 # How this compares, and how that was measured
 
+[← back to the main README](README.md) · [support matrix](README.support-matrix.md) · [performance](README.performance.md) · mode guides: [runtime](README.runtime.md) · [symfony](README.symfony.md) · [laravel](README.laravel.md) · [laravel-data](README.laravel-data.md) · [yii3](README.yii3.md)
+
 The claims on the [README](README.md) are verdicts, not readings. Every tool below was **downloaded,
 installed and run**; every tool that reads an OpenAPI document got the same one, and the same payloads.
 `php-collective/dto` is the exception and is counted apart throughout — it generates from its own XML

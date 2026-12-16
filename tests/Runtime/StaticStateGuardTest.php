@@ -44,6 +44,8 @@ final class StaticStateGuardTest extends TestCase
         'generated::$openApiWireJsonShapesKnown' => 'wire validation trait flag, up only inside one pure-CPU block of validateOpenApiBody() and lowered in a finally',
         'generated::$openApiJsonShapesKnown' => 'laravel(-data) flag, up only inside one pure-CPU block of withValidator() and lowered in a finally',
         'generated::$openApiScalarsFromStrings' => 'laravel(-data) flag beside it, raised and lowered by openApiJudgeWire() around the same pure-CPU judging, in a finally',
+        'generated::$openApiListsAreArrays' => 'the second reading of validateOpenApiNode(): raised around one pure-CPU re-walk of the same value and lowered in a finally',
+        'generated::$openApiWireListsAreArrays' => 'the same flag of the wire validator trait\'s DTO, raised and lowered alike',
     ];
 
     /**

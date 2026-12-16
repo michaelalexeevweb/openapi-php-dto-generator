@@ -130,7 +130,7 @@ trait RunsPayloadsThroughModes
             return PayloadOutcome::crashed(stage: 'normalize', throwable: $crash);
         }
 
-        return PayloadOutcome::accepted();
+        return PayloadOutcome::accepted(dto: $dto);
     }
 
     /**
@@ -214,7 +214,7 @@ trait RunsPayloadsThroughModes
                 $messages[] = $violation->getPropertyPath() . ': ' . $violation->getMessage();
             }
 
-            return PayloadOutcome::refused(stage: 'validate', detail: implode('; ', $messages));
+            return PayloadOutcome::refused(stage: 'validate', detail: implode('; ', $messages), dto: $dto);
         }
 
         return PayloadOutcome::accepted($dto);
@@ -417,7 +417,8 @@ trait RunsPayloadsThroughModes
         }
 
         try {
-            $result = (new Yii3Container())->hydrateValidated($fqcn, $payload);
+            $input = (new Yii3Container())->hydrateValidatedInput(class: $fqcn, payload: $payload);
+            $result = $input->getValidationResult() ?? throw new RuntimeException('The validating hydrator stored no verdict.');
         } catch (Throwable $crash) {
             return PayloadOutcome::crashed(stage: 'hydrate', throwable: $crash);
         }
@@ -425,6 +426,7 @@ trait RunsPayloadsThroughModes
             return PayloadOutcome::refused(
                 stage: 'validate',
                 detail: (string)json_encode($result->getErrorMessagesIndexedByPath()),
+                dto: $input,
             );
         }
 
