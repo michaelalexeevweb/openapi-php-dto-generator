@@ -418,6 +418,84 @@ final class InterpreterMessageParityTest extends TestCase
     }
 
     /**
+     * A value of the wrong type for an `enum` or a `const` is refused once. `{"f": "nonsense"}` for
+     * `{type: integer, enum: [0, 1]}` came back from runtime as "must be one of: 0, 1." AND "must be of
+     * type integer." (5.3.6): the `type` refuses the value already, and the second sentence was noise.
+     *
+     * @param array<string, mixed> $propertySchema
+     */
+    #[DataProvider('wrongTypeForAnEnumProvider')]
+    public function testAWrongTypeForAnEnumIsReportedOnceInEveryMode(array $propertySchema, string $json): void
+    {
+        if (!class_exists(Validation::class)) {
+            $this->markTestSkipped('symfony/validator not installed');
+        }
+
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'components' => [
+                'schemas' => [
+                    'Probe' => [
+                        'type' => 'object',
+                        'properties' => ['f' => $propertySchema],
+                    ],
+                ],
+            ],
+        ];
+
+        foreach (GenerationMode::cases() as $mode) {
+            // yii3 through `ValidatingHydrator`, the setup README.yii3 requires: a plain `hydrate()` throws
+            // on `ProbeF::from('nonsense')`, and the suite's reader turns that into no message at all.
+            $messages = $mode === GenerationMode::Yii3
+                ? $this->yii3ValidatedMessages($spec, 'wrong type for an enum', $json)
+                : $this->messages($mode, $spec, 'wrong type for an enum', $json);
+
+            $this->assertCount(
+                expectedCount: 1,
+                haystack: $messages,
+                message: sprintf(
+                    "%s mode reports one wrong type %d times:\n %s",
+                    $mode->value,
+                    count($messages),
+                    implode("\n ", $messages),
+                ),
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function wrongTypeForAnEnumProvider(): array
+    {
+        return [
+            'text for an integer enum' => [['type' => 'integer', 'enum' => [0, 1]], '{"f":"nonsense"}'],
+            'a number for a string enum' => [['type' => 'string', 'enum' => ['alpha', 'beta']], '{"f":5}'],
+            'text for an integer const' => [['type' => 'integer', 'const' => 1], '{"f":"nonsense"}'],
+            'an object for a string enum' => [['type' => 'string', 'enum' => ['alpha']], '{"f":{"a":1}}'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $spec
+     * @return array<int, string>
+     */
+    private function yii3ValidatedMessages(array $spec, string $key, string $json): array
+    {
+        $fqcn = $this->generate($spec, $this->namespaceFor(GenerationMode::Yii3, $key), 'yii3');
+        $payload = json_decode($json, true);
+        $this->assertIsArray($payload);
+        $result = (new Yii3Container())->hydrateValidatedInput(class: $fqcn, payload: $payload)->getValidationResult();
+        $this->assertNotNull($result);
+
+        return array_map(
+            callback: static fn(object $error): string => $error->getMessage(),
+            array: $result->getErrors(),
+        );
+    }
+
+    /**
      * A keyword a native constraint checks is not checked by the interpreter too. A property whose
      * `format` only the interpreter can judge (`int64`, `uuid`) handed it every keyword it had in Symfony
      * mode, the bound `Assert\Range` already enforces included: `{"mane": -1}` came back twice, once in

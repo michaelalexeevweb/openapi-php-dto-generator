@@ -68,6 +68,32 @@ branch takes: `?u=7` for `oneOf: [{type: integer}, {enum: [red, blue]}]` is the 
 string; a list of union items in the query is read as a list. A union body is built as the member that
 accepts it and holds the most of the sent keys.
 
+### PHP extensions the services need
+
+The runtime services read a DTO class's own source file for its `use` imports, with `PhpToken`, and
+measure text with `mb_strlen()` and `ctype_*()`. So a project whose code runs them needs:
+
+| Extension | Needed |
+|---|---|
+| `ext-tokenizer` | always — it has no polyfill. This package requires it since 5.3.7 |
+| `ext-mbstring` | unless `symfony/polyfill-mbstring` is installed |
+| `ext-ctype` | unless `symfony/polyfill-ctype` is installed |
+
+The polyfills come with this package's Symfony dependencies, so they are there while the package is.
+Two setups lose them: the generator in `require-dev` with production built `--no-dev`, and the services
+copied into the project with `--runtime-services-directory`. Then the extensions have to be on the
+production PHP, and a dependency analyser (`shipmonk/composer-dependency-analyser`,
+`maglnet/composer-require-checker`) asks for them in the project's own `composer.json` — the copied
+services are the project's code:
+
+```json
+"require": {
+    "ext-ctype": "*",
+    "ext-mbstring": "*",
+    "ext-tokenizer": "*"
+}
+```
+
 ## Request in, response out
 
 ```php

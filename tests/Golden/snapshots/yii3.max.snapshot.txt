@@ -1,4 +1,4 @@
-# yii3 mode — 106 files, 21415 lines
+# yii3 mode — 106 files, 21423 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -12148,11 +12148,15 @@ trait OpenApiWireValidation
             $structuredValue = null;
         }
 
-        if (array_key_exists('const', $schema)) {
+        $wrongType = array_key_exists('type', $schema)
+            && !($value === null && ($schema['nullable'] ?? false) === true)
+            && array_filter((array)$schema['type'], fn(mixed $candidateType): bool => is_string($candidateType) && self::matchesOpenApiWireCallbackType($normalizedValue, $candidateType)) === [];
+
+        if (array_key_exists('const', $schema) && !$wrongType) {
             $errors = [...$errors, ...self::openApiWireConstErrors($path, $normalizedValue, $schema['const'])];
         }
 
-        if (is_array($schema['enum'] ?? null)) {
+        if (is_array($schema['enum'] ?? null) && !$wrongType) {
             $errors = [...$errors, ...self::openApiWireEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 
@@ -14591,11 +14595,15 @@ trait OpenApiYii3Validation
             $structuredValue = null;
         }
 
-        if (array_key_exists('const', $schema)) {
+        $wrongType = array_key_exists('type', $schema)
+            && !($value === null && ($schema['nullable'] ?? false) === true)
+            && array_filter((array)$schema['type'], fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType)) === [];
+
+        if (array_key_exists('const', $schema) && !$wrongType) {
             $errors = [...$errors, ...$this->openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 
-        if (is_array($schema['enum'] ?? null)) {
+        if (is_array($schema['enum'] ?? null) && !$wrongType) {
             $errors = [...$errors, ...$this->openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 

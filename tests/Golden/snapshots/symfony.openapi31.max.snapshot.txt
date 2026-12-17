@@ -1,4 +1,4 @@
-# symfony mode — 38 files, 6785 lines
+# symfony mode — 38 files, 6789 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -3371,11 +3371,15 @@ trait OpenApiSymfonyValidation
             $structuredValue = null;
         }
 
-        if (array_key_exists('const', $schema)) {
+        $wrongType = array_key_exists('type', $schema)
+            && !($value === null && ($schema['nullable'] ?? false) === true)
+            && array_filter((array)$schema['type'], fn(mixed $candidateType): bool => is_string($candidateType) && $this->matchesOpenApiCallbackType($normalizedValue, $candidateType)) === [];
+
+        if (array_key_exists('const', $schema) && !$wrongType) {
             $errors = [...$errors, ...$this->openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 
-        if (is_array($schema['enum'] ?? null)) {
+        if (is_array($schema['enum'] ?? null) && !$wrongType) {
             $errors = [...$errors, ...$this->openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 

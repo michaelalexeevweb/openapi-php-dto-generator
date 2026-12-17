@@ -656,6 +656,28 @@ final class DtoValidator implements DtoValidatorInterface
     }
 
     /**
+     * Whether the `type` of this level refuses the value — the check below, asked ahead of `enum` and
+     * `const` so that a value of the wrong type is not refused twice. Null where `nullable: true`
+     * admits it passes, as there.
+     *
+     * @param array<string, mixed> $constraints
+     */
+    private function typeRefuses(mixed $value, array $constraints): bool
+    {
+        $type = $constraints['type'] ?? null;
+        if ($type === null || ($value === null && ($constraints['nullable'] ?? false) === true)) {
+            return false;
+        }
+        foreach (is_array($type) ? $type : [$type] as $member) {
+            if (is_string($member) && $this->matchesOpenApiType(value: $value, type: $member)) {
+                return false;
+            }
+        }
+
+        return is_string($type) || is_array($type);
+    }
+
+    /**
      * Recursion depth is threaded as a parameter (not stored on the instance) so a single
      * shared validator is safe under concurrency (Swoole/RoadRunner/FrankenPHP coroutines).
      *
@@ -812,15 +834,20 @@ final class DtoValidator implements DtoValidatorInterface
                 ));
             }
 
+            // A value of the wrong type is told so once (5.3.7): `?flag=nonsense` for `{type: integer, enum:
+            // [0, 1]}` was "must be one of: 0, 1." AND "must be of type integer." The `type` beside them
+            // refuses the value already, so the verdict is the same without the second sentence.
+            $typeRefuses = $this->typeRefuses(value: $value, constraints: $constraints);
+
             // enum: compare JSON values without coercing strings or booleans.
-            if (array_key_exists('enum', $constraints) && is_array($constraints['enum'])) {
+            if (!$typeRefuses && array_key_exists('enum', $constraints) && is_array($constraints['enum'])) {
                 // A backed enum getter returns the enum object; the schema's enum list holds raw
                 // scalars. The fingerprint compares it by ->value.
                 array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::enumErrors($subject, $value, $constraints['enum']), $subject));
             }
 
             // const: compare the complete JSON value, including nested containers.
-            if (array_key_exists('const', $constraints)) {
+            if (!$typeRefuses && array_key_exists('const', $constraints)) {
                 array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::constErrors($subject, $value, $constraints['const']), $subject));
             }
 

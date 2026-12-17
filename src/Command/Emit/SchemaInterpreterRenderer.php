@@ -1405,18 +1405,31 @@ PHP;
             $sections[array_key_last($sections)] .= "\n" . implode("\n", $prologue);
         }
 
+        // A value of the wrong type is told so once (5.3.7), as `DtoValidator` tells it: the `type` check
+        // below refuses it, and "must be one of: 0, 1." beside "must be of type integer." was noise.
+        $typeGuard = '';
+        if ($hasType && ($hasConst || $hasEnum)) {
+            // The null `nullable: true` admits passes the type check below, so it is no wrong type here.
+            $nullAdmitted = $hasNullable ? "\n            && !(\$value === null && (\$schema['nullable'] ?? false) === true)" : '';
+            $sections[] = <<<PHP
+        \$wrongType = array_key_exists('type', \$schema){$nullAdmitted}
+            && array_filter((array)\$schema['type'], fn(mixed \$candidateType): bool => is_string(\$candidateType) && \$this->matchesOpenApiCallbackType(\$normalizedValue, \$candidateType)) === [];
+PHP;
+            $typeGuard = ' && !$wrongType';
+        }
+
         if ($hasConst) {
-            $sections[] = <<<'PHP'
-        if (array_key_exists('const', $schema)) {
-            $errors = [...$errors, ...$this->openApiConstErrors($path, $normalizedValue, $schema['const'])];
+            $sections[] = <<<PHP
+        if (array_key_exists('const', \$schema){$typeGuard}) {
+            \$errors = [...\$errors, ...\$this->openApiConstErrors(\$path, \$normalizedValue, \$schema['const'])];
         }
 PHP;
         }
 
         if ($hasEnum) {
-            $sections[] = <<<'PHP'
-        if (is_array($schema['enum'] ?? null)) {
-            $errors = [...$errors, ...$this->openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
+            $sections[] = <<<PHP
+        if (is_array(\$schema['enum'] ?? null){$typeGuard}) {
+            \$errors = [...\$errors, ...\$this->openApiEnumErrors(\$path, \$normalizedValue, \$schema['enum'])];
         }
 PHP;
         }

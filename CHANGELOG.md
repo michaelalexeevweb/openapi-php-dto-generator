@@ -3,6 +3,38 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.7 — 2026-12-17
+
+- `ext-tokenizer`: required
+- README: PHP extensions of the runtime
+- runtime: no class name to the client
+- wrong type for an `enum`: one message
+
+**`ext-tokenizer`.** The generator and the runtime services read PHP source with `PhpToken`, and the
+extension has no polyfill, but `composer.json` did not ask for it: a PHP built without it installed the
+package and failed at the first DTO. It is required now. A project that copies the services with
+`--runtime-services-directory` owns that code, so a dependency analyser asks for the extension in the
+project's own `composer.json` as well.
+
+**PHP extensions of the runtime.** [README.runtime](README.runtime.md#php-extensions-the-services-need)
+lists what the services need: `ext-tokenizer` always, `ext-mbstring` and `ext-ctype` where the Symfony
+polyfills are not installed — the generator in `require-dev` with a `--no-dev` production build, or the
+services copied into the project.
+
+**No class name to the client.** Three refusals of a request body named the PHP class that reads it:
+"The body of App\Dto\NotesPostRequest must be application/json, got Content-Type …", "A body that is the
+union … must be application/json.", "JSON body is not a …". The class is the server's vocabulary, and the
+message is the client's answer: they read "The body must be application/json, got Content-Type …", "The
+body must be application/json." and "The body matches no member of the union." now. The errors that tell
+the DEVELOPER something about the code — a DTO generated before 5.0, a union with no members to build —
+still name it.
+
+**A wrong type for an `enum`: one message.** `?withAll=nonsense` for `{type: integer, enum: [0, 1]}` was
+refused twice over, "must be one of: 0, 1." and "must be of type integer.", in runtime and in the
+interpreter laravel and laravel-data run. The `type` refuses the value already, so `enum` and `const` say
+nothing more about a value of the wrong type. The verdict is the same; symfony and yii3 said it once
+already.
+
 ## 5.3.6 — 2026-12-17
 
 - query boolean sent as a list: refused as one

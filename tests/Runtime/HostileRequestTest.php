@@ -932,6 +932,8 @@ final class HostileRequestTest extends TestCase
             (new DtoDeserializer())->deserialize($request, $class);
         } catch (RuntimeException $exception) {
             $this->assertStringContainsString($message, $exception->getMessage(), $class);
+            // The refusal is the client's answer: it does not name the server's PHP class (5.3.7).
+            $this->assertStringNotContainsString($class, $exception->getMessage());
 
             return;
         }

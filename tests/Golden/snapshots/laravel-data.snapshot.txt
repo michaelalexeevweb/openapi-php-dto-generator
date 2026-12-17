@@ -1,4 +1,4 @@
-# laravel-data mode — 104 files, 21465 lines
+# laravel-data mode — 104 files, 21469 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -14114,11 +14114,15 @@ trait OpenApiLaravelValidation
             $structuredValue = null;
         }
 
-        if (array_key_exists('const', $schema)) {
+        $wrongType = array_key_exists('type', $schema)
+            && !($value === null && ($schema['nullable'] ?? false) === true)
+            && array_filter((array)$schema['type'], fn(mixed $candidateType): bool => is_string($candidateType) && self::matchesOpenApiCallbackType($normalizedValue, $candidateType)) === [];
+
+        if (array_key_exists('const', $schema) && !$wrongType) {
             $errors = [...$errors, ...self::openApiConstErrors($path, $normalizedValue, $schema['const'])];
         }
 
-        if (is_array($schema['enum'] ?? null)) {
+        if (is_array($schema['enum'] ?? null) && !$wrongType) {
             $errors = [...$errors, ...self::openApiEnumErrors($path, $normalizedValue, $schema['enum'])];
         }
 

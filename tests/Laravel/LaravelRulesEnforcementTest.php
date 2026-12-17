@@ -2191,10 +2191,11 @@ final class LaravelRulesEnforcementTest extends TestCase
         call_user_func([$fqcn, 'withValidator'], $rejected);
         $this->assertSame(['f.0'], array_keys($rejected->errors()->toArray()));
 
-        // A JSON body has types of its own: there `"2"` is a string, refused as for a plain integer.
+        // A JSON body has types of its own: there `"2"` is a string, refused as for a plain integer — once,
+        // by its type; the `enum` beside it says nothing more about a value of the wrong type (5.3.7).
         $stringInBody = $this->validatorFactory()->make(['f' => ['2']], $rules);
         call_user_func([$fqcn, 'withValidator'], $stringInBody, '{"f":["2"]}');
-        $this->assertSame(['f.0' => ['field "f"[0] must be one of: 1, 2, 3.', 'field "f"[0] must be of type integer.']], $stringInBody->errors()->toArray());
+        $this->assertSame(['f.0' => ['field "f"[0] must be of type integer.']], $stringInBody->errors()->toArray());
     }
 
     /**

@@ -631,9 +631,10 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return;
         }
 
+        // The client is told what to send, not which PHP class reads it (5.3.7): the class name is the
+        // server's own vocabulary, and the response is the client's.
         throw new RuntimeException(sprintf(
-            'The body of %s must be application/json, got Content-Type %s.',
-            $dtoClass,
+            'The body must be application/json, got Content-Type %s.',
             $contentType === '' ? 'absent' : sprintf('"%s"', $contentType),
         ));
     }
@@ -653,7 +654,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $content = $request->getContent();
         $contentType = (string)$request->headers->get('Content-Type', '');
         if ($content !== '' && !$this->isJsonMediaType($contentType)) {
-            throw new RuntimeException("A body that is the union {$unionClass} must be application/json.");
+            throw new RuntimeException('The body must be application/json.');
         }
         $decoded = $content === '' ? new stdClass() : json_decode($content, false);
         if (json_last_error() !== JSON_ERROR_NONE) {
@@ -698,7 +699,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $this->jsonShapesKnown = $outerShapesKnown;
         }
         if (!is_object($member)) {
-            throw new RuntimeException("JSON body is not a {$unionClass}.");
+            throw new RuntimeException('The body matches no member of the union.');
         }
 
         return $member;

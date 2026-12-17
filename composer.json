@@ -37,6 +37,7 @@
     },
     "require": {
         "php": "^8.3",
+        "ext-tokenizer": "*",
         "twig/twig": "^3.0",
         "symfony/console": "^7.4 || ^8.0",
         "symfony/http-foundation": "^7.4 || ^8.0",
