@@ -3,6 +3,47 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.9 — 2026-12-17
+
+- symfony: `allOf` of classes: no false refusal
+- symfony: `oneOf` beside a class branch kept
+- laravel: output independent of component order
+- output invariants: markers, size, raw branches
+- component order: checked in every mode
+
+**symfony: `allOf` of classes: no false refusal.** A regression of 5.3.8. A class merged from `allOf`
+parts that name classes — `allOf: [{oneOf: [$ref Pebble]}, {anyOf: [$ref Hoop, {unevaluatedProperties:
+false}]}]`, where `Pebble` and `Hoop` reach themselves — refused every payload as matching no `oneOf`
+branch. The branches the class puts back for `unevaluatedProperties` came back as bare "is that class",
+and the class's own payload view is an array: they now point at the class's schema for it, as its other
+branches do.
+
+**symfony: `oneOf` beside a class branch kept.** A regression of 5.3.8. An `allOf` part's `oneOf` merged
+into a branch that names a class — `items: {oneOf: [{allOf: [{oneOf: [Self, Four]}, Self]}, {}]}` — was
+dropped when a raw item met the branch: only the class's own schema judged it, the branch matched although
+its `oneOf` matched twice, and `{"b": null}` was refused as matching two branches. Every keyword beside the
+class is judged with it again.
+
+**laravel: output independent of component order.** Which classes a class reaches is asked in passing while
+a class renders, and the answer is kept for the run. Working it out extracted properties, and that recorded
+recursive folds for the class in hand, spent the inlining count of the extraction it interrupted and its
+spelled-out branches — once, for whichever class asked first. A fold came out written one level deeper or
+not, depending on the order the document lists its components. Both readings judged alike; the question
+now leaves the extraction as it found it, and the output is the same in any order.
+
+**Output invariants.** The soak now checks the generated output as a whole as well as payload by payload
+(`tests/Fuzz/GeneratedOutputInvariants.php`): every `x-openapi-recurse` marker names a fold of its class,
+no `x-php-raw-object` is empty, every `x-php-instanceof` names something that exists, no file is over
+2 MB, and in symfony every class branch that meets the decoded array — in a fold, on a class's own
+`oneOf` / `anyOf` / `allOf` — carries the schema that array is judged by. The two symfony bugs above
+break that last rule, and fail it without a payload. A probe full of cycles stays below 4 MB in every mode
+(`testACycleStaysSmall`).
+
+**Component order: checked in every mode.** The demo corpora and the soak's findings, generated with their
+components listed backwards, must give the same classes byte for byte, apart from the two lists that follow
+the document's order by design: the interfaces a class implements and the members a union names
+(`ComponentOrderIndependenceTest`, `testTheComponentOrderDecidesNothing`).
+
 ## 5.3.8 — 2026-12-17
 
 - subtype through an intermediate: no loop

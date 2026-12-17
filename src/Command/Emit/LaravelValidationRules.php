@@ -2328,6 +2328,27 @@ PHP;
             return $this->run->laravelReachableCache[$className];
         }
 
+        // A question, not part of the class being rendered: the properties it reads are extracted on the way,
+        // and that recorded folds for the class in hand, spent the inlining count and the spelled-out branches
+        // of the extraction it interrupted. Cached, it did so only for whichever class asked first, and a fold
+        // came out one way or the other depending on the order the document lists its components (5.3.9).
+        $foldsBefore = $this->laravelRecursiveFolds;
+        $spelledOutBefore = $this->run->spelledOutBranches;
+        try {
+            return $this->run->laravelReachableCache[$className] = $this->nested->withInliningCountKept(
+                fn(): array => $this->laravelReachableClassesOf($className),
+            );
+        } finally {
+            $this->laravelRecursiveFolds = $foldsBefore;
+            $this->run->spelledOutBranches = $spelledOutBefore;
+        }
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function laravelReachableClassesOf(string $className): array
+    {
         $reached = [];
         $queue = [$className];
         while ($queue !== []) {
@@ -2352,7 +2373,7 @@ PHP;
             }
         }
 
-        return $this->run->laravelReachableCache[$className] = $reached;
+        return $reached;
     }
 
     /**

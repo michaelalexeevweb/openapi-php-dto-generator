@@ -195,6 +195,28 @@ final class NestedContainerValidation
     }
 
     /**
+     * A walk that leaves the inlining count as it found it: a question asked in passing — which classes a class
+     * reaches — extracts properties on its way, and counted towards the extraction it interrupted, it changed
+     * what that extraction inlined, depending on which class first asked (5.3.9).
+     *
+     * @template T
+     * @param callable(): T $walk
+     * @return T
+     */
+    public function withInliningCountKept(callable $walk): mixed
+    {
+        $inlinedBefore = $this->inlinedSoFar;
+        $repeatedBefore = $this->repeatedInlinings;
+
+        try {
+            return $walk();
+        } finally {
+            $this->inlinedSoFar = $inlinedBefore;
+            $this->repeatedInlinings = $repeatedBefore;
+        }
+    }
+
+    /**
      * A fresh count of repeated inlinings for an extraction that starts outside any other (5.3.5): the walks
      * run inside it, where the count is never fresh, and it ran on across every class of the document — a
      * large one hit the bound on a class that did not come near it, and judged a branch by its class alone.

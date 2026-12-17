@@ -79,6 +79,12 @@ trait JudgesEveryModeAsRuntimeDoes
             if ($mode === GenerationMode::LaravelData) {
                 LaravelDataContainer::boot();
             }
+            // Rules the output keeps as a whole (`GeneratedOutputInvariants`), for every namespace it was written in.
+            foreach (array_unique(array_values($generated)) as $namespace) {
+                foreach (GeneratedOutputInvariants::violations(directory: $this->outputDirectory . '/' . $namespace, namespace: $namespace, mode: $mode->value) as $violation) {
+                    $findings[] = $violation;
+                }
+            }
             foreach ($schemas as $index => $schema) {
                 if (!array_key_exists($index, $generated)) {
                     // Where runtime refuses the document as well (a `required` name nothing declares), every

@@ -13619,7 +13619,6 @@ use function abs;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
-use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -16391,10 +16390,11 @@ trait OpenApiLaravelValidation
     }
 
     /**
-     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
-     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
-     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
-     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), and every
+     * keyword written beside the class with it — the `unevaluatedProperties` that closes the branch, an `allOf`
+     * part's `oneOf` merged into it. Read alone, the class's schema left the branch open:
+     * `{allOf: [$ref Probe], unevaluatedProperties: false}` took any key, and `{allOf: [{oneOf: [Self, Four]},
+     * Self]}` matched where its `oneOf` matched twice (5.3.8, 5.3.9).
      *
      * @param array<string, mixed> $branch
      * @return array<string, mixed>
@@ -16403,9 +16403,9 @@ trait OpenApiLaravelValidation
     {
         /** @var array<string, mixed> $rawObject */
         $rawObject = $branch['x-php-raw-object'];
-        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+        $beside = array_diff_key($branch, ['x-php-instanceof' => true, 'x-php-raw-object' => true, 'nullable' => true, 'x-php-around-dto' => true]);
 
-        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
+        return $beside === [] ? $rawObject : ['allOf' => [$rawObject], ...$beside];
     }
 }
 

@@ -35,7 +35,7 @@ draws it: read, judged by one schema, then built.
   framework's own validation output.
 
 ```bash
-composer require michaelalexeevweb/openapi-php-dto-generator:^5.3.8
+composer require michaelalexeevweb/openapi-php-dto-generator:^5.3.9
 ```
 
 ---

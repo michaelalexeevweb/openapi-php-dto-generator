@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -294,6 +295,12 @@ final class FrameworkCompositionSoakTest extends TestCase
         // A closed branch naming the class around the list: its `unevaluatedProperties` was dropped before the class
         // was folded, and the raw item matched both branches (5.3.8).
         ['{"oneOf":[{"oneOf":[{"$ref":"#/components/schemas/Self"}],"unevaluatedProperties":false},{"$ref":"#/components/schemas/Self"}],"type":["object","null"]}', '{"x":1}'],
+        // A class merged from `allOf` parts naming classes: the branches put back for `unevaluatedProperties` were bare
+        // "is that class", and its own payload view matched no `oneOf` branch (5.3.9).
+        ['{"allOf":[{"oneOf":[{"$ref":"#/components/schemas/Pebble"}],"type":"object"},{"anyOf":[{"$ref":"#/components/schemas/Hoop"},{"unevaluatedProperties":false}]}]}', '{"a":2,"y":null}'],
+        // An `allOf` part's `oneOf` merged into a branch naming a class: the raw item was judged by the class's schema
+        // alone, and the branch matched where its `oneOf` matched twice (5.3.9).
+        ['{"oneOf":[{"allOf":[{"oneOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Four"}]},{"$ref":"#/components/schemas/Self"}]},{}]}', '{"b":null}'],
         // Unrolled, symfony wrote this one out to 79 MB; cycles are folded (5.3.8) — and `testACycleStaysSmall()`.
         [self::CYCLE_UNROLLED_TO_MEGABYTES, '{}'],
     ];
@@ -390,6 +397,25 @@ final class FrameworkCompositionSoakTest extends TestCase
     }
 
     /**
+     * The findings' document generates the same classes with its components listed backwards — a fold made, a
+     * member registered while one class renders must not change what the next one writes
+     * (`ComponentOrderIndependenceTest` checks the demo corpus; this document is the one full of cycles).
+     */
+    #[DataProvider('modes')]
+    public function testTheComponentOrderDecidesNothing(GenerationMode $mode): void
+    {
+        $document = self::document(array_map(static fn(array $regression): mixed => json_decode($regression[0], true), self::REGRESSIONS));
+        $reversed = $document;
+        $reversed['components']['schemas'] = array_reverse($document['components']['schemas'], true);
+
+        $asListed = $this->generatedFiles(document: $document, directory: $this->outputDirectory . '/order-listed', mode: $mode);
+        $asReversed = $this->generatedFiles(document: $reversed, directory: $this->outputDirectory . '/order-reversed', mode: $mode);
+
+        $this->assertSame(array_keys($asListed), array_keys($asReversed));
+        $this->assertSame([], array_keys(array_filter($asListed, static fn(string $code, string $file): bool => $asReversed[$file] !== $code, ARRAY_FILTER_USE_BOTH)));
+    }
+
+    /**
      * @return iterable<string, array{GenerationMode}>
      */
     public static function modes(): iterable
@@ -397,6 +423,23 @@ final class FrameworkCompositionSoakTest extends TestCase
         foreach (GenerationMode::cases() as $mode) {
             yield $mode->value => [$mode];
         }
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     * @return array<string, string> file name => content, the document-ordered lists sorted
+     */
+    private function generatedFiles(array $document, string $directory, GenerationMode $mode): array
+    {
+        mkdir($directory, 0o755, true);
+        (new GenerateDtoCommand())->generateFromArray(openApi: $document, outputDirectory: $directory, namespace: 'OrderCheck', mode: $mode->value);
+        $files = [];
+        foreach (glob($directory . '/*.php') ?: [] as $file) {
+            $files[basename($file)] = GeneratedOutputInvariants::withDocumentOrderedListsSorted((string)file_get_contents($file));
+        }
+        ksort($files);
+
+        return $files;
     }
 
     public function testShrinkOneFinding(): void

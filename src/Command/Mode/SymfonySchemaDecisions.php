@@ -912,6 +912,21 @@ final class SymfonySchemaDecisions
     }
 
     /**
+     * The class's final constraints with its own branches naming a class pointing at that class's schema for
+     * the decoded array — as `symfonyWithOwnClassBranchesWrittenOut()` makes them, again after the steps that
+     * put the document's branches back (`DtoParts::withUnevaluatedPropertiesEvaluated()`): those came back as
+     * bare "is that class", and a class merged from `allOf: [{oneOf: [$ref Pebble]}, {anyOf: [$ref Hoop, …]}]`
+     * refused every payload as matching no `oneOf` branch (5.3.9).
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    public function symfonyWithOwnClassBranchesFolded(array $constraints, string $className): array
+    {
+        return $this->symfonyWithOwnClassBranchesWrittenOut(constraints: $constraints, className: $className);
+    }
+
+    /**
      * The class's own `oneOf` / `anyOf` branches that name a class, written out (`x-php-raw-object`).
      *
      * The class judges its own payload view, an array, and "is that class" never matches an array: a

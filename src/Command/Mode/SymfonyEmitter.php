@@ -447,18 +447,21 @@ final class SymfonyEmitter implements ModeEmitter
                 className: $className,
             ),
         );
-        $validationConstraints = $this->decisions->symfonyCyclicClassBranchesWrittenOut($this->symfonyWithClassLevelAnyOf(
+        $validationConstraints = $this->symfonyWithClassLevelAnyOf(
             filtered: $validationConstraints,
             className: $className,
             extracted: $extractedClassConstraints,
-        ));
+        );
         $validationConstraints = $this->symfonyWithAllOfParentObjectKeywords(
             filtered: $this->symfonyWithoutUncountableMinProperties($validationConstraints),
             className: $className,
         );
 
-        $validationConstraints = $this->parts->withUnevaluatedPropertiesEvaluated(
-            constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
+        $validationConstraints = $this->decisions->symfonyWithOwnClassBranchesFolded(
+            constraints: $this->parts->withUnevaluatedPropertiesEvaluated(
+                constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
+                className: $className,
+            ),
             className: $className,
         );
         // The null an optional object setter now admits — see `resolveSymfonyParam()` — is refused
