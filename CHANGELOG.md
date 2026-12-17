@@ -3,6 +3,48 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.6 — 2026-12-17
+
+- query boolean sent as a list: refused as one
+- yii3: `?flag[]=false` no longer `true`
+- yii3: `?ids[]=` empty item refused
+- parameters soak: list forms of a value
+- discriminator tag: one enum, not two
+- discriminator values: in the schema's order
+- README: `""` is no `format: uri`
+
+**A list for a query boolean.** `?flag[]=true` of an optional boolean query parameter. symfony refused it with
+the serializer's sentence about the constructor's raw type, "This value should be of type null|string." (5.3.5),
+which names no boolean; it takes the list now and refuses it at the field, "must be of type boolean", as every
+other mode does. yii3 declared such a parameter `bool|string`, and its hydrator cast any array to `true`:
+`?flag[]=false` was held as `true`. It is declared `bool|string|array` now, the list kept as sent and refused.
+The same holds for a boolean path, header or cookie parameter in yii3.
+
+**An empty item of a query list in yii3.** `?ids[]=` sends an exploded list one empty item. yii3 reads such a
+list with `ToArrayOfStrings(removeEmpty: true)`, so that `?ids=` is the empty list as runtime reads it, and
+that dropped the empty item as well: `?ids[]=` of an integer or enum list was accepted as `[]` where every
+other mode refuses it. The raw check before the reader refuses it now wherever the item cannot be `""` (an
+integer, number or enum item, a string with a `format`, `pattern` or `minLength`). Where it can — a string or
+boolean item — it is still dropped, as `?ids=` and `?ids[]=` read alike after the reader: README.support-matrix
+states it.
+
+**The parameters soak sends list forms.** A query value now goes out as `p[]=v`, `p[]=v&p[]=w`, `p[]=` or
+`p[k]=v` as well. In every release so far no request of the soak had that shape, and both yii3 findings
+above were of it.
+
+**One enum for a discriminator's tag.** A tag naming an enum component (`kind: {$ref: Kind}`) whose values are
+exactly the mapping's was held to them twice: once by its own enum, once by an enum of the mapping's keys beside
+it, in a subtype's `OPENAPI_WIRE_SCHEMA` (5.3.5) and in yii3's check of the base's union. The value was checked
+twice and one error shown; the second enum is gone. Where it still stands — the class types the tag as a plain
+string held to the mapping, and a value the mapping does not name is refused there alone — the values follow
+the tag's enum: a refusal named them in mapping order (`role, location, twitter, linkedin`) where the schema
+listed them otherwise.
+
+**`""` in a `format: uri` field.** Refused in every mode, with or without `--wire-validation`, as runtime
+refuses it: the empty string is no URI. Symfony's `#[Assert\Url]`, used for `format: url` before 5.3.5, let
+it pass, as it skips every blank value. README.symfony now says so: a client clearing an optional URL sends
+`null` (a nullable field) or leaves the key out.
+
 ## 5.3.5 — 2026-12-17
 
 - symfony: empty query boolean, any 7.4

@@ -202,6 +202,13 @@ final class Yii3Emitter implements ModeEmitter
     private const string YII3_PARAMETER_LIST_METHOD = 'validateOpenApiParameterList';
 
     /**
+     * The same check for an exploded list whose items cannot be `''` (an integer, a number, an enum, a string
+     * with a format, pattern or minimum length): it refuses an empty item as well, which `removeEmpty` would
+     * drop unseen — see `yii3ParameterListReader()`.
+     */
+    private const string YII3_PARAMETER_LIST_FILLED_METHOD = 'validateOpenApiParameterListFilled';
+
+    /**
      * The prefix of the public static `multipleOf` check a numeric union member's raw rule calls, the
      * divisor spelled after it — see `yii3NumericBranchKeywordRules()`.
      */
@@ -695,6 +702,7 @@ final class Yii3Emitter implements ModeEmitter
     private function yii3ParameterListMethodBody(): string
     {
         $method = self::YII3_PARAMETER_LIST_METHOD;
+        $filledMethod = self::YII3_PARAMETER_LIST_FILLED_METHOD;
 
         return <<<PHP
                 /**
@@ -707,6 +715,22 @@ final class Yii3Emitter implements ModeEmitter
                     foreach (is_array(\$value) ? \$value : [] as \$index => \$item) {
                         if (!is_scalar(\$item) && \$item !== null) {
                             \$result->addError('{Property} must be a scalar.', ['Property' => \$context->getCapitalizedTranslatedProperty()], [\$index]);
+                        }
+                    }
+
+                    return \$result;
+                }
+
+                /**
+                 * The same, for a list whose items cannot be empty: an empty item the URL sent (`?ids[]=`) is
+                 * refused here, before the reader drops it. `?ids=`, the text, is no item and stays the empty list.
+                 */
+                public static function {$filledMethod}(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$this->yii3Lib('Result')}
+                {
+                    \$result = self::{$method}(\$value, \$rule, \$context);
+                    foreach (is_array(\$value) ? \$value : [] as \$index => \$item) {
+                        if (\$item === '' || \$item === null) {
+                            \$result->addError('{Property} must not hold an empty item.', ['Property' => \$context->getCapitalizedTranslatedProperty()], [\$index]);
                         }
                     }
 
@@ -957,7 +981,8 @@ final class Yii3Emitter implements ModeEmitter
         }
         $wireBoolean = $this->yii3IsWireBoolean($property);
         if ($wireBoolean) {
-            $type = 'bool|string';
+            // `array` as well (5.3.6): beside `bool` alone the caster made `?flag[]=false` true.
+            $type = 'bool|string|array';
         }
 
         // A union names it too (`DateTimeImmutable|int`); the import used to arrive with the
@@ -1373,12 +1398,21 @@ final class Yii3Emitter implements ModeEmitter
             ? 'splitResolvedValue: false, removeEmpty: true'
             : 'separator: ' . $this->emission->phpStringLiteral($separator);
 
+        // `removeEmpty` drops an empty item unseen: where the item cannot be empty the raw check refuses it
+        // first, as runtime does (5.3.6). A string or boolean item keeps the boundary README.support-matrix states.
+        $itemConstraints = is_array($property['constraints']['items'] ?? null) ? $property['constraints']['items'] : [];
+        $itemRefusesEmpty = in_array($item, ['int', 'float'], true)
+            || array_key_exists($item, $this->run->enumSchemas)
+            || ($item === 'string' && array_intersect(['format', 'pattern', 'enum', 'const'], array_keys($itemConstraints)) !== [])
+            || ($item === 'string' && is_int($itemConstraints['minLength'] ?? null) && $itemConstraints['minLength'] > 0);
+        $listMethod = $separator === null && $itemRefusesEmpty ? self::YII3_PARAMETER_LIST_FILLED_METHOD : self::YII3_PARAMETER_LIST_METHOD;
+
         return [
             sprintf(
                 "#[%s(new %s(callback: [self::class, '%s'], skipOnEmpty: new %s()))]",
                 $this->yii3Lib('Validate'),
                 $this->yii3Lib('Callback'),
-                self::YII3_PARAMETER_LIST_METHOD,
+                $listMethod,
                 $this->yii3Lib('WhenNull'),
             ),
             sprintf('#[%s(%s)]', $this->yii3Lib('ToArrayOfStrings'), $arguments),
@@ -3660,8 +3694,9 @@ PHP;
     /**
      * A boolean parameter: a query, path, header or cookie value, so a STRING, and OpenAPI writes it
      * `true` / `false`. The hydrator casts to `bool` with `(bool)`, which made `?force=false` true — and
-     * `BooleanValue` takes only `"1"` and `"0"`. Such a property is declared `bool|string`, which the
-     * cast leaves alone; the getter and the validation payload read the string as the boolean it names.
+     * `BooleanValue` takes only `"1"` and `"0"`. Such a property is declared `bool|string|array`, which the
+     * cast leaves alone; the getter and the validation payload read the string as the boolean it names,
+     * and a list (`?flag[]=true`) stays one, for the check to refuse.
      *
      * @param SchemaProperty $property
      */
@@ -4310,7 +4345,7 @@ PHP;
                 'type' => 'object',
                 'required' => [$property],
                 // Marked inline: an `enum` is otherwise taken for one a generated enum class enforces.
-                'properties' => [$property => ['enum' => array_map('strval', array_keys($memberSchemas)), 'x-php-inline-enum' => true]],
+                'properties' => [$property => ['enum' => $this->unions->discriminatorValuesOf(className: $className, tag: $property, mapping: $memberSchemas), 'x-php-inline-enum' => true]],
             ] + $chain;
             // The component's own `properties` / `required` judge the value as much as the member the
             // tag names does: left out of the chain, `{"kind": "mail", "value": "x"}` passed the
@@ -4320,9 +4355,16 @@ PHP;
             $ownRequired = is_array($own['required'] ?? null) ? $own['required'] : [];
             $properties = is_array($own['properties'] ?? null) ? $own['properties'] : [];
             $tagSchema = $dispatched['properties'][$property];
-            $properties[$property] = is_array($properties[$property] ?? null) && $properties[$property] !== []
-                ? ['allOf' => [$tagSchema, $properties[$property]]]
-                : $tagSchema;
+            $ownTag = $properties[$property] ?? null;
+            $ownTagEnum = $this->registry->tagEnum(schema: ['properties' => [$property => $ownTag]], tag: $property);
+            if (is_array($ownTag) && UnionModel::tagEnumIsMapping(mapping: $memberSchemas, tagEnum: $ownTagEnum)) {
+                // The tag's own enum lists exactly the mapped values: the dispatch's would only repeat it (5.3.6).
+                $properties[$property] = $ownTag;
+            } else {
+                $properties[$property] = is_array($ownTag) && $ownTag !== []
+                    ? ['allOf' => [$tagSchema, $ownTag]]
+                    : $tagSchema;
+            }
             $dispatched['properties'] = $properties;
             $dispatched['required'] = array_values(array_unique([$property, ...$ownRequired]));
 

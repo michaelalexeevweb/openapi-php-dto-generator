@@ -759,7 +759,7 @@ final class LaravelDataEmitter implements ModeEmitter
             // `strval`: a numeric discriminator value is an INT key once PHP has the mapping.
             'values' => '[' . implode(separator: ', ', array: array_map(
                 callback: $this->emission->phpStringLiteral(...),
-                array: array_map('strval', array_keys($mapping)),
+                array: $this->unions->discriminatorValuesOf(className: $className, tag: $propertyName, mapping: $mapping),
             )) . ']',
         ];
 

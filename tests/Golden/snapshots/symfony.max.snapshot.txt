@@ -1,4 +1,4 @@
-# symfony mode — 103 files, 17977 lines
+# symfony mode — 103 files, 17981 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -1360,6 +1360,7 @@ use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 
 use function array_replace;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -1401,20 +1402,21 @@ final class ApiTestLegacyPostQueryParams
     private bool $legacyFlagProvided = false;
 
     /**
-     * The text of an optional query boolean that reads as no boolean (`?flag=x`), by wire name: the payload
-     * view shows it to the check, which refuses it at the field. Never written out.
+     * The text of an optional query boolean that reads as no boolean (`?flag=x`, `?flag[]=true`), by wire
+     * name: the payload view shows it to the check, which refuses it at the field. Never written out.
      *
-     * @var array<string, string>
+     * @var array<string, string|array<mixed>>
      */
     #[Ignore]
     private array $unreadQueryValues = [];
 
     public function __construct(
-        ?string $legacyFlag = null,
+        array|string|null $legacyFlag = null,
     ) {
-        // `?legacyFlag=` is the parameter not sent.
-        if ($legacyFlag !== null && $legacyFlag !== '') {
-            if (self::readOpenApiQueryBool($legacyFlag) === null) {
+        // `?legacyFlag=` is the parameter not sent: the serializer hands it over as `''`,
+        // or as `[]` where the type admits a list. A URL's own list is never empty (`?legacyFlag[]=` is `['']`).
+        if ($legacyFlag !== null && $legacyFlag !== '' && $legacyFlag !== []) {
+            if (!is_string($legacyFlag) || self::readOpenApiQueryBool($legacyFlag) === null) {
                 $this->unreadQueryValues['legacyFlag'] = $legacyFlag;
             } else {
                 $this->legacyFlag = (bool)self::readOpenApiQueryBool($legacyFlag);
@@ -2807,6 +2809,7 @@ use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
 
 use function array_replace;
+use function is_string;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -2862,20 +2865,21 @@ final class ApiTestTenantsGetQueryParams
     private bool $verboseProvided = false;
 
     /**
-     * The text of an optional query boolean that reads as no boolean (`?flag=x`), by wire name: the payload
-     * view shows it to the check, which refuses it at the field. Never written out.
+     * The text of an optional query boolean that reads as no boolean (`?flag=x`, `?flag[]=true`), by wire
+     * name: the payload view shows it to the check, which refuses it at the field. Never written out.
      *
-     * @var array<string, string>
+     * @var array<string, string|array<mixed>>
      */
     #[Ignore]
     private array $unreadQueryValues = [];
 
     public function __construct(
-        ?string $verbose = null,
+        array|string|null $verbose = null,
     ) {
-        // `?verbose=` is the parameter not sent.
-        if ($verbose !== null && $verbose !== '') {
-            if (self::readOpenApiQueryBool($verbose) === null) {
+        // `?verbose=` is the parameter not sent: the serializer hands it over as `''`,
+        // or as `[]` where the type admits a list. A URL's own list is never empty (`?verbose[]=` is `['']`).
+        if ($verbose !== null && $verbose !== '' && $verbose !== []) {
+            if (!is_string($verbose) || self::readOpenApiQueryBool($verbose) === null) {
                 $this->unreadQueryValues['verbose'] = $verbose;
             } else {
                 $this->verbose = (bool)self::readOpenApiQueryBool($verbose);

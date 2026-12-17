@@ -134,6 +134,7 @@ Optional fields remain optional: they are populated through setters.
 | `minItems` / `maxItems`, `minProperties` / `maxProperties` | `#[Assert\Count]` |
 | `enum` | generated PHP backed enum when representable; inline Choice for non-nullable string/bool members; callback for numeric, structural and nullable enums |
 | `format: url` | read as `format: uri` (no JSON Schema format, but a spec that writes it means one): the callback, in every mode alike since 5.3.5 — `#[Assert\Url]` before, on a property only |
+| `""` in a `format: uri` / `url` field | refused, with or without `--wire-validation`, as runtime refuses it: the empty string is no URI. `#[Assert\Url]` let it pass, as it skips every blank value. A client clearing an optional URL sends `null` (a nullable field) or leaves the key out |
 | `format: int32` / `uint32` | `#[Assert\Range]` (bounds) |
 | `format: date` / `date-time` | `DateTimeImmutable` property and getter; written as the schema says through a `#[Context]` callback (see [dates](#dates-are-formatted-by-the-dto-not-the-normalizer)) |
 | `items` / `additionalProperties` with `format: date` / `date-time` | `array<DateTimeImmutable>`; written per item the same way (see [dates](#dates-are-formatted-by-the-dto-not-the-normalizer)) |

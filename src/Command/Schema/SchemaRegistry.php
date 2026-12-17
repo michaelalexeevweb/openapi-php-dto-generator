@@ -924,6 +924,25 @@ final class SchemaRegistry
     }
 
     /**
+     * The enum a discriminated schema's tag property is held to — written there or named by its `$ref` —
+     * for the dispatch to list the mapping's values in that order.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    public function tagEnum(array $schema, string $tag): mixed
+    {
+        $property = is_array($schema['properties'] ?? null) ? $schema['properties'][$tag] ?? null : null;
+        if (!is_array($property)) {
+            return null;
+        }
+        if (array_key_exists('enum', $property)) {
+            return $property['enum'];
+        }
+
+        return is_string($property['$ref'] ?? null) ? ($this->localComponentDefinition($property['$ref'])['enum'] ?? null) : null;
+    }
+
+    /**
      * The schema a `#/components/schemas/X` reference names, as the document wrote it — a reference
      * into another document's components read by its registered pointer (`componentPointer()`).
      *

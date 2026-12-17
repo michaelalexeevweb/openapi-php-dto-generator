@@ -756,7 +756,13 @@ final class WireSchema
         }
         foreach ($this->run->discriminatorSchemas as $discriminator) {
             if ($discriminator['propertyName'] === $propertyName && in_array($subtype, $discriminator['mapping'], true)) {
-                $base['properties'][$propertyName] = [...$tag, 'enum' => array_map(strval(...), array_keys($discriminator['mapping']))];
+                // A tag naming an enum of exactly the mapping's values is held to them already: a second
+                // enum beside the `$ref` only checked the value twice (5.3.6).
+                $tagEnum = $this->registry->tagEnum(schema: $base, tag: $propertyName);
+                if (UnionModel::tagEnumIsMapping(mapping: $discriminator['mapping'], tagEnum: $tagEnum)) {
+                    return $base;
+                }
+                $base['properties'][$propertyName] = [...$tag, 'enum' => UnionModel::discriminatorValues(mapping: $discriminator['mapping'], tagEnum: $tagEnum)];
 
                 return $base;
             }
@@ -846,7 +852,7 @@ final class WireSchema
         }
         $dispatch = [[
             'if' => ['type' => 'object'],
-            'then' => ['type' => 'object', 'required' => [$tag], 'properties' => [$tag => ['enum' => array_map('strval', array_keys($mapping))]]],
+            'then' => ['type' => 'object', 'required' => [$tag], 'properties' => [$tag => ['enum' => UnionModel::discriminatorValues(mapping: $mapping, tagEnum: $this->registry->tagEnum(schema: $schema, tag: $tag))]]],
         ]];
         foreach ($mapping as $value => $ref) {
             $memberClass = is_array($ref) ? $ref['x-php-wire-class'] : (is_string($ref) ? $this->registry->schemaRefToClassName($ref, $sourceFile) : null);

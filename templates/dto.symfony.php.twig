@@ -168,10 +168,10 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% endif %}
 {% if unreadQueryValues|default(null) is not null %}
     /**
-     * The text of an optional query boolean that reads as no boolean (`?flag=x`), by wire name: the payload
-     * view shows it to the check, which refuses it at the field. Never written out.
+     * The text of an optional query boolean that reads as no boolean (`?flag=x`, `?flag[]=true`), by wire
+     * name: the payload view shows it to the check, which refuses it at the field. Never written out.
      *
-     * @var array<string, string>
+     * @var array<string, string|array<mixed>>
      */
     #[\Symfony\Component\Serializer\Attribute\Ignore]
     private array ${{ unreadQueryValues }} = [];
@@ -221,9 +221,10 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         }
 {% endfor %}
 {% for param in optionalQueryBools %}
-        // `?{{ queryBoolTextNames[param.name] }}=` is the parameter not sent.
-        if (${{ param.name }} !== null && ${{ param.name }} !== '') {
-            if (self::readOpenApiQueryBool(${{ param.name }}) === null) {
+        // `?{{ queryBoolTextNames[param.name] }}=` is the parameter not sent: the serializer hands it over as `''`,
+        // or as `[]` where the type admits a list. A URL's own list is never empty (`?{{ queryBoolTextNames[param.name] }}[]=` is `['']`).
+        if (${{ param.name }} !== null && ${{ param.name }} !== '' && ${{ param.name }} !== []) {
+            if (!is_string(${{ param.name }}) || self::readOpenApiQueryBool(${{ param.name }}) === null) {
                 $this->{{ unreadQueryValues }}['{{ queryBoolTextNames[param.name]|php_string }}'] = ${{ param.name }};
             } else {
                 $this->{{ param.name }} = (bool)self::readOpenApiQueryBool(${{ param.name }});

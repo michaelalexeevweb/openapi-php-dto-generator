@@ -1,4 +1,4 @@
-# yii3 mode — 14 files, 7092 lines
+# yii3 mode — 14 files, 7124 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -3738,6 +3738,22 @@ trait OpenApiYii3WireFormat
         return $result;
     }
 
+    /**
+     * The same, for a list whose items cannot be empty: an empty item the URL sent (`?ids[]=`) is
+     * refused here, before the reader drops it. `?ids=`, the text, is no item and stays the empty list.
+     */
+    public static function validateOpenApiParameterListFilled(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = self::validateOpenApiParameterList($value, $rule, $context);
+        foreach (is_array($value) ? $value : [] as $index => $item) {
+            if ($item === '' || $item === null) {
+                $result->addError('{Property} must not hold an empty item.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
+            }
+        }
+
+        return $result;
+    }
+
     private static function isOpenApiRawMultiple(int|float $value, int|float $of): bool
     {
         if (is_int($value) && is_int($of)) {
@@ -6807,6 +6823,22 @@ trait OpenApiYii3WireFormat
         foreach (is_array($value) ? $value : [] as $index => $item) {
             if (!is_scalar($item) && $item !== null) {
                 $result->addError('{Property} must be a scalar.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The same, for a list whose items cannot be empty: an empty item the URL sent (`?ids[]=`) is
+     * refused here, before the reader drops it. `?ids=`, the text, is no item and stays the empty list.
+     */
+    public static function validateOpenApiParameterListFilled(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = self::validateOpenApiParameterList($value, $rule, $context);
+        foreach (is_array($value) ? $value : [] as $index => $item) {
+            if ($item === '' || $item === null) {
+                $result->addError('{Property} must not hold an empty item.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
             }
         }
 

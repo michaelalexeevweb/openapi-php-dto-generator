@@ -2090,7 +2090,11 @@ PHP;
         $schema = $branches === [] ? [] : ['allOf' => $branches];
         $baseProperty = $this->run->dtoSchemas[$className]['properties'][$propertyName] ?? null;
         if (!is_array($baseProperty) || !array_key_exists('enum', $baseProperty)) {
-            $schema['properties'] = [$propertyName => ['enum' => array_map('strval', array_keys($discriminator['mapping']))]];
+            $schema['properties'] = [$propertyName => ['enum' => $this->unions->discriminatorValuesOf(
+                className: $className,
+                tag: $propertyName,
+                mapping: $discriminator['mapping'],
+            )]];
         }
 
         return $schema;

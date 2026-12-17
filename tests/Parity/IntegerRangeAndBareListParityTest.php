@@ -77,6 +77,9 @@ final class IntegerRangeAndBareListParityTest extends TestCase
     private const string ONE_PAST_MAX = '9223372036854775808';
     private const string ONE_PAST_MIN = '-9223372036854775809';
 
+    /** What symfony's last refusal said: the violation, as the request resolver turned it into a 404. */
+    private string $symfonyRefusal = '';
+
     protected function setUp(): void
     {
         $this->outputDirectory = __DIR__ . '/output-integer-range-parity';
@@ -277,6 +280,32 @@ final class IntegerRangeAndBareListParityTest extends TestCase
     }
 
     /**
+     * An empty item of an exploded query list (`?colourIds[]=`) is an item, judged as one: an integer list refuses
+     * it in every mode. yii3 reads the list with `removeEmpty`, so that `?colourIds=` is `[]`, which dropped the
+     * item too — `?colourIds[]=` was accepted as `[]` (5.3.6). A string item may be empty: yii3 still drops it
+     * there, as `?labels=` and `?labels[]=` read alike after its reader (README.support-matrix).
+     */
+    #[DataProvider('modes')]
+    public function testAnEmptyItemOfAnExplodedQueryListIsJudged(string $mode): void
+    {
+        $generationMode = GenerationMode::from($mode);
+        $cases = [
+            'colourIds[]=' => ['colourIds', 'refused'],
+            'colourIds[]=&colourIds[]=3' => ['colourIds', 'refused'],
+            'colourIds[]=3' => ['colourIds', [3]],
+            'labels[]=' => ['labels', $generationMode === GenerationMode::Yii3 ? [] : ['']],
+        ];
+
+        $actual = [];
+        foreach ($cases as $query => [$name]) {
+            $outcome = $this->parameterOutcome($generationMode, $query, '7');
+            $actual[$query] = [$name, $outcome === 'refused' ? 'refused' : $outcome[$name]];
+        }
+
+        $this->assertSame($cases, $actual);
+    }
+
+    /**
      * `?tint=` — the empty value of an optional query parameter the empty text is no value of — is a parameter
      * not sent (5.3.2), as a form's empty filter means: an enum, a number, a boolean, a date. A string keeps
      * `""`. Before, every mode refused it, but symfony's nullable enum, which took it as null. Symfony's
@@ -312,6 +341,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             'flag=true' => ['flag', true],
             'flag=on' => ['flag', true],
             'flag=x' => ['flag', 'refused'],
+            'flag[]=true' => ['flag', 'refused'],
             'since=2024-01-02' => ['since', '2024-01-02'],
         ];
 
@@ -332,6 +362,19 @@ final class IntegerRangeAndBareListParityTest extends TestCase
         foreach (GenerationMode::cases() as $mode) {
             yield $mode->value => [$mode->value];
         }
+    }
+
+    /**
+     * A list for an optional query boolean (`?flag[]=true`) is refused in symfony as a boolean refuses it.
+     * In 5.3.5 the constructor took the text as `?string`, and the serializer's own refusal named the
+     * parameter's raw type: "This value should be of type null|string." (5.3.6).
+     */
+    public function testAListForAnOptionalQueryBooleanIsRefusedAsNoBoolean(): void
+    {
+        $this->assertSame('refused', $this->parameterOutcome(GenerationMode::Symfony, 'flag[]=true', '7'));
+        // Symfony 8 puts the property path in front of the message ("flag: field …"); 7.4 does not.
+        $this->assertStringEndsWith('field "flag" must be of type boolean.', $this->symfonyRefusal);
+        $this->assertStringNotContainsString('null|string', $this->symfonyRefusal);
     }
 
     /**
@@ -424,7 +467,9 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             (new RequestPayloadValueResolver(serializer: $serializer, validator: $validator))->onKernelControllerArguments($event);
             $query = $event->getArguments()[0];
             $path = [...$pathResolver->resolve($pathRequest, new ArgumentMetadata('path', $pathClass, false, false, null, false, [new $pathAttributeClass()]))][0];
-        } catch (HttpException) {
+        } catch (HttpException $refusal) {
+            $this->symfonyRefusal = $refusal->getMessage();
+
             return 'refused';
         }
         $this->assertInstanceOf($class, $query);

@@ -29,6 +29,67 @@ use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 final class UnionModel
 {
     /**
+     * A discriminator's values: the mapping's keys, in the order the tag's own enum lists them (5.3.6),
+     * then any key the enum does not list, in mapping order. In mapping order alone the refusal's
+     * sentence named the values otherwise than the schema did.
+     *
+     * @param array<array-key, mixed> $mapping
+     * @return list<string>
+     */
+    public static function discriminatorValues(array $mapping, mixed $tagEnum): array
+    {
+        $values = array_map('strval', array_keys($mapping));
+        if (!is_array($tagEnum)) {
+            return $values;
+        }
+        $listed = [];
+        foreach ($tagEnum as $member) {
+            if (is_scalar($member) && in_array((string)$member, $values, true) && !in_array((string)$member, $listed, true)) {
+                $listed[] = (string)$member;
+            }
+        }
+
+        return [...$listed, ...array_values(array_diff($values, $listed))];
+    }
+
+    /**
+     * The values of the discriminator `$className` declares, in the order its tag's enum lists them
+     * (`discriminatorValues()`).
+     *
+     * @param array<array-key, mixed> $mapping
+     * @return list<string>
+     */
+    public function discriminatorValuesOf(string $className, string $tag, array $mapping): array
+    {
+        $schema = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+
+        return self::discriminatorValues(
+            mapping: $mapping,
+            tagEnum: is_array($schema) ? $this->registry->tagEnum(schema: $schema, tag: $tag) : null,
+        );
+    }
+
+    /**
+     * Whether a discriminator's tag is already held to exactly the mapping's values by its own enum, so a
+     * second enum of those values beside it only repeats the check (5.3.6).
+     *
+     * @param array<array-key, mixed> $mapping
+     */
+    public static function tagEnumIsMapping(array $mapping, mixed $tagEnum): bool
+    {
+        if (!is_array($tagEnum)) {
+            return false;
+        }
+        $values = array_map('strval', array_keys($mapping));
+        $listed = array_map(static fn(mixed $member): ?string => is_scalar($member) ? (string)$member : null, array_values($tagEnum));
+        sort($values);
+        $listed = array_values(array_unique(array_filter($listed, static fn(?string $member): bool => $member !== null)));
+        sort($listed);
+
+        return $values === $listed;
+    }
+
+    /**
      * The keywords a branch of assertions alone holds: none of them shapes an object, so nothing is built
      * from such a branch ({@see laravelUnionComponentLeaves()}).
      */

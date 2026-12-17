@@ -276,10 +276,13 @@ final class ParameterSoakTest extends TestCase
     }
 
     /**
-     * One request's values: each parameter absent, empty, valid or invalid (a path one valid or invalid).
+     * One request's values: each parameter absent, empty, valid or invalid (a path one valid or invalid). A query
+     * value is sometimes in a PHP list form (5.3.6): `p[]=v`, `p[]=` or `p[k]=v`, the shape of a client that
+     * sends a list where one value is asked — or of an exploded list, where it is the natural one. yii3 read
+     * `?flag[]=false` as `true` and no request of this soak ever had that shape.
      *
      * @param list<array{name: string, kind: string, spec: array<string, mixed>}> $parameters
-     * @return array<string, string>
+     * @return array<string, string|array<array-key, string>>
      */
     private static function query(array $parameters, string $location): array
     {
@@ -297,22 +300,50 @@ final class ParameterSoakTest extends TestCase
             };
             // A path segment is never empty: a string has no other invalid value to send there.
             $query[$parameter['name']] = $location === 'path' && $value === '' ? self::validValue($parameter['kind']) : $value;
+            if ($location === 'query' && mt_rand(0, 7) === 0) {
+                $query[$parameter['name']] = match (mt_rand(0, 3)) {
+                    0 => [$value],
+                    1 => [$value, self::validValue($parameter['kind'])],
+                    2 => [''],
+                    default => ['k' => $value],
+                };
+            }
         }
 
         return $query;
     }
 
     /**
-     * @param array<string, string> $query
+     * @param array<string, string|array<array-key, string>> $query
      */
     private static function queryString(array $query): string
     {
         $pairs = [];
         foreach ($query as $name => $value) {
-            $pairs[] = $name . '=' . rawurlencode($value);
+            if (!is_array($value)) {
+                $pairs[] = $name . '=' . rawurlencode($value);
+
+                continue;
+            }
+            foreach ($value as $key => $item) {
+                $pairs[] = $name . (is_int($key) ? '[]' : '[' . $key . ']') . '=' . rawurlencode($item);
+            }
         }
 
         return implode('&', $pairs);
+    }
+
+    /**
+     * The query as PHP parses the URL — what yii3's request hands the hydrator.
+     *
+     * @param array<string, string|array<array-key, string>> $query
+     * @return array<string, mixed>
+     */
+    private static function parsedQuery(array $query): array
+    {
+        parse_str(self::queryString($query), $parsed);
+
+        return $parsed;
     }
 
     /**
@@ -320,7 +351,7 @@ final class ParameterSoakTest extends TestCase
      * serializer reads an empty query boolean as false; the yii3 hydrator casts an empty number, boolean or
      * date before the rules see it, and refuses it; yii3 splits a delimited list with `preg_split()`.
      *
-     * @param array<string, string> $query
+     * @param array<string, string|array<array-key, string>> $query
      * @param list<array{name: string, kind: string, spec: array<string, mixed>}> $parameters
      * @param array<string, mixed>|string $reference
      * @param array<string, mixed>|string $actual
@@ -335,7 +366,14 @@ final class ParameterSoakTest extends TestCase
             $emptyIsNotSent = ($parameter['spec']['in'] ?? null) === 'query'
                 && ($parameter['spec']['required'] ?? false) !== true
                 && !array_key_exists('allowEmptyValue', $parameter['spec']);
-            if ($value !== null && self::documented(mode: $mode, kind: $parameter['kind'], value: $value, requiredNullable: $requiredNullable, emptyIsNotSent: $emptyIsNotSent)) {
+            // yii3 drops an empty item of an exploded list whose items may be empty — a boolean one here: runtime
+            // reads `?flags[]=` as `[false]` (README.support-matrix). An item that cannot be empty is refused (5.3.6).
+            if ($mode === GenerationMode::Yii3 && $parameter['kind'] === 'boolList' && is_array($value) && in_array('', $value, true)) {
+                $excusedNames[] = $parameter['name'];
+
+                continue;
+            }
+            if (is_string($value) && self::documented(mode: $mode, kind: $parameter['kind'], value: $value, requiredNullable: $requiredNullable, emptyIsNotSent: $emptyIsNotSent)) {
                 $excusedNames[] = $parameter['name'];
             }
         }
@@ -439,7 +477,7 @@ final class ParameterSoakTest extends TestCase
      * What the mode does with the request: `'refused'`, or each parameter's value as JSON would carry it.
      *
      * @param class-string $class
-     * @param array<string, string> $values
+     * @param array<string, string|array<array-key, string>> $values a path, header or cookie value is a string
      * @param list<array{name: string, kind: string, spec: array<string, mixed>}> $parameters
      * @return array<string, mixed>|string
      */
@@ -464,7 +502,7 @@ final class ParameterSoakTest extends TestCase
                 GenerationMode::Symfony => $location === 'path' ? $this->symfonyPathRead($class, $values) : $this->symfonyRead($class, $uri),
                 GenerationMode::Laravel => $this->laravelRead(class: $class, uri: $uri, route: $route, headers: $headers, cookies: $cookies),
                 GenerationMode::LaravelData => $this->laravelDataRead(class: $class, uri: $uri, route: $route),
-                GenerationMode::Yii3 => $this->yii3Read(class: $class, query: $location === 'query' ? $values : [], attributes: $location === 'path' ? $values : []),
+                GenerationMode::Yii3 => $this->yii3Read(class: $class, query: $location === 'query' ? self::parsedQuery($values) : [], attributes: $location === 'path' ? $values : []),
             };
         } catch (Throwable $crash) {
             return 'crashed: ' . $crash::class . ': ' . $crash->getMessage();
@@ -676,7 +714,7 @@ final class ParameterSoakTest extends TestCase
      * Through `ValidatingHydrator`, the query parsed as PHP parses it.
      *
      * @param class-string $class
-     * @param array<string, string> $query
+     * @param array<string, mixed> $query
      * @param array<string, string> $attributes the route's parameters
      * @return (Closure(string): mixed)|null
      */

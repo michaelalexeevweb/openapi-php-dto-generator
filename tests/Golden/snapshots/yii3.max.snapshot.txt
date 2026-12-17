@@ -1,4 +1,4 @@
-# yii3 mode — 106 files, 21399 lines
+# yii3 mode — 106 files, 21415 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -2502,7 +2502,7 @@ final class ApiTestLegacyPostQueryParams extends AbstractInput implements DataSe
     private static bool $openApiListsAreArrays = false;
 
     #[Query('legacyFlag')]
-    public readonly bool|string|null $legacyFlag;
+    public readonly bool|string|array|null $legacyFlag;
 
     public function getLegacyFlag(): ?bool
     {
@@ -3665,7 +3665,7 @@ final class ApiTestSerializationGetQueryParams extends AbstractInput implements 
 
     /** @var ?array<int|string> */
     #[Query('exploded')]
-    #[Validate(new Callback(callback: [self::class, 'validateOpenApiParameterList'], skipOnEmpty: new WhenNull()))]
+    #[Validate(new Callback(callback: [self::class, 'validateOpenApiParameterListFilled'], skipOnEmpty: new WhenNull()))]
     #[ToArrayOfStrings(splitResolvedValue: false, removeEmpty: true)]
     public readonly ?array $exploded;
 
@@ -3677,7 +3677,7 @@ final class ApiTestSerializationGetQueryParams extends AbstractInput implements 
 
     /** @var ?array<int|string> */
     #[Query('tintIds')]
-    #[Validate(new Callback(callback: [self::class, 'validateOpenApiParameterList'], skipOnEmpty: new WhenNull()))]
+    #[Validate(new Callback(callback: [self::class, 'validateOpenApiParameterListFilled'], skipOnEmpty: new WhenNull()))]
     #[ToArrayOfStrings(splitResolvedValue: false, removeEmpty: true)]
     public readonly ?array $tintIds;
 
@@ -3704,7 +3704,7 @@ final class ApiTestSerializationGetQueryParams extends AbstractInput implements 
     public readonly ?array $nested;
 
     #[Query('flag')]
-    public readonly bool|string|null $flag;
+    public readonly bool|string|array|null $flag;
 
     #[Query('strict')]
     #[StringValue(skipOnEmpty: new WhenNull())]
@@ -4450,7 +4450,7 @@ final class ApiTestTenantsGetQueryParams extends AbstractInput implements DataSe
     public readonly ?string $tenantQuery;
 
     #[Query('verbose')]
-    public readonly bool|string|null $verbose;
+    public readonly bool|string|array|null $verbose;
 
     public function getTenant(): int
     {
@@ -17224,6 +17224,22 @@ trait OpenApiYii3WireFormat
         foreach (is_array($value) ? $value : [] as $index => $item) {
             if (!is_scalar($item) && $item !== null) {
                 $result->addError('{Property} must be a scalar.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The same, for a list whose items cannot be empty: an empty item the URL sent (`?ids[]=`) is
+     * refused here, before the reader drops it. `?ids=`, the text, is no item and stays the empty list.
+     */
+    public static function validateOpenApiParameterListFilled(mixed $value, Callback $rule, ValidationContext $context): Result
+    {
+        $result = self::validateOpenApiParameterList($value, $rule, $context);
+        foreach (is_array($value) ? $value : [] as $index => $item) {
+            if ($item === '' || $item === null) {
+                $result->addError('{Property} must not hold an empty item.', ['Property' => $context->getCapitalizedTranslatedProperty()], [$index]);
             }
         }
 

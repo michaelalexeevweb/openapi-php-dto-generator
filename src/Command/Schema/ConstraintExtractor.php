@@ -1836,7 +1836,10 @@ final class ConstraintExtractor
         }
 
         $propertySchema['type'] = 'string';
-        $propertySchema['enum'] = array_keys($discriminator['mapping']);
+        $propertySchema['enum'] = UnionModel::discriminatorValues(
+            mapping: $discriminator['mapping'],
+            tagEnum: $this->registry->tagEnum(schema: ['properties' => [$propertyName => $propertySchema]], tag: $propertyName),
+        );
 
         return $propertySchema;
     }

@@ -1807,12 +1807,13 @@ PHP;
         // bool", a later 7.4 reads `?flag=` as false and, through a nullable type, `?flag=x` as not sent.
         // A string parameter takes the URL's text as it came in every version, and the DTO answers: the
         // empty text is a parameter not sent, the words runtime reads are the boolean, and anything else
-        // is kept for its callback to refuse at the field.
+        // is kept for its callback to refuse at the field. So is a list (`?flag[]=true`, 5.3.6): typed `?string`,
+        // the serializer refused it with "should be of type null|string", naming no boolean.
         $queryBoolText = !$required
             && ltrim($phpType, '?') === 'bool'
             && DtoParts::emptyQueryValueIsNotSent($property);
         if ($queryBoolText) {
-            $constructorType = '?string';
+            $constructorType = 'array|string|null';
             $constructorDocType = null;
         }
         $constructorValue = $assignedValue;
