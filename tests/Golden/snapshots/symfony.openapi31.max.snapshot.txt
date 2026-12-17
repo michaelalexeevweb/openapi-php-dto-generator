@@ -1,4 +1,4 @@
-# symfony mode — 38 files, 6770 lines
+# symfony mode — 38 files, 6785 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -2119,7 +2119,7 @@ final class Hood
      */
     public function toOpenApiValidationPayload(): array
     {
-        // Then the keys a schema using this class requires and none of its properties declares, as received.
+        // Then what the class keeps beside its properties, as received.
         return array_replace($this->openApiDeclaredPayload(), $this->receivedUndeclaredKeys);
     }
 }
@@ -5088,8 +5088,9 @@ trait OpenApiSymfonyValidation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => $this->isValidOpenApiIdnEmail($value),
             'uuid' => $this->isValidOpenApiUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => $this->isValidOpenApiUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => $this->isValidOpenApiUri($value),
             'iri' => $this->isValidOpenApiIri($value),
             'uri-reference', 'iri-reference' => $this->isValidOpenApiUriReference($value),
             'uri-template' => $this->isValidOpenApiUriTemplate($value),
@@ -5685,6 +5686,7 @@ use function is_int;
 use function is_string;
 use function str_starts_with;
 use function strpos;
+use function strtolower;
 use function substr;
 
 use const FILTER_NULL_ON_FAILURE;
@@ -5855,6 +5857,19 @@ trait OpenApiSymfonyWireFormat
                 : $item,
             $items,
         );
+    }
+
+    /**
+     * An optional query boolean's text, read as runtime reads it: `1`, `true`, `yes`, `on` and `0`, `false`,
+     * `no`, `off`, in any case. Null for any other text, which the DTO keeps for validation to refuse.
+     */
+    private static function readOpenApiQueryBool(string $value): ?bool
+    {
+        return match (strtolower($value)) {
+            '1', 'true', 'yes', 'on' => true,
+            '0', 'false', 'no', 'off' => false,
+            default => null,
+        };
     }
 
     /**

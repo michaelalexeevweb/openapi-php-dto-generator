@@ -490,6 +490,10 @@ trait ValidationParityCases
             'format uri' => [['type' => 'string', 'format' => 'uri'], '{"f":"https://a.example/x"}', '{"f":"/rel/path"}'],
             // The URL filter knows authority URIs only: framework modes refused a URN.
             'format uri as a URN' => [['type' => 'string', 'format' => 'uri'], '{"f":"urn:isbn:0451450523"}', '{"f":"urn: spaced"}'],
+            // `url` is no JSON Schema format but reads as `uri` in every mode (5.3.5): runtime and laravel took any
+            // text, symfony and yii3 judged a property by their own URL rule and a list item not at all.
+            'format url' => [['type' => 'string', 'format' => 'url'], '{"f":"urn:isbn:0451450523"}', '{"f":""}'],
+            'format url of an item' => [['type' => 'array', 'items' => ['type' => 'string', 'format' => 'url']], '{"f":["https://a.example/x"]}', '{"f":["x"]}'],
             // The filter checks an email's domain as ASCII; an internationalized one is what idn-email is for.
             'format idn-email with an internationalized domain' => [['type' => 'string', 'format' => 'idn-email'], '{"f":"cat@пример.рф"}', '{"f":"cat@@пример.рф"}'],
             'multipleOf rejects a near multiple' => [['type' => 'number', 'multipleOf' => 1], '{"f":3}', '{"f":1.0000000001}'],

@@ -279,10 +279,11 @@ final class IntegerRangeAndBareListParityTest extends TestCase
     /**
      * `?tint=` — the empty value of an optional query parameter the empty text is no value of — is a parameter
      * not sent (5.3.2), as a form's empty filter means: an enum, a number, a boolean, a date. A string keeps
-     * `""`. Before, every mode refused it, but symfony's nullable enum, which took it as null. Two framework
-     * steps run before any DTO code and keep their reading (README.support-matrix): Symfony's serializer reads
-     * an empty boolean as false, and the yii3 hydrator casts an empty number, boolean or date before the
-     * rules see it — refused there rather than stored as 0.
+     * `""`. Before, every mode refused it, but symfony's nullable enum, which took it as null. Symfony's
+     * serializer reads a boolean by its own version — 7.4.6 refused `?flag=`, a later 7.4 reads it as false —
+     * so symfony takes an optional query boolean as text and reads it itself (5.3.5). The yii3 hydrator casts
+     * an empty number, boolean or date before the rules see it and keeps that reading (README.support-matrix):
+     * refused there rather than stored as 0.
      */
     #[DataProvider('modes')]
     public function testAnEmptyValueOfAnOptionalQueryParameterIsNotSent(string $mode): void
@@ -293,7 +294,7 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             'tint=' => ['tint', null],
             'shade=' => ['shade', null],
             'perPage=' => ['perPage', $yii3 ? 'refused' : null],
-            'flag=' => ['flag', $yii3 ? 'refused' : ($generationMode === GenerationMode::Symfony ? false : null)],
+            'flag=' => ['flag', $yii3 ? 'refused' : null],
             'since=' => ['since', $yii3 ? 'refused' : null],
             'note=' => ['note', ''],
             // A parameter with a schema `default` takes it, as when it is not sent — with a description too,
@@ -309,6 +310,8 @@ final class IntegerRangeAndBareListParityTest extends TestCase
             'hue=' => ['note', 'refused'],
             'tint=azure' => ['tint', 'azure'],
             'flag=true' => ['flag', true],
+            'flag=on' => ['flag', true],
+            'flag=x' => ['flag', 'refused'],
             'since=2024-01-02' => ['since', '2024-01-02'],
         ];
 

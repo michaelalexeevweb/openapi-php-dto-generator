@@ -34,6 +34,9 @@ trait JudgesEveryModeAsRuntimeDoes
 
     private const string REF_PREFIX = '#/components/schemas/';
 
+    /** A schema's reference to the probe class holding it: `Probe<i>` as a property, `ProbeItem<i>` as an item. */
+    private const string SELF_REFERENCE = self::REF_PREFIX . 'Self';
+
     /** The keywords whose value is one subschema, which the shrinking walks into. */
     private const array SUBSCHEMA_KEYWORDS = ['if', 'then', 'else', 'not', 'items', 'contains', 'additionalProperties', 'unevaluatedProperties', 'unevaluatedItems', 'propertyNames'];
 
@@ -648,8 +651,8 @@ trait JudgesEveryModeAsRuntimeDoes
         $components = self::helperComponents();
         $paths = [];
         foreach ($schemas as $index => $schema) {
-            $components['Probe' . $index] = ['type' => 'object', 'properties' => ['f' => $schema]];
-            $components['ProbeItem' . $index] = ['type' => 'object', 'properties' => ['f' => ['type' => 'array', 'items' => $schema]]];
+            $components['Probe' . $index] = ['type' => 'object', 'properties' => ['f' => self::withSelfNamed(node: $schema, name: 'Probe' . $index)]];
+            $components['ProbeItem' . $index] = ['type' => 'object', 'properties' => ['f' => ['type' => 'array', 'items' => self::withSelfNamed(node: $schema, name: 'ProbeItem' . $index)]]];
             // Request bodies, so that symfony and yii3 write `validateOpenApiBody()` for them.
             foreach (['Probe', 'ProbeItem'] as $probe) {
                 $paths['/api/test/' . strtolower($probe) . $index] = ['post' => [
@@ -665,5 +668,21 @@ trait JudgesEveryModeAsRuntimeDoes
             'paths' => $paths,
             'components' => ['schemas' => $components],
         ];
+    }
+
+    /**
+     * The schema with each reference to {@see SELF_REFERENCE} naming the probe class that holds it: recursion
+     * through the probe's own `f`.
+     */
+    private static function withSelfNamed(mixed $node, string $name): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+        if (($node['$ref'] ?? null) === self::SELF_REFERENCE) {
+            return ['$ref' => self::REF_PREFIX . $name] + $node;
+        }
+
+        return array_map(static fn(mixed $value): mixed => self::withSelfNamed(node: $value, name: $name), $node);
     }
 }

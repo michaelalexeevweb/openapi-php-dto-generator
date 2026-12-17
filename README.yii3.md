@@ -686,7 +686,7 @@ Natively expressed by `yiisoft/validator`:
 | `exclusiveMinimum: true` beside `minimum` (OpenAPI 3.0) | `#[GreaterThan]` / `#[LessThan]` since 3.0: the document is normalized first and reads `{minimum: 3, exclusiveMinimum: true}` as `{exclusiveMinimum: 3}`. Before 3.0 no rule was emitted and the whole bound went to the interpreter |
 | `pattern` | `#[Regex]` |
 | `minItems` / `maxItems` | `#[Count(min:, max:)]` |
-| `format: email` / `uuid` / `uri` / `ipv4` / `ipv6` | `#[Email]`, `#[Uuid]`, `#[Url]`, `#[Ip]` |
+| `format: email` / `ipv4` / `ipv6` | `#[Email]`, `#[Ip]`; `uuid`, `uri` and `url` (read as `uri`, 5.3.5) are the interpreter's: yiisoft's `Url` knows web schemes only, its `Uuid` let a trailing newline through |
 | `format: date` / `date-time` | `#[Date]` / `#[DateTime]`, plus stacked `#[ToDateTime]` for hydration and a raw `#[Validate]` against the same formats (`Date` after its digits, or the RFC 3339 shape and then `AnyRule` of `DateTime`s — "must be a date", once: the parser carries `skipOnError` and runs only on what the shape took) |
 | nested object | `#[Nested]` — argument-free; it cascades into the nested class's own attributes |
 | list of nested objects | `#[Each(new Nested())]` plus `#[Collection(…)]` for hydration |

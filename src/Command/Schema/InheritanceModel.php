@@ -382,7 +382,10 @@ final class InheritanceModel
         // Composition or an inline object means the branch is a schema in its own right — those
         // keep the class-synthesis path. Everything else (a type, an enum, or plain constraint
         // keywords such as `minLength` split into their own branch) merges into one property.
+        // A recursion marker is the class's schema, not a fragment (5.3.5): merged, it read as an annotation
+        // and `allOf: [Self, Self]` checked nothing.
         return !array_key_exists('$ref', $item)
+            && !array_key_exists('x-openapi-recurse', $item)
             && !array_key_exists('properties', $item)
             && !array_key_exists('allOf', $item)
             && !array_key_exists('oneOf', $item)
@@ -543,7 +546,7 @@ final class InheritanceModel
                 // An annotation asserts nothing; a generator marker (`x-php-…`, `x-discriminator-…`) does,
                 // except the inline-enum one, which the merged `enum` earns again.
                 $annotation = in_array($key, ['description', 'title', 'example', 'examples', '$comment', 'x-php-inline-enum'], true)
-                    || (str_starts_with((string)$key, 'x-') && !str_starts_with((string)$key, 'x-php-') && !str_starts_with((string)$key, 'x-discriminator'));
+                    || (str_starts_with((string)$key, 'x-') && !str_starts_with((string)$key, 'x-php-') && !str_starts_with((string)$key, 'x-discriminator') && $key !== 'x-openapi-recurse');
                 if ($annotation) {
                     continue;
                 }

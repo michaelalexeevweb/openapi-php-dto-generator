@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Schema;
 
+use Closure;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
@@ -47,6 +48,59 @@ final class NestedContainerValidation
      * DON'T repeat.
      */
     private const int REF_REPEAT_LIMIT = 2;
+
+    /**
+     * How often one walk — with every walk the same constraint extraction sets off — may inline a `$ref` it
+     * already inlined somewhere: the cycle guard's own blowup guard (5.3.5).
+     *
+     * `REF_REPEAT_LIMIT` counts per path, and every walk an extraction starts begins a fresh path. A
+     * component naming its own class in several branches was unrolled twice down each of them, the
+     * extraction walked each copy again, and its constraints came to hundreds of megabytes — symfony
+     * wrote a 317 MB class. The recursive forms of the golden corpus repeat a handful of times; past this
+     * many, a reference met again stays the reference, as one past `REF_REPEAT_LIMIT` does.
+     *
+     * Only a reference whose class reaches itself is counted: an acyclic one repeats as often as the
+     * document writes it, and `REF_INLINE_BUDGET` already bounds how deep it goes.
+     */
+    private const int REPEATED_INLININGS_PER_EXTRACTION = 128;
+
+    /** How deep the current walk is: the outermost one outside any extraction starts a fresh count. */
+    private int $walkDepth = 0;
+
+    /**
+     * The references inlined since the count started, see `REPEATED_INLININGS_PER_EXTRACTION`.
+     *
+     * @var array<string, true>
+     */
+    private array $inlinedSoFar = [];
+
+    /** The inlinings of a reference already in `$inlinedSoFar`. */
+    private int $repeatedInlinings = 0;
+
+    /**
+     * What a schema holding a reference to a class that reaches itself becomes instead of an unrolled copy,
+     * while a mode that can point back into a stored schema says so (`withRecursionMarker()`): null, unrolled
+     * as before.
+     *
+     * @var (Closure(string, array<string, mixed>): ?array<string, mixed>)|null
+     */
+    private ?Closure $recursionMarker = null;
+
+    /**
+     * The marker a mode gives for the whole run (`standRecursionMarker()`), where `withRecursionMarker()` is
+     * not in force: a property's constraints are extracted before its class renders, and unrolled there the
+     * levels past the unrolling judged nothing (5.3.5).
+     *
+     * @var (Closure(string, array<string, mixed>): ?array<string, mixed>)|null
+     */
+    private ?Closure $standingRecursionMarker = null;
+
+    /**
+     * Whether a class's schema reaches the class again through its references, by class name.
+     *
+     * @var array<string, bool>
+     */
+    private array $classReachesItself = [];
 
     /**
      * Applicators holding ONE subschema, walked so a `$ref` inside them is inlined.
@@ -110,6 +164,65 @@ final class NestedContainerValidation
     }
 
     /**
+     * @param Closure(string, array<string, mixed>): ?array<string, mixed> $marker the reference and the schema holding it
+     */
+    public function standRecursionMarker(Closure $marker): void
+    {
+        $this->standingRecursionMarker = $marker;
+    }
+
+    /**
+     * Runs `$walk` with every schema holding a reference to a class that reaches itself, below the
+     * materialization boundary, replaced by what `$marker` returns for it (5.3.5). The Laravel modes store such a class
+     * once and point at it (`x-openapi-recurse`): unrolled instead, a schema naming its own class in a
+     * few branches came to tens of megabytes and judged the levels past the unrolling by nothing.
+     *
+     * @template T
+     * @param Closure(string, array<string, mixed>): ?array<string, mixed> $marker the reference and the schema holding it
+     * @param callable(): T $walk
+     * @return T
+     */
+    public function withRecursionMarker(Closure $marker, callable $walk): mixed
+    {
+        $before = $this->recursionMarker;
+        $this->recursionMarker = $marker;
+
+        try {
+            return $walk();
+        } finally {
+            $this->recursionMarker = $before;
+        }
+    }
+
+    /**
+     * A fresh count of repeated inlinings for an extraction that starts outside any other (5.3.5): the walks
+     * run inside it, where the count is never fresh, and it ran on across every class of the document — a
+     * large one hit the bound on a class that did not come near it, and judged a branch by its class alone.
+     */
+    public function beginExtraction(): void
+    {
+        $this->inlinedSoFar = [];
+        $this->repeatedInlinings = 0;
+    }
+
+    /**
+     * The marker the mode in charge gives a reference to a class that reaches itself (`withRecursionMarker()`),
+     * or null when none is in charge — the reference is then judged by its type alone.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>|null
+     */
+    public function recursionMarked(string $ref, array $schema): ?array
+    {
+        $marker = $this->recursionMarker ?? $this->standingRecursionMarker;
+        if ($marker === null || !$this->refReachesItself($ref)) {
+            return null;
+        }
+
+        return $marker($ref, $schema);
+    }
+
+    /**
      * Everything at depth two or deeper inside a container, made validatable.
      *
      * At depth ONE the generator materializes: `items: {$ref: StrEnum}` becomes a PHP enum and
@@ -141,6 +254,43 @@ final class NestedContainerValidation
         int $refInlineBudget = self::REF_INLINE_BUDGET,
         array $seenRefs = [],
         bool $memberOfAnAllOf = false,
+    ): array {
+        // A fresh count per outermost walk outside an extraction: the extraction walks once per branch it
+        // spells out, and each of those walks counts towards the one property it is extracting.
+        if ($this->walkDepth === 0 && $this->run->extractionsUnderway === 0) {
+            $this->inlinedSoFar = [];
+            $this->repeatedInlinings = 0;
+        }
+        $this->walkDepth++;
+
+        try {
+            return $this->inlinedOnPath(
+                schema: $schema,
+                depth: $depth,
+                belowMaterialization: $belowMaterialization,
+                refInlineBudget: $refInlineBudget,
+                seenRefs: $seenRefs,
+                memberOfAnAllOf: $memberOfAnAllOf,
+            );
+        } finally {
+            $this->walkDepth--;
+        }
+    }
+
+    /**
+     * {@see inlineNestedContainerValidation()} on one path of the walk.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, int> $seenRefs
+     * @return array<string, mixed>
+     */
+    private function inlinedOnPath(
+        array $schema,
+        int $depth,
+        bool $belowMaterialization,
+        int $refInlineBudget,
+        array $seenRefs,
+        bool $memberOfAnAllOf,
     ): array {
         // Two containers down, nothing is materialized any more — and that stays true for everything
         // INSIDE what gets inlined here, however many `properties` hops away it is. A depth counter
@@ -204,7 +354,26 @@ final class NestedContainerValidation
                 $this->reportInlineCeilingReached($ref);
             }
 
-            if (is_string($ref) && $refInlineBudget > 0 && ($seenRefs[$ref] ?? 0) < self::REF_REPEAT_LIMIT) {
+            if (is_string($ref) && ($this->recursionMarker ?? $this->standingRecursionMarker) !== null && $this->refReachesItself($ref)) {
+                $marked = $this->recursionMarked(ref: $ref, schema: $schema);
+                if ($marked !== null) {
+                    return $marked;
+                }
+            }
+            $inlinedBefore = is_string($ref) && array_key_exists($ref, $this->inlinedSoFar) && $this->refReachesItself($ref);
+            // yii3 re-enters a class that reaches itself through its fold
+            // (`ConstraintExtractor::recursiveReferenceMarker()`, 5.3.5): nothing is unrolled there.
+            $foldsCycles = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3;
+            $withinBounds = !($foldsCycles && is_string($ref) && $this->refReachesItself($ref))
+                && $refInlineBudget > 0
+                && (is_string($ref) ? $seenRefs[$ref] ?? 0 : 0) < self::REF_REPEAT_LIMIT
+                && (!$inlinedBefore || $this->repeatedInlinings < self::REPEATED_INLININGS_PER_EXTRACTION);
+            // A reference a bound stops is left as the reference, and marked so: the extraction then keeps
+            // the type its target declares (`ConstraintExtractor::unjudgedReferenceType()`), not nothing.
+            if (is_string($ref) && !$withinBounds) {
+                $schema[ConstraintExtractor::UNJUDGED_REFERENCE] = true;
+            }
+            if (is_string($ref) && $withinBounds) {
                 $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
                     ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
                 if ($definition !== null) {
@@ -237,6 +406,10 @@ final class NestedContainerValidation
                     // container nothing materializes, so A -> B -> C -> D was checked at B, at C from
                     // 2.15.8, and never at D. Now it is checked as deep as the document is named.
                     $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
+                    if ($inlinedBefore) {
+                        $this->repeatedInlinings++;
+                    }
+                    $this->inlinedSoFar[$ref] = true;
                     $refInlineBudget--;
                     $schema = array_diff_key($schema, ['$ref' => true]);
                     $schema += $definition;
@@ -858,5 +1031,65 @@ final class NestedContainerValidation
         }
 
         return $bare;
+    }
+
+    /** Whether the class a `$ref` names reaches itself again through the references in its schema. */
+    public function refReachesItself(string $ref): bool
+    {
+        $className = $this->nestedRefClassName($ref, $this->run->constraintSourceFile);
+        if ($className === null) {
+            return false;
+        }
+        if (!array_key_exists($className, $this->classReachesItself)) {
+            $this->classReachesItself[$className] = in_array($className, $this->classesReachedFrom($className), true);
+        }
+
+        return $this->classReachesItself[$className];
+    }
+
+    /**
+     * Every class the references under a class's schema lead to, however many hops away.
+     *
+     * @return list<string>
+     */
+    private function classesReachedFrom(string $className): array
+    {
+        $reached = [];
+        $pending = [$className];
+        while ($pending !== []) {
+            $current = array_pop($pending);
+            $definition = $this->run->dtoSchemas[$current] ?? null;
+            if (!is_array($definition)) {
+                continue;
+            }
+            $sourceFile = $this->shapes->getSchemaSourceFile($current) ?? $this->run->rootSpecFile;
+            foreach (self::refsUnder($definition) as $innerRef) {
+                $next = $this->nestedRefClassName($innerRef, $sourceFile);
+                if ($next !== null && !array_key_exists($next, $reached)) {
+                    $reached[$next] = true;
+                    $pending[] = $next;
+                }
+            }
+        }
+
+        return array_keys($reached);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function refsUnder(mixed $node): array
+    {
+        if (!is_array($node)) {
+            return [];
+        }
+        $refs = is_string($node['$ref'] ?? null) ? [$node['$ref']] : [];
+        foreach ($node as $value) {
+            if (is_array($value)) {
+                $refs = [...$refs, ...self::refsUnder($value)];
+            }
+        }
+
+        return $refs;
     }
 }

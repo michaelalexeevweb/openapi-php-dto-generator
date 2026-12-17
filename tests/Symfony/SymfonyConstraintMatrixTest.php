@@ -247,13 +247,8 @@ final class SymfonyConstraintMatrixTest extends TestCase
                 'valid' => 0.5,
                 'invalid' => 0.3,
             ],
-            'formatUrl' => [
-                'class' => 'Url',
-                'schema' => ['type' => 'string', 'format' => 'url'],
-                'attribute' => '#[Assert\Url]',
-                'valid' => 'https://example.com',
-                'invalid' => 'not a url',
-            ],
+            // `format: url` reads as `uri` since 5.3.5, judged by the interpreter, not `#[Assert\Url]`
+            // (ValidationParityCases: "format url").
             'formatInt32' => [
                 'class' => 'I32',
                 'schema' => ['type' => 'integer', 'format' => 'int32'],

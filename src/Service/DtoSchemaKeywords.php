@@ -166,8 +166,9 @@ final class DtoSchemaKeywords
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => self::isValidIdnEmail($value),
             'uuid' => self::isValidUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => self::isValidUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => self::isValidUri($value),
             'iri' => self::isValidIri($value),
             'uri-reference', 'iri-reference' => self::isValidUriReference($value),
             'uri-template' => self::isValidUriTemplate($value),

@@ -1,4 +1,4 @@
-# laravel-data mode — 104 files, 21662 lines
+# laravel-data mode — 104 files, 21435 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -4858,11 +4858,6 @@ final class ApplicatorRefs extends Data
      * @var array<string, mixed>
      */
     private const array OPENAPI_RECURSIVE_SCHEMAS = [
-        'ApplicatorRefsPoisonedKey@rules' => [
-            'dependentSchemas' => [
-                'trigger' => false,
-            ],
-        ],
         'ApplicatorRefsConditional@rules' => [
             'if' => [
                 'type' => 'object',
@@ -4896,6 +4891,11 @@ final class ApplicatorRefs extends Data
                         ],
                     ],
                 ],
+            ],
+        ],
+        'ApplicatorRefsPoisonedKey@rules' => [
+            'dependentSchemas' => [
+                'trigger' => false,
             ],
         ],
     ];
@@ -14043,7 +14043,7 @@ trait OpenApiLaravelValidation
         }
 
         $recursiveRef = $schema['x-openapi-recurse'] ?? null;
-        if (is_string($recursiveRef) && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
             /** @var array<string, mixed> $resolved */
             $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
             $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
@@ -15720,8 +15720,9 @@ trait OpenApiLaravelValidation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => self::isValidOpenApiIdnEmail($value),
             'uuid' => self::isValidOpenApiUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => self::isValidOpenApiUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => self::isValidOpenApiUri($value),
             'iri' => self::isValidOpenApiIri($value),
             'uri-reference', 'iri-reference' => self::isValidOpenApiUriReference($value),
             'uri-template' => self::isValidOpenApiUriTemplate($value),
@@ -16056,6 +16057,14 @@ trait OpenApiLaravelValidation
                 if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
+            }
+        }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
             }
         }
 
@@ -18760,32 +18769,6 @@ final class Test2 extends Data
      * @var array<string, mixed>
      */
     private const array OPENAPI_RECURSIVE_SCHEMAS = [
-        'Tag@rules' => [
-            'required' => [
-                'id',
-                'name',
-            ],
-        ],
-        'User@rules' => [
-            'properties' => [
-                'pet' => [
-                    'anyOf' => [
-                        [
-                            'type' => 'null',
-                        ],
-                        [
-                            'x-openapi-recurse' => 'Animal2@rules',
-                        ],
-                    ],
-                ],
-            ],
-            'required' => [
-                'id',
-                'name',
-                'pet',
-                'createdAt',
-            ],
-        ],
         'Animal2@rules' => [
             'anyOf' => [
                 [
@@ -18877,6 +18860,32 @@ final class Test2 extends Data
                         ],
                     ],
                 ],
+            ],
+        ],
+        'Tag@rules' => [
+            'required' => [
+                'id',
+                'name',
+            ],
+        ],
+        'User@rules' => [
+            'properties' => [
+                'pet' => [
+                    'anyOf' => [
+                        [
+                            'type' => 'null',
+                        ],
+                        [
+                            'x-openapi-recurse' => 'Animal2@rules',
+                        ],
+                    ],
+                ],
+            ],
+            'required' => [
+                'id',
+                'name',
+                'pet',
+                'createdAt',
             ],
         ],
     ];
@@ -19666,171 +19675,7 @@ final class TreeNode extends Data
                     'oneOf' => [
                         [
                             'type' => 'object',
-                            'required' => [
-                                'label',
-                                'children',
-                            ],
-                            'properties' => [
-                                'label' => [
-                                    'type' => 'string',
-                                    'minLength' => 1,
-                                ],
-                                'children' => [
-                                    'type' => 'object',
-                                    'additionalProperties' => [
-                                        'oneOf' => [
-                                            [
-                                                'type' => 'object',
-                                                'required' => [
-                                                    'label',
-                                                    'children',
-                                                ],
-                                                'properties' => [
-                                                    'label' => [
-                                                        'type' => 'string',
-                                                        'minLength' => 1,
-                                                    ],
-                                                    'children' => [
-                                                        'type' => 'object',
-                                                        'additionalProperties' => [
-                                                            'oneOf' => [
-                                                                [
-                                                                    'type' => 'object',
-                                                                    'properties' => [
-                                                                        'label' => [
-                                                                            'type' => 'string',
-                                                                            'minLength' => 1,
-                                                                        ],
-                                                                        'children' => [
-                                                                            'type' => 'object',
-                                                                            'additionalProperties' => [
-                                                                                'oneOf' => [
-                                                                                    [
-                                                                                        'type' => 'object',
-                                                                                        'required' => [
-                                                                                            'label',
-                                                                                            'children',
-                                                                                        ],
-                                                                                        'properties' => [
-                                                                                            'label' => [
-                                                                                                'type' => 'string',
-                                                                                                'minLength' => 1,
-                                                                                            ],
-                                                                                            'children' => [
-                                                                                                'type' => 'object',
-                                                                                                'additionalProperties' => [
-                                                                                                    'oneOf' => [
-                                                                                                        [
-                                                                                                            'type' => 'object',
-                                                                                                            'required' => [
-                                                                                                                'label',
-                                                                                                                'children',
-                                                                                                            ],
-                                                                                                            'properties' => [
-                                                                                                                'label' => [
-                                                                                                                    'type' => 'string',
-                                                                                                                    'minLength' => 1,
-                                                                                                                ],
-                                                                                                                'children' => [
-                                                                                                                    'type' => 'object',
-                                                                                                                ],
-                                                                                                            ],
-                                                                                                        ],
-                                                                                                        [
-                                                                                                            'type' => 'object',
-                                                                                                            'additionalProperties' => [
-                                                                                                                'type' => 'object',
-                                                                                                                'required' => [
-                                                                                                                    'id',
-                                                                                                                    'name',
-                                                                                                                ],
-                                                                                                                'properties' => [
-                                                                                                                    'id' => [
-                                                                                                                        'type' => 'integer',
-                                                                                                                    ],
-                                                                                                                    'name' => [
-                                                                                                                        'type' => 'string',
-                                                                                                                    ],
-                                                                                                                ],
-                                                                                                            ],
-                                                                                                        ],
-                                                                                                    ],
-                                                                                                ],
-                                                                                            ],
-                                                                                        ],
-                                                                                    ],
-                                                                                    [
-                                                                                        'type' => 'object',
-                                                                                        'additionalProperties' => [
-                                                                                            'type' => 'object',
-                                                                                            'required' => [
-                                                                                                'id',
-                                                                                                'name',
-                                                                                            ],
-                                                                                            'properties' => [
-                                                                                                'id' => [
-                                                                                                    'type' => 'integer',
-                                                                                                ],
-                                                                                                'name' => [
-                                                                                                    'type' => 'string',
-                                                                                                ],
-                                                                                            ],
-                                                                                        ],
-                                                                                    ],
-                                                                                ],
-                                                                            ],
-                                                                        ],
-                                                                    ],
-                                                                    'required' => [
-                                                                        'label',
-                                                                        'children',
-                                                                    ],
-                                                                ],
-                                                                [
-                                                                    'type' => 'object',
-                                                                    'additionalProperties' => [
-                                                                        'type' => 'object',
-                                                                        'required' => [
-                                                                            'id',
-                                                                            'name',
-                                                                        ],
-                                                                        'properties' => [
-                                                                            'id' => [
-                                                                                'type' => 'integer',
-                                                                            ],
-                                                                            'name' => [
-                                                                                'type' => 'string',
-                                                                            ],
-                                                                        ],
-                                                                    ],
-                                                                ],
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                            [
-                                                'type' => 'object',
-                                                'additionalProperties' => [
-                                                    'type' => 'object',
-                                                    'required' => [
-                                                        'id',
-                                                        'name',
-                                                    ],
-                                                    'properties' => [
-                                                        'id' => [
-                                                            'type' => 'integer',
-                                                        ],
-                                                        'name' => [
-                                                            'type' => 'string',
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                        ],
-                                    ],
-                                ],
-                            ],
+                            'x-openapi-recurse' => 'TreeNode',
                         ],
                         [
                             'type' => 'object',
@@ -19855,6 +19700,57 @@ final class TreeNode extends Data
             ],
         ],
         'object' => [],
+    ];
+
+    /**
+     * The schemas a `x-openapi-recurse` marker re-enters, keyed by the class they came from. A
+     * self-referential schema has no finite inline form, so it is written once and followed at runtime;
+     * `OPENAPI_MAX_VALIDATION_DEPTH` is what bounds the walk.
+     *
+     * @var array<string, mixed>
+     */
+    private const array OPENAPI_RECURSIVE_SCHEMAS = [
+        'TreeNode' => [
+            'properties' => [
+                'label' => [
+                    'type' => 'string',
+                    'minLength' => 1,
+                ],
+                'children' => [
+                    'type' => 'object',
+                    'additionalProperties' => [
+                        'oneOf' => [
+                            [
+                                'type' => 'object',
+                                'x-openapi-recurse' => 'TreeNode',
+                            ],
+                            [
+                                'type' => 'object',
+                                'additionalProperties' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'id',
+                                        'name',
+                                    ],
+                                    'properties' => [
+                                        'id' => [
+                                            'type' => 'integer',
+                                        ],
+                                        'name' => [
+                                            'type' => 'string',
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'required' => [
+                'label',
+                'children',
+            ],
+        ],
     ];
 
     /**
@@ -20219,178 +20115,48 @@ final class UnionUnderContainer extends Data
      * @var array<string, mixed>
      */
     private const array OPENAPI_RECURSIVE_SCHEMAS = [
-        'TreeNode@rules' => [
+        'ChainLink@rules' => [
             'properties' => [
+                'tags' => [
+                    'items' => [
+                        'x-openapi-recurse' => 'ChainTag@rules',
+                    ],
+                ],
+            ],
+            'required' => [
+                'code',
+            ],
+        ],
+        'ChainMiddle@rules' => [
+            'properties' => [
+                'links' => [
+                    'items' => [
+                        'x-openapi-recurse' => 'ChainLink@rules',
+                    ],
+                ],
+            ],
+            'required' => [
+                'links',
+            ],
+        ],
+        'ChainTag@rules' => [
+            'required' => [
+                'label',
+            ],
+        ],
+        'TreeNode' => [
+            'properties' => [
+                'label' => [
+                    'type' => 'string',
+                    'minLength' => 1,
+                ],
                 'children' => [
+                    'type' => 'object',
                     'additionalProperties' => [
                         'oneOf' => [
                             [
                                 'type' => 'object',
-                                'required' => [
-                                    'label',
-                                    'children',
-                                ],
-                                'properties' => [
-                                    'label' => [
-                                        'type' => 'string',
-                                        'minLength' => 1,
-                                    ],
-                                    'children' => [
-                                        'type' => 'object',
-                                        'additionalProperties' => [
-                                            'oneOf' => [
-                                                [
-                                                    'type' => 'object',
-                                                    'required' => [
-                                                        'label',
-                                                        'children',
-                                                    ],
-                                                    'properties' => [
-                                                        'label' => [
-                                                            'type' => 'string',
-                                                            'minLength' => 1,
-                                                        ],
-                                                        'children' => [
-                                                            'type' => 'object',
-                                                            'additionalProperties' => [
-                                                                'oneOf' => [
-                                                                    [
-                                                                        'type' => 'object',
-                                                                        'properties' => [
-                                                                            'label' => [
-                                                                                'type' => 'string',
-                                                                                'minLength' => 1,
-                                                                            ],
-                                                                            'children' => [
-                                                                                'type' => 'object',
-                                                                                'additionalProperties' => [
-                                                                                    'oneOf' => [
-                                                                                        [
-                                                                                            'type' => 'object',
-                                                                                            'required' => [
-                                                                                                'label',
-                                                                                                'children',
-                                                                                            ],
-                                                                                            'properties' => [
-                                                                                                'label' => [
-                                                                                                    'type' => 'string',
-                                                                                                    'minLength' => 1,
-                                                                                                ],
-                                                                                                'children' => [
-                                                                                                    'type' => 'object',
-                                                                                                    'additionalProperties' => [
-                                                                                                        'oneOf' => [
-                                                                                                            [
-                                                                                                                'type' => 'object',
-                                                                                                                'required' => [
-                                                                                                                    'label',
-                                                                                                                    'children',
-                                                                                                                ],
-                                                                                                                'properties' => [
-                                                                                                                    'label' => [
-                                                                                                                        'type' => 'string',
-                                                                                                                        'minLength' => 1,
-                                                                                                                    ],
-                                                                                                                    'children' => [
-                                                                                                                        'type' => 'object',
-                                                                                                                    ],
-                                                                                                                ],
-                                                                                                            ],
-                                                                                                            [
-                                                                                                                'type' => 'object',
-                                                                                                                'additionalProperties' => [
-                                                                                                                    'type' => 'object',
-                                                                                                                    'required' => [
-                                                                                                                        'id',
-                                                                                                                        'name',
-                                                                                                                    ],
-                                                                                                                    'properties' => [
-                                                                                                                        'id' => [
-                                                                                                                            'type' => 'integer',
-                                                                                                                        ],
-                                                                                                                        'name' => [
-                                                                                                                            'type' => 'string',
-                                                                                                                        ],
-                                                                                                                    ],
-                                                                                                                ],
-                                                                                                            ],
-                                                                                                        ],
-                                                                                                    ],
-                                                                                                ],
-                                                                                            ],
-                                                                                        ],
-                                                                                        [
-                                                                                            'type' => 'object',
-                                                                                            'additionalProperties' => [
-                                                                                                'type' => 'object',
-                                                                                                'required' => [
-                                                                                                    'id',
-                                                                                                    'name',
-                                                                                                ],
-                                                                                                'properties' => [
-                                                                                                    'id' => [
-                                                                                                        'type' => 'integer',
-                                                                                                    ],
-                                                                                                    'name' => [
-                                                                                                        'type' => 'string',
-                                                                                                    ],
-                                                                                                ],
-                                                                                            ],
-                                                                                        ],
-                                                                                    ],
-                                                                                ],
-                                                                            ],
-                                                                        ],
-                                                                        'required' => [
-                                                                            'label',
-                                                                            'children',
-                                                                        ],
-                                                                    ],
-                                                                    [
-                                                                        'type' => 'object',
-                                                                        'additionalProperties' => [
-                                                                            'type' => 'object',
-                                                                            'required' => [
-                                                                                'id',
-                                                                                'name',
-                                                                            ],
-                                                                            'properties' => [
-                                                                                'id' => [
-                                                                                    'type' => 'integer',
-                                                                                ],
-                                                                                'name' => [
-                                                                                    'type' => 'string',
-                                                                                ],
-                                                                            ],
-                                                                        ],
-                                                                    ],
-                                                                ],
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                                [
-                                                    'type' => 'object',
-                                                    'additionalProperties' => [
-                                                        'type' => 'object',
-                                                        'required' => [
-                                                            'id',
-                                                            'name',
-                                                        ],
-                                                        'properties' => [
-                                                            'id' => [
-                                                                'type' => 'integer',
-                                                            ],
-                                                            'name' => [
-                                                                'type' => 'string',
-                                                            ],
-                                                        ],
-                                                    ],
-                                                ],
-                                            ],
-                                        ],
-                                    ],
-                                ],
+                                'x-openapi-recurse' => 'TreeNode',
                             ],
                             [
                                 'type' => 'object',
@@ -20419,33 +20185,40 @@ final class UnionUnderContainer extends Data
                 'children',
             ],
         ],
-        'ChainMiddle@rules' => [
+        'TreeNode@rules' => [
             'properties' => [
-                'links' => [
-                    'items' => [
-                        'x-openapi-recurse' => 'ChainLink@rules',
+                'children' => [
+                    'additionalProperties' => [
+                        'oneOf' => [
+                            [
+                                'type' => 'object',
+                                'x-openapi-recurse' => 'TreeNode',
+                            ],
+                            [
+                                'type' => 'object',
+                                'additionalProperties' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'id',
+                                        'name',
+                                    ],
+                                    'properties' => [
+                                        'id' => [
+                                            'type' => 'integer',
+                                        ],
+                                        'name' => [
+                                            'type' => 'string',
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
                     ],
                 ],
             ],
-            'required' => [
-                'links',
-            ],
-        ],
-        'ChainLink@rules' => [
-            'properties' => [
-                'tags' => [
-                    'items' => [
-                        'x-openapi-recurse' => 'ChainTag@rules',
-                    ],
-                ],
-            ],
-            'required' => [
-                'code',
-            ],
-        ],
-        'ChainTag@rules' => [
             'required' => [
                 'label',
+                'children',
             ],
         ],
     ];
@@ -21189,6 +20962,16 @@ final class User extends Data
                 ],
             ],
         ],
+        'Animal2AnyOf4' => [
+            'properties' => [
+                'test2' => [
+                    'type' => 'string',
+                ],
+            ],
+            'required' => [
+                'test2',
+            ],
+        ],
         'Cat' => [
             'properties' => [
                 'name' => [
@@ -21229,16 +21012,6 @@ final class User extends Data
             'required' => [
                 'name',
                 'bark',
-            ],
-        ],
-        'Animal2AnyOf4' => [
-            'properties' => [
-                'test2' => [
-                    'type' => 'string',
-                ],
-            ],
-            'required' => [
-                'test2',
             ],
         ],
     ];

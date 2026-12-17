@@ -193,20 +193,20 @@ final class CompositionSoakTest extends TestCase
 
     /**
      * A random composition. Object schemas always say `type: object`, so the plain JSON Schema reading is
-     * the only one.
+     * the only one. Three deep by default; {@see FrameworkCompositionSoakTest} asks for deeper ones now and then.
      *
      * @return array<string, mixed>
      */
-    private static function composition(int $depth, bool $memberOfAnAllOf = false): array
+    private static function composition(int $depth, bool $memberOfAnAllOf = false, int $maxDepth = 3): array
     {
-        if ($depth >= 3 || ($depth > 0 && mt_rand(0, 2) === 0)) {
+        if ($depth >= $maxDepth || ($depth > 0 && mt_rand(0, 2) === 0)) {
             return self::leaf(closable: !$memberOfAnAllOf);
         }
         $keyword = ['allOf', 'anyOf', 'oneOf'][mt_rand(0, 2)];
         $members = [];
         $count = mt_rand(2, 3);
         for ($index = 0; $index < $count; $index++) {
-            $members[] = self::composition(depth: $depth + 1, memberOfAnAllOf: $keyword === 'allOf');
+            $members[] = self::composition(depth: $depth + 1, memberOfAnAllOf: $keyword === 'allOf', maxDepth: $maxDepth);
         }
         $schema = [$keyword => $members];
         if (mt_rand(0, 3) === 0) {

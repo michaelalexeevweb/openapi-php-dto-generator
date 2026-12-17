@@ -800,8 +800,8 @@ final class LaravelPropertyRules
         return match ($format) {
             'email', 'idn-email' => "'email'",
             'uuid' => "'uuid'",
-            // `uri` is the interpreter's: Laravel's `url` knows web schemes only, and refused `urn:…`.
-            'url' => "'url'",
+            // `uri` is the interpreter's: Laravel's `url` knows web schemes only, and refused `urn:…`. So is
+            // `url`, which reads as `uri` in every mode (5.3.5).
             'ipv4' => "'ipv4'",
             'ipv6' => "'ipv6'",
             'date' => "'date_format:Y-m-d'",

@@ -1,4 +1,4 @@
-# yii3 mode — 38 files, 6788 lines
+# yii3 mode — 38 files, 6805 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -3094,6 +3094,7 @@ use Yiisoft\Validator\ValidationContext;
 use stdClass;
 
 use function abs;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect;
 use function array_is_list;
@@ -3110,6 +3111,7 @@ use function bin2hex;
 use function count;
 use function ctype_digit;
 use function ctype_xdigit;
+use function defined;
 use function enum_exists;
 use function explode;
 use function filter_var;
@@ -3256,6 +3258,12 @@ trait OpenApiYii3Validation
             throw new OverflowException($path . ' exceeds maximum validation depth.');
         }
 
+        $recursiveRef = $schema['x-openapi-recurse'] ?? null;
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+            /** @var array<string, mixed> $resolved */
+            $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+            $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
+        }
         if ($schema === []) {
             return [];
         }
@@ -4996,8 +5004,9 @@ trait OpenApiYii3Validation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => $this->isValidOpenApiIdnEmail($value),
             'uuid' => $this->isValidOpenApiUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => $this->isValidOpenApiUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => $this->isValidOpenApiUri($value),
             'iri' => $this->isValidOpenApiIri($value),
             'uri-reference', 'iri-reference' => $this->isValidOpenApiUriReference($value),
             'uri-template' => $this->isValidOpenApiUriTemplate($value),
@@ -5332,6 +5341,14 @@ trait OpenApiYii3Validation
                 if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
+            }
+        }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
             }
         }
 

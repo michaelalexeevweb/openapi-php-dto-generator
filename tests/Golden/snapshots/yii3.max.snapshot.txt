@@ -1,4 +1,4 @@
-# yii3 mode — 106 files, 21410 lines
+# yii3 mode — 106 files, 21399 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -13751,8 +13751,9 @@ trait OpenApiWireValidation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => self::isValidOpenApiWireIdnEmail($value),
             'uuid' => self::isValidOpenApiWireUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => self::isValidOpenApiWireUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => self::isValidOpenApiWireUri($value),
             'iri' => self::isValidOpenApiWireIri($value),
             'uri-reference', 'iri-reference' => self::isValidOpenApiWireUriReference($value),
             'uri-template' => self::isValidOpenApiWireUriTemplate($value),
@@ -14400,6 +14401,7 @@ use stdClass;
 
 use function abs;
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect;
 use function array_is_list;
@@ -14416,6 +14418,7 @@ use function bin2hex;
 use function count;
 use function ctype_digit;
 use function ctype_xdigit;
+use function defined;
 use function enum_exists;
 use function explode;
 use function filter_var;
@@ -14562,6 +14565,12 @@ trait OpenApiYii3Validation
             throw new OverflowException($path . ' exceeds maximum validation depth.');
         }
 
+        $recursiveRef = $schema['x-openapi-recurse'] ?? null;
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+            /** @var array<string, mixed> $resolved */
+            $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+            $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
+        }
         if ($schema === []) {
             return [];
         }
@@ -16274,8 +16283,9 @@ trait OpenApiYii3Validation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => $this->isValidOpenApiIdnEmail($value),
             'uuid' => $this->isValidOpenApiUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => $this->isValidOpenApiUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => $this->isValidOpenApiUri($value),
             'iri' => $this->isValidOpenApiIri($value),
             'uri-reference', 'iri-reference' => $this->isValidOpenApiUriReference($value),
             'uri-template' => $this->isValidOpenApiUriTemplate($value),
@@ -16610,6 +16620,14 @@ trait OpenApiYii3Validation
                 if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
+            }
+        }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
             }
         }
 
@@ -19967,160 +19985,7 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                 'additionalProperties' => [
                     'oneOf' => [
                         [
-                            'type' => 'object',
-                            'required' => [
-                                'label',
-                                'children',
-                            ],
-                            'properties' => [
-                                'label' => [
-                                    'type' => 'string',
-                                    'minLength' => 1,
-                                    'x-php-around-dto' => true,
-                                ],
-                                'children' => [
-                                    'type' => 'object',
-                                    'additionalProperties' => [
-                                        'oneOf' => [
-                                            [
-                                                'type' => 'object',
-                                                'required' => [
-                                                    'label',
-                                                    'children',
-                                                ],
-                                                'properties' => [
-                                                    'label' => [
-                                                        'type' => 'string',
-                                                        'minLength' => 1,
-                                                        'x-php-around-dto' => true,
-                                                    ],
-                                                    'children' => [
-                                                        'type' => 'object',
-                                                        'additionalProperties' => [
-                                                            'oneOf' => [
-                                                                [
-                                                                    'type' => 'object',
-                                                                    'required' => [
-                                                                        'label',
-                                                                        'children',
-                                                                    ],
-                                                                    'properties' => [
-                                                                        'label' => [
-                                                                            'type' => 'string',
-                                                                            'minLength' => 1,
-                                                                            'x-php-around-dto' => true,
-                                                                        ],
-                                                                        'children' => [
-                                                                            'type' => 'object',
-                                                                            'additionalProperties' => [
-                                                                                'oneOf' => [
-                                                                                    [
-                                                                                        'type' => 'object',
-                                                                                        'required' => [
-                                                                                            'label',
-                                                                                            'children',
-                                                                                        ],
-                                                                                        'properties' => [
-                                                                                            'label' => [
-                                                                                                'type' => 'string',
-                                                                                                'minLength' => 1,
-                                                                                                'x-php-around-dto' => true,
-                                                                                            ],
-                                                                                            'children' => [
-                                                                                                'type' => 'object',
-                                                                                                'x-php-around-dto' => true,
-                                                                                            ],
-                                                                                        ],
-                                                                                        'x-php-around-dto' => true,
-                                                                                    ],
-                                                                                    [
-                                                                                        'type' => 'object',
-                                                                                        'additionalProperties' => [
-                                                                                            'type' => 'object',
-                                                                                            'required' => [
-                                                                                                'id',
-                                                                                                'name',
-                                                                                            ],
-                                                                                            'properties' => [
-                                                                                                'id' => [
-                                                                                                    'type' => 'integer',
-                                                                                                    'x-php-around-dto' => true,
-                                                                                                ],
-                                                                                                'name' => [
-                                                                                                    'type' => 'string',
-                                                                                                    'x-php-around-dto' => true,
-                                                                                                ],
-                                                                                            ],
-                                                                                            'x-php-around-dto' => true,
-                                                                                        ],
-                                                                                        'x-php-around-dto' => true,
-                                                                                    ],
-                                                                                ],
-                                                                                'x-php-around-dto' => true,
-                                                                            ],
-                                                                            'x-php-around-dto' => true,
-                                                                        ],
-                                                                    ],
-                                                                    'x-php-around-dto' => true,
-                                                                ],
-                                                                [
-                                                                    'type' => 'object',
-                                                                    'additionalProperties' => [
-                                                                        'type' => 'object',
-                                                                        'required' => [
-                                                                            'id',
-                                                                            'name',
-                                                                        ],
-                                                                        'properties' => [
-                                                                            'id' => [
-                                                                                'type' => 'integer',
-                                                                                'x-php-around-dto' => true,
-                                                                            ],
-                                                                            'name' => [
-                                                                                'type' => 'string',
-                                                                                'x-php-around-dto' => true,
-                                                                            ],
-                                                                        ],
-                                                                        'x-php-around-dto' => true,
-                                                                    ],
-                                                                    'x-php-around-dto' => true,
-                                                                ],
-                                                            ],
-                                                            'x-php-around-dto' => true,
-                                                        ],
-                                                        'x-php-around-dto' => true,
-                                                    ],
-                                                ],
-                                                'x-php-around-dto' => true,
-                                            ],
-                                            [
-                                                'type' => 'object',
-                                                'additionalProperties' => [
-                                                    'type' => 'object',
-                                                    'required' => [
-                                                        'id',
-                                                        'name',
-                                                    ],
-                                                    'properties' => [
-                                                        'id' => [
-                                                            'type' => 'integer',
-                                                            'x-php-around-dto' => true,
-                                                        ],
-                                                        'name' => [
-                                                            'type' => 'string',
-                                                            'x-php-around-dto' => true,
-                                                        ],
-                                                    ],
-                                                    'x-php-around-dto' => true,
-                                                ],
-                                                'x-php-around-dto' => true,
-                                            ],
-                                        ],
-                                        'x-php-around-dto' => true,
-                                    ],
-                                    'x-php-around-dto' => true,
-                                ],
-                            ],
+                            'x-openapi-recurse' => 'TreeNode',
                         ],
                         [
                             'type' => 'object',
@@ -20146,6 +20011,66 @@ final class TreeNode extends AbstractInput implements DataSetInterface, RulesPro
                     ],
                 ],
             ],
+        ],
+    ];
+
+    /**
+     * The schemas a `x-openapi-recurse` marker re-enters, keyed by the class they came from. A
+     * self-referential schema has no finite inline form, so it is written once and followed at runtime;
+     * `OPENAPI_MAX_VALIDATION_DEPTH` is what bounds the walk.
+     *
+     * @var array<string, mixed>
+     */
+    private const array OPENAPI_RECURSIVE_SCHEMAS = [
+        'TreeNode' => [
+            'type' => 'object',
+            'required' => [
+                'label',
+                'children',
+            ],
+            'properties' => [
+                'label' => [
+                    'type' => 'string',
+                    'minLength' => 1,
+                    'x-php-around-dto' => true,
+                ],
+                'children' => [
+                    'type' => 'object',
+                    'additionalProperties' => [
+                        'oneOf' => [
+                            [
+                                'x-openapi-recurse' => 'TreeNode',
+                                'x-php-around-dto' => true,
+                            ],
+                            [
+                                'type' => 'object',
+                                'additionalProperties' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'id',
+                                        'name',
+                                    ],
+                                    'properties' => [
+                                        'id' => [
+                                            'type' => 'integer',
+                                            'x-php-around-dto' => true,
+                                        ],
+                                        'name' => [
+                                            'type' => 'string',
+                                            'x-php-around-dto' => true,
+                                        ],
+                                    ],
+                                    'x-php-around-dto' => true,
+                                ],
+                                'x-php-around-dto' => true,
+                            ],
+                        ],
+                        'x-php-around-dto' => true,
+                    ],
+                    'x-php-around-dto' => true,
+                ],
+            ],
+            'x-php-around-dto' => true,
         ],
     ];
 
@@ -20433,6 +20358,10 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
             'chainAllOf' => [
                 'type' => 'array',
             ],
+            'tree' => [
+                'x-openapi-recurse' => 'TreeNode',
+                'x-php-around-dto' => true,
+            ],
             'listOfUnions' => [
                 'type' => 'array',
                 'items' => [
@@ -20572,6 +20501,66 @@ final class UnionUnderContainer extends AbstractInput implements DataSetInterfac
                     ],
                 ],
             ],
+        ],
+    ];
+
+    /**
+     * The schemas a `x-openapi-recurse` marker re-enters, keyed by the class they came from. A
+     * self-referential schema has no finite inline form, so it is written once and followed at runtime;
+     * `OPENAPI_MAX_VALIDATION_DEPTH` is what bounds the walk.
+     *
+     * @var array<string, mixed>
+     */
+    private const array OPENAPI_RECURSIVE_SCHEMAS = [
+        'TreeNode' => [
+            'type' => 'object',
+            'required' => [
+                'label',
+                'children',
+            ],
+            'properties' => [
+                'label' => [
+                    'type' => 'string',
+                    'minLength' => 1,
+                    'x-php-around-dto' => true,
+                ],
+                'children' => [
+                    'type' => 'object',
+                    'additionalProperties' => [
+                        'oneOf' => [
+                            [
+                                'x-openapi-recurse' => 'TreeNode',
+                                'x-php-around-dto' => true,
+                            ],
+                            [
+                                'type' => 'object',
+                                'additionalProperties' => [
+                                    'type' => 'object',
+                                    'required' => [
+                                        'id',
+                                        'name',
+                                    ],
+                                    'properties' => [
+                                        'id' => [
+                                            'type' => 'integer',
+                                            'x-php-around-dto' => true,
+                                        ],
+                                        'name' => [
+                                            'type' => 'string',
+                                            'x-php-around-dto' => true,
+                                        ],
+                                    ],
+                                    'x-php-around-dto' => true,
+                                ],
+                                'x-php-around-dto' => true,
+                            ],
+                        ],
+                        'x-php-around-dto' => true,
+                    ],
+                    'x-php-around-dto' => true,
+                ],
+            ],
+            'x-php-around-dto' => true,
         ],
     ];
 

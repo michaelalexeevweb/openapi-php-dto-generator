@@ -166,11 +166,24 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     private array ${{ receivedUndeclared.property }} = [];
 
 {% endif %}
+{% if unreadQueryValues|default(null) is not null %}
+    /**
+     * The text of an optional query boolean that reads as no boolean (`?flag=x`), by wire name: the payload
+     * view shows it to the check, which refuses it at the field. Never written out.
+     *
+     * @var array<string, string>
+     */
+    #[\Symfony\Component\Serializer\Attribute\Ignore]
+    private array ${{ unreadQueryValues }} = [];
+
+{% endif %}
 {% set temporalDefaults = optionalParams|filter(param => param.temporalDefault is not null) %}
 {# An optional query list is a constructor parameter as well: the serializer reads a setter by the
    property's type, a list, and would refuse the `?ids=1,22` its style sends. #}
 {% set optionalQueryLists = optionalParams|filter(param => param.queryList) %}
-{% set constructorParams = requiredParams|merge(optionalQueryLists) %}
+{# So is an optional query boolean, as the URL's text: see `resolveSymfonyParam()`. #}
+{% set optionalQueryBools = optionalParams|filter(param => param.queryBoolText) %}
+{% set constructorParams = requiredParams|merge(optionalQueryLists)|merge(optionalQueryBools) %}
 {% if constructorParams is empty %}
     public function __construct()
     {
@@ -194,6 +207,9 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% for param in optionalQueryLists %}
         {{ param.constructorType }} ${{ param.name }} = null,
 {% endfor %}
+{% for param in optionalQueryBools %}
+        {{ param.constructorType }} ${{ param.name }} = null,
+{% endfor %}
     ) {
 {% for param in requiredParams %}
         $this->{{ param.name }} = {{ param.constructorValue|raw }};
@@ -202,6 +218,17 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         if (${{ param.name }} !== null) {
             $this->{{ param.name }} = {{ param.constructorValue|raw }};
             $this->{{ param.providedFlag }} = true;
+        }
+{% endfor %}
+{% for param in optionalQueryBools %}
+        // `?{{ queryBoolTextNames[param.name] }}=` is the parameter not sent.
+        if (${{ param.name }} !== null && ${{ param.name }} !== '') {
+            if (self::readOpenApiQueryBool(${{ param.name }}) === null) {
+                $this->{{ unreadQueryValues }}['{{ queryBoolTextNames[param.name]|php_string }}'] = ${{ param.name }};
+            } else {
+                $this->{{ param.name }} = (bool)self::readOpenApiQueryBool(${{ param.name }});
+                $this->{{ param.providedFlag }} = true;
+            }
         }
 {% endfor %}
 {% for param in temporalDefaults %}

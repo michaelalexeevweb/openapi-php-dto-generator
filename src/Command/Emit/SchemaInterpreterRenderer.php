@@ -104,7 +104,7 @@ final class SchemaInterpreterRenderer
      * @var array<int, string>
      */
     private const array OPENAPI_STRING_FORMATS = [
-        'date', 'date-time', 'datetime', 'time', 'email', 'idn-email', 'uuid', 'uri', 'iri', 'uri-reference',
+        'date', 'date-time', 'datetime', 'time', 'email', 'idn-email', 'uuid', 'uri', 'url', 'iri', 'uri-reference',
         'iri-reference', 'uri-template', 'duration', 'json-pointer', 'relative-json-pointer', 'regex', 'hostname',
         'idn-hostname', 'ipv4', 'ipv6', 'byte',
     ];
@@ -161,7 +161,9 @@ final class SchemaInterpreterRenderer
         $constraintsLiteral = $this->renderPhpArrayLiteral($this->expandBooleanSubschemasForInterpreter($constraints), 1);
 
         $recursiveSchemaConsts = '';
-        if ($recursiveSchemas !== []) {
+        // Declared wherever a marker points into it, even with every fold it names empty: the walk reads the
+        // constant before it finds the key missing, and a class without one failed with "Undefined constant".
+        if ($recursiveSchemas !== [] || self::holdsKey(node: $constraints, key: 'x-openapi-recurse')) {
             $recursiveLiteral = $this->renderPhpArrayLiteral($recursiveSchemas, 1);
             $recursiveSchemaConsts = <<<PHP
 
@@ -906,7 +908,7 @@ PHP;
             ? <<<'PHP'
 
         $recursiveRef = $schema['x-openapi-recurse'] ?? null;
-        if (is_string($recursiveRef) && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
             /** @var array<string, mixed> $resolved */
             $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
             $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
@@ -3101,10 +3103,23 @@ PHP
                 }
             }
         }
-
+%s
         return %s;
     }
-PHP, $rawObjectArm, $this->walkReadsWireSchemas()
+PHP, $rawObjectArm, $resolvesRecursiveRefs
+                // A branch that is a recursive marker evaluated what its fold evaluates (5.3.5).
+                ? <<<'PHP'
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
+            }
+        }
+
+PHP
+                : '', $this->walkReadsWireSchemas()
                 // A branch naming a class's wire schema evaluated what that schema evaluates.
                 ? 'array_map(self::openApiWithWireSchemaOf(...), $branches)'
                 : '$branches');
@@ -3798,6 +3813,27 @@ PHP;
     }
 
     /**
+     * A recursive fold as the interpreter reads it (5.3.5): filtered as a schema inside an applicator, and
+     * marked whole as written around a nested DTO. The fold is re-entered wherever its class's reference
+     * stood — over the decoded array below a container, and over a built DTO under a union, which only
+     * the marked schema judges by its payload view instead of skipping it. Over an array the mark is moot.
+     *
+     * @param array<string, mixed> $fold
+     * @return array<string, mixed>
+     */
+    public function interpreterRecursiveFold(array $fold): array
+    {
+        $filtered = $this->filterInterpreterConstraints(
+            constraints: $fold,
+            allowScalarKeywords: true,
+            belowContainer: true,
+            insideApplicator: true,
+        );
+
+        return $filtered === [] ? [] : $this->markedAroundANestedDto(schema: $filtered, evenTypeAlone: true);
+    }
+
+    /**
      * Keeps only the Symfony-mode keywords that need the callback path. Supported scalar / count /
      * regex constraints are intentionally removed here so the callback does not duplicate
      * attribute-based violations.
@@ -4177,6 +4213,7 @@ PHP;
                     $filtered[$key] = $value;
                     break;
                 case 'x-php-instanceof':
+                case 'x-openapi-recurse':
                 case 'x-php-raw-object':
                 case 'x-php-checked-by-class':
                 case ConstraintExtractor::NULL_IS_TYPED:
@@ -4374,5 +4411,23 @@ PHP;
     public function openApiInterpreterChecksFormat(string $format): bool
     {
         return in_array($format, self::OPENAPI_NUMERIC_FORMATS, true) || in_array($format, self::OPENAPI_STRING_FORMATS, true);
+    }
+
+    /** Whether `$key` is a key anywhere in `$node`. */
+    private static function holdsKey(mixed $node, string $key): bool
+    {
+        if (!is_array($node)) {
+            return false;
+        }
+        if (array_key_exists($key, $node)) {
+            return true;
+        }
+        foreach ($node as $value) {
+            if (self::holdsKey(node: $value, key: $key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

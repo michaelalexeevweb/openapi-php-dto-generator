@@ -38,6 +38,17 @@ final class ConstraintExtractor
      * Keywords that assert nothing. A subschema made only of these (or of nothing, `{}`) is the
      * always-true schema — which is not the same thing as a subschema the validator cannot read.
      */
+    /** The mark of a reference an unrolling bound left as written, see `unjudgedReferenceType()`. */
+    public const string UNJUDGED_REFERENCE = 'x-php-unjudged-ref';
+
+    /**
+     * Marks a node that judges LESS than its schema says: a union dropped for a branch no check can read.
+     * Harmless where a looser check only lets more through, it inverts under `not`, `if` and a `oneOf`
+     * branch — a branch matching more makes `oneOf` count two — so those drop it in turn (5.3.5). Taken off
+     * before an extraction is handed out.
+     */
+    private const string LOOSENED = 'x-php-loosened';
+
     private const array ANNOTATION_ONLY_KEYWORDS = [
         'title',
         'description',
@@ -63,6 +74,23 @@ final class ConstraintExtractor
      * @var array<string, true>
      */
     private array $spelledOutUnionRefs = [];
+
+    /**
+     * How many union branches naming a class one constraint extraction may spell out (5.3.5). Each is spelled
+     * out as the class it names, whose own branches are spelled out in turn: a guard per reference stops a
+     * cycle, not the branching — a schema naming its own class in six branches took laravel minutes and
+     * gigabytes. Past this many, a branch is left unjudgeable, as the one a cycle reaches is.
+     */
+    private const int SPELLED_OUT_BRANCHES_PER_EXTRACTION = 16;
+
+    /**
+     * The schema of each self-referential class a `x-openapi-recurse` marker points back into, by class
+     * (5.3.5, yii3): extracted once per run, see `recursiveReferenceMarker()`. `[]` while
+     * the fold is being built, so the marker the fold meets inside itself finds its key.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $recursiveFolds = [];
 
     /** The run's mode, see `useModeEmitter()`. */
     private ?ModeEmitter $modeEmitter = null;
@@ -154,13 +182,92 @@ final class ConstraintExtractor
         // exhausted memory before it finished generating. The walk below is recursive on its own, so
         // one pass reaches everything a hundred passes would.
         $outermost = $this->run->constraintExtractionDepth === 0;
+        if ($this->run->extractionsUnderway === 0) {
+            $this->run->spelledOutBranches = 0;
+            $this->nested->beginExtraction();
+        }
         $this->run->constraintExtractionDepth++;
+        $this->run->extractionsUnderway++;
 
         try {
-            return $this->extractValidationConstraintsFrom(propertySchema: $propertySchema, mayInline: $outermost, unmaterializedProperties: $unmaterializedProperties);
+            $extracted = $this->extractValidationConstraintsFrom(propertySchema: $propertySchema, mayInline: $outermost, unmaterializedProperties: $unmaterializedProperties);
         } finally {
             $this->run->constraintExtractionDepth--;
+            $this->run->extractionsUnderway--;
         }
+
+        // Only `nullable` judges nothing either: the reference beside it still has its type to give.
+        if (
+            !$outermost
+            && array_diff_key($extracted, ['nullable' => true, self::UNJUDGED_REFERENCE => true]) === []
+            && is_string($propertySchema['$ref'] ?? null)
+            && (array_key_exists(self::UNJUDGED_REFERENCE, $propertySchema) || $this->nested->refReachesItself($propertySchema['$ref']))
+        ) {
+            return [...$this->unjudgedReference($propertySchema), ...array_diff_key($extracted, [self::UNJUDGED_REFERENCE => true])];
+        }
+
+        return $outermost ? self::withoutLoosening($extracted) : $extracted;
+    }
+
+    /**
+     * Whether the node, or an applicator subschema of it in place, lost a check: what `unevaluated*`
+     * counts as evaluated is then short.
+     *
+     * @param array<array-key, mixed> $node
+     */
+    private static function applicatorsLoosened(array $node): bool
+    {
+        if (array_key_exists(self::LOOSENED, $node)) {
+            return true;
+        }
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            foreach (is_array($node[$keyword] ?? null) ? $node[$keyword] : [] as $branch) {
+                if (is_array($branch) && self::applicatorsLoosened($branch)) {
+                    return true;
+                }
+            }
+        }
+        foreach (['if', 'then', 'else'] as $keyword) {
+            if (is_array($node[$keyword] ?? null) && self::applicatorsLoosened($node[$keyword])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function holdsLoosening(mixed $node): bool
+    {
+        if (!is_array($node)) {
+            return false;
+        }
+        if (array_key_exists(self::LOOSENED, $node)) {
+            return true;
+        }
+        foreach ($node as $child) {
+            if (self::holdsLoosening($child)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<array-key, mixed> $node
+     * @return array<array-key, mixed>
+     */
+    private static function withoutLoosening(array $node): array
+    {
+        $result = [];
+        foreach ($node as $key => $child) {
+            if ($key === self::LOOSENED) {
+                continue;
+            }
+            $result[$key] = is_array($child) ? self::withoutLoosening($child) : $child;
+        }
+
+        return $result;
     }
 
     /**
@@ -461,6 +568,9 @@ final class ConstraintExtractor
             'contentEncoding',
             'contentMediaType',
             'contentSchema',
+            // A marker of `recursiveReferenceMarker()`: what it points to is re-entered, and stays so when
+            // the extraction runs again over its own output.
+            'x-openapi-recurse',
         ];
 
         // NOTE: property-level enums are usually materialized to PHP backed enums and therefore
@@ -600,6 +710,11 @@ final class ConstraintExtractor
                     $hasUnvalidatableBranch = true;
                     break;
                 }
+                // A `oneOf` branch judged loosely matches more than its schema does, and the count with it.
+                if ($unionKey === 'oneOf' && self::holdsLoosening($extracted)) {
+                    $hasUnvalidatableBranch = true;
+                    break;
+                }
                 $inlinedMember = $variant['x-php-inlined-member'] ?? null;
                 if ($branchRef !== null || is_string($inlinedMember)) {
                     $branchMembers[count($branchConstraints)] = $branchRef !== null ? $this->registry->schemaRefToClassName($branchRef, $this->run->constraintSourceFile ?? $this->run->rootSpecFile) : $inlinedMember;
@@ -622,6 +737,9 @@ final class ConstraintExtractor
                 $branchConstraints[] = $extracted;
             }
 
+            if ($hasUnvalidatableBranch) {
+                $constraints[self::LOOSENED] = true;
+            }
             if (!$hasUnvalidatableBranch && $branchConstraints !== []) {
                 // `nullable: true` NEXT TO a union says the same thing as spelling a `{type: null}`
                 // variant inside it, and only the spelled form reached the emitted interpreter. So a
@@ -763,7 +881,10 @@ final class ConstraintExtractor
         } elseif (is_array($not)) {
             // The members stay, as under `if` / `then` / `else`: no PHP enum holds a value a `not` judges (5.3.4).
             $extractedNot = $this->withItemEnumMembers($this->extractValidationConstraints($not), $not);
-            if ($extractedNot !== []) {
+            // …and so does a `not` over what extracted to nothing, dropped below.
+            if (self::holdsLoosening($extractedNot) || $extractedNot === []) {
+                $constraints[self::LOOSENED] = true;
+            } else {
                 $constraints['not'] = $extractedNot;
             }
         }
@@ -776,6 +897,15 @@ final class ConstraintExtractor
             constraints: $constraints,
             propertiesBesideReference: $this->hasReferenceBranch($propertySchema),
         );
+        // An `if` judged loosely applies `then` where the schema does not: the conditional goes.
+        if (self::holdsLoosening($constraints['if'] ?? null)) {
+            $constraints = [...array_diff_key($constraints, ['if' => true, 'then' => true, 'else' => true]), self::LOOSENED => true];
+        }
+        // `unevaluated*` reads what the applicators beside it evaluated: one dropped there evaluated
+        // nothing, and the keys it would have taken were refused as unevaluated.
+        if (self::applicatorsLoosened($constraints)) {
+            $constraints = array_diff_key($constraints, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+        }
 
         if (($propertySchema['readOnly'] ?? false) === true) {
             $constraints['readOnly'] = true;
@@ -877,10 +1007,13 @@ final class ConstraintExtractor
             $spelled = is_string($fragmentRef) && array_key_exists($fragmentRef, $this->run->refsBeingSpelledOut)
                 ? $fragment
                 : $this->nested->inlineNestedContainerValidation(schema: $fragment, belowMaterialization: true);
-            if (array_key_exists('$ref', $spelled)) {
+            // A class that reaches itself is its fold where the mode folds (5.3.5): returned unjudgeable, the
+            // branch took the union with it, and `allOf: [{$ref: Tree}, {required: [v]}]` checked nothing.
+            $marked = array_key_exists('$ref', $spelled) ? $this->unjudgedReference($spelled) : $spelled;
+            if (array_key_exists('$ref', $spelled) && !is_string($marked['x-openapi-recurse'] ?? null)) {
                 return null;
             }
-            $fragments[] = $spelled;
+            $fragments[] = $marked;
         }
         $branch['allOf'] = $fragments;
 
@@ -1148,9 +1281,10 @@ final class ConstraintExtractor
      */
     private function spellingOutReference(string $ref, callable $spellOut, mixed $onCycle): mixed
     {
-        if (array_key_exists($ref, $this->run->refsBeingSpelledOut)) {
+        if (array_key_exists($ref, $this->run->refsBeingSpelledOut) || $this->run->spelledOutBranches >= self::SPELLED_OUT_BRANCHES_PER_EXTRACTION) {
             return $onCycle;
         }
+        $this->run->spelledOutBranches++;
         $before = $this->run->refsBeingSpelledOut;
         $this->run->refsBeingSpelledOut[$ref] = true;
 
@@ -1170,6 +1304,12 @@ final class ConstraintExtractor
     {
         $inlinedTarget = $this->nested->inlineNestedContainerValidation(schema: ['$ref' => $ref], belowMaterialization: true);
         $target = array_key_exists('$ref', $inlinedTarget) ? [] : $this->extractValidationConstraints(propertySchema: $inlinedTarget);
+        // A class that reaches itself, cut short, is the type it declares (5.3.5): extracted to nothing, the
+        // branch took the union with it, and the deserializer, told nothing of the `{type: object}` beside it,
+        // built the class and refused the payload that member did not fit.
+        if ($target === [] && $this->nested->refReachesItself($ref)) {
+            $target = $this->unjudgedReferenceType(['$ref' => $ref]);
+        }
         if ($target === []) {
             return $beside;
         }
@@ -1246,9 +1386,11 @@ final class ConstraintExtractor
      */
     private function unionRefTargetChecks(string $ref): array
     {
-        if (array_key_exists($ref, $this->spelledOutUnionRefs)) {
-            return [];
+        // A branch a cycle or the bound stops keeps the type its target declares.
+        if (array_key_exists($ref, $this->spelledOutUnionRefs) || $this->run->spelledOutBranches >= self::SPELLED_OUT_BRANCHES_PER_EXTRACTION) {
+            return $this->unjudgedReference(['$ref' => $ref, self::UNJUDGED_REFERENCE => true]);
         }
+        $this->run->spelledOutBranches++;
         $spelledOutBefore = $this->spelledOutUnionRefs;
         $this->spelledOutUnionRefs[$ref] = true;
         try {
@@ -1269,6 +1411,12 @@ final class ConstraintExtractor
                 return $modeChecks;
             }
             if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+                // A class that reaches itself is its fold, re-entered: spelled out again at every branch that
+                // names it, a schema of six such branches came to 150 MB (5.3.5).
+                $marker = $this->nested->refReachesItself($ref) ? $this->recursiveReferenceMarker($ref) : [];
+                if ($marker !== []) {
+                    return $marker;
+                }
                 $inlined = $this->nested->inlineNestedContainerValidation(schema: ['$ref' => $ref], belowMaterialization: true);
 
                 return array_key_exists('$ref', $inlined) ? [] : $this->extractValidationConstraints($inlined);
@@ -1510,6 +1658,7 @@ final class ConstraintExtractor
             if (
                 !is_string($keyword)
                 || (!in_array($keyword, self::ANNOTATION_ONLY_KEYWORDS, true) && !str_starts_with($keyword, 'x-'))
+                || $keyword === 'x-openapi-recurse'
             ) {
                 return false;
             }
@@ -1767,5 +1916,157 @@ final class ConstraintExtractor
     private function modeEmitter(): ModeEmitter
     {
         return $this->modeEmitter ?? throw new LogicException('The run has no mode emitter yet.');
+    }
+
+    /**
+     * A reference nothing else judges, judged by what its target says: in yii3 the whole target,
+     * re-entered through a `x-openapi-recurse` marker; elsewhere the type it declares.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function unjudgedReference(array $schema): array
+    {
+        $type = $this->unjudgedReferenceType($schema);
+        $ref = $schema['$ref'] ?? null;
+        // yii3 alone: its fold is marked to judge a built DTO by its payload view as well as the decoded array
+        // (`SchemaInterpreterRenderer::interpreterRecursiveFold()`). Symfony hydrates more than it marks.
+        // A target that declares no `type` — a union component — is folded all the same.
+        // The type alone judges less than the class does (`LOOSENED`). Not in the Laravel modes: they pick the
+        // member of a union of classes to build by these checks, and the type is what tells the members apart.
+        // Nor in runtime, whose body the wire schema judges whole: its checks only pick what to build.
+        $picksByChecks = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA, GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME], true);
+        $typeAlone = $type === [] || $picksByChecks ? $type : [...$type, self::LOOSENED => true];
+        // The Laravel modes point at their own folds while they collect them.
+        $marked = is_string($ref) ? $this->nested->recursionMarked(ref: $ref, schema: array_diff_key($schema, [self::UNJUDGED_REFERENCE => true])) : null;
+        if ($marked !== null) {
+            return $marked;
+        }
+        if (!is_string($ref) || $this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+            return $typeAlone;
+        }
+        $marker = $this->recursiveReferenceMarker($ref);
+        $admitsNull = ($schema['nullable'] ?? false) === true || ($type['nullable'] ?? false) === true;
+
+        return $marker === [] ? $typeAlone : [...$marker, ...($admitsNull ? ['nullable' => true] : [])];
+    }
+
+    /**
+     * `x-openapi-recurse` naming the class a self-referential `$ref` names, its schema folded once for the
+     * interpreter to re-enter (5.3.5). Unrolled to a fixed depth instead, the reference past it judged
+     * nothing, and a `oneOf` holding it matched one branch too many — or, if the unrolling never stopped,
+     * the class came to hundreds of megabytes.
+     *
+     * The fold is the class read as a root nothing materializes: every value in it is the decoded array.
+     *
+     * @return array<string, mixed>
+     */
+    private function recursiveReferenceMarker(string $ref): array
+    {
+        $className = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        if (!array_key_exists($className, $this->run->dtoSchemas)) {
+            return [];
+        }
+        if (!array_key_exists($className, $this->recursiveFolds)) {
+            $this->recursiveFolds[$className] = [];
+            $rootUnmaterializedBefore = $this->run->constraintRootUnmaterialized;
+            $extractionDepthBefore = $this->run->constraintExtractionDepth;
+            $refsBeingSpelledOutBefore = $this->run->refsBeingSpelledOut;
+            $spelledOutUnionRefsBefore = $this->spelledOutUnionRefs;
+            $this->run->constraintRootUnmaterialized = true;
+            $this->run->constraintExtractionDepth = 0;
+            $this->run->refsBeingSpelledOut = [];
+            $this->spelledOutUnionRefs = [];
+            try {
+                $fold = $this->shapes->withConstraintSourceOf(
+                    className: $className,
+                    // The class's own schema, not the reference: the reference is the marker itself.
+                    extraction: fn(): array => $this->extractValidationConstraints($this->run->dtoSchemas[$className]),
+                );
+            } finally {
+                $this->run->constraintRootUnmaterialized = $rootUnmaterializedBefore;
+                $this->run->constraintExtractionDepth = $extractionDepthBefore;
+                $this->run->refsBeingSpelledOut = $refsBeingSpelledOutBefore;
+                $this->spelledOutUnionRefs = $spelledOutUnionRefsBefore;
+            }
+            $this->recursiveFolds[$className] = $fold;
+        }
+
+        return ['x-openapi-recurse' => $className];
+    }
+
+    /**
+     * The folds `x-openapi-recurse` markers in `$constraints` point to, and those their folds point to in turn.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
+     */
+    public function recursiveFoldsReachedFrom(array $constraints): array
+    {
+        $reached = [];
+        $pending = self::recursiveMarkersIn($constraints);
+        while ($pending !== []) {
+            $className = array_pop($pending);
+            $fold = $this->recursiveFolds[$className] ?? [];
+            if (array_key_exists($className, $reached) || $fold === []) {
+                continue;
+            }
+            $reached[$className] = $fold;
+            $pending = [...$pending, ...self::recursiveMarkersIn($fold)];
+        }
+        ksort($reached);
+
+        return $reached;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function recursiveMarkersIn(mixed $node): array
+    {
+        if (!is_array($node)) {
+            return [];
+        }
+        $markers = is_string($node['x-openapi-recurse'] ?? null) ? [$node['x-openapi-recurse']] : [];
+        foreach ($node as $value) {
+            if (is_array($value)) {
+                $markers = [...$markers, ...self::recursiveMarkersIn($value)];
+            }
+        }
+
+        return $markers;
+    }
+
+    /**
+     * What is still known of a reference nothing else judges: the `type` its target declares (5.3.5).
+     *
+     * A reference the extraction leaves unjudged — one a cycle reaches, one past an unrolling bound —
+     * extracted to nothing, and nothing matches everything: `x: {anyOf: [{$ref: Probe}, {type: null}]}`
+     * inside `Probe` let `x: -1` through, and a `oneOf` holding it saw one branch too many match. Every
+     * value the target admits has the type it declares, so the type alone never refuses a valid one.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function unjudgedReferenceType(array $schema): array
+    {
+        $ref = $schema['$ref'] ?? null;
+        if (!is_string($ref) || array_diff(array_keys($schema), ['$ref', 'nullable', 'x-opg-nullable', self::UNJUDGED_REFERENCE, ...self::ANNOTATION_ONLY_KEYWORDS]) !== []) {
+            return [];
+        }
+        $definition = $this->registry->localComponentDefinition($ref);
+        $type = is_array($definition) ? $definition['type'] ?? null : null;
+        $types = is_string($type) ? [$type] : (is_array($type) ? array_values(array_filter($type, is_string(...))) : []);
+        if ($types === []) {
+            return [];
+        }
+        // The null the target admits is the `nullable` the extraction carries, as it does for an inlined one.
+        $admitsNull = in_array('null', $types, true) || $this->schemaClassifier->componentAdmitsNull($definition ?? []);
+        $types = array_values(array_filter($types, static fn(string $one): bool => $one !== 'null'));
+        if ($types === []) {
+            return [];
+        }
+
+        return ['type' => count($types) === 1 ? $types[0] : $types, ...($admitsNull ? ['nullable' => true] : [])];
     }
 }

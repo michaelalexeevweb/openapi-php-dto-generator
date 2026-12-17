@@ -481,12 +481,30 @@ final class SymfonyEmitter implements ModeEmitter
             constraints: $validationConstraints,
             coveredByAttributes: $coveredByAttributes,
         );
+        // An optional query boolean whose text reads as none (`?flag=x`) is kept as it came, and its
+        // `type` refuses it at the field: the property itself holds a boolean only.
+        $queryBoolTextNames = [];
+        foreach ($params as $param) {
+            if (!$param['queryBoolText']) {
+                continue;
+            }
+            $openApiName = $param['serializedName'] ?? $param['name'];
+            $queryBoolTextNames[$param['name']] = $openApiName;
+            $existing = is_array($validationConstraints['properties'][$openApiName] ?? null)
+                ? $validationConstraints['properties'][$openApiName]
+                : [];
+            $validationConstraints['properties'][$openApiName] = ['type' => 'boolean'] + $existing;
+        }
         if (self::constraintsAreInert($validationConstraints)) {
             $validationConstraints = [];
         }
 
         $receivedUndeclared = $this->symfonyReceivedUndeclaredSetters(className: $className, params: $params);
         $receivedUndeclaredKeysProperty = $receivedUndeclared['property'] ?? null;
+        $unreadQueryValuesProperty = $queryBoolTextNames === []
+            ? null
+            : $this->symfonyUnreadQueryValuesProperty(params: $params, receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty);
+        $payloadExtras = array_values(array_filter([$receivedUndeclaredKeysProperty, $unreadQueryValuesProperty], static fn(?string $extra): bool => $extra !== null));
         // The entry Symfony calls, `validateOpenApiConstraints()`, is in the validation trait with the rest.
         $validationParts = [
             'consts' => $this->interpreter->renderInterpreterConstants(constraints: $validationConstraints),
@@ -501,10 +519,10 @@ final class SymfonyEmitter implements ModeEmitter
         // A class without properties needs it too when the interpreter judges it (`{}` against a closed
         // or a `$ref`'d schema): the entry reads it.
         $payloadConstant = '';
-        if ($params !== [] || $validationParts['consts'] !== '' || $receivedUndeclaredKeysProperty !== null) {
+        if ($params !== [] || $validationParts['consts'] !== '' || $payloadExtras !== []) {
             $payloadConstant = $this->renderSymfonyPayloadConstant($params);
-            if ($receivedUndeclaredKeysProperty !== null) {
-                $validationParts['methods'] = $this->renderSymfonyReceivedUndeclaredPayloadMethod($receivedUndeclaredKeysProperty);
+            if ($payloadExtras !== []) {
+                $validationParts['methods'] = $this->renderSymfonyReceivedUndeclaredPayloadMethod($payloadExtras);
             }
         }
         $cascade = $this->renderSymfonyScalarUnionCascade($properties);
@@ -609,6 +627,8 @@ final class SymfonyEmitter implements ModeEmitter
             'validationMethodsBlock' => $validationParts['methods'],
             'serializationGroups' => $needsGroups,
             'receivedUndeclared' => $receivedUndeclared,
+            'unreadQueryValues' => $unreadQueryValuesProperty,
+            'queryBoolTextNames' => $queryBoolTextNames,
         ]);
     }
 
@@ -1120,6 +1140,19 @@ PHP;
     }
 
     /**
+     * An optional query boolean's text, read as runtime reads it: `1`, `true`, `yes`, `on` and `0`, `false`,
+     * `no`, `off`, in any case. Null for any other text, which the DTO keeps for validation to refuse.
+     */
+    private static function readOpenApiQueryBool(string $value): ?bool
+    {
+        return match (strtolower($value)) {
+            '1', 'true', 'yes', 'on' => true,
+            '0', 'false', 'no', 'off' => false,
+            default => null,
+        };
+    }
+
+    /**
      * A query list in either form the URL carries it: PHP's `ids[]=1&ids[]=22` arrives as a list, the
      * spec's own `ids=1,22` as one string, split here on the delimiter the parameter's `style` names.
      * A parameter without one sends an item per key, so a lone string is a list of one. An empty value
@@ -1219,10 +1252,15 @@ PHP;
      * A class that keeps the keys it received and does not declare — the names a schema using the class
      * requires (`hood: {allOf: [$ref Hood], required: [fin]}`) — puts them in its payload view after its
      * own properties: the trait's view, overridden. Without them the enclosing class's callback reads
-     * Hood's view, finds no `fin` and refuses the payload that sent it.
+     * Hood's view, finds no `fin` and refuses the payload that sent it. So does a query class with an
+     * optional boolean whose text read as none (`?flag=x`): the text, for its `type` to refuse.
+     *
+     * @param list<string> $extraProperties the `#[Ignore]` arrays, by OpenAPI name, laid over the view
      */
-    private function renderSymfonyReceivedUndeclaredPayloadMethod(string $receivedUndeclaredKeysProperty): string
+    private function renderSymfonyReceivedUndeclaredPayloadMethod(array $extraProperties): string
     {
+        $extras = implode(', ', array_map(static fn(string $property): string => '$this->' . $property, $extraProperties));
+
         return <<<PHP
     /**
      * @internal what the generated validation reads, under the schema's names; output goes through the serializer
@@ -1231,10 +1269,30 @@ PHP;
      */
     public function toOpenApiValidationPayload(): array
     {
-        // Then the keys a schema using this class requires and none of its properties declares, as received.
-        return array_replace(\$this->openApiDeclaredPayload(), \$this->{$receivedUndeclaredKeysProperty});
+        // Then what the class keeps beside its properties, as received.
+        return array_replace(\$this->openApiDeclaredPayload(), {$extras});
     }
 PHP;
+    }
+
+    /**
+     * The `#[Ignore]` array an optional query boolean's unreadable text waits in for the callback: a name
+     * no property, presence flag or kept-keys array of the class takes.
+     *
+     * @param list<array{name: string, providedFlag: string}> $params
+     */
+    private function symfonyUnreadQueryValuesProperty(array $params, ?string $receivedUndeclaredKeysProperty): string
+    {
+        $taken = [];
+        foreach ($params as $param) {
+            $taken[strtolower($param['name'])] = true;
+            $taken[strtolower($param['providedFlag'])] = true;
+        }
+        if ($receivedUndeclaredKeysProperty !== null) {
+            $taken[strtolower($receivedUndeclaredKeysProperty)] = true;
+        }
+
+        return $this->symfonyFreeAttributeName(candidate: 'unreadQueryValues', taken: $taken);
     }
 
     /**
@@ -1563,6 +1621,7 @@ PHP;
      *     constructorDocType: ?string,
      *     queryReader: ?string,
      *     queryList: bool,
+     *     queryBoolText: bool,
      *     enumReader: ?string,
      *     inputDocType: ?string,
      *     assignedValue: string,
@@ -1743,6 +1802,19 @@ PHP;
             // The serializer reads the docblock first: a `?bool` there read `?flag=x` as null, then false.
             $constructorDocType = $inputDocType === null ? null : (string)preg_replace('/^\?/', '', $inputDocType);
         }
+        // An optional query boolean is a constructor parameter of `?string`, read by the DTO itself (5.3.5).
+        // The serializer reads a boolean by the Symfony version it is: 7.4.6 refused `?flag=` as "must be
+        // bool", a later 7.4 reads `?flag=` as false and, through a nullable type, `?flag=x` as not sent.
+        // A string parameter takes the URL's text as it came in every version, and the DTO answers: the
+        // empty text is a parameter not sent, the words runtime reads are the boolean, and anything else
+        // is kept for its callback to refuse at the field.
+        $queryBoolText = !$required
+            && ltrim($phpType, '?') === 'bool'
+            && DtoParts::emptyQueryValueIsNotSent($property);
+        if ($queryBoolText) {
+            $constructorType = '?string';
+            $constructorDocType = null;
+        }
         $constructorValue = $assignedValue;
         if ($queryList !== null) {
             $constructorType = $required ? 'array|string' : 'array|string|null';
@@ -1794,6 +1866,7 @@ PHP;
             'constructorDocType' => $constructorDocType,
             'queryReader' => $queryReader,
             'queryList' => $queryList !== null,
+            'queryBoolText' => $queryBoolText,
             'enumReader' => $queryList['enumReader'] ?? null,
             'inputDocType' => $inputDocType,
             'assignedValue' => $assignedValue,

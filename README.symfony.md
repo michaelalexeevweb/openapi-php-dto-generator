@@ -133,7 +133,7 @@ Optional fields remain optional: they are populated through setters.
 | `pattern` | `#[Assert\Regex]` |
 | `minItems` / `maxItems`, `minProperties` / `maxProperties` | `#[Assert\Count]` |
 | `enum` | generated PHP backed enum when representable; inline Choice for non-nullable string/bool members; callback for numeric, structural and nullable enums |
-| `format: url` | `#[Assert\Url]` |
+| `format: url` | read as `format: uri` (no JSON Schema format, but a spec that writes it means one): the callback, in every mode alike since 5.3.5 — `#[Assert\Url]` before, on a property only |
 | `format: int32` / `uint32` | `#[Assert\Range]` (bounds) |
 | `format: date` / `date-time` | `DateTimeImmutable` property and getter; written as the schema says through a `#[Context]` callback (see [dates](#dates-are-formatted-by-the-dto-not-the-normalizer)) |
 | `items` / `additionalProperties` with `format: date` / `date-time` | `array<DateTimeImmutable>`; written per item the same way (see [dates](#dates-are-formatted-by-the-dto-not-the-normalizer)) |
@@ -434,6 +434,10 @@ member of a union that is one) has the method; a nested class, a response, a for
 class carry `OPENAPI_WIRE_SCHEMA` alone or nothing, and a list body or a union body is not covered —
 the listener skips a parameter whose type has no `validateOpenApiBody()`. What the recipe cannot change is how the serializer then
 BUILDS an accepted body: `42.0` for an integer is still refused there, as the row above says.
+
+The listener judges the body as text and needs nothing of the serializer; the constraints that run after it
+judge the DTO the serializer built, and need its [wiring](#serializer-wiring-the-generated-dtos-rely-on) —
+a phpdoc type extractor above all, without which a list of classes stays a list of plain arrays.
 
 The recipe is driven through the real `HttpKernel` and `RequestPayloadValueResolver` by
 `tests/Symfony/SymfonyRequestBodyRecipeTest.php`.

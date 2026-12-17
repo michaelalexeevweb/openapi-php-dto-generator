@@ -1,4 +1,4 @@
-# laravel-data mode — 14 files, 7881 lines
+# laravel-data mode — 14 files, 7899 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -597,6 +597,34 @@ final class Gallery extends Data
      * @var array<string, mixed>
      */
     private const array OPENAPI_RECURSIVE_SCHEMAS = [
+        'Circle@rules' => [
+            'properties' => [
+                'radius' => [
+                    'minimum' => 0,
+                ],
+            ],
+            'required' => [
+                'kind',
+                'radius',
+            ],
+        ],
+        'Frame@rules' => [
+            'required' => [
+                'material',
+            ],
+        ],
+        'Palette@rules' => [
+            'properties' => [
+                'accents' => [
+                    'items' => [
+                        'pattern' => '^#[0-9a-f]{6}$',
+                    ],
+                ],
+            ],
+            'required' => [
+                'primary',
+            ],
+        ],
         'Shape@rules' => [
             'type' => 'object',
             'allOf' => [
@@ -686,34 +714,6 @@ final class Gallery extends Data
                         ],
                     ],
                 ],
-            ],
-        ],
-        'Frame@rules' => [
-            'required' => [
-                'material',
-            ],
-        ],
-        'Circle@rules' => [
-            'properties' => [
-                'radius' => [
-                    'minimum' => 0,
-                ],
-            ],
-            'required' => [
-                'kind',
-                'radius',
-            ],
-        ],
-        'Palette@rules' => [
-            'properties' => [
-                'accents' => [
-                    'items' => [
-                        'pattern' => '^#[0-9a-f]{6}$',
-                    ],
-                ],
-            ],
-            'required' => [
-                'primary',
             ],
         ],
     ];
@@ -1906,7 +1906,7 @@ trait OpenApiLaravelValidation
         }
 
         $recursiveRef = $schema['x-openapi-recurse'] ?? null;
-        if (is_string($recursiveRef) && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
             /** @var array<string, mixed> $resolved */
             $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
             $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
@@ -3583,8 +3583,9 @@ trait OpenApiLaravelValidation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => self::isValidOpenApiIdnEmail($value),
             'uuid' => self::isValidOpenApiUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => self::isValidOpenApiUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => self::isValidOpenApiUri($value),
             'iri' => self::isValidOpenApiIri($value),
             'uri-reference', 'iri-reference' => self::isValidOpenApiUriReference($value),
             'uri-template' => self::isValidOpenApiUriTemplate($value),
@@ -3919,6 +3920,14 @@ trait OpenApiLaravelValidation
                 if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
+            }
+        }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
             }
         }
 
@@ -5305,7 +5314,7 @@ trait OpenApiLaravelValidation
         }
 
         $recursiveRef = $schema['x-openapi-recurse'] ?? null;
-        if (is_string($recursiveRef) && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
             /** @var array<string, mixed> $resolved */
             $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
             $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
@@ -6982,8 +6991,9 @@ trait OpenApiLaravelValidation
             // The filter validates the domain as ASCII, so `a@пример.рф` — what idn-email is for — failed.
             'idn-email' => self::isValidOpenApiIdnEmail($value),
             'uuid' => self::isValidOpenApiUuid($value),
-            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value.
-            'uri' => self::isValidOpenApiUri($value),
+            // `uri` and `iri` are ABSOLUTE — only the `*-reference` forms allow a relative value. `url` is no
+            // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
+            'uri', 'url' => self::isValidOpenApiUri($value),
             'iri' => self::isValidOpenApiIri($value),
             'uri-reference', 'iri-reference' => self::isValidOpenApiUriReference($value),
             'uri-template' => self::isValidOpenApiUriTemplate($value),
@@ -7318,6 +7328,14 @@ trait OpenApiLaravelValidation
                 if (array_key_exists($trigger, $object) && is_array($branch)) {
                     $branches[] = $branch;
                 }
+            }
+        }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
             }
         }
 

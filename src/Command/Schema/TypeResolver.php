@@ -90,10 +90,12 @@ final class TypeResolver
 
                 $this->collectNestedFromObjectSchema($ownerClassName, $allOfItem);
             }
-
-            return;
         }
 
+        // The `properties` written beside an `allOf` are the class's too (`analyzeSchema()` merges them):
+        // skipped here, an inline class one of them implies — `z: {allOf: [{$ref: Four}, {required: [y]}]}`
+        // beside `allOf: [{type: object}]` — was named by the class but never registered, and its file
+        // never written: `Class "…Z" not found` at the first value (5.3.5).
         $this->collectNestedFromObjectSchema($ownerClassName, $schemaDefinition);
     }
 

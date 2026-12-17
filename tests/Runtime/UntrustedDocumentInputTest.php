@@ -109,7 +109,8 @@ final class UntrustedDocumentInputTest extends TestCase
      * into a schema as the generator's own `x-parameter-style` — was copied into a single-quoted string of
      * the generated class unescaped. `form'.touch(…).'` closed the quotes and generated valid PHP that ran
      * on every request reading the parameter. A style outside OpenAPI's list stops generation; nothing is
-     * written and nothing runs.
+     * written and nothing runs. Written into a schema, the generator's own keyword is ignored since 5.3.5
+     * (`ReservedExtensions`), so nothing runs there either.
      *
      * @param array<string, mixed> $document
      */

@@ -388,6 +388,7 @@ final class WireSchema
         // subtypes it lists (`oneOf`/`anyOf`) and the dispatch its tag makes lead straight back to the
         // subtype being judged.
         if ($parentOf !== null && is_array($node['discriminator'] ?? null) && $this->namesSubtype(schema: $node, sourceFile: $sourceFile, className: $parentOf)) {
+            $node = $this->withInheritedTagEnum(base: $node, subtype: $parentOf);
             $node = array_diff_key($node, ['discriminator' => true, 'oneOf' => true, 'anyOf' => true]);
         }
         // The generator's readings of OpenAPI, written as the JSON Schema they mean — see each rule.
@@ -735,6 +736,33 @@ final class WireSchema
         }
 
         return array_values(array_unique($names));
+    }
+
+    /**
+     * A discriminated base read as the parent of a subtype, with its tag property held to the mapping's values
+     * (5.3.5): the class types that property as the enum of those values (`applyDiscriminatorPropertyEnumIfNeeded()`),
+     * and a wire schema that let any string through let laravel and laravel-data build the subtype with a tag
+     * the enum has no case for — a `ValueError` where runtime refused the value.
+     *
+     * @param array<string, mixed> $base
+     * @return array<string, mixed>
+     */
+    private function withInheritedTagEnum(array $base, string $subtype): array
+    {
+        $propertyName = $base['discriminator']['propertyName'] ?? null;
+        $tag = is_string($propertyName) && is_array($base['properties'] ?? null) ? $base['properties'][$propertyName] ?? null : null;
+        if (!is_array($tag) || array_key_exists('enum', $tag) || array_key_exists('const', $tag)) {
+            return $base;
+        }
+        foreach ($this->run->discriminatorSchemas as $discriminator) {
+            if ($discriminator['propertyName'] === $propertyName && in_array($subtype, $discriminator['mapping'], true)) {
+                $base['properties'][$propertyName] = [...$tag, 'enum' => array_map(strval(...), array_keys($discriminator['mapping']))];
+
+                return $base;
+            }
+        }
+
+        return $base;
     }
 
     /**

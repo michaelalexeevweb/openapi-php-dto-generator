@@ -3,6 +3,98 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.5 — 2026-12-17
+
+- symfony: empty query boolean, any 7.4
+- `format: url` read as `uri`, every mode
+- recursive schemas: generated in seconds
+- yii3: recursion folded, any depth
+- laravel: recursion folded, megabytes not tens
+- cycles through several classes
+- dropped union: no false refusal
+- unrolling bound: per property, not per document
+- `allOf` naming a recursive class: checked
+- generator's own `x-` keywords: reserved
+- class beside `allOf` properties: written
+- union's own discriminator: no `ValueError`
+- soak: recursion, cycles, discriminators
+
+**An empty query boolean on any Symfony 7.4.** `?flag=` of an optional boolean query parameter is a parameter
+not sent since 5.3.2 — in every mode but symfony, which left it to the serializer. Its reading changed inside
+7.4: 7.4.6 to about 7.4.20 refused it ("This value should be of type bool.", a 404 through `#[MapQueryString]`),
+later ones read it as `false` — a `default: true` lost — and, through a nullable type, `?flag=x` as not sent.
+The DTO takes an optional query boolean as text now, a `?string` constructor parameter, and reads it itself on
+every version: the empty text is not sent, `1` / `true` / `yes` / `on` and `0` / `false` / `no` / `off` are the
+boolean, as runtime reads them, and any other text is refused at the field ("must be of type boolean").
+`create()` and the setter keep their `bool`.
+
+**`format: url`.** Not a JSON Schema format, but a spec that writes it means a URL. runtime and both Laravel
+modes judged nothing, symfony (`#[Assert\Url]`) and yii3 (`Url`) judged a property by their own rules and a
+list item not at all — `""` and `"x"` were accepted or refused by mode. It reads as `uri` everywhere now:
+absolute, a URN included.
+
+**Recursive schemas.** A schema naming its own class in several branches — `f: {anyOf: [{$ref: Probe}, …],
+allOf: [{$ref: Probe}, …]}` inside `Probe` — was unrolled twice down every branch, and each copy walked again by
+the extraction that reached it: symfony wrote a 317 MB class (1.4 million lines) and failed the output limit,
+yii3 wrote 150 to 344 MB, laravel and laravel-data ran past two minutes and several gigabytes or crashed on
+"Undefined constant OPENAPI_RECURSIVE_SCHEMAS". Per mode now:
+
+- **yii3** folds a class that reaches itself, as the Laravel modes did: its schema is written once into the
+  DTO's `OPENAPI_RECURSIVE_SCHEMAS` constant, and the reference becomes `['x-openapi-recurse' => 'Probe']`,
+  which the generated trait re-enters as deep as the body goes (`OPENAPI_MAX_VALIDATION_DEPTH`, 256, stops a
+  runaway one). The fold is judged over the decoded array and over a built DTO alike. A cycle through any
+  number of classes — `Hoop → Coil → Loop → Hoop` — is found and each class on it folded. The demo corpus's
+  `TreeNode` is checked at every depth now, not three levels down;
+- **laravel, laravel-data** fold everywhere the reference was still unrolled — a class's own properties,
+  unions, nested containers: the demo corpus's `TreeNode` held its tree three levels deep and checked nothing
+  below, now `['type' => 'object', 'x-openapi-recurse' => 'TreeNode']`, checked at every depth; the recursive
+  soak schema came to 44 MB and 263 MB of memory, now 2.3 MB and 79 MB. The constant is declared wherever a
+  marker points to it, its folds in name order;
+- **symfony** judges a nested DTO by its own constraints, so it keeps the bounded unrolling: a reference whose
+  class reaches itself is unrolled a bounded number of times per extraction, union branches spelled out a
+  bounded number of times, and past that the reference is judged by its type alone.
+
+**A union no check could read, inside another.** A union with a branch the extraction cannot judge — a
+reference back into the class being written, under `allOf` — is dropped, which lets more through and is
+safe on its own. Under a `oneOf` branch, a `not` or an `if` it is not: the branch matched more, and
+`{"b": 1}` matched two branches of a `oneOf` it matched one of; beside `unevaluatedProperties: false`, the keys
+the union would have evaluated were refused. Such a branch, `not`, `if` or `unevaluated*` is dropped in turn
+now (symfony, laravel, laravel-data, yii3). An `unevaluatedProperties` beside a branch that is a fold reads
+what the fold evaluates (yii3).
+
+**The generator's own `x-` keywords, reserved.** The generator writes its readings into a schema as
+`x-` keywords — `x-php-*`, `x-opg-*`, `x-openapi-recurse`, `x-discriminator-*`, `x-parameter-*`,
+`x-null-is-typed` — and a document that wrote one was read as the generator's: `x-openapi-recurse: Gadget`
+on a property judged it by another class, `x-php-loosened` switched a check off, in every mode. They are
+taken out of the document as it is read now, with a warning naming where each stood. A property NAMED so,
+data (`example`, `default`, `enum`, `const`) and another extension's value are left as written.
+
+**An `allOf` branch naming a recursive class.** `child: {anyOf: [{allOf: [{$ref: Tree}, {required: [v]}]},
+{type: null}]}` lost its whole union in yii3 — the reference was read as unjudgeable — and `child` was
+checked by nothing. The fragment is the class's fold now, beside the others, checked at every depth; a fold
+that lost such a union matched every object, and a `oneOf` around it refused valid bodies as matching twice.
+`allOf: [{$ref: Tree}, {$ref: Tree}]` no longer merges to nothing either. In runtime the same branch beside
+a `{type: object}` built the class over a body the other member admitted (`Required parameter "f.a" not
+found`); the class is read as the type it declares there.
+
+**A bound that ran across the document.** The count of repeated unrollings was meant per property but ran
+on across every class of the document: in a large one a class that came nowhere near the bound hit it, its
+union branch was judged as "is that class" over a decoded array, and symfony refused `{"b": {}}` that
+matched another branch. How a class is written no longer depends on what was written before it.
+
+**A class implied by properties beside an `allOf`.** `{allOf: [{…}], properties: {z: {allOf: [{$ref: Four},
+{required: [y]}]}}}` named an inline class for `z` that was never written: laravel-data failed with "Class not
+found". The properties beside the `allOf` are walked for the classes they imply.
+
+**A union's own discriminator.** A union whose `discriminator.mapping` names tags other than the base's —
+`round` / `square` over members of a base that maps `circle` / `square` — read its members as subtypes of the
+base, whose tag property the class types as an enum of the base's mapping values. The wire schema let any
+string through, so laravel and laravel-data built the member with a tag the enum has no case for: a
+`ValueError` where runtime refused the value. The tag keeps the base's values in the wire schema now.
+
+The composition soak now generates recursive probes, cycles through three and four components, discriminated
+unions and deeper nesting, which is how these were found; each finding is in `testEveryFindingStaysFixed()`.
+
 ## 5.3.4 — 2026-12-16
 
 - allOf narrowing an item class: no merge conflict

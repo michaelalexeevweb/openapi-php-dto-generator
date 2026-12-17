@@ -57,6 +57,9 @@ final class LaravelValidationRules
      */
     private array $laravelRecursiveFolds = [];
 
+    /** Whether the interpreter constraints of a class are being collected, folds included (5.3.5). */
+    private bool $collectingInterpreterConstraints = false;
+
     /**
      * Keywords JSON Schema applies to an array instance and to nothing else.
      *
@@ -150,6 +153,13 @@ final class LaravelValidationRules
         private readonly DtoParts $parts,
         private readonly LaravelPropertyRules $propertyRules,
     ) {
+        // A property's constraints are extracted before its class renders: a class that reaches itself is
+        // pointed at there as well, its fold recorded once the class renders (`laravelInterpreterConstraintsOf()`).
+        if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
+            $this->nested->standRecursionMarker(
+                fn(string $ref, array $schema): ?array => $this->laravelRecursionMarked(ref: $ref, schema: $schema, recordsFold: $this->collectingInterpreterConstraints),
+            );
+        }
     }
 
     /**
@@ -498,6 +508,26 @@ PHP;
      */
     public function laravelInterpreterConstraints(array $properties, string $ownerClass): array
     {
+        // A class that reaches itself is pointed at from wherever it recurs, not unrolled (5.3.5): only here,
+        // where the folds the markers point at are collected for the class being rendered.
+        $collectingBefore = $this->collectingInterpreterConstraints;
+        $this->collectingInterpreterConstraints = true;
+        try {
+            return $this->nested->withRecursionMarker(
+                marker: fn(string $ref, array $schema): ?array => $this->laravelRecursionMarked(ref: $ref, schema: $schema),
+                walk: fn(): array => $this->laravelInterpreterConstraintsOf(properties: $properties, ownerClass: $ownerClass),
+            );
+        } finally {
+            $this->collectingInterpreterConstraints = $collectingBefore;
+        }
+    }
+
+    /**
+     * @param array<int, SchemaProperty> $properties
+     * @return array{fields: array<string, mixed>, object: array<string, mixed>}
+     */
+    private function laravelInterpreterConstraintsOf(array $properties, string $ownerClass): array
+    {
         $this->laravelRecursiveFolds = [];
         $constraints = [];
         foreach ($properties as $property) {
@@ -543,11 +573,40 @@ PHP;
             }
         }
 
+        $object = $this->laravelObjectLevelConstraints($ownerClass);
+        // A marker the property's own extraction wrote, before this class rendered, points at a fold
+        // recorded only now.
+        // A fold holds such markers in turn: recorded until every one points at a fold.
+        $pending = ConstraintExtractor::recursiveMarkersIn(['fields' => $constraints, 'object' => $object]);
+        while ($pending !== []) {
+            $markedClass = array_pop($pending);
+            if (array_key_exists($markedClass, $this->laravelRecursiveFolds)) {
+                continue;
+            }
+            $this->laravelRecordRecursiveFold($markedClass);
+            $pending = [...$pending, ...ConstraintExtractor::recursiveMarkersIn($this->laravelRecursiveFolds[$markedClass])];
+        }
+        foreach ($this->laravelRecursiveFolds as $fold) {
+            foreach (ConstraintExtractor::recursiveMarkersIn($fold) as $markedClass) {
+                if (!array_key_exists($markedClass, $this->laravelRecursiveFolds)) {
+                    $pending[] = $markedClass;
+                }
+            }
+        }
+        while ($pending !== []) {
+            $markedClass = array_pop($pending);
+            if (array_key_exists($markedClass, $this->laravelRecursiveFolds)) {
+                continue;
+            }
+            $this->laravelRecordRecursiveFold($markedClass);
+            $pending = [...$pending, ...ConstraintExtractor::recursiveMarkersIn($this->laravelRecursiveFolds[$markedClass])];
+        }
+
         // Root assertions and property assertions occupy separate slots. Every JSON property name
         // is legal here, including the old sentinel and the names of these storage slots themselves.
         return [
             'fields' => $constraints,
-            'object' => $this->laravelObjectLevelConstraints($ownerClass),
+            'object' => $object,
         ];
     }
 
@@ -1799,6 +1858,44 @@ PHP;
     }
 
     /**
+     * A schema holding a reference to a class that reaches itself, as the marker pointing at its fold: the
+     * schema's own keywords beside it, the object type the fold leaves to the rules, and the null the
+     * reference or its target admits. Null for a reference to anything but an emitted class.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>|null
+     */
+    private function laravelRecursionMarked(string $ref, array $schema, bool $recordsFold = true): ?array
+    {
+        $className = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        $definition = $this->run->dtoSchemas[$className] ?? null;
+        if (!is_array($definition) || array_key_exists($className, $this->run->enumSchemas)) {
+            return null;
+        }
+        if ($recordsFold) {
+            $this->laravelRecordRecursiveFold($className);
+        }
+
+        $types = is_array($definition['type'] ?? null) ? $definition['type'] : [$definition['type'] ?? null];
+        $admitsNull = ($schema['nullable'] ?? false) === true
+            || ($definition['nullable'] ?? false) === true
+            || in_array('null', $types, true);
+        $beside = array_diff_key($schema, ['$ref' => true, 'nullable' => true, 'x-opg-nullable' => true]);
+        if ($this->laravelFoldIsUnion($definition)) {
+            $marker = [...$beside, 'x-openapi-recurse' => $className];
+
+            return $admitsNull ? $this->laravelUnionOrNull($marker) : $marker;
+        }
+
+        return [
+            ...$beside,
+            'type' => 'object',
+            'x-openapi-recurse' => $className,
+            ...($admitsNull ? ['nullable' => true] : []),
+        ];
+    }
+
+    /**
      * Folds a self-referential class once, so a marker has something to point at.
      *
      * The placeholder is registered BEFORE the fold is computed: folding re-enters this very class, and
@@ -2344,6 +2441,13 @@ PHP;
 
             return ['x-openapi-recurse' => $className];
         }
+        // A class that reaches itself is its fold, pointed at, as a reference below a container is (5.3.5).
+        if ($this->nested->refReachesItself($ref)) {
+            $marked = $this->laravelRecursionMarked(ref: $ref, schema: ['$ref' => $ref], recordsFold: $this->collectingInterpreterConstraints);
+            if ($marked !== null) {
+                return $marked;
+            }
+        }
 
         return ['type' => 'object', ...$this->laravelInterpreterSchemaForClass(
             className: $className,
@@ -2360,7 +2464,11 @@ PHP;
      */
     public function laravelRecursiveSchemas(): array
     {
-        return array_filter($this->laravelRecursiveFolds, static fn(mixed $fold): bool => $fold !== []);
+        // By name: a fold is recorded when it is first met, which the order the classes render decides.
+        $folds = array_filter($this->laravelRecursiveFolds, static fn(mixed $fold): bool => $fold !== []);
+        ksort($folds);
+
+        return $folds;
     }
 
     /** Called before the first class renders: a fold recorded while the classes were analysed is not one of theirs. */

@@ -83,6 +83,59 @@ final class FrameworkCompositionSoakTest extends TestCase
         ['one', ['type' => 'integer']],
     ];
 
+    /**
+     * Classes a `discriminator` names: two unrelated ones, and a base whose `mapping` names the classes that
+     * `allOf`-include it — the two ways a polymorphic body is written.
+     */
+    private const array DISCRIMINATOR_HELPERS = [
+        'Circle' => ['type' => 'object', 'required' => ['kind', 'r'], 'properties' => ['kind' => ['type' => 'string'], 'r' => ['type' => 'integer']]],
+        'Square' => ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['type' => 'string'], 's' => ['type' => 'integer', 'minimum' => 0]]],
+        'Shape' => [
+            'type' => 'object',
+            'required' => ['kind'],
+            'properties' => ['kind' => ['type' => 'string']],
+            'discriminator' => ['propertyName' => 'kind', 'mapping' => ['circle' => self::REF_PREFIX . 'RoundShape', 'square' => self::REF_PREFIX . 'BoxShape']],
+        ],
+        'RoundShape' => ['allOf' => [['$ref' => self::REF_PREFIX . 'Shape'], ['type' => 'object', 'required' => ['r'], 'properties' => ['r' => ['type' => 'integer']]]]],
+        'BoxShape' => ['allOf' => [['$ref' => self::REF_PREFIX . 'Shape'], ['type' => 'object', 'properties' => ['s' => ['type' => 'integer', 'minimum' => 0]]]]],
+    ];
+
+    /**
+     * Cycles through several components, three long (Hoop -> Coil -> Loop -> Hoop) and four long (Pebble ->
+     * Stone -> Rock -> Sand -> Pebble), over the keys the payloads write: a recursive probe names their entry
+     * now and then, beside its own reference.
+     */
+    private const array CYCLE_HELPERS = [
+        'Hoop' => ['type' => 'object', 'properties' => ['a' => ['type' => 'integer', 'minimum' => 0], 'z' => ['anyOf' => [['$ref' => self::REF_PREFIX . 'Coil'], ['type' => 'null']]]]],
+        'Coil' => ['type' => 'object', 'required' => ['x'], 'properties' => ['x' => ['type' => 'string'], 'y' => ['type' => 'array', 'items' => ['$ref' => self::REF_PREFIX . 'Loop']]]],
+        'Loop' => ['oneOf' => [
+            ['type' => 'object', 'required' => ['b'], 'properties' => ['b' => ['$ref' => self::REF_PREFIX . 'Hoop']]],
+            ['type' => 'object', 'properties' => ['a' => ['enum' => [1, 'one']]], 'additionalProperties' => false],
+        ]],
+        'Pebble' => ['type' => 'object', 'minProperties' => 1, 'properties' => ['z' => ['$ref' => self::REF_PREFIX . 'Stone']]],
+        'Stone' => ['type' => 'object', 'properties' => ['y' => ['type' => 'array', 'maxItems' => 2, 'items' => ['$ref' => self::REF_PREFIX . 'Rock']]]],
+        'Rock' => ['type' => 'object', 'properties' => ['x' => ['anyOf' => [['$ref' => self::REF_PREFIX . 'Sand'], ['type' => 'integer']]]]],
+        'Sand' => ['type' => 'object', 'required' => ['a'], 'properties' => ['a' => ['oneOf' => [['$ref' => self::REF_PREFIX . 'Pebble'], ['type' => 'string', 'maxLength' => 1]]]]],
+    ];
+
+    /** Payloads that tell the discriminated classes apart: each tag, a mapped alias, an unknown one, none. */
+    private const array DISCRIMINATOR_PAYLOADS = [
+        '{"kind":"circle","r":1}',
+        '{"kind":"circle","s":1}',
+        '{"kind":"square","s":1}',
+        '{"kind":"square","s":-1}',
+        '{"kind":"square","r":1}',
+        '{"kind":"Circle","r":1}',
+        '{"kind":"Square"}',
+        '{"kind":"round","r":1}',
+        '{"kind":"hexagon","r":1}',
+        '{"kind":1,"r":1}',
+        '{"r":1}',
+        '{"z":{"kind":"circle","r":1}}',
+        '{"z":{"kind":"square","r":"s"}}',
+        '{"z":[{"kind":"square","s":2},{"kind":"circle"}]}',
+    ];
+
     /** Payloads that tell the restated classes apart. */
     private const array RESTATEMENT_PAYLOADS = [
         '{"items":[{"name":"a","tint":"red"}]}',
@@ -139,6 +192,36 @@ final class FrameworkCompositionSoakTest extends TestCase
         ['{"allOf":[{"if":{"type":"object","required":["z"]}},{"anyOf":[{"$ref":"#/components/schemas/Four"},{"$ref":"#/components/schemas/Three"}],"if":{"type":"object","required":["b"]},"then":{"type":"object","properties":{"b":{"type":"integer"}}}}],"unevaluatedProperties":false}', '{"b":1,"y":1}'],
         ['{"allOf":[{"$ref":"#/components/schemas/Four"},{"anyOf":[{"properties":{"a":{"type":"integer"}}},{"allOf":[{"$ref":"#/components/schemas/Four"},{"$ref":"#/components/schemas/Two"}]}]}],"unevaluatedProperties":false}', '{"a":-1}'],
         ['{"allOf":[{"allOf":[{"anyOf":[{"properties":{"x":{"type":"integer"}}}],"not":{"type":"object","required":["z"]}}],"unevaluatedProperties":false},{"$ref":"#/components/schemas/Two"}]}', '{"x":-1}'],
+        // A union's own discriminator mapping a tag the members' base does not: the base's tag enum holds.
+        ['{"oneOf":[{"$ref":"#/components/schemas/RoundShape"},{"$ref":"#/components/schemas/BoxShape"}],"discriminator":{"propertyName":"kind","mapping":{"round":"#/components/schemas/RoundShape","square":"#/components/schemas/BoxShape"}}}', '{"kind":"round","r":1}'],
+        ['{"anyOf":[{"$ref":"#/components/schemas/RoundShape"},{"$ref":"#/components/schemas/Square"}],"discriminator":{"propertyName":"kind","mapping":{"round":"#/components/schemas/RoundShape","square":"#/components/schemas/Square"}}}', '{"kind":"round","r":1}'],
+        // An inline class implied by a property beside an `allOf`: registered and written.
+        ['{"allOf":[{"type":"object","properties":{}}],"properties":{"z":{"allOf":[{"$ref":"#/components/schemas/Four"},{"required":["y"]}]}}}', '{"z":{"y":1}}'],
+        // A probe naming itself in several branches: generated in seconds, not minutes and gigabytes.
+        ['{"allOf":[{"anyOf":[{"anyOf":[{"$ref":"#/components/schemas/Self"},{"properties":{"y":{"type":"array","items":{"$ref":"#/components/schemas/Self"}}}},{"properties":{"x":{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"required":["f"]}]},{"type":"null"}]}}}]}]},{"allOf":[{"allOf":[{"type":"object","properties":{"a":{"type":["integer","null"]},"b":{"type":"integer","minimum":0}},"required":["a"]},{"type":"object","properties":{"z":{"type":"integer","minimum":0}}},{"type":"object","properties":{"a":{"$ref":"#/components/schemas/Self"},"z":{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"required":["f"]}]},{"type":"null"}]}}}]}]}]}', '{"f":{"a":null,"z":null}}'],
+        // A union dropped for a branch no check reads judges less: a `oneOf` branch, a `not`, an `if` holding it
+        // drop in turn, and so does `unevaluatedProperties` beside it — it matched twice or refused what was evaluated.
+        ['{"oneOf":[{"oneOf":[{"allOf":[{"not":{"required":["b"]}},{"$ref":"#/components/schemas/Self"}]}],"then":{}},{}]}', '{"b":1}'],
+        ['{"oneOf":[{"oneOf":[{},{"allOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Self"}]}],"not":{"required":["y"]}},{}]}', '{"a":{}}'],
+        ['{"anyOf":[{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/One"}]},{"allOf":[{"required":["x"]}]}],"unevaluatedProperties":false}]}', '{"a":1}'],
+        ['{"oneOf":[{"oneOf":[{"properties":{"y":{}}},{"allOf":[{"$ref":"#/components/schemas/Five"},{"$ref":"#/components/schemas/Self"}]}],"unevaluatedProperties":false}]}', '{"y":2}'],
+        // yii3: `unevaluatedProperties` beside a branch that is a recursive marker reads what its fold evaluates.
+        ['{"anyOf":[{"anyOf":[{},{"$ref":"#/components/schemas/Hoop"}]}],"unevaluatedProperties":false}', '{"a":1}'],
+        // The count of repeated inlinings starts afresh with each property: run on across a large document, it cut
+        // the unrolling of a class that came nowhere near it, and a branch read as "is that class" refused an array.
+        ['{"oneOf":[{"$ref":"#/components/schemas/Pebble"},{"type":"object","properties":{"b":{"type":"integer"}}}],"properties":{"z":{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"required":["f"]}]},{"type":"null"}]}}}', '{"b":{}}'],
+        // yii3: an `allOf` branch naming a class that reaches itself is that class's fold beside the other
+        // fragments; read unjudgeable, it took its union with it, and a fold that lost a union matched every
+        // object in the `oneOf` around it.
+        ['{"oneOf":[{"oneOf":[{"oneOf":[{"allOf":[{"required":["a"]},{"$ref":"#/components/schemas/Pebble"}]}]},{},{"properties":{"y":{"$ref":"#/components/schemas/Self"}}}]}]}', '{"y":{"f":{"a":"s"}}}'],
+        // runtime: a class that reaches itself, as a union branch beside another fragment, is the type it
+        // declares; extracted to nothing, it took the union, and the class was built over `{"x": 1}`.
+        ['{"oneOf":[{"allOf":[{"properties":{"a":{}},"required":["a"]},{"$ref":"#/components/schemas/Pebble"}]},{"type":"object"}]}', '{"x":1}'],
+        // laravel: a recursive class re-entered by its fold — the constant declared, the output megabytes, not tens.
+        ['{"oneOf":[{"allOf":[{"oneOf":[{"oneOf":[{"type":"object","properties":{"a":{"anyOf":[{"$ref":"#/components/schemas/Self"},{"type":"null"}]}},"required":["a"]},{"$ref":"#/components/schemas/Self"}],"type":"object","properties":{"x":{"type":"integer"}}},{"allOf":[{"$ref":"#/components/schemas/Five"},{"type":"object","properties":{"a":{"anyOf":[{"$ref":"#/components/schemas/Self"},{"type":"null"}]}},"required":["a"]}],"type":"object"},{"anyOf":[{"$ref":"#/components/schemas/Self"},{"type":"object","properties":{"a":{"enum":[1,"one"]}},"required":["a"],"additionalProperties":{"type":"integer"}}],"minProperties":1}],"if":{"type":"object","required":["b"]},"then":{"type":"object","properties":{"b":{"type":"integer"}}}},{"allOf":[{"oneOf":[{"type":"object","properties":{"z":{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"required":["f"]}]},{"type":"null"}]}},"required":["z"]},{"type":"object","properties":{"z":true},"required":["z"]},{"type":"object","properties":{"y":{"type":"string","maxLength":1},"b":{"type":"string","maxLength":1}}}]},{"oneOf":[{"$ref":"#/components/schemas/Three"},{"type":"object","properties":{"b":true},"additionalProperties":false}],"type":"object"},{"oneOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Two"}]}]}],"properties":{"a":{"$ref":"#/components/schemas/Self"}}},{"$ref":"#/components/schemas/Four"},{"oneOf":[{"oneOf":[{"anyOf":[{"type":"object","properties":{"y":{"type":"integer"}}},{"$ref":"#/components/schemas/Self"},{"type":"object","properties":{"z":true}}],"minProperties":2},{"allOf":[{"type":"object","properties":{"z":true,"x":{"type":["integer","null"]}}},{"type":"object","properties":{"x":{"enum":[1,"one"]}},"required":["x"]}],"properties":{"a":{"type":"array","items":{"$ref":"#/components/schemas/Self"}}}},{"type":"object","properties":{"a":{"type":["integer","null"]}}}]},{"anyOf":[{"allOf":[{"type":"object","properties":{"b":{"anyOf":[{"$ref":"#/components/schemas/Self"},{"type":"null"}]}}},{"$ref":"#/components/schemas/Self"}]},{"anyOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Four"}],"type":"object"},{"type":"object","properties":{"y":{"enum":[1,"one"]},"z":{"type":"string"}}}],"type":["object","null"],"properties":{"a":true}},{"$ref":"#/components/schemas/Four"}],"type":"object","minProperties":1}],"properties":{"z":{"$ref":"#/components/schemas/Self"}}}', '{"a":"one","b":2}'],
+        // Cycles through three and four components, every class in them folded.
+        ['{"type":"object","properties":{"a":{"$ref":"#/components/schemas/Hoop"},"b":{"anyOf":[{"$ref":"#/components/schemas/Pebble"},{"type":"null"}]}}}', '{"a":{"a":1,"z":{"x":"s","y":[{"b":{"a":2,"z":{"x":"t","y":[{"a":"two"}]}}}]}}}'],
+        ['{"oneOf":[{"type":"object","properties":{"x":{"$ref":"#/components/schemas/Hoop"}}},{"type":"object","properties":{"y":{"$ref":"#/components/schemas/Pebble"}}}]}', '{"y":{"z":{"y":[{"x":{"a":"qq"}}]}}}'],
         // symfony: a component member of two unions listing their members redeclares the list.
         ['{"anyOf":[{"$ref":"#/components/schemas/Four"},{"$ref":"#/components/schemas/Four"}]}', '{"y":1}'],
         ['{"oneOf":[{"type":"object","properties":{"x":{"type":"integer"}}},{"$ref":"#/components/schemas/Four"},{"type":"object","properties":{"z":{"type":"integer"}}}]}', '{"y":1}'],
@@ -197,19 +280,35 @@ final class FrameworkCompositionSoakTest extends TestCase
     public function testEveryModeJudgesACompositionAsRuntimeDoes(int $seed, int $count): void
     {
         mt_srand($seed);
+        $common = [...self::grammar('payloads'), ...self::RESTATEMENT_PAYLOADS];
+        $nested = self::nestedPayloads();
         $schemas = [];
+        $payloads = [];
         for ($index = 0; $index < $count; $index++) {
-            if (mt_rand(0, 4) === 0) {
-                [$name, $restated] = self::RESTATEMENTS[mt_rand(0, count(self::RESTATEMENTS) - 1)];
-                $schemas[$index] = ['allOf' => [['$ref' => self::REF_PREFIX . 'Holder'], ['type' => 'object', 'properties' => [$name => $restated]]]];
-                continue;
+            $payloads[$index] = $common;
+            switch (mt_rand(0, 9)) {
+                case 0:
+                case 1:
+                    [$name, $restated] = self::RESTATEMENTS[mt_rand(0, count(self::RESTATEMENTS) - 1)];
+                    $schemas[$index] = ['allOf' => [['$ref' => self::REF_PREFIX . 'Holder'], ['type' => 'object', 'properties' => [$name => $restated]]]];
+                    break;
+                case 2:
+                case 3:
+                    $schemas[$index] = self::recursive();
+                    $payloads[$index] = [...$common, ...$nested];
+                    break;
+                case 4:
+                    $schemas[$index] = self::discriminated();
+                    $payloads[$index] = [...$common, ...self::DISCRIMINATOR_PAYLOADS];
+                    break;
+                default:
+                    $schemas[$index] = self::withOpenClosedAllOfMembers(self::grammar('composition', 0, false, mt_rand(0, 7) === 0 ? 5 : 3));
+                    break;
             }
-            $schemas[$index] = self::withOpenClosedAllOfMembers(self::grammar('composition', 0));
         }
-        $payloads = [...self::grammar('payloads'), ...self::RESTATEMENT_PAYLOADS];
         mt_srand();
 
-        $findings = $this->findings(schemas: $schemas, payloads: array_fill_keys(array_keys($schemas), $payloads), key: (string)$seed);
+        $findings = $this->findings(schemas: $schemas, payloads: $payloads, key: (string)$seed);
 
         $report = getenv('SOAK_REPORT');
         if (is_string($report) && $report !== '' && $findings !== []) {
@@ -242,6 +341,140 @@ final class FrameworkCompositionSoakTest extends TestCase
     public function testShrinkOneFinding(): void
     {
         $this->shrinkOneFinding();
+    }
+
+    /**
+     * A random composition naming the probe class that holds it ({@see SELF_REFERENCE}): some of its references
+     * and property values turned into the probe itself, so that it recurses — beside a fragment under a union
+     * branch, as a nullable property, as a list. One at least: a property `z` when the walk turned none.
+     *
+     * @return array<string, mixed>
+     */
+    private static function recursive(): array
+    {
+        /** @var array<string, mixed> $schema */
+        $schema = self::withSelfReferences(self::grammar('composition', 0, false, mt_rand(0, 3) === 0 ? 4 : 3));
+        if (!str_contains((string)json_encode($schema), self::SELF_REFERENCE)) {
+            $schema['properties'] = [...(is_array($schema['properties'] ?? null) ? $schema['properties'] : []), 'z' => self::selfValue()];
+        }
+
+        return self::withOpenClosedAllOfMembers($schema);
+    }
+
+    private static function withSelfReferences(mixed $node): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+        if (array_key_exists('$ref', $node) && mt_rand(0, 1) === 0) {
+            return ['$ref' => self::cycleEntry()];
+        }
+        $result = [];
+        foreach ($node as $key => $value) {
+            if ($key === 'properties' && is_array($value)) {
+                $properties = [];
+                foreach ($value as $name => $property) {
+                    $properties[$name] = mt_rand(0, 3) === 0 ? self::selfValue() : self::withSelfReferences($property);
+                }
+                $result[$key] = $properties;
+                continue;
+            }
+            $result[$key] = self::withSelfReferences($value);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    /** The probe itself mostly, the entry of a longer cycle now and then. */
+    private static function cycleEntry(): string
+    {
+        return match (mt_rand(0, 5)) {
+            0 => self::REF_PREFIX . 'Hoop',
+            1 => self::REF_PREFIX . 'Pebble',
+            default => self::SELF_REFERENCE,
+        };
+    }
+
+    private static function selfValue(): array
+    {
+        $self = ['$ref' => self::cycleEntry()];
+
+        return match (mt_rand(0, 3)) {
+            0 => $self,
+            1 => ['anyOf' => [$self, ['type' => 'null']]],
+            2 => ['oneOf' => [['allOf' => [$self, ['required' => ['f']]]], ['type' => 'null']]],
+            default => ['type' => 'array', 'items' => $self],
+        };
+    }
+
+    /**
+     * Objects over the keys the grammar writes whose values are, now and then, a probe object again — as the
+     * property probe holds one (`{"f": …}`) and as the item probe does (`{"f": [ … ]}`).
+     *
+     * @return list<string>
+     */
+    private static function nestedPayloads(): array
+    {
+        $payloads = [];
+        while (count($payloads) < 16) {
+            $payloads[] = self::nestedPayload(depth: 0);
+        }
+
+        return array_values(array_unique($payloads));
+    }
+
+    private static function nestedPayload(int $depth): string
+    {
+        $values = ['1', '"s"', 'null', '{}', '[]'];
+        $pairs = [];
+        foreach (['a', 'b', 'x', 'y', 'z'] as $key) {
+            if (mt_rand(0, 2) !== 0) {
+                continue;
+            }
+            $value = $depth < 3 && mt_rand(0, 1) === 0
+                ? sprintf(mt_rand(0, 1) === 0 ? '{"f":%s}' : '{"f":[%s]}', self::nestedPayload(depth: $depth + 1))
+                : $values[mt_rand(0, count($values) - 1)];
+            $pairs[] = sprintf('"%s":%s', $key, $value);
+        }
+
+        return '{' . implode(',', $pairs) . '}';
+    }
+
+    /**
+     * A union of classes told apart by a `discriminator` — with or without a `mapping`, an alias in it, one of
+     * the classes inheriting the tag from a base — or the base itself, bare, as a property, or as a list.
+     *
+     * @return array<string, mixed>
+     */
+    private static function discriminated(): array
+    {
+        $circle = ['$ref' => self::REF_PREFIX . (mt_rand(0, 1) === 0 ? 'Circle' : 'RoundShape')];
+        $square = ['$ref' => self::REF_PREFIX . (mt_rand(0, 1) === 0 ? 'Square' : 'BoxShape')];
+        $discriminator = ['propertyName' => 'kind'];
+        switch (mt_rand(0, 2)) {
+            case 0:
+                $discriminator['mapping'] = ['circle' => $circle['$ref'], 'square' => $square['$ref']];
+                break;
+            case 1:
+                $discriminator['mapping'] = ['round' => $circle['$ref'], 'square' => $square['$ref']];
+                break;
+            default:
+                break;
+        }
+        $schema = match (mt_rand(0, 4)) {
+            0 => ['$ref' => self::REF_PREFIX . 'Shape'],
+            1 => ['anyOf' => [$circle, $square], 'discriminator' => $discriminator],
+            default => ['oneOf' => [$circle, $square], 'discriminator' => $discriminator],
+        };
+
+        return match (mt_rand(0, 3)) {
+            0 => ['type' => 'object', 'properties' => ['z' => $schema]],
+            1 => ['type' => 'object', 'properties' => ['z' => ['type' => 'array', 'items' => $schema]]],
+            default => $schema,
+        };
     }
 
     /**
@@ -288,6 +521,6 @@ final class FrameworkCompositionSoakTest extends TestCase
         /** @var array<string, mixed> $helpers */
         $helpers = (new ReflectionClass(CompositionSoakTest::class))->getConstant('HELPERS');
 
-        return [...$helpers, ...self::RESTATEMENT_HELPERS];
+        return [...$helpers, ...self::RESTATEMENT_HELPERS, ...self::DISCRIMINATOR_HELPERS, ...self::CYCLE_HELPERS];
     }
 }

@@ -71,7 +71,7 @@ final class SpecDiagnostics
     /** The formats some mode checks or types by; any other is checked nowhere. */
     private const array KNOWN_FORMATS = [
         'date', 'date-time', 'datetime', 'time', 'duration', 'email', 'idn-email', 'hostname', 'idn-hostname', 'ipv4',
-        'ipv6', 'uri', 'uri-reference', 'iri', 'iri-reference', 'uri-template', 'uuid', 'json-pointer',
+        'ipv6', 'uri', 'url', 'uri-reference', 'iri', 'iri-reference', 'uri-template', 'uuid', 'json-pointer',
         'relative-json-pointer', 'regex', 'byte', 'binary', 'password', 'int32', 'int64', 'uint32', 'uint64', 'float',
         'double',
     ];

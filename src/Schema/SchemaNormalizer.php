@@ -230,7 +230,7 @@ final class SchemaNormalizer
     /** Rule 6: formats that apply to strings only — beside a `type` without `string` they say nothing. */
     private const array STRING_FORMATS = [
         'date', 'date-time', 'time', 'duration', 'email', 'idn-email', 'hostname', 'idn-hostname', 'ipv4', 'ipv6',
-        'uri', 'uri-reference', 'iri', 'iri-reference', 'uri-template', 'uuid', 'json-pointer',
+        'uri', 'url', 'uri-reference', 'iri', 'iri-reference', 'uri-template', 'uuid', 'json-pointer',
         'relative-json-pointer', 'regex', 'byte', 'binary', 'password',
     ];
 

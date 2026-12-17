@@ -1686,8 +1686,8 @@ final class SymfonySchemaDecisions
         // here worded the same mistake on a plain property differently — `This is not a valid UUID.`
         // against `field "ids"[0] must match format uuid.`. The callback words both alike, as the
         // runtime mode does.
+        // `url` reads as `uri` (5.3.5), the callback's too: `Assert\Url` judged a property only, by its own rules.
         return match ($format) {
-            'url' => [['name' => 'Url', 'args' => '']],
             'int32' => [['name' => 'Range', 'args' => 'min: -2147483648, max: 2147483647']],
             'uint32' => [['name' => 'Range', 'args' => 'min: 0, max: 4294967295']],
             default => [],
@@ -2570,6 +2570,7 @@ final class SymfonySchemaDecisions
                 'idn-hostname',
                 'iri',
                 'uri',
+                'url',
                 'int64',
                 'uint64',
             ],

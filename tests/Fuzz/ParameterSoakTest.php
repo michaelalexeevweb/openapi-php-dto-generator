@@ -331,7 +331,11 @@ final class ParameterSoakTest extends TestCase
         foreach ($parameters as $parameter) {
             $value = $query[$parameter['name']] ?? null;
             $requiredNullable = ($parameter['spec']['required'] ?? false) === true && ($parameter['spec']['schema']['nullable'] ?? false) === true;
-            if ($value !== null && self::documented(mode: $mode, kind: $parameter['kind'], value: $value, requiredNullable: $requiredNullable)) {
+            // An optional query parameter without `allowEmptyValue`: its empty value is one not sent, in every mode.
+            $emptyIsNotSent = ($parameter['spec']['in'] ?? null) === 'query'
+                && ($parameter['spec']['required'] ?? false) !== true
+                && !array_key_exists('allowEmptyValue', $parameter['spec']);
+            if ($value !== null && self::documented(mode: $mode, kind: $parameter['kind'], value: $value, requiredNullable: $requiredNullable, emptyIsNotSent: $emptyIsNotSent)) {
                 $excusedNames[] = $parameter['name'];
             }
         }
@@ -353,14 +357,15 @@ final class ParameterSoakTest extends TestCase
 
     /**
      * A reading README.support-matrix documents for the mode: Symfony's serializer reads an empty query boolean
-     * as false (and any unreadable value of a required nullable one), and parses an impossible date (`2024-13-45`) into the next valid one; the yii3 hydrator casts an
+     * as false where the DTO does not read it itself — a required one, or one with `allowEmptyValue` (5.3.5:
+     * an optional one is a string the DTO reads) — and any unreadable value of a required nullable one, and parses an impossible date (`2024-13-45`) into the next valid one; the yii3 hydrator casts an
      * empty number, boolean or date before the rules see it, and refuses it, and splits a delimited list with
      * `preg_split()`.
      */
-    private static function documented(GenerationMode $mode, string $kind, string $value, bool $requiredNullable): bool
+    private static function documented(GenerationMode $mode, string $kind, string $value, bool $requiredNullable, bool $emptyIsNotSent): bool
     {
         return match ($mode) {
-            GenerationMode::Symfony => ($kind === 'boolean' && ($value === '' || $requiredNullable))
+            GenerationMode::Symfony => ($kind === 'boolean' && (($value === '' && !$emptyIsNotSent) || $requiredNullable))
                 || ($kind === 'date' && $value !== '' && $value !== '2024-02-29')
                 // A loose date-time (`yesterday`, `2024-01-02`): PHP's parser takes it before any constraint.
                 || ($kind === 'dateTime' && in_array($value, ['2024-01-02', 'yesterday'], true)),

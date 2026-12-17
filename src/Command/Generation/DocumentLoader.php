@@ -12,6 +12,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\YamlParserProbe;
 use OpenapiPhpDtoGenerator\Schema\NullStance;
+use OpenapiPhpDtoGenerator\Schema\ReservedExtensions;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use OpenapiPhpDtoGenerator\Schema\SpecDiagnostics;
@@ -126,6 +127,15 @@ final class DocumentLoader
     public function preparedDocument(array $document, ?string $sourceFile = null): array
     {
         $this->diagnose(document: $document, sourceFile: $sourceFile);
+        [$document, $reserved] = ReservedExtensions::stripped($document);
+        foreach ($reserved as $keyword => $pointer) {
+            $this->specWarnings[sprintf(
+                '%s%s: `%s` is a keyword the generator reserves for its own readings; the document\'s was ignored (every place it stands).',
+                $sourceFile === null ? '' : basename($sourceFile),
+                $pointer,
+                $keyword,
+            )] = true;
+        }
         $canonical = $this->normalizedDocument(document: $this->hoistComponentSubschemas($this->foldJsonSchemaDefs($document)), sourceFile: $sourceFile);
 
         return $this->hoistInlineDiscriminatedUnions($this->flattenNullableDiscriminatedUnions($canonical));

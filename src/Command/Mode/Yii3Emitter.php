@@ -74,13 +74,13 @@ final class Yii3Emitter implements ModeEmitter
      * Everything absent from here is left to the interpreter — an unknown `format` is an annotation
      * rather than an assertion, and a format the validator has no rule for must not be silently
      * dropped. `uri` and `uuid` are the interpreter's on purpose: yiisoft's `Url` knows web schemes only,
-     * and its `Uuid` pattern let a value with a trailing newline through.
+     * and its `Uuid` pattern let a value with a trailing newline through. So is `url`, which reads as `uri`
+     * in every mode (5.3.5): `Url` refused `""` on a property and nothing judged a list item.
      *
      * @var array<string, string>
      */
     private const array YII3_FORMAT_RULES = [
         'email' => 'Email',
-        'url' => 'Url',
         'ipv4' => 'Ip',
         'ipv6' => 'Ip',
         'date' => 'Date',
@@ -2790,7 +2790,13 @@ final class Yii3Emitter implements ModeEmitter
      */
     private function renderYii3InterpreterBlock(array $constraints): array
     {
-        $consts = $this->interpreter->renderInterpreterConstants(constraints: $constraints);
+        $consts = $this->interpreter->renderInterpreterConstants(
+            constraints: $constraints,
+            recursiveSchemas: array_map(
+                $this->interpreter->interpreterRecursiveFold(...),
+                $this->constraints->recursiveFoldsReachedFrom($constraints),
+            ),
+        );
         if ($consts === '') {
             return ['consts' => '', 'methods' => '', 'entered' => false];
         }
@@ -2855,7 +2861,8 @@ PHP;
                 // a DateTimeImmutable — not the scalar the client sent.
                 valueKinds: ['enum' => true, 'temporal' => true],
                 payloadIsHydratedObject: true,
-                resolvesRecursiveRefs: false,
+                // A self-referential schema nothing hydrates is folded once and re-entered (5.3.5).
+                resolvesRecursiveRefs: true,
                 // A union of classes is held as the decoded array here, and its native rules read the
                 // keys the payload view does not hold.
                 judgesUnionsAroundNestedDtos: false,

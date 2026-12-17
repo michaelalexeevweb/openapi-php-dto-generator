@@ -377,6 +377,19 @@ final class GenerationRun
     public array $refsBeingSpelledOut = [];
 
     /**
+     * How many union branches naming a class the current outermost constraint extraction spelled out
+     * (5.3.5), see `ConstraintExtractor::SPELLED_OUT_BRANCHES_PER_EXTRACTION`.
+     */
+    public int $spelledOutBranches = 0;
+
+    /**
+     * How many constraint extractions are under way, however nested (5.3.5). Unlike
+     * `constraintExtractionDepth`, which a property read mid-extraction restarts at zero to be the root
+     * of its own, this is never reset: the budgets of one extraction cover everything it set off.
+     */
+    public int $extractionsUnderway = 0;
+
+    /**
      * Whether the property whose constraints are being extracted is typed `mixed` — nothing is
      * materialized below it, so the outermost extraction inlines every `$ref` it can resolve there.
      */
