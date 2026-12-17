@@ -14,8 +14,8 @@ namespace OpenapiPhpDtoGenerator\Command\Generation;
  * same DTO without the attribute; the body keeps its name, so an action's signature does not change.
  *
  * Runs on the prepared root document, before its schemas are registered. A reference is nested unless it is
- * a media type's schema itself (a request or response body) or a member of an `allOf` (a class extending or
- * composing the body); references into other documents are left alone.
+ * a media type's schema itself (a request or response body) or a member of the `allOf` of a component or a
+ * media type's schema (a class extending or composing the body); references into other documents are left alone.
  *
  * @internal
  */
@@ -24,6 +24,10 @@ final class Yii3NestedPayloadTwins
     private const string SCHEMA_PREFIX = '#/components/schemas/';
     private const string REQUEST_BODY_PREFIX = '#/components/requestBodies/';
     private const string TWIN_SUFFIX = 'Nested';
+    private const string ROLE_ROOT = 'root';
+    private const string ROLE_ROOT_ALL_OF = 'root-all-of';
+    private const string ROLE_ROOT_ALL_OF_MEMBER = 'root-all-of-member';
+    private const string ROLE_NESTED = 'nested';
 
     /**
      * @param array<mixed> $document
@@ -172,9 +176,9 @@ final class Yii3NestedPayloadTwins
     /**
      * @param array<string, true> $found
      */
-    private static function collectNestedReferences(mixed $node, int|string|null $parentKey, int|string|null $grandparentKey, array &$found): void
+    private static function collectNestedReferences(mixed $node, int|string|null $parentKey, int|string|null $grandparentKey, array &$found, string $role = self::ROLE_ROOT): void
     {
-        if (!is_array($node) || self::isMediaTypeSchema(parentKey: $parentKey, grandparentKey: $grandparentKey, node: $node) || self::isAllOfMember($grandparentKey, $node)) {
+        if (!is_array($node) || self::isMediaTypeSchema(parentKey: $parentKey, grandparentKey: $grandparentKey, node: $node) || self::isInheritedBody(role: $role, node: $node)) {
             return;
         }
         $name = self::componentName($node['$ref'] ?? null);
@@ -182,16 +186,22 @@ final class Yii3NestedPayloadTwins
             $found[$name] = true;
         }
         foreach ($node as $key => $child) {
-            self::collectNestedReferences(node: $child, parentKey: $key, grandparentKey: $parentKey, found: $found);
+            self::collectNestedReferences(
+                node: $child,
+                parentKey: $key,
+                grandparentKey: $parentKey,
+                found: $found,
+                role: self::childRole(role: $role, key: $key, parentKey: $parentKey),
+            );
         }
     }
 
     /**
      * @param array<string, string> $twins
      */
-    private static function withNestedReferencesToTwins(mixed $node, array $twins, int|string|null $parentKey, int|string|null $grandparentKey): mixed
+    private static function withNestedReferencesToTwins(mixed $node, array $twins, int|string|null $parentKey, int|string|null $grandparentKey, string $role = self::ROLE_ROOT): mixed
     {
-        if (!is_array($node) || self::isMediaTypeSchema(parentKey: $parentKey, grandparentKey: $grandparentKey, node: $node) || self::isAllOfMember($grandparentKey, $node)) {
+        if (!is_array($node) || self::isMediaTypeSchema(parentKey: $parentKey, grandparentKey: $grandparentKey, node: $node) || self::isInheritedBody(role: $role, node: $node)) {
             return $node;
         }
         $rewritten = [];
@@ -209,7 +219,13 @@ final class Yii3NestedPayloadTwins
 
                 continue;
             }
-            $rewritten[$key] = self::withNestedReferencesToTwins(node: $child, twins: $twins, parentKey: $key, grandparentKey: $parentKey);
+            $rewritten[$key] = self::withNestedReferencesToTwins(
+                node: $child,
+                twins: $twins,
+                parentKey: $key,
+                grandparentKey: $parentKey,
+                role: self::childRole(role: $role, key: $key, parentKey: $parentKey),
+            );
         }
 
         return $rewritten;
@@ -241,14 +257,35 @@ final class Yii3NestedPayloadTwins
     }
 
     /**
-     * A reference that is a member of an `allOf`: the schema around it extends or composes the class, which is
-     * inheritance, not a value built from a nested place — `allOf: [{$ref: Body}, …]` keeps naming the body.
+     * A reference that is a member of the `allOf` of a component or of a media type's schema: the class written
+     * there extends or composes the body, which is inheritance, not a value built from a nested place —
+     * `allOf: [{$ref: Body}, …]` keeps naming the body. An `allOf` below a property or an item is such a place:
+     * `f: {allOf: [{$ref: Body}, …]}` is typed the body itself when the other members add no class of their own,
+     * and the body's `#[FromBody]` re-read the whole request for `f`, which held `f` again — the hydrator recursed
+     * until the stack gave out (5.3.8).
      *
      * @param array<mixed> $node
      */
-    private static function isAllOfMember(int|string|null $grandparentKey, array $node): bool
+    private static function isInheritedBody(string $role, array $node): bool
     {
-        return $grandparentKey === 'allOf' && array_key_exists('$ref', $node);
+        return $role === self::ROLE_ROOT_ALL_OF_MEMBER && array_key_exists('$ref', $node);
+    }
+
+    /**
+     * Where a child stands: a component and a media type's schema are roots, their `allOf` list and its members
+     * are followed as such, and anything else is nested.
+     */
+    private static function childRole(string $role, int|string $key, int|string|null $parentKey): string
+    {
+        if ($key === 'schema' && is_string($parentKey) && str_contains($parentKey, '/')) {
+            return self::ROLE_ROOT;
+        }
+
+        return match (true) {
+            $role === self::ROLE_ROOT && $key === 'allOf' => self::ROLE_ROOT_ALL_OF,
+            $role === self::ROLE_ROOT_ALL_OF && is_int($key) => self::ROLE_ROOT_ALL_OF_MEMBER,
+            default => self::ROLE_NESTED,
+        };
     }
 
     private static function componentName(mixed $reference): ?string

@@ -1,4 +1,4 @@
-# laravel-data mode — 104 files, 21469 lines
+# laravel-data mode — 104 files, 21536 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -10774,6 +10774,7 @@ final class Mount extends Data
      */
     private const array OPENAPI_RECURSIVE_SCHEMAS = [
         'MountTileOneOf1' => [
+            'type' => 'object',
             'properties' => [
                 'width' => [
                     'type' => 'integer',
@@ -10784,6 +10785,7 @@ final class Mount extends Data
             ],
         ],
         'MountTileOneOf2' => [
+            'type' => 'object',
             'properties' => [
                 'depth' => [
                     'type' => 'integer',
@@ -11014,7 +11016,7 @@ final class Mount extends Data
         $this->shape = is_array($shape) ? match ($shape['kind'] ?? null) { 'Circle' => Circle::from($shape), 'Square' => Square::from($shape), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($shape['kind'] ?? ''))) } : ($shape);
         $this->pets = $pets;
         $this->marks = $marks;
-        $this->tile = is_array($tile) ? match (true) { (self::validateOpenApiNode($tile, ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($tile), ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === []) => MountTileOneOf1::from($tile), default => MountTileOneOf2::from($tile) } : ($tile);
+        $this->tile = is_array($tile) ? match (true) { (self::validateOpenApiNode($tile, ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($tile), ['x-openapi-recurse' => 'MountTileOneOf1'], '', 0) === [] || self::openApiMatchesWithMapsAsObjects($tile, ['x-openapi-recurse' => 'MountTileOneOf1'])) => MountTileOneOf1::from($tile), default => MountTileOneOf2::from($tile) } : ($tile);
         $this->slabs = $slabs;
     }
 
@@ -13617,6 +13619,7 @@ use function abs;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -13725,6 +13728,46 @@ trait OpenApiLaravelValidation
         }
 
         return $read;
+    }
+
+    /**
+     * Whether the validated data matches `$schema` read with every map an object and every `[]` the empty list,
+     * the shape the validator saw in the raw body: without it any array passed for an object, `"x": []` matched
+     * `x: {$ref: Self}` beside another `oneOf` branch, the member was refused as matching twice and the next one
+     * was built of the payload, a `TypeError` (5.3.8).
+     *
+     * @internal
+     * @param array<string, mixed> $schema
+     */
+    public static function openApiMatchesWithMapsAsObjects(mixed $value, array $schema): bool
+    {
+        // A class that judges no raw body declares no flag, and reads every array as an object anyway.
+        if (!property_exists(self::class, 'openApiJsonShapesKnown')) {
+            return false;
+        }
+        $shapesKnown = self::$openApiJsonShapesKnown;
+        self::$openApiJsonShapesKnown = true;
+        // The member's own value is an object whatever it holds: `{}` too, which read as the empty list passed
+        // every `required` of a member whose fold names no `type`.
+        $read = self::openApiMapsAsObjects($value);
+        try {
+            return self::validateOpenApiNode(is_array($read) ? (object)$read : $read, $schema, '', 0) === [];
+        } finally {
+            self::$openApiJsonShapesKnown = $shapesKnown;
+        }
+    }
+
+    private static function openApiMapsAsObjects(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $read = [];
+        foreach ($value as $key => $item) {
+            $read[$key] = self::openApiMapsAsObjects($item);
+        }
+
+        return $value === [] || array_is_list($value) ? $read : (object)$read;
     }
 
     /**
@@ -14174,7 +14217,7 @@ trait OpenApiLaravelValidation
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                     ) {
-                        $errorsForBranch = self::validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = self::validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
                         $matchedBranchIndex = $branchIndex;
@@ -14647,7 +14690,7 @@ trait OpenApiLaravelValidation
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = self::validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = self::validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -16345,6 +16388,24 @@ trait OpenApiLaravelValidation
         $separator = strrpos(self::class, '\\');
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
+     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
+     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
+     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>
+     */
+    private static function openApiRawObjectSchema(array $branch): array
+    {
+        /** @var array<string, mixed> $rawObject */
+        $rawObject = $branch['x-php-raw-object'];
+        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
     }
 }
 
@@ -19745,6 +19806,7 @@ final class TreeNode extends Data
      */
     private const array OPENAPI_RECURSIVE_SCHEMAS = [
         'TreeNode' => [
+            'type' => 'object',
             'properties' => [
                 'label' => [
                     'type' => 'string',
@@ -20179,6 +20241,7 @@ final class UnionUnderContainer extends Data
             ],
         ],
         'TreeNode' => [
+            'type' => 'object',
             'properties' => [
                 'label' => [
                     'type' => 'string',
@@ -20997,6 +21060,7 @@ final class User extends Data
             ],
         ],
         'Animal2AnyOf4' => [
+            'type' => 'object',
             'properties' => [
                 'test2' => [
                     'type' => 'string',
@@ -21007,6 +21071,7 @@ final class User extends Data
             ],
         ],
         'Cat' => [
+            'type' => 'object',
             'properties' => [
                 'name' => [
                     'type' => 'string',
@@ -21021,6 +21086,7 @@ final class User extends Data
             ],
         ],
         'Dog' => [
+            'type' => 'object',
             'properties' => [
                 'name' => [
                     'type' => 'string',
@@ -21035,6 +21101,7 @@ final class User extends Data
             ],
         ],
         'Dog2' => [
+            'type' => 'object',
             'properties' => [
                 'name' => [
                     'type' => 'string',
@@ -21141,7 +21208,7 @@ final class User extends Data
     ) {
         $this->id = $id;
         $this->name = $name;
-        $this->pet = is_array($pet) ? match (true) { (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Cat'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Cat'], '', 0) === []) => Cat::from($pet), (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Dog'], '', 0) === []) => Dog::from($pet), (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog2'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Dog2'], '', 0) === []) => Dog2::from($pet), default => Animal2AnyOf4::from($pet) } : ($pet);
+        $this->pet = is_array($pet) ? match (true) { (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Cat'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Cat'], '', 0) === [] || self::openApiMatchesWithMapsAsObjects($pet, ['x-openapi-recurse' => 'Cat'])) => Cat::from($pet), (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Dog'], '', 0) === [] || self::openApiMatchesWithMapsAsObjects($pet, ['x-openapi-recurse' => 'Dog'])) => Dog::from($pet), (self::validateOpenApiNode($pet, ['x-openapi-recurse' => 'Dog2'], '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects($pet), ['x-openapi-recurse' => 'Dog2'], '', 0) === [] || self::openApiMatchesWithMapsAsObjects($pet, ['x-openapi-recurse' => 'Dog2'])) => Dog2::from($pet), default => Animal2AnyOf4::from($pet) } : ($pet);
         $this->createdAt = $createdAt;
     }
 

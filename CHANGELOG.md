@@ -3,6 +3,92 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.8 — 2026-12-17
+
+- subtype through an intermediate: no loop
+- symfony, yii3: such a subtype implements its base
+- nesting refusal: colon outside the name
+- laravel: no class built from a list
+- symfony: class merged with its own reference
+- symfony: class branch of a raw item
+- symfony: cycles below a raw list
+- symfony, yii3: closed branch stays closed
+- yii3: body nested in itself: no crash
+- laravel: `[]` picks the validated member
+- compositions soak: subtypes, depth refusals
+- README.symfony: `acceptFormat: 'json'`
+
+**A subtype through an intermediate: no loop.** A discriminated base whose subtypes include it through a
+schema between them — `Cat: allOf [Pet]`, `Pet: allOf [Animal, {name}]`, Animal's mapping naming Cat —
+refused every payload, a valid one too, with "schema nesting exceeds 256 levels" in runtime and
+"exceeds maximum validation depth" in laravel and laravel-data. Pet's `allOf` member Animal is a parent, as a direct subtype's is, but it
+was judged with the dispatch its tag makes: Animal led to Cat, Cat to Pet, Pet back to Animal. A base is
+judged without its dispatch now wherever it is the parent of a schema one of its subtypes inherits from.
+
+**symfony, yii3: such a subtype implements its base.** The same shape in the two modes that write the
+base as an interface: the subtype found its interfaces by walking up its parents, and the walk stopped at
+Pet, which no mapping names. Cat did not implement Animal, and the serializer's Cat for an `Animal`
+property was refused by PHP. The mapping is read as well now, as laravel already did.
+
+**Nesting refusal: colon outside the name.** "param \"kind:\" schema nesting exceeds 256 levels." put
+the colon inside the quoted name; it reads "param \"kind\" exceeds 256 levels of schema nesting." now.
+
+**laravel: no class built from a list.** Inside a recursion, a union of classes handed a JSON array one
+level down: the classes' folds named no `type`, Laravel's `array` takes a list, so the list passed every
+class and `fromValidated()` built the first of them from it — a `TypeError` for a payload runtime accepts.
+A class's fold asserts `type: object` now. laravel-data too.
+
+**symfony: class merged with its own reference.** A property `allOf: [{anyOf: [$ref Probe, ...]}, {oneOf:
+[$ref Probe], properties: {}}]` inside Probe is a class of its own in symfony, merged from the parts. It
+judges its own fields, an array, and the branch "is a Probe" never matched one: every payload was refused
+as matching no `oneOf` branch. Such a branch judges the fields against the class written out now.
+
+**symfony: class branch of a raw item.** A list typed `array` builds nothing for its items, and a class
+branch of their union met the decoded item: in a `oneOf` it never matched, and a valid item was refused
+with the reasons of the branches it does not match. Every class branch below a property that holds no
+class carries the class written out now, as `array|Pet` already did.
+
+**symfony: cycles below a raw list.** Below a list typed `array` nothing is built, and a class that reaches
+itself there was spelled out to the unrolling bound and judged past it by its type alone. That loosened every
+`oneOf` above it, and a loosened `oneOf` is dropped: `{"f": [{"f": 5}]}` passed `items: {anyOf: [..., {allOf:
+[..., {oneOf: [$ref Probe]}]}]}`, its `f` no list. Such a cycle re-enters its class's schema now, stored once
+(`OPENAPI_RECURSIVE_SCHEMAS`), as yii3 has done since 5.3.5. In that schema a branch naming a class meets the
+decoded array as well, and points at the class's own stored schema for it: read as "is that class", an item
+of the list under `z` in `items: {oneOf: [..., $ref Probe], properties: {z: $ref Probe}}` matched no branch.
+A class that reaches itself is no longer unrolled at all, in symfony as in yii3, and every branch naming
+it carries its fold for a raw value (`items: {oneOf: [$ref Two, $ref Self]}` refused `{"x": "one"}`): unrolled, one schema came to
+79 MB and refused to generate, and the class written out at the end of the unrolling came out empty — the
+item `oneOf: [$ref Hoop, $ref Probe]`, `Hoop` a cycle, took every raw item as a `Hoop` too. Keywords beside
+such a branch (`{allOf: [$ref Probe], unevaluatedProperties: false}`) are judged with the class's schema.
+
+**symfony, yii3: closed branch stays closed.** An `unevaluatedProperties` beside a branch read as a class is
+not judged: the class evaluates no names. The interpreter looked for such a class anywhere below, and found one
+three properties down in a reference spelled out: `{allOf: [$ref Probe], unevaluatedProperties: false}` lost
+its closing keyword as a `oneOf` branch, and matched beside its neighbour — `{"b": 1}` was refused as matching
+two. Only the branches applied to the object itself count now.
+
+**yii3: body nested in itself: no crash.** A request body named in another place is built there as a twin
+without `#[FromBody]` (5.3.4), but a reference inside an `allOf` was taken for a class extending the body,
+wherever the `allOf` stood. `f: {allOf: [{$ref: Probe}]}` in the body `Probe` typed `f` the body itself;
+building `f` re-read the whole request, which held `f` again, and the hydrator recursed until the process
+died. Only the `allOf` of a component or of a media type's schema extends the body now; below a property it
+names the twin.
+
+**laravel: `[]` picks the validated member.** A union of classes is built as the member its schema matches,
+judged against `validated()`, which holds `{}` and `[]` alike. Read so, `"x": []` matched `x: {$ref: Probe}`
+beside an open object in a `oneOf`: the member matched twice, though the validator had read the raw body and
+passed the list, and the next member was built of the payload — a `TypeError`. The member is matched with
+every map an object and every `[]` a list as well now, the body as sent. laravel-data too.
+
+**Compositions soak: subtypes, depth refusals.** The framework compositions soak knew a base only with
+direct subtypes; it draws one whose subtypes reach it through a schema between them as well, with payloads
+for each. A nesting-depth refusal is a finding in any mode now, runtime included: runtime is the soak's
+reference, and refusing valid data itself, it agreed with the modes that did the same.
+
+**README.symfony: `acceptFormat: 'json'`.** `#[MapRequestPayload]` reads form, JSON and XML bodies alike, so
+an operation the spec gives a JSON body only took a form body too. The README writes
+`#[MapRequestPayload(acceptFormat: 'json')]` for those, which answers 415 to anything else.
+
 ## 5.3.7 — 2026-12-17
 
 - `ext-tokenizer`: required

@@ -694,7 +694,9 @@ final class DtoValidator implements DtoValidatorInterface
     ): array {
         // Guard against pathologically nested schemas exhausting the stack.
         if ($depth >= self::MAX_VALIDATION_DEPTH) {
-            return [$this->unfinished(sprintf('%s: schema nesting exceeds %d levels', $subject, self::MAX_VALIDATION_DEPTH))];
+            // Subject first, then the verb, as every other refusal: `%s:` put the colon inside the quoted name
+            // (`param "kind:" schema nesting exceeds …`, 5.3.7).
+            return [$this->unfinished(sprintf('%s exceeds %d levels of schema nesting', $subject, self::MAX_VALIDATION_DEPTH))];
         }
 
         if ($constraints === []) {

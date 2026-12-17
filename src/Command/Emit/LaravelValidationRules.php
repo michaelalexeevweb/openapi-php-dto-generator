@@ -2020,13 +2020,17 @@ PHP;
         // — the undeclared key then vanished on hydration.
         $objectLevel = $this->laravelObjectLevelConstraints(className: $className, folded: $insideRecursiveFold);
 
+        // No `type` here: the rules already assert `array` for the property, and repeating it would
+        // report one mistake twice — and would reject a NULLABLE nested value outright. Inside a fold there
+        // are no rules, and Laravel's `array` takes a list anyway: without `type` a JSON array passed for
+        // the class — `required` and `properties` say nothing of a list — and `fromValidated()` built the
+        // class of it, a `TypeError` for the missing key (5.3.8). A null the site admits is said beside the
+        // marker, as `nullable` or a null branch, so the fold may pin `object`.
+        $schema = $insideRecursiveFold ? ['type' => 'object'] : [];
         if ($properties === [] && $required === [] && $objectLevel === []) {
-            return [];
+            return $schema;
         }
 
-        // No `type` here: the rules already assert `array` for the property, and repeating it would
-        // report one mistake twice — and would reject a NULLABLE nested value outright.
-        $schema = [];
         foreach ($objectLevel as $keyword => $value) {
             if ($keyword !== 'properties') {
                 $schema[$keyword] = $value;
@@ -2268,7 +2272,7 @@ PHP;
         $fold = sprintf("['x-openapi-recurse' => %s]", $this->emission->phpStringLiteral($className));
 
         return sprintf(
-            "(self::validateOpenApiNode(%1\$s, %2\$s, '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects(%1\$s), %2\$s, '', 0) === [])",
+            "(self::validateOpenApiNode(%1\$s, %2\$s, '', 0) === [] || self::validateOpenApiNode(self::openApiEmptyArraysAsObjects(%1\$s), %2\$s, '', 0) === [] || self::openApiMatchesWithMapsAsObjects(%1\$s, %2\$s))",
             $valueAccess,
             $fold,
         );

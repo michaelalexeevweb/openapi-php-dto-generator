@@ -1,4 +1,4 @@
-# symfony mode — 14 files, 9279 lines
+# symfony mode — 14 files, 9349 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # Circle.php
@@ -813,8 +813,10 @@ use stdClass;
 
 use function abs;
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -827,6 +829,7 @@ use function base64_encode;
 use function bin2hex;
 use function count;
 use function ctype_xdigit;
+use function defined;
 use function enum_exists;
 use function explode;
 use function filter_var;
@@ -963,6 +966,12 @@ trait OpenApiSymfonyValidation
             throw new OverflowException($path . ' exceeds maximum validation depth.');
         }
 
+        $recursiveRef = $schema['x-openapi-recurse'] ?? null;
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+            /** @var array<string, mixed> $resolved */
+            $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+            $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
+        }
         if ($schema === []) {
             return [];
         }
@@ -1044,7 +1053,7 @@ trait OpenApiSymfonyValidation
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                     ) {
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
                         $matchedBranchIndex = $branchIndex;
@@ -1520,7 +1529,7 @@ trait OpenApiSymfonyValidation
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -3037,6 +3046,14 @@ trait OpenApiSymfonyValidation
                 }
             }
         }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
+            }
+        }
 
         return $branches;
     }
@@ -3281,6 +3298,24 @@ trait OpenApiSymfonyValidation
         $separator = strrpos(self::class, '\\');
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
+     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
+     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
+     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>
+     */
+    private static function openApiRawObjectSchema(array $branch): array
+    {
+        /** @var array<string, mixed> $rawObject */
+        $rawObject = $branch['x-php-raw-object'];
+        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
     }
 }
 
@@ -4026,7 +4061,7 @@ trait OpenApiWireValidation
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                     ) {
-                        $errorsForBranch = self::validateOpenApiWireNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = self::validateOpenApiWireNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
                         $matchedBranchIndex = $branchIndex;
@@ -4487,7 +4522,7 @@ trait OpenApiWireValidation
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = self::validateOpenApiWireNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = self::validateOpenApiWireNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -6347,8 +6382,10 @@ use stdClass;
 
 use function abs;
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -6361,6 +6398,7 @@ use function base64_encode;
 use function bin2hex;
 use function count;
 use function ctype_xdigit;
+use function defined;
 use function enum_exists;
 use function explode;
 use function filter_var;
@@ -6497,6 +6535,12 @@ trait OpenApiSymfonyValidation
             throw new OverflowException($path . ' exceeds maximum validation depth.');
         }
 
+        $recursiveRef = $schema['x-openapi-recurse'] ?? null;
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+            /** @var array<string, mixed> $resolved */
+            $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+            $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
+        }
         if ($schema === []) {
             return [];
         }
@@ -6578,7 +6622,7 @@ trait OpenApiSymfonyValidation
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                     ) {
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
                         $matchedBranchIndex = $branchIndex;
@@ -7054,7 +7098,7 @@ trait OpenApiSymfonyValidation
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -8571,6 +8615,14 @@ trait OpenApiSymfonyValidation
                 }
             }
         }
+        foreach ($branches as $index => $branch) {
+            $recursiveRef = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+                /** @var array<string, mixed> $resolved */
+                $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+                $branches[$index] = [...$resolved, ...array_diff_key($branch, ['x-openapi-recurse' => true])];
+            }
+        }
 
         return $branches;
     }
@@ -8815,6 +8867,24 @@ trait OpenApiSymfonyValidation
         $separator = strrpos(self::class, '\\');
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
+     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
+     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
+     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>
+     */
+    private static function openApiRawObjectSchema(array $branch): array
+    {
+        /** @var array<string, mixed> $rawObject */
+        $rawObject = $branch['x-php-raw-object'];
+        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
     }
 }
 

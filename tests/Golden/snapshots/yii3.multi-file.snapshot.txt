@@ -1,4 +1,4 @@
-# yii3 mode — 14 files, 7132 lines
+# yii3 mode — 14 files, 7170 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -887,6 +887,7 @@ use function abs;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -1135,7 +1136,7 @@ trait OpenApiYii3Validation
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                     ) {
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
                         $matchedBranchIndex = $branchIndex;
@@ -1615,7 +1616,7 @@ trait OpenApiYii3Validation
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -3389,6 +3390,24 @@ trait OpenApiYii3Validation
         $separator = strrpos(self::class, '\\');
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
+     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
+     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
+     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>
+     */
+    private static function openApiRawObjectSchema(array $branch): array
+    {
+        /** @var array<string, mixed> $rawObject */
+        $rawObject = $branch['x-php-raw-object'];
+        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
     }
 }
 
@@ -3982,6 +4001,7 @@ use function abs;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
@@ -4230,7 +4250,7 @@ trait OpenApiYii3Validation
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                     ) {
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
                         $matchedBranchIndex = $branchIndex;
@@ -4710,7 +4730,7 @@ trait OpenApiYii3Validation
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -6484,6 +6504,24 @@ trait OpenApiYii3Validation
         $separator = strrpos(self::class, '\\');
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
+    }
+
+    /**
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
+     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
+     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
+     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>
+     */
+    private static function openApiRawObjectSchema(array $branch): array
+    {
+        /** @var array<string, mixed> $rawObject */
+        $rawObject = $branch['x-php-raw-object'];
+        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
     }
 }
 

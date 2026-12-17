@@ -1945,7 +1945,7 @@ final class ConstraintExtractor
         if ($marked !== null) {
             return $marked;
         }
-        if (!is_string($ref) || $this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+        if (!is_string($ref) || !in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true)) {
             return $typeAlone;
         }
         $marker = $this->recursiveReferenceMarker($ref);
@@ -1966,7 +1966,17 @@ final class ConstraintExtractor
      */
     private function recursiveReferenceMarker(string $ref): array
     {
-        $className = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        return $this->recursiveFoldMarker($this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile));
+    }
+
+    /**
+     * `x-openapi-recurse` naming a class, its fold made if it is not yet: the class read as a root nothing
+     * materializes, for a value that is the decoded array (`recursiveReferenceMarker()`).
+     *
+     * @return array<string, mixed>
+     */
+    public function recursiveFoldMarker(string $className): array
+    {
         if (!array_key_exists($className, $this->run->dtoSchemas)) {
             return [];
         }

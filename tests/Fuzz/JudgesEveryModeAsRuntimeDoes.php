@@ -102,6 +102,15 @@ trait JudgesEveryModeAsRuntimeDoes
                     // A payload such as `1` is an integer key once it indexes an array.
                     $json = (string)$json;
                     $reference = $byMode[GenerationMode::Runtime->value] ?? null;
+                    // A payload of a few levels is never too deep to judge: a depth refusal is the judge looping,
+                    // in runtime as much as anywhere. Compared with runtime only, it hid as agreement — runtime,
+                    // laravel and laravel-data all refused a valid subtype of a base it reached through an
+                    // intermediate with it (5.3.8).
+                    foreach ($byMode as $mode => $verdict) {
+                        if (preg_match('/levels of schema nesting|schema nesting exceeds|maximum validation depth/', $verdict) === 1) {
+                            $findings[] = sprintf('%s %s %s: a depth refusal — %s — %s', $mode, $probe, $json, $verdict, json_encode($schemas[$index], JSON_UNESCAPED_SLASHES));
+                        }
+                    }
                     foreach ($byMode as $mode => $verdict) {
                         if ($mode === GenerationMode::Runtime->value || $reference === null || self::kind($verdict) === self::kind($reference)) {
                             continue;
@@ -180,6 +189,16 @@ trait JudgesEveryModeAsRuntimeDoes
                             (str_contains($json, '[]') || str_contains($json, '{}'))
                             && $mode !== GenerationMode::Runtime->value
                             && self::kind($verdict) === self::decodedRuntimeKind(class: $runtimeClasses[$index] . '\\' . $probe . $index, json: $body)
+                        ) {
+                            continue;
+                        }
+                        // The Laravel modes know which arrived, `{}` or `[]` (the FormRequest hands over the body's
+                        // shapes): a `{}` stays the object, and only an empty `[]` is both the empty list and the
+                        // empty object (README.laravel, "An EMPTY `[]`…") — runtime handed `[]` decoded, `{}` kept.
+                        if (
+                            str_contains($json, '[]')
+                            && in_array($mode, [GenerationMode::Laravel->value, GenerationMode::LaravelData->value], true)
+                            && self::kind($verdict) === self::decodedRuntimeKind(class: $runtimeClasses[$index] . '\\' . $probe . $index, json: $body, keepObjects: true)
                         ) {
                             continue;
                         }
@@ -592,10 +611,10 @@ trait JudgesEveryModeAsRuntimeDoes
      * Runtime's verdict on the body handed over already decoded, as `json_decode($json, true)` leaves it: `[]` and
      * `{}` one empty array, read as whichever the schema asks for there.
      */
-    private static function decodedRuntimeKind(string $class, string $json): string
+    private static function decodedRuntimeKind(string $class, string $json, bool $keepObjects = false): string
     {
         try {
-            (new DtoDeserializer())->deserializeValue(data: json_decode($json, true), type: $class);
+            (new DtoDeserializer())->deserializeValue(data: $keepObjects ? self::withEmptyObjectsKept(json_decode($json)) : json_decode($json, true), type: $class);
         } catch (RuntimeException) {
             return PayloadVerdict::Refused->name;
         } catch (Throwable $crash) {
@@ -603,6 +622,20 @@ trait JudgesEveryModeAsRuntimeDoes
         }
 
         return PayloadVerdict::Accepted->name;
+    }
+
+    /**
+     * A body decoded to arrays, each empty JSON object kept an `stdClass`: what the Laravel modes know of it.
+     */
+    private static function withEmptyObjectsKept(mixed $value): mixed
+    {
+        if ($value instanceof stdClass) {
+            $properties = get_object_vars($value);
+
+            return $properties === [] ? $value : array_map(self::withEmptyObjectsKept(...), $properties);
+        }
+
+        return is_array($value) ? array_map(self::withEmptyObjectsKept(...), $value) : $value;
     }
 
     /**

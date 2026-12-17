@@ -2673,7 +2673,7 @@ final class DtoValidatorTest extends TestCase
 
         $errors = $this->validator->validate('f', 'x', $constraints);
         $this->assertNotSame([], $errors);
-        $this->assertStringContainsString('schema nesting exceeds 256 levels', implode(' | ', $errors));
+        $this->assertStringContainsString('exceeds 256 levels of schema nesting', implode(' | ', $errors));
     }
 
     public function testAllOfSkipsNonArrayBranchAndValidatesRest(): void
@@ -4064,7 +4064,7 @@ final class DtoValidatorTest extends TestCase
         }
         $errors = $this->validator->validate('f', 'x', $chain);
         self::assertNotSame([], $errors);
-        self::assertStringContainsString('nesting exceeds', implode(' ', $errors));
+        self::assertStringContainsString('levels of schema nesting', implode(' ', $errors));
 
         // Finished checks are untouched.
         self::assertSame([], $this->validator->validate('f', 'x', ['not' => ['const' => 'y']]));

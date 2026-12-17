@@ -110,8 +110,11 @@ $user->setName('John');
 In a Symfony controller the DTO is validated and populated automatically:
 
 ```php
-public function create(#[MapRequestPayload] User $user): Response { /* ... */ }
+public function create(#[MapRequestPayload(acceptFormat: 'json')] User $user): Response { /* ... */ }
 ```
+
+`acceptFormat: 'json'` for an operation whose body the spec lists as JSON only: without it the resolver
+takes a form body and XML as well (the table [below](#what-the-serializer-decides-not-us)).
 
 A required nullable field (including `type: null`) is an untyped constructor argument, its type kept
 in the docblock. So an omitted key is refused — `MissingConstructorArgumentsException`, a 422 under
@@ -273,6 +276,7 @@ Measured against `RequestPayloadValueResolver` with a validator attached:
 | a discriminator value outside the mapping, or none at all, at the top of the body | **500** — `NotNormalizableValueException` is thrown while the serializer picks the class, before the resolver collects anything. [Map it yourself](#turning-the-serializers-refusals-into-your-own-response). The same value one level down (`{"payload": {"kind": "oval"}}`) is a 422 at `payload.kind` |
 | `format: date` in another spelling (`tomorrow`, `01/02/2025`, a full timestamp) | **422** since 2.15.160 — the property is read with `DateTimeNormalizer::FORMAT_KEY => '!Y-m-d'`. That pattern still lets an impossible date (`2025-13-45`, `2026-02-30`) roll over into another one and takes a one-digit month or day (`2020-1-2`): **accepted**. A `format: date-time` is left to the default, which parses anything `DateTime` does (`yesterday`) |
 | unparsable body | **400** `Request payload contains invalid "json" data.` |
+| a form body (`application/x-www-form-urlencoded`) or XML for an operation whose spec lists only JSON | **accepted** by `#[MapRequestPayload]`, which reads form, JSON and XML alike — every form field a string, so whatever refusal follows names a field's value, not the media type. `#[MapRequestPayload(acceptFormat: 'json')]` refuses it: **415** `Unsupported format, expects "json", but "form" given.` [runtime](README.runtime.md) refuses it on its own (400 `The body must be application/json, …`) |
 | unknown JSON key | **accepted** — the key is dropped before validation, which is why `additionalProperties: false` / `unevaluatedProperties: false` are near no-ops here; they still fire on a hand-built payload array, and on the request with the 5.0 recipe below |
 | unknown JSON key with `ALLOW_EXTRA_ATTRIBUTES => false` | **500** — `ExtraAttributesException` is neither of the two exception types the resolver catches. Map it yourself if you want strict rejection |
 | a scalar for a property typed as a generated class; `null` or a scalar for an ITEM of a list or map of such classes | **accepted**, built as an empty object, when the class requires nothing — the property on symfony/serializer before 7.4.23 / 8.1 only (newer releases refuse the scalar), the item on every release. `ObjectNormalizer` casts the value to an array (`(array)null === []`) before any type check runs, so neither the property's constraints nor the nested class's callback can tell it from `{}`. `null` for the property itself is refused (the rows above). [runtime](README.runtime.md), laravel, laravel-data and yii3 refuse all of them |

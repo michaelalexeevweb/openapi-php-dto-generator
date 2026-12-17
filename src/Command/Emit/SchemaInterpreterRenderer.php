@@ -390,6 +390,24 @@ PHP;
 
         return $separator === false ? $class : substr(self::class, 0, $separator + 1) . $class;
     }
+
+    /**
+     * The schema a decoded object meets for a class branch: the class's own (`x-php-raw-object`), closed by an
+     * `unevaluatedProperties` / `unevaluatedItems` written beside the class — `{allOf: [$ref Probe],
+     * unevaluatedProperties: false}` kept only the class's, and the branch was open (5.3.8). Only those two:
+     * they read the names the class evaluates; any other keyword beside it is the class's own, already there.
+     *
+     * @param array<string, mixed> $branch
+     * @return array<string, mixed>
+     */
+    private static function openApiRawObjectSchema(array $branch): array
+    {
+        /** @var array<string, mixed> $rawObject */
+        $rawObject = $branch['x-php-raw-object'];
+        $closing = array_intersect_key($branch, ['unevaluatedProperties' => true, 'unevaluatedItems' => true]);
+
+        return $closing === [] ? $rawObject : ['allOf' => [$rawObject], ...$closing];
+    }
 PHP,
         );
     }
@@ -987,6 +1005,46 @@ PHP;
         }
 
         return $read;
+    }
+
+    /**
+     * Whether the validated data matches `$schema` read with every map an object and every `[]` the empty list,
+     * the shape the validator saw in the raw body: without it any array passed for an object, `"x": []` matched
+     * `x: {$ref: Self}` beside another `oneOf` branch, the member was refused as matching twice and the next one
+     * was built of the payload, a `TypeError` (5.3.8).
+     *
+     * @internal
+     * @param array<string, mixed> $schema
+     */
+    public static function openApiMatchesWithMapsAsObjects(mixed $value, array $schema): bool
+    {
+        // A class that judges no raw body declares no flag, and reads every array as an object anyway.
+        if (!property_exists(self::class, 'openApiJsonShapesKnown')) {
+            return false;
+        }
+        $shapesKnown = self::$openApiJsonShapesKnown;
+        self::$openApiJsonShapesKnown = true;
+        // The member's own value is an object whatever it holds: `{}` too, which read as the empty list passed
+        // every `required` of a member whose fold names no `type`.
+        $read = self::openApiMapsAsObjects($value);
+        try {
+            return self::validateOpenApiNode(is_array($read) ? (object)$read : $read, $schema, '', 0) === [];
+        } finally {
+            self::$openApiJsonShapesKnown = $shapesKnown;
+        }
+    }
+
+    private static function openApiMapsAsObjects(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $read = [];
+        foreach ($value as $key => $item) {
+            $read[$key] = self::openApiMapsAsObjects($item);
+        }
+
+        return $value === [] || array_is_list($value) ? $read : (object)$read;
     }
 
 PHP;
@@ -1640,7 +1698,7 @@ PHP
                         is_array($branch['x-php-raw-object'] ?? null)
                         && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof \stdClass)
                     ) {
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $matchingBranches++;
 PHP
@@ -2279,7 +2337,7 @@ PHP
                             $anyOfMatched = true;
                             break;
                         }
-                        $errorsForBranch = $this->validateOpenApiNode($value, $branch['x-php-raw-object'], $path, $depth + 1);
+                        $errorsForBranch = $this->validateOpenApiNode($value, self::openApiRawObjectSchema($branch), $path, $depth + 1);
                         if ($errorsForBranch === []) {
                             $anyOfMatched = true;
                             break;
@@ -3816,6 +3874,38 @@ PHP;
     }
 
     /**
+     * Whether a branch applied to the object itself is read as a class (`x-php-instanceof`) or left to one
+     * (`x-php-checked-by-class`): such a branch evaluates no names. Only the applicators reach it — a class
+     * under a property or an item judges another value, and the names of this one are known all the same.
+     * Matched anywhere in the subtree, a class three properties down dropped the `unevaluatedProperties: false`
+     * of a `oneOf` branch, which then matched beside its neighbour (5.3.8).
+     */
+    private static function appliesAClassBranch(mixed $node, int $depth = 0): bool
+    {
+        if (!is_array($node) || $depth > 32) {
+            return false;
+        }
+        // …unless it carries the class's schema for the decoded array (`x-php-raw-object`): judged against
+        // that, the branch evaluates what the schema does.
+        if ((array_key_exists('x-php-instanceof', $node) && !array_key_exists('x-php-raw-object', $node)) || array_key_exists('x-php-checked-by-class', $node)) {
+            return true;
+        }
+        foreach (['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'dependentSchemas'] as $keyword) {
+            $child = $node[$keyword] ?? null;
+            if (!is_array($child)) {
+                continue;
+            }
+            $members = in_array($keyword, ['allOf', 'anyOf', 'oneOf', 'dependentSchemas'], true) ? $child : [$child];
+            foreach ($members as $member) {
+                if (self::appliesAClassBranch($member, $depth + 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether a `type` names `object` and nothing else beside `null`.
      */
     private function declaresObjectOnly(mixed $type): bool
@@ -4294,8 +4384,7 @@ PHP;
             && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)
         ) {
             $applicators = array_intersect_key($filtered, array_flip(['allOf', 'anyOf', 'oneOf', 'if', 'then', 'else', 'dependentSchemas', 'not']));
-            $applicatorJson = (string)json_encode($applicators);
-            if (str_contains($applicatorJson, '"x-php-instanceof"') || str_contains($applicatorJson, '"x-php-checked-by-class"')) {
+            if (self::appliesAClassBranch($applicators)) {
                 $filtered = array_diff_key($filtered, ['unevaluatedProperties' => true]);
             }
         }

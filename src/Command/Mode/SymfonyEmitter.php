@@ -434,7 +434,9 @@ final class SymfonyEmitter implements ModeEmitter
             mixedProperties: $this->parts->mixedPropertyNames($properties),
         );
         $validationConstraints = $this->interpreter->filterInterpreterConstraints(
-            constraints: $extractedClassConstraints,
+            // Folds first: a closing keyword beside a branch naming a cyclic class is kept only where the
+            // branch can judge the decoded array (`appliesAClassBranch()`), and the filter decides that.
+            constraints: $this->decisions->symfonyCyclicClassBranchesWrittenOut($extractedClassConstraints),
             allowScalarKeywords: false,
             // Nothing is built below a union held as the decoded value: the callback judges all of it.
             forceScalarOnProperties: $forceRootCallbackBounds + $heldDecoded,
@@ -445,11 +447,11 @@ final class SymfonyEmitter implements ModeEmitter
                 className: $className,
             ),
         );
-        $validationConstraints = $this->symfonyWithClassLevelAnyOf(
+        $validationConstraints = $this->decisions->symfonyCyclicClassBranchesWrittenOut($this->symfonyWithClassLevelAnyOf(
             filtered: $validationConstraints,
             className: $className,
             extracted: $extractedClassConstraints,
-        );
+        ));
         $validationConstraints = $this->symfonyWithAllOfParentObjectKeywords(
             filtered: $this->symfonyWithoutUncountableMinProperties($validationConstraints),
             className: $className,
@@ -507,7 +509,14 @@ final class SymfonyEmitter implements ModeEmitter
         $payloadExtras = array_values(array_filter([$receivedUndeclaredKeysProperty, $unreadQueryValuesProperty], static fn(?string $extra): bool => $extra !== null));
         // The entry Symfony calls, `validateOpenApiConstraints()`, is in the validation trait with the rest.
         $validationParts = [
-            'consts' => $this->interpreter->renderInterpreterConstants(constraints: $validationConstraints),
+            // A cycle below a raw container is re-entered through its fold, as in yii3 (5.3.8).
+            'consts' => $this->interpreter->renderInterpreterConstants(
+                constraints: $validationConstraints,
+                recursiveSchemas: array_map(
+                    $this->interpreter->interpreterRecursiveFold(...),
+                    $this->recursiveFoldsWithClassBranchesWrittenOut($validationConstraints),
+                ),
+            ),
             'methods' => '',
         ];
 
@@ -810,7 +819,11 @@ final class SymfonyEmitter implements ModeEmitter
      */
     private function symfonyWithClassLevelAnyOf(array $filtered, string $className, array $extracted): array
     {
-        $unions = $this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted);
+        // Its class branches judge the class's own payload view, an array: each points at its class's stored
+        // schema for it, as the class's own branches do (`symfonyExtractedClassConstraints()`, 5.3.8).
+        $unions = $this->decisions->symfonyFoldWithClassBranchesWrittenOut(
+            $this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted),
+        );
         $oneOf = $unions['oneOf'] ?? null;
         $schemaOneOf = $this->run->dtoSchemas[$className]['oneOf'] ?? null;
         if (is_array($oneOf) && is_array($schemaOneOf) && $this->unions->unionHasReferenceBranch($schemaOneOf)) {
@@ -968,9 +981,9 @@ PHP;
             methods: $reporter . "\n\n" . $this->interpreter->renderEveryInterpreterBranch(
                 valueKinds: ['enum' => true, 'temporal' => true],
                 payloadIsHydratedObject: true,
-                // Symfony cascades into each nested DTO's own constraints: a recursive schema is never
-                // written down in one piece here.
-                resolvesRecursiveRefs: false,
+                // Symfony cascades into each nested DTO's own constraints; below a raw container nothing is
+                // built, and a cycle there re-enters its class's fold (5.3.8).
+                resolvesRecursiveRefs: true,
                 judgesUnionsAroundNestedDtos: true,
                 // Its serializer reads every `DateTimeImmutable` property with PHP's free-form parser, so a
                 // date-time the interpreter meets as a string is judged as leniently as the one beside it.
@@ -2843,5 +2856,30 @@ PHP;
 
         return $this->shapes->soleTypeBesidesNull($constraints['type'] ?? null) === 'array'
             && ($arrayType === 'array' || str_starts_with($arrayType, 'array<'));
+    }
+
+    /**
+     * The recursive folds the constraints reach, each class branch in them written out for the raw value a
+     * cycle below a raw container meets (`SymfonySchemaDecisions::symfonyFoldWithClassBranchesWrittenOut()`),
+     * and the folds those written-out classes reach in turn.
+     *
+     * @param array<string, mixed> $validationConstraints
+     * @return array<string, array<string, mixed>>
+     */
+    private function recursiveFoldsWithClassBranchesWrittenOut(array $validationConstraints): array
+    {
+        $folds = [];
+        $pending = $this->constraints->recursiveFoldsReachedFrom($validationConstraints);
+        while ($pending !== []) {
+            $reached = [];
+            foreach ($pending as $className => $fold) {
+                $folds[$className] = $this->decisions->symfonyFoldWithClassBranchesWrittenOut($fold);
+                $reached = [...$reached, ...$this->constraints->recursiveFoldsReachedFrom($folds[$className])];
+            }
+            $pending = array_diff_key($reached, $folds);
+        }
+        ksort($folds);
+
+        return $folds;
     }
 }

@@ -362,8 +362,12 @@ final class NestedContainerValidation
             }
             $inlinedBefore = is_string($ref) && array_key_exists($ref, $this->inlinedSoFar) && $this->refReachesItself($ref);
             // yii3 re-enters a class that reaches itself through its fold
-            // (`ConstraintExtractor::recursiveReferenceMarker()`, 5.3.5): nothing is unrolled there.
-            $foldsCycles = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3;
+            // (`ConstraintExtractor::recursiveReferenceMarker()`, 5.3.5): nothing is unrolled there. Symfony,
+            // since its folds (5.3.8), writes such a class out once on a path and re-enters it from there on:
+            // unrolled to the bound, every branch of every level held the next, and one schema came to tens of
+            // megabytes. Once is what a keyword beside the reference needs — `unevaluatedProperties` reads the
+            // names the class evaluates.
+            $foldsCycles = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true);
             $withinBounds = !($foldsCycles && is_string($ref) && $this->refReachesItself($ref))
                 && $refInlineBudget > 0
                 && (is_string($ref) ? $seenRefs[$ref] ?? 0 : 0) < self::REF_REPEAT_LIMIT

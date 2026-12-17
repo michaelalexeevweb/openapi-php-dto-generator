@@ -531,11 +531,6 @@ return [
                 'yii3' => ['diverges', 'documented: a closed object is not enforceable once hydrated (README.support-matrix, closed DTO-shaped schema)'],
             ],
         ],
-        'dynamic evaluation inside nested refs' => [
-            'xx + foo is invalid' => [
-                'symfony' => ['diverges', 'judges the built object: an `unevaluatedProperties` beside an `anyOf` / `oneOf` / `if` the class checks cannot know what matched, and is left out rather than refuse valid bodies (5.3.4; closed-object limitation, README.support-matrix) — `validateOpenApiBody()` refuses it'],
-            ],
-        ],
     ],
     'vocabulary.json' => [
         'schema that uses custom metaschema with with no validation vocabulary' => [

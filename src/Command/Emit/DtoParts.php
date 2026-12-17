@@ -254,6 +254,21 @@ final class DtoParts
             $base = $this->inheritance->discriminatorBaseForMember($base);
         }
 
+        // A subtype the mapping names may reach its base through a schema between them (`Cat: allOf [Pet]`,
+        // `Pet: allOf [Animal, …]`): the walk above stops at Pet, which no mapping names, and Cat did not
+        // implement Animal — the serializer built Cat for an `Animal` property and PHP refused it (5.3.7).
+        if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)) {
+            foreach ($this->run->discriminatorSchemas as $baseClass => $discriminator) {
+                if (
+                    $this->isAllOfDiscriminatorBase($baseClass)
+                    && in_array($className, $discriminator['mapping'], true)
+                    && !$this->inheritance->memberIsWrittenByItsOwnDocument($className, $baseClass)
+                ) {
+                    $interfaces[] = $baseClass;
+                }
+            }
+        }
+
         return array_values(array_unique(array_filter(
             array: $interfaces,
             callback: static fn(string $interface): bool => $interface !== $className,

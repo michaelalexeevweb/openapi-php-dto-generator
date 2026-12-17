@@ -791,7 +791,52 @@ final class WireSchema
             }
         }
         foreach ($refs as $ref) {
-            if (is_string($ref) && $this->registry->schemaRefToClassName($ref, $sourceFile) === $className) {
+            if (is_string($ref) && $this->inheritsFrom(className: $this->registry->schemaRefToClassName($ref, $sourceFile), ancestor: $className)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a subtype the registry maps for `$baseClass` (a mapping written or implied) is `$ancestor`
+     * or inherits from it — see {@see inheritsFrom()}.
+     */
+    private function mapsADescendantOf(string $baseClass, string $ancestor): bool
+    {
+        foreach ($this->run->discriminatorSchemas[$baseClass]['mapping'] ?? [] as $subtype) {
+            if ($this->inheritsFrom(className: $subtype, ancestor: $ancestor)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether `$className` is `$ancestor` or inherits from it through `allOf` references, at any depth. A
+     * subtype the base names may reach it through a schema between them (`Cat: allOf [Pet]`, `Pet: allOf
+     * [Animal, …]`): Pet's `allOf` member Animal is a parent as well, and judged with its dispatch it led to
+     * Cat, Cat to Pet, Pet to Animal — "exceeds 256 levels of schema nesting" for every payload (5.3.7).
+     *
+     * @param array<string, true> $visited
+     */
+    private function inheritsFrom(string $className, string $ancestor, array $visited = []): bool
+    {
+        if ($className === $ancestor) {
+            return true;
+        }
+        if (array_key_exists($className, $visited)) {
+            return false;
+        }
+        $visited[$className] = true;
+        $schema = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+        $members = is_array($schema) && is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [];
+        $sourceFile = $this->run->schemaSourceFiles[$className] ?? null;
+        foreach ($members as $member) {
+            $ref = is_array($member) ? ($member['$ref'] ?? null) : null;
+            if (is_string($ref) && $this->inheritsFrom(className: $this->registry->schemaRefToClassName($ref, $sourceFile), ancestor: $ancestor, visited: $visited)) {
                 return true;
             }
         }
@@ -957,7 +1002,7 @@ final class WireSchema
         // A discriminated base named as a parent is its schema without the dispatch — see `resolved()`.
         $namedAsParent = $parentOf !== null && is_array($definition) && is_array($definition['discriminator'] ?? null)
             && ($this->namesSubtype(schema: $definition, sourceFile: $this->run->schemaSourceFiles[$className] ?? $sourceFile, className: $parentOf)
-                || in_array($parentOf, $this->run->discriminatorSchemas[$className]['mapping'] ?? [], true));
+                || $this->mapsADescendantOf(baseClass: $className, ancestor: $parentOf));
         if ($namedAsParent) {
             $targetSource = $this->run->schemaSourceFiles[$className] ?? $sourceFile;
 

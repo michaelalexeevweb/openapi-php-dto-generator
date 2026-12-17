@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
+use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -29,6 +30,9 @@ final class FrameworkCompositionSoakTest extends TestCase
     use JudgesEveryModeAsRuntimeDoes;
 
     private const int DEFAULT_SCHEMAS = 60;
+
+    /** A probe whose cycles symfony unrolled to 79 MB of output, until it no longer generated (5.3.8). */
+    private const string CYCLE_UNROLLED_TO_MEGABYTES = '{"anyOf":[{"oneOf":[{"oneOf":[{"type":"object","properties":{"y":{"type":"string","maxLength":1},"b":{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"required":["f"]}]},{"type":"null"}]}}},{"type":"object","properties":{"x":true},"required":["x"]},{"$ref":"#/components/schemas/Self"}]},{"allOf":[{"type":"object","properties":{"z":{"type":"string","maxLength":1}}},{"type":"object","properties":{"z":{"type":["integer","null"]}},"required":["z"]}],"type":["object","null"],"unevaluatedProperties":false},{"type":"object","properties":{"a":{"type":"integer","minimum":0}},"additionalProperties":false}],"properties":{"y":{"type":["integer","null"]}}},{"oneOf":[{"oneOf":[{"$ref":"#/components/schemas/Four"},{"type":"object","properties":{"x":{"type":["integer","null"]},"a":{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"required":["f"]}]},{"type":"null"}]}}},{"$ref":"#/components/schemas/Three"}],"type":"object","if":{"type":"object","required":["b"]},"then":{"type":"object","properties":{"b":{"type":"integer"}}}},{"allOf":[{"$ref":"#/components/schemas/Self"},{"type":"object","properties":{"x":true},"required":["x"]}],"type":["object","null"]}]},{"allOf":[{"allOf":[{"type":"object","properties":{"y":{"anyOf":[{"$ref":"#/components/schemas/Self"},{"type":"null"}]},"a":{"type":"integer"}}},{"type":"object","properties":{"y":{"type":"integer","minimum":0}}},{"$ref":"#/components/schemas/Five"}]},{"oneOf":[{"type":"object","properties":{"y":true,"b":{"type":"integer"}},"required":["y"]},{"type":"object","properties":{"b":true}},{"$ref":"#/components/schemas/Self"}],"type":"object","properties":{"x":{"type":["integer","null"]}}}],"type":"object"}],"additionalProperties":false,"properties":{"z":{"type":"array","items":{"$ref":"#/components/schemas/Self"}}}}';
     private const int DEFAULT_BATCH = 30;
 
     /** The classes the restatement family names: a class, one that includes it, an unrelated one, a holder. */
@@ -84,8 +88,10 @@ final class FrameworkCompositionSoakTest extends TestCase
     ];
 
     /**
-     * Classes a `discriminator` names: two unrelated ones, and a base whose `mapping` names the classes that
-     * `allOf`-include it — the two ways a polymorphic body is written.
+     * Classes a `discriminator` names: two unrelated ones, a base whose `mapping` names the classes that
+     * `allOf`-include it — the two ways a polymorphic body is written — and a base whose subtypes include it
+     * through a schema between them (`HaloRing: allOf [RingPiece]`, `RingPiece: allOf [Ring, …]`), which
+     * was judged with its dispatch inside the intermediate and looped (5.3.7).
      */
     private const array DISCRIMINATOR_HELPERS = [
         'Circle' => ['type' => 'object', 'required' => ['kind', 'r'], 'properties' => ['kind' => ['type' => 'string'], 'r' => ['type' => 'integer']]],
@@ -98,6 +104,15 @@ final class FrameworkCompositionSoakTest extends TestCase
         ],
         'RoundShape' => ['allOf' => [['$ref' => self::REF_PREFIX . 'Shape'], ['type' => 'object', 'required' => ['r'], 'properties' => ['r' => ['type' => 'integer']]]]],
         'BoxShape' => ['allOf' => [['$ref' => self::REF_PREFIX . 'Shape'], ['type' => 'object', 'properties' => ['s' => ['type' => 'integer', 'minimum' => 0]]]]],
+        'Ring' => [
+            'type' => 'object',
+            'required' => ['kind'],
+            'properties' => ['kind' => ['type' => 'string', 'enum' => ['halo', 'band']]],
+            'discriminator' => ['propertyName' => 'kind', 'mapping' => ['halo' => self::REF_PREFIX . 'HaloRing', 'band' => self::REF_PREFIX . 'BandRing']],
+        ],
+        'RingPiece' => ['allOf' => [['$ref' => self::REF_PREFIX . 'Ring'], ['type' => 'object', 'required' => ['w'], 'properties' => ['w' => ['type' => 'integer', 'minimum' => 0]]]]],
+        'HaloRing' => ['allOf' => [['$ref' => self::REF_PREFIX . 'RingPiece']]],
+        'BandRing' => ['allOf' => [['$ref' => self::REF_PREFIX . 'RingPiece'], ['type' => 'object', 'properties' => ['g' => ['type' => 'string', 'maxLength' => 3]]]]],
     ];
 
     /**
@@ -121,6 +136,14 @@ final class FrameworkCompositionSoakTest extends TestCase
     /** Payloads that tell the discriminated classes apart: each tag, a mapped alias, an unknown one, none. */
     private const array DISCRIMINATOR_PAYLOADS = [
         '{"kind":"circle","r":1}',
+        // `Ring`'s values: its subtypes reach it through `RingPiece`, which requires `w`.
+        '{"kind":"halo","w":1}',
+        '{"kind":"band","w":0,"g":"ab"}',
+        '{"kind":"band","g":"ab"}',
+        '{"kind":"halo","w":-1}',
+        '{"kind":"band","w":1,"g":"abcd"}',
+        '{"z":{"kind":"halo","w":2}}',
+        '{"z":[{"kind":"band","w":3},{"kind":"halo"}]}',
         '{"kind":"circle","s":1}',
         '{"kind":"square","s":1}',
         '{"kind":"square","s":-1}',
@@ -261,6 +284,18 @@ final class FrameworkCompositionSoakTest extends TestCase
         ['{"oneOf":[{"allOf":[{"type":"object","properties":{"a":{"type":"integer"}},"additionalProperties":true},{"type":"object","properties":{"b":{"type":"integer"}},"additionalProperties":false}]},{"type":"string"}]}', '{"b":1}'],
         ['{"oneOf":[{"allOf":[{"type":"object","properties":{"a":{"type":"integer"}},"additionalProperties":true},{"type":"object","properties":{"b":{"type":"integer"}},"additionalProperties":false}]},{"type":"string"}]}', '{"b":"s"}'],
         ['{"oneOf":[{"allOf":[{"type":"object","properties":{"a":{"type":"integer"}},"additionalProperties":true},{"type":"object","properties":{"b":{"type":"integer"}},"additionalProperties":false}]},{"type":"string"}]}', '{"c":1}'],
+        // A list item `oneOf: [$ref Hoop, $ref Self]`, Hoop a cycle: its written-out schema came out empty once cycles
+        // were folded, and the raw item matched it as well (5.3.8).
+        ['{"oneOf":[{"$ref":"#/components/schemas/Hoop"},{"$ref":"#/components/schemas/Self"}]}', '{"z":{"f":[{"a":{"f":{"b":{"f":{"b":null}},"x":{"f":[{}]}}}}]}}'],
+        // Laravel knows a `{}` arrived and reads only an empty `[]` as both object and list.
+        ['{"oneOf":[{"properties":{"z":{"$ref":"#/components/schemas/Self"}}},{"properties":{"y":{"type":"array"}}}]}', '{"y":{},"z":[]}'],
+        // An item branch naming the class around the list, folded: it met the raw item as "is that class" (5.3.8).
+        ['{"oneOf":[{"$ref":"#/components/schemas/Two"},{"$ref":"#/components/schemas/Self"}],"type":"object","properties":{"z":{"anyOf":[{"$ref":"#/components/schemas/Pebble"},{"type":"null"}]}}}', '{"x":"one"}'],
+        // A closed branch naming the class around the list: its `unevaluatedProperties` was dropped before the class
+        // was folded, and the raw item matched both branches (5.3.8).
+        ['{"oneOf":[{"oneOf":[{"$ref":"#/components/schemas/Self"}],"unevaluatedProperties":false},{"$ref":"#/components/schemas/Self"}],"type":["object","null"]}', '{"x":1}'],
+        // Unrolled, symfony wrote this one out to 79 MB; cycles are folded (5.3.8) — and `testACycleStaysSmall()`.
+        [self::CYCLE_UNROLLED_TO_MEGABYTES, '{}'],
     ];
 
     protected function setUp(): void
@@ -336,6 +371,32 @@ final class FrameworkCompositionSoakTest extends TestCase
         $payloads = array_values(array_unique([...array_map(static fn(array $regression): string => $regression[1], self::REGRESSIONS), '{}', '[]', '{"a":1}']));
 
         $this->assertSame([], $this->findings(schemas: $schemas, payloads: array_fill_keys(array_keys($schemas), $payloads), key: 'regressions'));
+    }
+
+    /**
+     * A probe full of cycles stays below a few megabytes in every mode. Judged by verdicts alone, output growing
+     * to tens of megabytes passes until generation runs out of memory: symfony wrote
+     * {@see CYCLE_UNROLLED_TO_MEGABYTES} out to 79 MB (5.3.8), laravel a recursive class to tens (5.3.5).
+     */
+    #[DataProvider('modes')]
+    public function testACycleStaysSmall(GenerationMode $mode): void
+    {
+        $namespace = $this->namespaceFor($mode, 'fcs-size');
+        $this->generate(spec: self::document([json_decode(self::CYCLE_UNROLLED_TO_MEGABYTES, true)]), namespace: $namespace, mode: $mode->value);
+
+        $files = glob($this->outputDirectory . '/' . $namespace . '/*.php');
+        $this->assertNotSame([], $files);
+        $this->assertLessThan(4 * 1024 * 1024, array_sum(array_map(filesize(...), $files === false ? [] : $files)));
+    }
+
+    /**
+     * @return iterable<string, array{GenerationMode}>
+     */
+    public static function modes(): iterable
+    {
+        foreach (GenerationMode::cases() as $mode) {
+            yield $mode->value => [$mode];
+        }
     }
 
     public function testShrinkOneFinding(): void
@@ -445,7 +506,8 @@ final class FrameworkCompositionSoakTest extends TestCase
 
     /**
      * A union of classes told apart by a `discriminator` — with or without a `mapping`, an alias in it, one of
-     * the classes inheriting the tag from a base — or the base itself, bare, as a property, or as a list.
+     * the classes inheriting the tag from a base — or a base itself (its subtypes including it directly, or
+     * through a schema between them), bare, as a property, or as a list.
      *
      * @return array<string, mixed>
      */
@@ -464,9 +526,10 @@ final class FrameworkCompositionSoakTest extends TestCase
             default:
                 break;
         }
-        $schema = match (mt_rand(0, 4)) {
+        $schema = match (mt_rand(0, 5)) {
             0 => ['$ref' => self::REF_PREFIX . 'Shape'],
-            1 => ['anyOf' => [$circle, $square], 'discriminator' => $discriminator],
+            1 => ['$ref' => self::REF_PREFIX . 'Ring'],
+            2 => ['anyOf' => [$circle, $square], 'discriminator' => $discriminator],
             default => ['oneOf' => [$circle, $square], 'discriminator' => $discriminator],
         };
 
