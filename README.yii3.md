@@ -569,7 +569,8 @@ final class UpdatePost extends AbstractInput implements DataSetInterface, RulesP
 ```
 
 The rest every input class has in common comes from two traits generated next to the classes, one copy
-per namespace (or one copy for all with `--traits-directory`, see [README.cli](README.cli.md)). `OpenApiYii3Validation` is the interpreter and its `validateOpenApiConstraints()` entry.
+per namespace (or one copy for all with `--traits-directory`, see [README.cli](README.cli.md)). `OpenApiYii3Validation` is the interpreter and its `validateOpenApiConstraints()` entry; it `use`s
+`OpenApiYii3KeywordChecks` and `OpenApiYii3FormatChecks`, written beside it.
 `OpenApiYii3WireFormat` carries the framework's data-set contract — `getRules()`, `hasProperty()`,
 `getPropertyValue()`, `getData()`, which is what makes presence idiomatic — and `jsonSerialize()`, which
 writes what `getData()` returns: dates and enums in wire form, `{}` when empty (the object itself, a map

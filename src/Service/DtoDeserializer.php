@@ -99,6 +99,38 @@ use function trim;
 use function ucfirst;
 use function urldecode;
 
+/**
+ * @phpstan-type ParamMeta array{
+ *   name: string,
+ *   requestFieldName: string,
+ *   typeNames: list<string>,
+ *   allowsNull: bool,
+ *   isRequired: bool,
+ *   hasDefaultValue: bool,
+ *   defaultValue: mixed,
+ *   schemaAllowsNull: bool,
+ *   arrayItemType: string|null,
+ *   untypedListItems: array<string, mixed>|null,
+ *   nestedArrayItemType: string|null,
+ *   openApiFormat: string|null,
+ *   allowsAssociativeArray: bool,
+ *   alsoAllowsJsonList: bool,
+ *   temporalFormat: string|null,
+ *   arrayItemTemporalFormat: string|null,
+ *   fieldConstraints: array<string,mixed>|null,
+ *   readOnly: bool,
+ *   sourceConstraint: string|null,
+ *   arrayDelimiter: non-empty-string|null,
+ *   parameterStyle: string|null,
+ *   parameterExplode: bool|null,
+ *   allowReserved: bool,
+ *   allowEmptyValue: bool|null,
+ *   contentJson: bool,
+ *   formEncodedString: bool,
+ *   arrayItemsNullable: bool,
+ *   nestedArrayItemsNullable: bool,
+ * }
+ */
 final class DtoDeserializer implements DtoDeserializerInterface
 {
     private const string PREDECODED_BODY_ATTRIBUTE = '__opg_predecoded_body_data';
@@ -159,36 +191,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *   plainBodyOnly: bool,
      *   jsonOnlyBody: bool,
      *   readsBody: bool,
-     *   params: list<array{
-     *     name: string,
-     *     requestFieldName: string,
-     *     typeNames: list<string>,
-     *     allowsNull: bool,
-     *     isRequired: bool,
-     *     hasDefaultValue: bool,
-     *     defaultValue: mixed,
-     *     schemaAllowsNull: bool,
-     *     arrayItemType: string|null,
-     *     untypedListItems: array<string, mixed>|null,
-     *     nestedArrayItemType: string|null,
-     *     openApiFormat: string|null,
-     *     allowsAssociativeArray: bool,
-     *     alsoAllowsJsonList: bool,
-     *     temporalFormat: string|null,
-     *     arrayItemTemporalFormat: string|null,
-     *     fieldConstraints: array<string,mixed>|null,
-     *     readOnly: bool,
-     *     sourceConstraint: string|null,
-     *     arrayDelimiter: non-empty-string|null,
-     *     parameterStyle: string|null,
-     *     parameterExplode: bool|null,
-     *     allowReserved: bool,
-     *     allowEmptyValue: bool|null,
-     *     contentJson: bool,
-     *     formEncodedString: bool,
-     *     arrayItemsNullable: bool,
-     *     nestedArrayItemsNullable: bool,
-     *   }>,
+     *   params: list<ParamMeta>,
      *   providedProperties: array<string, ReflectionProperty|null>,
      *   requestFieldNames: array<string, true>,
      * }>
@@ -1209,6 +1212,376 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
+     * The body keys the class declares no parameter for, kept with their values where the schema lets them
+     * be, and the errors hydrating such a value as a generated class reported.
+     *
+     * @param ReflectionClass<object> $reflection
+     * @param array<string, true> $requestFieldNames
+     * @param array<string, mixed> $bodyData
+     * @return array{undeclared: array<string, mixed>, errors: list<string>}
+     */
+    private function undeclaredBodyKeys(ReflectionClass $reflection, array $requestFieldNames, array $bodyData, string $bodySource): array
+    {
+        // `additionalProperties: false` closes the object. Runtime mode is the one mode holding the
+        // RAW body at this point, so it is the one mode that can see a key the schema never
+        // declared — a hydrating mode drops it on the way into a typed property and never learns it
+        // was there. Only body keys are compared: query, header and cookie carry their own keys by
+        // definition, and the document does not close those.
+        $closingConstraints = $this->resolveOpenApiObjectConstraints($reflection);
+        $undeclared = [];
+        $errors = [];
+        $extraPropertySchema = $closingConstraints['additionalProperties'] ?? null;
+
+        // A key matched by `patternProperties` is NOT additional — JSON Schema evaluates the
+        // patterns before deciding, and `DtoValidator` has said so all along for a nested object.
+        // The root check here compared against the declared parameters alone, so a document
+        // pairing `additionalProperties: false` with `patternProperties` had its own conformant
+        // payload refused: `{"s":"a","x_ok":"b"}` against `^x_` came back with
+        // `Unknown property "x_ok"`. A false rejection, and the one shape where being strict is
+        // simply wrong.
+        $patterns = [];
+        $declaredPatterns = $closingConstraints['patternProperties'] ?? null;
+        if (is_array($declaredPatterns)) {
+            foreach (array_keys($declaredPatterns) as $pattern) {
+                if (is_string($pattern)) {
+                    $patterns[] = $pattern;
+                }
+            }
+        }
+
+        // A key `patternProperties` names is kept as sent, as one `additionalProperties: {schema}`
+        // admits: written back, the object is the one received. Dropped, it could stop matching the
+        // schema it matched — `minProperties`, a union branch that needed it — and read back as another.
+        if ($extraPropertySchema === false || is_array($extraPropertySchema) || $patterns !== []) {
+            // No guard on the key type: a JSON key that looks like an integer arrives as one
+            // (`{"0":…}` becomes `0`), and `%s` renders it the way the client wrote it.
+            foreach (array_keys($bodyData) as $bodyKey) {
+                if (array_key_exists($bodyKey, $requestFieldNames)) {
+                    continue;
+                }
+
+                if ($this->bodyKeyMatchesPattern($bodyKey, $patterns)) {
+                    $undeclared[$bodyKey] = $bodyData[$bodyKey];
+                    continue;
+                }
+
+                // A schema rather than `false`: the undeclared key is allowed, its value must match,
+                // and the DTO keeps it — see `withUndeclaredProperties()`.
+                if (is_array($extraPropertySchema)) {
+                    $extraDtoClass = $extraPropertySchema['x-php-dto'] ?? null;
+                    if (is_string($extraDtoClass) && $bodyData[$bodyKey] === null && ($extraPropertySchema['nullable'] ?? null) === true) {
+                        // The component admits null: nothing to hydrate.
+                    } elseif (is_string($extraDtoClass) && class_exists($extraDtoClass)) {
+                        // A generated class checks the value itself, at every depth it holds itself.
+                        try {
+                            $hydrated = $this->castArrayItemValue(
+                                itemValue: $bodyData[$bodyKey],
+                                arrayItemType: $extraDtoClass,
+                                // A digit key arrives as an int, whatever the array is typed as.
+                                itemPath: "{$bodyKey}",
+                                source: $bodySource,
+                            );
+                            // A PHP array spells every empty object `[]`, at any depth: kept as given,
+                            // the inner ones went out as JSON lists. The class writes them as it reads them.
+                            if (is_array($bodyData[$bodyKey]) && $hydrated instanceof JsonSerializable) {
+                                $extraValue = json_decode(json_encode($hydrated, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), flags: JSON_THROW_ON_ERROR);
+                            }
+                        } catch (RuntimeException $extraException) {
+                            $errors[] = $extraException->getMessage();
+                        }
+                    }
+                    $undeclared[$bodyKey] = $this->keptExtraValue(value: $extraValue ?? $bodyData[$bodyKey], schema: $extraPropertySchema);
+                    $extraValue = null;
+                    continue;
+                }
+
+                // A key the schema does not allow was refused by the wire schema before building.
+            }
+        }
+
+        return ['undeclared' => $undeclared, 'errors' => $errors];
+    }
+
+    /**
+     * One constructor parameter's raw value, read from where the request carries it and decoded from the
+     * way it was serialized — or the error that stops it, as the message to report.
+     *
+     * @param ParamMeta $paramMeta
+     * @param array<string, mixed> $bodyData
+     * @param array<string, mixed> $queryData
+     * @param Closure(): array<string, mixed> $rawQueryProvider
+     * @param array<string, mixed> $formData
+     * @param array<string, list<string>>|null $queryValueLists parsed on first use, kept for the next parameter
+     * @param array<string, list<string>>|null $reservedQueryValueLists parsed on first use, kept for the next parameter
+     * @param array<string, list<string>>|false|null $formValueLists parsed on first use; `false` when the body cannot be recovered from
+     * @return array{rawValue: mixed, rawWasProvided: bool, rawSource: string, castSource: string}|string
+     */
+    private function decodedParam(
+        array $paramMeta,
+        bool $plainBodyOnly,
+        array $bodyData,
+        array $queryData,
+        Closure $rawQueryProvider,
+        array $formData,
+        ?Request $request,
+        string $bodySource,
+        bool $readsUploadedFiles,
+        ?array &$queryValueLists,
+        ?array &$reservedQueryValueLists,
+        array|false|null &$formValueLists,
+    ): array|string {
+        $requestFieldName = $paramMeta['requestFieldName'];
+
+        $rawSource = '';
+        $rawWasProvided = false;
+        if ($plainBodyOnly) {
+            // The SAME five checks `resolveRawRequestValue()` makes, in the same order, minus
+            // the call and its by-reference plumbing. Inlined rather than guarded by
+            // preconditions on purpose: an earlier attempt enumerated "when is the body the
+            // only source" and missed `$request->files`, which is exactly the kind of silent
+            // behaviour change this shape cannot produce. `plainBodyOnly` guarantees
+            // `sourceConstraint === null` for every property, so the resolver's first branch —
+            // the only one omitted here — is unreachable.
+            if ($request !== null && $request->attributes->has($requestFieldName)) {
+                $rawWasProvided = true;
+                $rawSource = 'path';
+                $rawValue = $request->attributes->get($requestFieldName);
+            } elseif (array_key_exists($requestFieldName, $bodyData)) {
+                $rawWasProvided = true;
+                $rawSource = $bodySource;
+                $rawValue = $bodyData[$requestFieldName];
+            } elseif ($readsUploadedFiles && $request !== null && $request->files->has($requestFieldName)) {
+                // Files before query, for the reason spelled out in `resolveRawRequestValue()`:
+                // a query string is never an upload, so `?avatar=x` must not stand in for the
+                // multipart `avatar`. The two routes MUST agree, which is why the same swap is made
+                // in both — an earlier fix that touched only the resolver left this branch taking
+                // the query string, and the measurement did not budge.
+                $rawWasProvided = true;
+                $rawSource = 'files';
+                $rawValue = $request->files->get($requestFieldName);
+            } elseif (array_key_exists($requestFieldName, $queryData)) {
+                $rawWasProvided = true;
+                $rawSource = 'query';
+                $rawValue = $queryData[$requestFieldName];
+            } elseif (array_key_exists($requestFieldName, $formData)) {
+                $rawWasProvided = true;
+                $rawSource = 'form';
+                $rawValue = $formData[$requestFieldName];
+            } else {
+                $rawValue = null;
+            }
+        } else {
+            $rawValue = $this->resolveRawRequestValue(
+                request: $request,
+                paramName: $requestFieldName,
+                bodyData: $bodyData,
+                queryData: $queryData,
+                rawQueryProvider: $rawQueryProvider,
+                formData: $formData,
+                sourceConstraint: $paramMeta['sourceConstraint'],
+                allowReserved: $paramMeta['allowReserved'],
+                wasProvided: $rawWasProvided,
+                source: $rawSource,
+                bodySource: $bodySource,
+                readsUploadedFiles: $readsUploadedFiles,
+            );
+        }
+
+        // OAS 3.2 `style: cookie` sends a value as RFC 6265 spells it — never percent-encoded — and
+        // an exploded list by repeating the name: `ids=1; ids=2`. `$_COOKIE`, and Symfony's cookie
+        // bag with it, decodes every value and keeps only the first repeat, so both are read back
+        // from the `Cookie` header itself. A request without the header — one built from a cookie
+        // bag — has only the bag's value to offer.
+        if ($request !== null && $rawWasProvided && $rawSource === 'cookie' && $paramMeta['parameterStyle'] === 'cookie') {
+            $headerValues = $this->findRawCookieValues(request: $request, name: $requestFieldName);
+            if ($paramMeta['arrayItemType'] !== null && !$paramMeta['allowsAssociativeArray'] && $paramMeta['parameterExplode'] === true) {
+                $rawValue = $headerValues !== [] ? $headerValues : (is_string($rawValue) ? [$rawValue] : $rawValue);
+                if ($rawValue === ['']) {
+                    $rawValue = [];
+                }
+            } elseif ($headerValues !== []) {
+                $rawValue = $headerValues[0];
+            }
+        }
+
+        // A cookie list in the default `form` style sent with no value is the empty list, as `?ids=` is
+        // in a query (RFC 6570): it was refused as no list at all, where laravel read it as `[]` (5.3.3).
+        if (
+            $rawWasProvided
+            && $rawSource === 'cookie'
+            && $rawValue === ''
+            && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
+            && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
+            && !$paramMeta['allowsAssociativeArray']
+        ) {
+            $rawValue = [];
+        }
+
+        // OpenAPI's DEFAULT array serialization is `style: form, explode: true` — the key
+        // REPEATED: `?ids=1&ids=2` in a query string, `tags=a&tags=b` in a form body. PHP does
+        // not keep the repeats. `$_GET` and `$_POST` — and Symfony's `$request->query` and
+        // `$request->request`, which read them — are built the way `parse_str()` builds them,
+        // where the LAST occurrence wins, so the value arrives as the string `"2"`. Only PHP's
+        // own `ids[]=1&ids[]=2` spelling arrayifies, and that spelling is a PHP convention no
+        // OpenAPI document can state. So a conformant client — anything generated from the
+        // spec — sent the documented form and got back `expects array, got string`.
+        //
+        // The repeats are still in the raw text (the QUERY_STRING, or the body for a urlencoded
+        // form), so they are read back from there for exactly this shape: an array-typed
+        // parameter with no delimiter to split on (`form`+`explode: true`, or a class that
+        // declares no styles at all). Excluded on purpose:
+        //   - a SCALAR parameter keeps `parse_str()` semantics (`?page=1&page=2` is 2). The
+        //     document cannot say which repeat was meant, and a list would break its cast;
+        //   - a MAP (`allowsAssociativeArray`) and `deepObject` arrive through the bracket
+        //     spelling, already arrayified — re-reading would double them;
+        //   - a delimited style (`form`+`explode: false`, `spaceDelimited`, `pipeDelimited`,
+        //     `simple`) carries its elements in ONE value and is split below instead;
+        //   - a MULTIPART body, whose parts Symfony has already separated — see
+        //     {@see getFormValueLists()}.
+        // A single occurrence still yields a one-element list, which is what the style means;
+        // a valueless `?ids=` yields the empty array, matching what the delimiter branch does
+        // with `''`.
+        // The value as sent, before a list reads `?ids=` as `[]`: `allowEmptyValue: false` judges that one.
+        $sentEmpty = $rawWasProvided && $rawValue === '';
+        if (
+            $request !== null
+            && $rawWasProvided
+            && ($rawSource === 'query' || $rawSource === 'form')
+            && is_string($rawValue)
+            && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
+            && !$paramMeta['allowsAssociativeArray']
+            && $paramMeta['arrayDelimiter'] === null
+            && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
+        ) {
+            if ($rawSource === 'query') {
+                if ($paramMeta['allowReserved']) {
+                    $reservedQueryValueLists ??= $this->getQueryValueLists($request, allowReserved: true);
+                    $lists = $reservedQueryValueLists;
+                } else {
+                    $queryValueLists ??= $this->getQueryValueLists($request);
+                    $lists = $queryValueLists;
+                }
+            } else {
+                $formValueLists ??= $this->getFormValueLists($request) ?? false;
+                $lists = $formValueLists === false ? null : $formValueLists;
+            }
+
+            if ($lists !== null) {
+                $rawValue = $lists[$requestFieldName] ?? [$rawValue];
+                if ($rawValue === ['']) {
+                    $rawValue = [];
+                }
+            }
+        }
+
+        // What the CAST treats the value as. It is the source, except for a JSON-content parameter:
+        // once decoded that value is JSON and must be cast as strictly as the body — a query
+        // source would accept `"42"` for an integer. `$rawSource` keeps the provenance flags.
+        $castSource = $rawSource;
+
+        // A number put into the request by PHP — `Request::create(parameters: ['flag' => 0])`, a sub-request —
+        // is read as the text HTTP would have carried: `0` is `"0"`, so it is `false` to a boolean and
+        // `"7"` to a string, as on the wire. Only JSON keeps its numbers.
+        if ($rawWasProvided && in_array($castSource, self::TEXT_SOURCES, true)) {
+            $rawValue = self::spelledAsText($rawValue);
+        }
+
+        // Every branch in here is gated on a parameter source, a serialization style or a
+        // delimiter. `plainBodyOnly` means the class declares none of those, so not one of
+        // them can fire — skipping the group is a tautology, not an assumption.
+        if (!$plainBodyOnly) {
+            // OpenAPI allowEmptyValue (query parameters only). The metadata is tri-state: `false`
+            // means the spec explicitly forbids `?flag=`, `true` explicitly permits it, and a
+            // missing entry means the spec is silent — those keep the historical behaviour of
+            // casting the empty string (e.g. `?verified=` -> false for a bool).
+            if (
+                $sentEmpty
+                && $rawSource === 'query'
+                && $paramMeta['allowEmptyValue'] === false
+            ) {
+                // Keep positional arg alignment; the collected error aborts before use.
+                return sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
+            }
+
+            // OAS 3.2 `in: querystring` described with a form media type: the raw query string is
+            // parsed into the array the schema expects.
+            if ($rawWasProvided && $paramMeta['formEncodedString'] && is_string($rawValue)) {
+                parse_str($rawValue, $parsedQueryString);
+                $rawValue = $parsedQueryString;
+            }
+
+            // content: application/json parameter: the raw value is a JSON document encoded as
+            // a string. Decode it before casting so an object/array schema validates against the
+            // parsed structure rather than the literal string.
+            if ($rawWasProvided && $paramMeta['contentJson'] && is_string($rawValue)) {
+                // A JSON `in: querystring` value arrives percent-encoded inside the URL.
+                if ($rawSource === 'querystring') {
+                    $rawValue = rawurldecode($rawValue);
+                }
+
+                try {
+                    // Objects stay stdClass, so `{"0":1}` is still an object and `[1]` a list.
+                    $rawValue = json_decode($rawValue, flags: JSON_THROW_ON_ERROR);
+                    $castSource = 'json';
+                } catch (JsonException) {
+                    // Keep positional arg alignment; the collected error aborts before use.
+                    return sprintf('Parameter "%s" must be valid JSON.', $requestFieldName);
+                }
+            }
+
+            // OpenAPI path serialization styles (matrix/label) embed the value in the path
+            // segment itself. Decode those raw strings before normal type casting.
+            if ($rawWasProvided && $castSource !== 'json' && is_string($rawValue)) {
+                try {
+                    $rawValue = $this->normalizeSerializedParameterValue(
+                        rawValue: $rawValue,
+                        paramName: $requestFieldName,
+                        source: $rawSource,
+                        paramMeta: $paramMeta,
+                        parameterStyle: $paramMeta['parameterStyle'],
+                        parameterExplode: $paramMeta['parameterExplode'],
+                    );
+                } catch (RuntimeException $e) {
+                    // Keep positional arg alignment; the collected error aborts before use.
+                    return $e->getMessage();
+                }
+            }
+
+            // OpenAPI delimited-array serialization: a single query/header/cookie string
+            // (e.g. "1,2,3" or "1 2 3") is split into elements per the parameter's style.
+            // Already-arrayified values (form+explode repeated keys, deepObject brackets)
+            // skip this and are cast as-is.
+            if (
+                $rawWasProvided
+                && $castSource !== 'json'
+                && $paramMeta['arrayDelimiter'] !== null
+                && is_string($rawValue)
+            ) {
+                $rawValue = $rawValue === ''
+                    ? []
+                    : explode($paramMeta['arrayDelimiter'], $rawValue);
+
+                // For non-string scalar item types, whitespace around delimiters (e.g.
+                // "1, 2, 3") is insignificant — trim so strict int/float/bool/enum casts
+                // accept it. String items are left untouched (their whitespace is data).
+                $itemType = $paramMeta['arrayItemType'];
+                if (
+                    $itemType !== null
+                    && in_array($this->resolveTypeKind($itemType), ['int', 'float', 'bool', 'enum'], true)
+                ) {
+                    $rawValue = array_map(trim(...), $rawValue);
+                }
+            }
+        }
+
+        if ($paramMeta['untypedListItems'] !== null && $castSource !== 'json' && is_array($rawValue) && array_is_list($rawValue)) {
+            $rawValue = $this->textListItems(items: $rawValue, itemSchema: $paramMeta['untypedListItems']);
+        }
+
+        return ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource];
+    }
+
+    /**
      * Shared deserialization core. `$request` is null for nested array deserialization
      * (no path attributes or uploaded files in that case).
      *
@@ -1269,90 +1642,15 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         $args = [];
         $providedParamSources = [];
-        $errors = [];
         /** @var array<string, true> $jsonObjectFields */
         $jsonObjectFields = [];
 
-        // `additionalProperties: false` closes the object. Runtime mode is the one mode holding the
-        // RAW body at this point, so it is the one mode that can see a key the schema never
-        // declared — a hydrating mode drops it on the way into a typed property and never learns it
-        // was there. Only body keys are compared: query, header and cookie carry their own keys by
-        // definition, and the document does not close those.
-        $closingConstraints = $this->resolveOpenApiObjectConstraints($reflection);
-        $undeclared = [];
-        $extraPropertySchema = $closingConstraints['additionalProperties'] ?? null;
-
-        // A key matched by `patternProperties` is NOT additional — JSON Schema evaluates the
-        // patterns before deciding, and `DtoValidator` has said so all along for a nested object.
-        // The root check here compared against the declared parameters alone, so a document
-        // pairing `additionalProperties: false` with `patternProperties` had its own conformant
-        // payload refused: `{"s":"a","x_ok":"b"}` against `^x_` came back with
-        // `Unknown property "x_ok"`. A false rejection, and the one shape where being strict is
-        // simply wrong.
-        $patterns = [];
-        $declaredPatterns = $closingConstraints['patternProperties'] ?? null;
-        if (is_array($declaredPatterns)) {
-            foreach (array_keys($declaredPatterns) as $pattern) {
-                if (is_string($pattern)) {
-                    $patterns[] = $pattern;
-                }
-            }
-        }
-
-        // A key `patternProperties` names is kept as sent, as one `additionalProperties: {schema}`
-        // admits: written back, the object is the one received. Dropped, it could stop matching the
-        // schema it matched — `minProperties`, a union branch that needed it — and read back as another.
-        if ($extraPropertySchema === false || is_array($extraPropertySchema) || $patterns !== []) {
-            $declared = [];
-            foreach ($classMeta['params'] as $declaredParam) {
-                $declared[$declaredParam['requestFieldName']] = true;
-            }
-
-            // No guard on the key type: a JSON key that looks like an integer arrives as one
-            // (`{"0":…}` becomes `0`), and `%s` renders it the way the client wrote it.
-            foreach (array_keys($bodyData) as $bodyKey) {
-                if (array_key_exists($bodyKey, $declared)) {
-                    continue;
-                }
-
-                if ($this->bodyKeyMatchesPattern($bodyKey, $patterns)) {
-                    $undeclared[$bodyKey] = $bodyData[$bodyKey];
-                    continue;
-                }
-
-                // A schema rather than `false`: the undeclared key is allowed, its value must match,
-                // and the DTO keeps it — see `withUndeclaredProperties()`.
-                if (is_array($extraPropertySchema)) {
-                    $extraDtoClass = $extraPropertySchema['x-php-dto'] ?? null;
-                    if (is_string($extraDtoClass) && $bodyData[$bodyKey] === null && ($extraPropertySchema['nullable'] ?? null) === true) {
-                        // The component admits null: nothing to hydrate.
-                    } elseif (is_string($extraDtoClass) && class_exists($extraDtoClass)) {
-                        // A generated class checks the value itself, at every depth it holds itself.
-                        try {
-                            $hydrated = $this->castArrayItemValue(
-                                itemValue: $bodyData[$bodyKey],
-                                arrayItemType: $extraDtoClass,
-                                // A digit key arrives as an int, whatever the array is typed as.
-                                itemPath: "{$bodyKey}",
-                                source: $bodySource,
-                            );
-                            // A PHP array spells every empty object `[]`, at any depth: kept as given,
-                            // the inner ones went out as JSON lists. The class writes them as it reads them.
-                            if (is_array($bodyData[$bodyKey]) && $hydrated instanceof JsonSerializable) {
-                                $extraValue = json_decode(json_encode($hydrated, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION), flags: JSON_THROW_ON_ERROR);
-                            }
-                        } catch (RuntimeException $extraException) {
-                            $errors[] = $extraException->getMessage();
-                        }
-                    }
-                    $undeclared[$bodyKey] = $this->keptExtraValue(value: $extraValue ?? $bodyData[$bodyKey], schema: $extraPropertySchema);
-                    $extraValue = null;
-                    continue;
-                }
-
-                // A key the schema does not allow was refused by the wire schema before building.
-            }
-        }
+        ['undeclared' => $undeclared, 'errors' => $errors] = $this->undeclaredBodyKeys(
+            reflection: $reflection,
+            requestFieldNames: $classMeta['requestFieldNames'],
+            bodyData: $bodyData,
+            bodySource: $bodySource,
+        );
 
         // A class whose every property is a plain body field — no bound source, no serialization
         // style, no delimiter, no content/form decoding, no empty-value rule. Computed once per
@@ -1393,261 +1691,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         $decodedParams = [];
         foreach ($classMeta['params'] as $paramMeta) {
-            $requestFieldName = $paramMeta['requestFieldName'];
+            $decoded = $this->decodedParam(
+                paramMeta: $paramMeta,
+                plainBodyOnly: $plainBodyOnly,
+                bodyData: $bodyData,
+                queryData: $queryData,
+                rawQueryProvider: $rawQueryProvider,
+                formData: $formData,
+                request: $request,
+                bodySource: $bodySource,
+                readsUploadedFiles: $readsUploadedFiles,
+                queryValueLists: $queryValueLists,
+                reservedQueryValueLists: $reservedQueryValueLists,
+                formValueLists: $formValueLists,
+            );
+            if (is_string($decoded)) {
+                $errors[] = $decoded;
+                // Keep positional arg alignment; the collected error aborts before use.
+                $decodedParams[] = null;
 
-            $rawSource = '';
-            $rawWasProvided = false;
-            if ($plainBodyOnly) {
-                // The SAME five checks `resolveRawRequestValue()` makes, in the same order, minus
-                // the call and its by-reference plumbing. Inlined rather than guarded by
-                // preconditions on purpose: an earlier attempt enumerated "when is the body the
-                // only source" and missed `$request->files`, which is exactly the kind of silent
-                // behaviour change this shape cannot produce. `plainBodyOnly` guarantees
-                // `sourceConstraint === null` for every property, so the resolver's first branch —
-                // the only one omitted here — is unreachable.
-                if ($request !== null && $request->attributes->has($requestFieldName)) {
-                    $rawWasProvided = true;
-                    $rawSource = 'path';
-                    $rawValue = $request->attributes->get($requestFieldName);
-                } elseif (array_key_exists($requestFieldName, $bodyData)) {
-                    $rawWasProvided = true;
-                    $rawSource = $bodySource;
-                    $rawValue = $bodyData[$requestFieldName];
-                } elseif ($readsUploadedFiles && $request !== null && $request->files->has($requestFieldName)) {
-                    // Files before query, for the reason spelled out in `resolveRawRequestValue()`:
-                    // a query string is never an upload, so `?avatar=x` must not stand in for the
-                    // multipart `avatar`. The two routes MUST agree, which is why the same swap is made
-                    // in both — an earlier fix that touched only the resolver left this branch taking
-                    // the query string, and the measurement did not budge.
-                    $rawWasProvided = true;
-                    $rawSource = 'files';
-                    $rawValue = $request->files->get($requestFieldName);
-                } elseif (array_key_exists($requestFieldName, $queryData)) {
-                    $rawWasProvided = true;
-                    $rawSource = 'query';
-                    $rawValue = $queryData[$requestFieldName];
-                } elseif (array_key_exists($requestFieldName, $formData)) {
-                    $rawWasProvided = true;
-                    $rawSource = 'form';
-                    $rawValue = $formData[$requestFieldName];
-                } else {
-                    $rawValue = null;
-                }
-            } else {
-                $rawValue = $this->resolveRawRequestValue(
-                    request: $request,
-                    paramName: $requestFieldName,
-                    bodyData: $bodyData,
-                    queryData: $queryData,
-                    rawQueryProvider: $rawQueryProvider,
-                    formData: $formData,
-                    sourceConstraint: $paramMeta['sourceConstraint'],
-                    allowReserved: $paramMeta['allowReserved'],
-                    wasProvided: $rawWasProvided,
-                    source: $rawSource,
-                    bodySource: $bodySource,
-                    readsUploadedFiles: $readsUploadedFiles,
-                );
+                continue;
             }
-
-            // OAS 3.2 `style: cookie` sends a value as RFC 6265 spells it — never percent-encoded — and
-            // an exploded list by repeating the name: `ids=1; ids=2`. `$_COOKIE`, and Symfony's cookie
-            // bag with it, decodes every value and keeps only the first repeat, so both are read back
-            // from the `Cookie` header itself. A request without the header — one built from a cookie
-            // bag — has only the bag's value to offer.
-            if ($request !== null && $rawWasProvided && $rawSource === 'cookie' && $paramMeta['parameterStyle'] === 'cookie') {
-                $headerValues = $this->findRawCookieValues(request: $request, name: $requestFieldName);
-                if ($paramMeta['arrayItemType'] !== null && !$paramMeta['allowsAssociativeArray'] && $paramMeta['parameterExplode'] === true) {
-                    $rawValue = $headerValues !== [] ? $headerValues : (is_string($rawValue) ? [$rawValue] : $rawValue);
-                    if ($rawValue === ['']) {
-                        $rawValue = [];
-                    }
-                } elseif ($headerValues !== []) {
-                    $rawValue = $headerValues[0];
-                }
-            }
-
-            // A cookie list in the default `form` style sent with no value is the empty list, as `?ids=` is
-            // in a query (RFC 6570): it was refused as no list at all, where laravel read it as `[]` (5.3.3).
-            if (
-                $rawWasProvided
-                && $rawSource === 'cookie'
-                && $rawValue === ''
-                && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
-                && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
-                && !$paramMeta['allowsAssociativeArray']
-            ) {
-                $rawValue = [];
-            }
-
-            // OpenAPI's DEFAULT array serialization is `style: form, explode: true` — the key
-            // REPEATED: `?ids=1&ids=2` in a query string, `tags=a&tags=b` in a form body. PHP does
-            // not keep the repeats. `$_GET` and `$_POST` — and Symfony's `$request->query` and
-            // `$request->request`, which read them — are built the way `parse_str()` builds them,
-            // where the LAST occurrence wins, so the value arrives as the string `"2"`. Only PHP's
-            // own `ids[]=1&ids[]=2` spelling arrayifies, and that spelling is a PHP convention no
-            // OpenAPI document can state. So a conformant client — anything generated from the
-            // spec — sent the documented form and got back `expects array, got string`.
-            //
-            // The repeats are still in the raw text (the QUERY_STRING, or the body for a urlencoded
-            // form), so they are read back from there for exactly this shape: an array-typed
-            // parameter with no delimiter to split on (`form`+`explode: true`, or a class that
-            // declares no styles at all). Excluded on purpose:
-            //   - a SCALAR parameter keeps `parse_str()` semantics (`?page=1&page=2` is 2). The
-            //     document cannot say which repeat was meant, and a list would break its cast;
-            //   - a MAP (`allowsAssociativeArray`) and `deepObject` arrive through the bracket
-            //     spelling, already arrayified — re-reading would double them;
-            //   - a delimited style (`form`+`explode: false`, `spaceDelimited`, `pipeDelimited`,
-            //     `simple`) carries its elements in ONE value and is split below instead;
-            //   - a MULTIPART body, whose parts Symfony has already separated — see
-            //     {@see getFormValueLists()}.
-            // A single occurrence still yields a one-element list, which is what the style means;
-            // a valueless `?ids=` yields the empty array, matching what the delimiter branch does
-            // with `''`.
-            // The value as sent, before a list reads `?ids=` as `[]`: `allowEmptyValue: false` judges that one.
-            $sentEmpty = $rawWasProvided && $rawValue === '';
-            if (
-                $request !== null
-                && $rawWasProvided
-                && ($rawSource === 'query' || $rawSource === 'form')
-                && is_string($rawValue)
-                && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
-                && !$paramMeta['allowsAssociativeArray']
-                && $paramMeta['arrayDelimiter'] === null
-                && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
-            ) {
-                if ($rawSource === 'query') {
-                    if ($paramMeta['allowReserved']) {
-                        $reservedQueryValueLists ??= $this->getQueryValueLists($request, allowReserved: true);
-                        $lists = $reservedQueryValueLists;
-                    } else {
-                        $queryValueLists ??= $this->getQueryValueLists($request);
-                        $lists = $queryValueLists;
-                    }
-                } else {
-                    $formValueLists ??= $this->getFormValueLists($request) ?? false;
-                    $lists = $formValueLists === false ? null : $formValueLists;
-                }
-
-                if ($lists !== null) {
-                    $rawValue = $lists[$requestFieldName] ?? [$rawValue];
-                    if ($rawValue === ['']) {
-                        $rawValue = [];
-                    }
-                }
-            }
-
-            // What the CAST treats the value as. It is the source, except for a JSON-content parameter:
-            // once decoded that value is JSON and must be cast as strictly as the body — a query
-            // source would accept `"42"` for an integer. `$rawSource` keeps the provenance flags.
-            $castSource = $rawSource;
-
-            // A number put into the request by PHP — `Request::create(parameters: ['flag' => 0])`, a sub-request —
-            // is read as the text HTTP would have carried: `0` is `"0"`, so it is `false` to a boolean and
-            // `"7"` to a string, as on the wire. Only JSON keeps its numbers.
-            if ($rawWasProvided && in_array($castSource, self::TEXT_SOURCES, true)) {
-                $rawValue = self::spelledAsText($rawValue);
-            }
-
-            // Every branch in here is gated on a parameter source, a serialization style or a
-            // delimiter. `plainBodyOnly` means the class declares none of those, so not one of
-            // them can fire — skipping the group is a tautology, not an assumption.
-            if (!$plainBodyOnly) {
-                // OpenAPI allowEmptyValue (query parameters only). The metadata is tri-state: `false`
-                // means the spec explicitly forbids `?flag=`, `true` explicitly permits it, and a
-                // missing entry means the spec is silent — those keep the historical behaviour of
-                // casting the empty string (e.g. `?verified=` -> false for a bool).
-                if (
-                    $sentEmpty
-                    && $rawSource === 'query'
-                    && $paramMeta['allowEmptyValue'] === false
-                ) {
-                    $errors[] = sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
-                    // Keep positional arg alignment; the collected error aborts before use.
-                    $decodedParams[] = null;
-                    continue;
-                }
-
-                // OAS 3.2 `in: querystring` described with a form media type: the raw query string is
-                // parsed into the array the schema expects.
-                if ($rawWasProvided && $paramMeta['formEncodedString'] && is_string($rawValue)) {
-                    parse_str($rawValue, $parsedQueryString);
-                    $rawValue = $parsedQueryString;
-                }
-
-                // content: application/json parameter: the raw value is a JSON document encoded as
-                // a string. Decode it before casting so an object/array schema validates against the
-                // parsed structure rather than the literal string.
-                if ($rawWasProvided && $paramMeta['contentJson'] && is_string($rawValue)) {
-                    // A JSON `in: querystring` value arrives percent-encoded inside the URL.
-                    if ($rawSource === 'querystring') {
-                        $rawValue = rawurldecode($rawValue);
-                    }
-
-                    try {
-                        // Objects stay stdClass, so `{"0":1}` is still an object and `[1]` a list.
-                        $rawValue = json_decode($rawValue, flags: JSON_THROW_ON_ERROR);
-                        $castSource = 'json';
-                    } catch (JsonException) {
-                        $errors[] = sprintf('Parameter "%s" must be valid JSON.', $requestFieldName);
-                        // Keep positional arg alignment; the collected error aborts before use.
-                        $decodedParams[] = null;
-                        continue;
-                    }
-                }
-
-                // OpenAPI path serialization styles (matrix/label) embed the value in the path
-                // segment itself. Decode those raw strings before normal type casting.
-                if ($rawWasProvided && $castSource !== 'json' && is_string($rawValue)) {
-                    try {
-                        $rawValue = $this->normalizeSerializedParameterValue(
-                            rawValue: $rawValue,
-                            paramName: $requestFieldName,
-                            source: $rawSource,
-                            paramMeta: $paramMeta,
-                            parameterStyle: $paramMeta['parameterStyle'],
-                            parameterExplode: $paramMeta['parameterExplode'],
-                        );
-                    } catch (RuntimeException $e) {
-                        $errors[] = $e->getMessage();
-                        // Keep positional arg alignment; the collected error aborts before use.
-                        $decodedParams[] = null;
-                        continue;
-                    }
-                }
-
-                // OpenAPI delimited-array serialization: a single query/header/cookie string
-                // (e.g. "1,2,3" or "1 2 3") is split into elements per the parameter's style.
-                // Already-arrayified values (form+explode repeated keys, deepObject brackets)
-                // skip this and are cast as-is.
-                if (
-                    $rawWasProvided
-                    && $castSource !== 'json'
-                    && $paramMeta['arrayDelimiter'] !== null
-                    && is_string($rawValue)
-                ) {
-                    $rawValue = $rawValue === ''
-                        ? []
-                        : explode($paramMeta['arrayDelimiter'], $rawValue);
-
-                    // For non-string scalar item types, whitespace around delimiters (e.g.
-                    // "1, 2, 3") is insignificant — trim so strict int/float/bool/enum casts
-                    // accept it. String items are left untouched (their whitespace is data).
-                    $itemType = $paramMeta['arrayItemType'];
-                    if (
-                        $itemType !== null
-                        && in_array($this->resolveTypeKind($itemType), ['int', 'float', 'bool', 'enum'], true)
-                    ) {
-                        $rawValue = array_map(trim(...), $rawValue);
-                    }
-                }
-            }
-
-            if ($paramMeta['untypedListItems'] !== null && $castSource !== 'json' && is_array($rawValue) && array_is_list($rawValue)) {
-                $rawValue = $this->textListItems(items: $rawValue, itemSchema: $paramMeta['untypedListItems']);
-            }
-
-            $decodedParams[] = ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource];
+            $decodedParams[] = $decoded;
         }
 
         // The request judged whole, by the class's wire schema, over the values just decoded — before
@@ -2050,36 +2115,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      *   plainBodyOnly: bool,
      *   jsonOnlyBody: bool,
      *   readsBody: bool,
-     *   params: list<array{
-     *     name: string,
-     *     requestFieldName: string,
-     *     typeNames: list<string>,
-     *     allowsNull: bool,
-     *     isRequired: bool,
-     *     hasDefaultValue: bool,
-     *     defaultValue: mixed,
-     *     schemaAllowsNull: bool,
-     *     arrayItemType: string|null,
-     *     untypedListItems: array<string, mixed>|null,
-     *     nestedArrayItemType: string|null,
-     *     openApiFormat: string|null,
-     *     allowsAssociativeArray: bool,
-     *     alsoAllowsJsonList: bool,
-     *     temporalFormat: string|null,
-     *     arrayItemTemporalFormat: string|null,
-     *     fieldConstraints: array<string,mixed>|null,
-     *     readOnly: bool,
-     *     sourceConstraint: string|null,
-     *     arrayDelimiter: non-empty-string|null,
-     *     parameterStyle: string|null,
-     *     parameterExplode: bool|null,
-     *     allowReserved: bool,
-     *     allowEmptyValue: bool|null,
-     *     contentJson: bool,
-     *     formEncodedString: bool,
-     *     arrayItemsNullable: bool,
-     *     nestedArrayItemsNullable: bool,
-     *   }>,
+     *   params: list<ParamMeta>,
      *   providedProperties: array<string, ReflectionProperty|null>,
      *   requestFieldNames: array<string, true>,
      * }

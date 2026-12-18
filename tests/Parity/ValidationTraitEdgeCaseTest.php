@@ -131,7 +131,11 @@ final class ValidationTraitEdgeCaseTest extends TestCase
         );
 
         $trait = $mode === 'symfony' ? 'OpenApiSymfonyValidation' : 'OpenApiLaravelValidation';
-        require_once $directory . '/out/' . $trait . '.php';
+        // Its two parts first: a trait's own `use` is resolved when it is declared.
+        $prefix = substr($trait, 0, -strlen('Validation'));
+        foreach ([$prefix . 'FormatChecks', $prefix . 'KeywordChecks', $trait] as $file) {
+            require_once $directory . '/out/' . $file . '.php';
+        }
         file_put_contents(filename: $directory . '/out/Walker.php', data: <<<PHP
             <?php
 

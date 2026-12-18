@@ -69,9 +69,17 @@ final class SharedTraitsDirectoryTest extends TestCase
             $this->assertTrue(class_exists($namespace . '\\' . $class), $class);
         }
         $this->assertTrue(trait_exists($namespace . '\Traits\\' . $trait, false));
+        if (str_ends_with($trait, 'Validation')) {
+            // Its two parts are written beside it and loaded with it.
+            foreach (['KeywordChecks', 'FormatChecks'] as $part) {
+                $partTrait = substr($trait, 0, -strlen('Validation')) . $part;
+                $this->assertFileExists($traits . '/' . $partTrait . '.php');
+                $this->assertTrue(trait_exists($namespace . '\Traits\\' . $partTrait, false));
+            }
+        }
     }
 
-    #[DataProvider('traits')]
+    #[DataProvider('traitsAndValidationParts')]
     public function testASchemaNamedLikeTheTraitInTheTraitsNamespaceFailsClearly(string $mode, string $trait): void
     {
         $namespace = 'SharedTraitCollision' . substr(md5($mode . $trait), 0, 10);
@@ -82,12 +90,12 @@ final class SharedTraitsDirectoryTest extends TestCase
         $this->assertNotSame(0, $tester->getStatusCode());
         $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
         $this->assertStringContainsString($trait, $display);
-        $this->assertStringContainsString(str_contains($trait, 'Validation') ? 'validation trait' : 'wire-format trait', $display);
+        $this->assertStringContainsString(preg_match('/(?:Validation|Checks)$/', $trait) === 1 ? 'validation trait' : 'wire-format trait', $display);
         $this->assertDirectoryDoesNotExist($directory . '/out');
         $this->assertDirectoryDoesNotExist($directory . '/traits');
     }
 
-    #[DataProvider('traits')]
+    #[DataProvider('traitsAndValidationParts')]
     public function testASchemaNamedLikeTheTraitElsewhereLoadsBesideIt(string $mode, string $trait): void
     {
         $namespace = 'SharedTraitAlias' . substr(md5($mode . $trait), 0, 10);
@@ -100,6 +108,22 @@ final class SharedTraitsDirectoryTest extends TestCase
         $this->assertTrue(class_exists($namespace . '\Toy'));
         $this->assertTrue(class_exists($namespace . '\\' . $trait));
         $this->assertTrue(trait_exists($namespace . '\Traits\\' . $trait, false));
+    }
+
+    /**
+     * The traits and the two parts the validation trait `use`s (`…KeywordChecks`, `…FormatChecks`):
+     * a schema may be named like none of them.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function traitsAndValidationParts(): iterable
+    {
+        yield from self::traits();
+        foreach (['symfony' => 'OpenApiSymfonyValidation', 'laravel' => 'OpenApiLaravelValidation', 'laravel-data' => 'OpenApiLaravelValidation', 'yii3' => 'OpenApiYii3Validation'] as $mode => $validation) {
+            foreach (['KeywordChecks' => 'keyword checks', 'FormatChecks' => 'format checks'] as $part => $label) {
+                yield $mode . ' ' . $label => [$mode, substr($validation, 0, -strlen('Validation')) . $part];
+            }
+        }
     }
 
     /**

@@ -580,7 +580,11 @@ final class GenerateSymfonyDtoTest extends TestCase
 
         $this->generator->generateFromArray($spec, $this->outputDirectory, 'SymGenNarrow', 'symfony');
         $content = (string)file_get_contents($this->outputDirectory . '/Narrow.php');
-        $trait = (string)file_get_contents($this->outputDirectory . '/OpenApiSymfonyValidation.php');
+        // The validation trait with the two parts it `use`s.
+        $trait = '';
+        foreach (['OpenApiSymfonyValidation', 'OpenApiSymfonyKeywordChecks', 'OpenApiSymfonyFormatChecks'] as $file) {
+            $trait .= (string)file_get_contents($this->outputDirectory . '/' . $file . '.php');
+        }
 
         // The class states its keywords; every branch that reads them is the trait's, one copy for all.
         $this->assertStringContainsString("'format' => 'duration'", $content);

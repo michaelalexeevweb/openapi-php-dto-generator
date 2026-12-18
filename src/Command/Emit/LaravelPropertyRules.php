@@ -73,6 +73,7 @@ final class LaravelPropertyRules
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly InterpreterConstraintFilter $constraintFilter,
         private readonly DtoParts $parts,
     ) {
     }
@@ -119,7 +120,7 @@ final class LaravelPropertyRules
      */
     private function laravelFoldScalarAllOfDeeply(array $schema): array
     {
-        $folded = $this->interpreter->foldScalarAllOfConstraints($schema);
+        $folded = $this->constraintFilter->foldScalarAllOfConstraints($schema);
 
         $result = [];
         foreach ($folded as $keyword => $value) {

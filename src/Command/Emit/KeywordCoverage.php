@@ -9,7 +9,7 @@ use RuntimeException;
 /**
  * Which JSON Schema keyword a framework's NATIVE rule may cover, per mode, and which keywords stay with
  * the emitted interpreter in every mode — one table instead of four lists written separately in the
- * Symfony, Laravel and yii3 rule builders and in `SchemaInterpreterRenderer::filterInterpreterConstraints()`.
+ * Symfony, Laravel and yii3 rule builders and in `InterpreterConstraintFilter::filterInterpreterConstraints()`.
  *
  * The CONDITIONS under which a rule is emitted stay with each builder (a `Length` needs an integral
  * count, a Laravel `min:` an integer type, a yii3 `Regex` a pattern PCRE compiles…), and each builder

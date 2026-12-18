@@ -150,6 +150,7 @@ final class LaravelValidationRules
         private readonly ConstraintExtractor $constraints,
         private readonly TypeResolver $types,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly InterpreterConstraintFilter $constraintFilter,
         private readonly DtoParts $parts,
         private readonly LaravelPropertyRules $propertyRules,
     ) {
@@ -470,23 +471,28 @@ PHP;
      * normalization — those values are still the scalars the client sent — and the one mode whose
      * recursive schemas are re-entered from a stored copy.
      */
-    public function renderLaravelValidationTrait(string $namespace): string
+    public function renderLaravelValidationTrait(string $namespace, string $traitName): string
     {
         return $this->interpreter->renderInterpreterTraitFile(
             namespace: $namespace,
+            traitName: $traitName,
             // Mode-neutral text: laravel and laravel-data share this file byte for byte.
             purpose: ' * The OpenAPI schema interpreter of the laravel- and laravel-data-mode DTOs: it checks what Laravel\'s'
                 . "\n * rule vocabulary cannot express — composition, conditionals, `contains`, `unevaluated*`,"
                 . "\n * `content*`, `propertyNames`, `discriminator` — from the DTO's `withValidator()`.",
-            methods: $this->interpreter->staticForm($this->interpreter->renderEveryInterpreterBranch(
-                valueKinds: ['enum' => false, 'temporal' => false],
-                // No `#[Assert\Callback]`, and no object-payload view for it to feed.
-                payloadIsHydratedObject: false,
-                resolvesRecursiveRefs: true,
-                judgesUnionsAroundNestedDtos: true,
-                readsDateTimeLeniently: false,
-                readsRawJsonShapes: true,
-            )),
+            reporter: '',
+            branches: array_map(
+                callback: $this->interpreter->staticForm(...),
+                array: $this->interpreter->renderEveryInterpreterBranch(
+                    valueKinds: ['enum' => false, 'temporal' => false],
+                    // No `#[Assert\Callback]`, and no object-payload view for it to feed.
+                    payloadIsHydratedObject: false,
+                    resolvesRecursiveRefs: true,
+                    judgesUnionsAroundNestedDtos: true,
+                    readsDateTimeLeniently: false,
+                    readsRawJsonShapes: true,
+                ),
+            ),
         );
     }
 
@@ -1126,7 +1132,7 @@ PHP;
             // branch) survives the pruning and is reported once.
             if ($keyword === 'allOf' && is_array($value)) {
                 // Unfolded scalar branches have independent assertions, without native rules.
-                if ($this->interpreter->allOfHasPlainBranches($value)) {
+                if ($this->constraintFilter->allOfHasPlainBranches($value)) {
                     $pruned[$keyword] = $value;
                     continue;
                 }

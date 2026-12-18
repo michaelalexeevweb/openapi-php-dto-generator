@@ -258,7 +258,7 @@ final class DataShapeTest extends TestCase
             // The traits the class uses are written beside it.
             array: array_filter(
                 array: glob($this->outputDirectory . '/*.php') ?: [],
-                callback: static fn(string $file): bool => preg_match('/\/OpenApi\w+(?:Validation|WireFormat)\.php$/', $file) !== 1,
+                callback: static fn(string $file): bool => preg_match('/\/OpenApi\w+(?:Validation|KeywordChecks|FormatChecks|WireFormat)\.php$/', $file) !== 1,
             ),
         );
         $classes = array_values($classes);

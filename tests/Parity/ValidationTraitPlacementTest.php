@@ -58,6 +58,21 @@ final class ValidationTraitPlacementTest extends TestCase
             actual: $ownCopy,
         );
 
+        // The validation trait's two parts go wherever it goes, the same bytes from either run.
+        if (str_ends_with($trait, 'Validation')) {
+            $prefix = substr($trait, 0, -strlen('Validation'));
+            $this->assertStringContainsString("\n    use {$prefix}KeywordChecks;\n    use {$prefix}FormatChecks;\n", $byMainFirst);
+            foreach (['KeywordChecks', 'FormatChecks'] as $part) {
+                $partByMainFirst = (string)file_get_contents($root . '/main-first/Ext/' . $prefix . $part . '.php');
+                $this->assertStringContainsString('trait ' . $prefix . $part . "\n", $partByMainFirst);
+                $this->assertSame($partByMainFirst, (string)file_get_contents($root . '/ext-first/Ext/' . $prefix . $part . '.php'));
+                $this->assertSame(
+                    expected: str_replace('namespace ' . $namespace . '\Ext;', 'namespace ' . $namespace . '\Main;', $partByMainFirst),
+                    actual: (string)file_get_contents($root . '/main-first/Main/' . $prefix . $part . '.php'),
+                );
+            }
+        }
+
         // A trait declares no static state: two DTOs sharing it would share that state too.
         $this->assertDoesNotMatchRegularExpression('/^\s*(?:(?:public|protected|private|readonly)\s+)*static\s+(?:\??[\w\\\|]+\s+)?\$/m', $byMainFirst);
 
@@ -86,7 +101,22 @@ final class ValidationTraitPlacementTest extends TestCase
         }
     }
 
-    #[DataProvider('traits')]
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function traits(): iterable
+    {
+        yield 'symfony validation' => ['symfony', 'OpenApiSymfonyValidation'];
+        yield 'symfony wire format' => ['symfony', 'OpenApiSymfonyWireFormat'];
+        yield 'laravel validation' => ['laravel', 'OpenApiLaravelValidation'];
+        yield 'laravel wire format' => ['laravel', 'OpenApiLaravelWireFormat'];
+        yield 'laravel-data validation' => ['laravel-data', 'OpenApiLaravelValidation'];
+        yield 'laravel-data wire format' => ['laravel-data', 'OpenApiLaravelDataWireFormat'];
+        yield 'yii3 validation' => ['yii3', 'OpenApiYii3Validation'];
+        yield 'yii3 wire format' => ['yii3', 'OpenApiYii3WireFormat'];
+    }
+
+    #[DataProvider('traitsAndValidationParts')]
     public function testASchemaNamedLikeTheTraitFailsGenerationClearly(string $mode, string $trait): void
     {
         $directory = $this->outputDirectory . '/collision-' . $mode . '-' . $trait;
@@ -112,23 +142,24 @@ final class ValidationTraitPlacementTest extends TestCase
         $this->assertNotSame(0, $tester->getStatusCode());
         $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
         $this->assertStringContainsString($trait, $display);
-        $this->assertStringContainsString(str_contains($trait, 'Validation') ? 'validation trait' : 'wire-format trait', $display);
+        $this->assertStringContainsString(preg_match('/(?:Validation|Checks)$/', $trait) === 1 ? 'validation trait' : 'wire-format trait', $display);
         $this->assertDirectoryDoesNotExist($directory . '/out');
     }
 
     /**
+     * The traits and the two parts the validation trait `use`s (`…KeywordChecks`, `…FormatChecks`):
+     * a schema may be named like none of them.
+     *
      * @return iterable<string, array{string, string}>
      */
-    public static function traits(): iterable
+    public static function traitsAndValidationParts(): iterable
     {
-        yield 'symfony validation' => ['symfony', 'OpenApiSymfonyValidation'];
-        yield 'symfony wire format' => ['symfony', 'OpenApiSymfonyWireFormat'];
-        yield 'laravel validation' => ['laravel', 'OpenApiLaravelValidation'];
-        yield 'laravel wire format' => ['laravel', 'OpenApiLaravelWireFormat'];
-        yield 'laravel-data validation' => ['laravel-data', 'OpenApiLaravelValidation'];
-        yield 'laravel-data wire format' => ['laravel-data', 'OpenApiLaravelDataWireFormat'];
-        yield 'yii3 validation' => ['yii3', 'OpenApiYii3Validation'];
-        yield 'yii3 wire format' => ['yii3', 'OpenApiYii3WireFormat'];
+        yield from self::traits();
+        foreach (['symfony' => 'OpenApiSymfonyValidation', 'laravel' => 'OpenApiLaravelValidation', 'laravel-data' => 'OpenApiLaravelValidation', 'yii3' => 'OpenApiYii3Validation'] as $mode => $validation) {
+            foreach (['KeywordChecks' => 'keyword checks', 'FormatChecks' => 'format checks'] as $part => $label) {
+                yield $mode . ' ' . $label => [$mode, substr($validation, 0, -strlen('Validation')) . $part];
+            }
+        }
     }
 
     /** A date Symfony formats through the wire-format trait. */

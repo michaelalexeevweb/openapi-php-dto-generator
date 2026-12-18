@@ -339,6 +339,10 @@ final class JsonSchemaTestSuiteTest extends TestCase
                 'display_errors=stderr',
                 '-d',
                 'log_errors=0',
+                // One child holds the generated classes of every group of the file, each group in a
+                // namespace of its own with its own copy of the traits: the default 128M ran out.
+                '-d',
+                'memory_limit=1G',
                 '-r',
                 $script,
                 dirname(__DIR__) . '/bootstrap.php',

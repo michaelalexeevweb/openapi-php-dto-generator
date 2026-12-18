@@ -1933,7 +1933,7 @@ final class ConstraintExtractor
         $type = $this->unjudgedReferenceType($schema);
         $ref = $schema['$ref'] ?? null;
         // yii3 alone: its fold is marked to judge a built DTO by its payload view as well as the decoded array
-        // (`SchemaInterpreterRenderer::interpreterRecursiveFold()`). Symfony hydrates more than it marks.
+        // (`InterpreterConstraintFilter::interpreterRecursiveFold()`). Symfony hydrates more than it marks.
         // A target that declares no `type` — a union component — is folded all the same.
         // The type alone judges less than the class does (`LOOSENED`). Not in the Laravel modes: they pick the
         // member of a union of classes to build by these checks, and the type is what tells the members apart.

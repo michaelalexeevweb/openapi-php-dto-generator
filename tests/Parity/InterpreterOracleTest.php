@@ -169,7 +169,14 @@ final class InterpreterOracleTest extends TestCase
         foreach (array_keys(self::TRAITS) as $mode) {
             $namespace = 'InterpreterOracle' . str_replace(' ', '', ucwords(str_replace('-', ' ', $mode)));
             $walkers[$mode] = [
-                'files' => [self::OUTPUT_DIRECTORY . '/' . $mode . '/' . self::TRAITS[$mode] . '.php', self::OUTPUT_DIRECTORY . '/' . $mode . '/OracleWalker.php'],
+                // The validation trait's two parts before it: a trait's own `use` is resolved when it is declared.
+                'files' => [
+                    ...array_map(
+                        callback: static fn(string $trait): string => self::OUTPUT_DIRECTORY . '/' . $mode . '/' . $trait . '.php',
+                        array: self::withItsParts(self::TRAITS[$mode]),
+                    ),
+                    self::OUTPUT_DIRECTORY . '/' . $mode . '/OracleWalker.php',
+                ],
                 'class' => $namespace . '\OracleWalker',
             ];
         }
@@ -481,6 +488,18 @@ final class InterpreterOracleTest extends TestCase
     }
 
     /**
+     * A validation trait after the two parts it `use`s, in the order they load.
+     *
+     * @return list<string>
+     */
+    private static function withItsParts(string $trait): array
+    {
+        $prefix = substr($trait, 0, -strlen('Validation'));
+
+        return [$prefix . 'FormatChecks', $prefix . 'KeywordChecks', $trait];
+    }
+
+    /**
      * A class that uses the mode's trait and nothing else, with `walk()` calling `validateOpenApiNode()`
      * at the root path the reporters use. `laravel-raw` is the Laravel trait in a DTO that reads the raw
      * body, so a JSON object is a `\stdClass` and an array is the JSON array it was.
@@ -518,14 +537,22 @@ final class InterpreterOracleTest extends TestCase
             namespace: $namespace,
             mode: $generationMode,
         );
-        require_once $directory . '/' . $trait . '.php';
+        // The validation trait's two parts first (the wire one has none): a trait's own `use` is resolved
+        // when it is declared.
+        foreach ($mode === 'wire' ? [$trait] : self::withItsParts($trait) as $file) {
+            require_once $directory . '/' . $file . '.php';
+        }
 
         $static = in_array($generationMode, ['laravel', 'laravel-data'], true);
         $call = $static ? 'self::validateOpenApiNode' : '$this->validateOpenApiNode';
         $shapes = $mode === 'laravel-raw' ? "    private static bool \$openApiJsonShapesKnown = true;\n" : '';
         if ($mode === 'wire') {
             // The body class that uses the trait: its walk is private, entered here with the flag
-            // `validateOpenApiBody()` raises — every member of the trait named with `Wire` in it.
+            // `validateOpenApiBody()` raises — every member of the trait named with `Wire` in it. Toy uses the
+            // validation trait too, and that one's parts go first.
+            foreach (self::withItsParts('OpenApiSymfonyValidation') as $file) {
+                require_once $directory . '/' . $file . '.php';
+            }
             require_once $directory . '/Toy.php';
             $walk = Closure::bind(
                 static function (mixed $value, array $schema): array {

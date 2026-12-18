@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\InterpreterConstraintFilter;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
@@ -95,6 +96,7 @@ final class SymfonyEmitter implements ModeEmitter
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly InterpreterConstraintFilter $constraintFilter,
         private readonly WireSchema $wire,
         private readonly DtoParts $parts,
         private readonly SymfonySchemaDecisions $decisions,
@@ -154,7 +156,7 @@ final class SymfonyEmitter implements ModeEmitter
         return match ($traitName) {
             $this->interpreter->wireFormatTraitName() => $this->renderSymfonyWireFormatTrait($namespace),
             SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => $this->interpreter->renderWireValidatorFile($namespace),
-            default => $this->renderSymfonyValidationTrait($namespace),
+            default => $this->renderSymfonyValidationTrait(namespace: $namespace, traitName: $traitName),
         };
     }
 
@@ -438,13 +440,13 @@ final class SymfonyEmitter implements ModeEmitter
         // Attached before the filter as well as after it: a closing keyword beside a class branch is kept only
         // where the branch can judge the decoded array (`appliesAClassBranch()`), and the filter decides that.
         $extractedClassConstraints = $this->rawBranches->attached(constraints: $extractedClassConstraints, reach: RawReach::OwnView, rawHeld: $rawHeld);
-        $validationConstraints = $this->interpreter->filterInterpreterConstraints(
+        $validationConstraints = $this->constraintFilter->filterInterpreterConstraints(
             constraints: $extractedClassConstraints,
             allowScalarKeywords: false,
             // Nothing is built below a union held as the decoded value: the callback judges all of it.
             forceScalarOnProperties: $forceRootCallbackBounds + $heldDecoded,
             unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $heldDecoded + $heldAsArray,
-            aroundNestedDtoProperties: $this->interpreter->propertiesBesideTheirReferencedClass(
+            aroundNestedDtoProperties: $this->constraintFilter->propertiesBesideTheirReferencedClass(
                 classSchema: $this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $schemaDefinition, className: $className),
                 properties: $properties,
                 className: $className,
@@ -522,7 +524,7 @@ final class SymfonyEmitter implements ModeEmitter
             'consts' => $this->interpreter->renderInterpreterConstants(
                 constraints: $validationConstraints,
                 recursiveSchemas: array_map(
-                    $this->interpreter->interpreterRecursiveFold(...),
+                    $this->constraintFilter->interpreterRecursiveFold(...),
                     $this->rawBranches->foldsReachedFrom($validationConstraints),
                 ),
             ),
@@ -681,7 +683,7 @@ final class SymfonyEmitter implements ModeEmitter
                 ...$part,
                 ...array_intersect_key($filtered, ['additionalProperties' => true, 'patternProperties' => true]),
             ]);
-            $filteredPart = $this->interpreter->filterInterpreterConstraints(
+            $filteredPart = $this->constraintFilter->filterInterpreterConstraints(
                 constraints: array_intersect_key($countable, $part),
                 allowScalarKeywords: true,
             );
@@ -837,14 +839,14 @@ final class SymfonyEmitter implements ModeEmitter
         $oneOf = $unions['oneOf'] ?? null;
         $schemaOneOf = $this->run->dtoSchemas[$className]['oneOf'] ?? null;
         if (is_array($oneOf) && is_array($schemaOneOf) && $this->unions->unionHasReferenceBranch($schemaOneOf)) {
-            $filtered = [...$filtered, ...$this->interpreter->filterInterpreterConstraints(constraints: ['oneOf' => $oneOf], allowScalarKeywords: true)];
+            $filtered = [...$filtered, ...$this->constraintFilter->filterInterpreterConstraints(constraints: ['oneOf' => $oneOf], allowScalarKeywords: true)];
         }
         $anyOf = $unions['anyOf'] ?? null;
         if (!is_array($anyOf)) {
             return $filtered;
         }
 
-        return [...$filtered, ...$this->interpreter->filterInterpreterConstraints(constraints: ['anyOf' => $anyOf], allowScalarKeywords: true)];
+        return [...$filtered, ...$this->constraintFilter->filterInterpreterConstraints(constraints: ['anyOf' => $anyOf], allowScalarKeywords: true)];
     }
 
     /**
@@ -950,7 +952,7 @@ final class SymfonyEmitter implements ModeEmitter
      * The validation trait of Symfony mode: the interpreter every DTO of a namespace shares, plus the
      * reporter its `#[Assert\Callback]` entry calls.
      */
-    private function renderSymfonyValidationTrait(string $namespace): string
+    private function renderSymfonyValidationTrait(string $namespace, string $traitName): string
     {
         $reporter = <<<'PHP'
     /**
@@ -985,10 +987,12 @@ PHP;
 
         return $this->interpreter->renderInterpreterTraitFile(
             namespace: $namespace,
+            traitName: $traitName,
             purpose: ' * The OpenAPI schema interpreter of the Symfony-mode DTOs: it checks what the constraint attributes'
                 . "\n * cannot say — `oneOf`, `not`, `if`, a `format` Symfony words differently — through the DTO's"
                 . "\n * `#[Assert\\Callback]`.",
-            methods: $reporter . "\n\n" . $this->interpreter->renderEveryInterpreterBranch(
+            reporter: $reporter,
+            branches: $this->interpreter->renderEveryInterpreterBranch(
                 valueKinds: ['enum' => true, 'temporal' => true],
                 payloadIsHydratedObject: true,
                 // Symfony cascades into each nested DTO's own constraints; below a raw container nothing is
@@ -1654,31 +1658,13 @@ PHP;
      */
     private function resolveSymfonyParam(array $property, string $namespace, bool $underADateContext = false): array
     {
-        $phpType = $property['type'];
-        $docType = null;
-
-        if (str_contains($phpType, '<')) {
-            $docType = $this->emission->formatDocblockTypeForNamespace($phpType, $namespace);
-            // A list beside other members (`array<Shape>|int`, see `symfonyWithUnionListsTyped()`)
-            // keeps them natively; a list alone is `array`, its nullability the schema's below.
-            // Unique: `array|…|array<string, mixed>` folds to one `array`, which PHP refuses to name twice.
-            $nativeMembers = array_values(array_unique(array_map(
-                callback: static fn(string $member): string => str_contains($member, '<') ? 'array' : $member,
-                array: $this->details->topLevelTypeMembers(ltrim($phpType, '?')),
-            )));
-            $phpType = count($nativeMembers) > 1
-                ? $this->emission->formatPhpTypeForNamespace(implode('|', $nativeMembers), $namespace)
-                : 'array';
-        } else {
-            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
-        }
+        ['phpType' => $phpType, 'docType' => $docType] = $this->symfonyParamTypes(property: $property, namespace: $namespace);
 
         // NOT `$property['required']`: a readOnly property is required of a RESPONSE only. Emitted
         // as a required constructor parameter it made the class undeserializable outright —
         // `MissingConstructorArgumentsException` for any payload that omitted the server-owned field,
         // under every combination of serialization groups.
         $required = $this->unions->propertyIsRequiredOnInput($property);
-        $default = $property['default'] ?? null;
 
         // An optional property is nullable with a default (null unless the schema declares one).
         // It is NOT a constructor parameter: the serializer fills it through the setter, and the
@@ -1690,170 +1676,62 @@ PHP;
         // document rejects.
         $schemaNullable = $property['schemaNullable'] ?? $property['nullable'];
 
-        // A temporal default is `new DateTimeImmutable(...)`, and PHP forbids `new` in a PROPERTY
-        // initialiser — which is what an optional property here is, since the serializer fills it
-        // through the setter rather than the constructor. The constructor BODY is the one place that
-        // can hold the expression, so the property is left uninitialised and assigned there. The PHP
-        // type decides, as it does for `renderDefaultValue()`: a date-time beside a null spelled as a
-        // `oneOf` / `anyOf` carries its format as `unionTemporalFormats`, not `temporalFormat`, and its
-        // `new` landed in the initialiser — "New expressions are not supported in this context".
-        $temporalDefault = null;
-        $defaultLiteral = '';
-        if (!$required && $default !== null) {
-            $rendered = $this->details->renderDefaultValue($default, $phpType, $property['type']);
-            if (PhpEmission::shortClassName(ltrim($phpType, '?')) === 'DateTimeImmutable') {
-                $expression = ltrim($rendered, ' =');
-                $temporalDefault = $expression === '' ? null : $expression;
-            } else {
-                $defaultLiteral = $rendered;
-            }
-        }
-        // A REQUIRED property's default lives in `create()` only. The constructor is what the
-        // serializer calls, and a default there would let a request that omits the field through
-        // without an error; the factory is what code building a response calls, and it is where
-        // the default saves the caller from repeating it. PHP allows `new` in a parameter default,
-        // so a temporal default needs no special case here.
-        $factoryDefault = '';
-        if ($required && $default !== null) {
-            $factoryDefault = $this->details->renderDefaultValue($default, $phpType, $property['type']);
-        }
-
-        // Without a usable default an optional property starts as null, so its type must admit it.
-        $hasDefault = $defaultLiteral !== '' || $temporalDefault !== null;
+        [
+            'defaultLiteral' => $defaultLiteral,
+            'temporalDefault' => $temporalDefault,
+            'factoryDefault' => $factoryDefault,
+            'hasDefault' => $hasDefault,
+        ] = $this->symfonyParamDefaults(property: $property, phpType: $phpType, required: $required);
         $declaredNullable = $schemaNullable || (!$required && !$hasDefault);
-        if (!$required && !$hasDefault) {
-            $defaultLiteral = ' = null';
-        }
         $declaredType = $this->details->composePhpTypeHint($phpType, $declaredNullable);
         // An optional property whose null is a VALUE: the schema lets it be null, or it has no type.
         $nullIsAValue = $schemaNullable || ($phpType === 'mixed' && !$this->symfonyUntypedValueRefusesNull($property));
 
-        // `#[MapQueryString]` casts a single query value to the declared scalar, but leaves the items
-        // of a list as the strings the URL carried, so `?ids[]=1` reached the property as `['1']` and
-        // failed its own item check. The DTO reads such a list through a method of its own, the way
-        // `filter_var` does for `#[MapQueryParameter]`; an item that does not read as the type stays a
-        // string, for validation to report at its index.
-        // What a caller — the serializer included — may hand in: null only where the schema allows it.
-        // The property of an optional field is nullable for the "never set" state alone; a setter that
-        // took null as well let `{"limit": null}` and `?limit=` through as "not given" (the serializer
-        // turns an empty query value into null for a nullable type). A non-nullable setter makes the
-        // serializer refuse both at the field's path.
-        $inputType = $this->details->composePhpTypeHint($phpType, $schemaNullable);
-        // A generated object class is the exception: given `null` for it, the serializer does not
-        // refuse — it denormalizes the null into an EMPTY object, `new Inner()`, and the typed
-        // parameter takes it, so `{"inner": null}` passed as `{"inner": {}}` (refused only by accident,
-        // where the class requires a property). The parameter admits the null instead, so it arrives
-        // as itself: an optional setter stores it, and the interpreter refuses it at the field's path
-        // (`nullRefusedByCallback`); a required constructor parameter is untyped — a nullable type
-        // would turn a missing key into null — and assigning null to the property refuses it.
-        // Only a class whose schema PINS `object`: an untyped one (`{properties: …}` with no `type`)
-        // admits every value, null included, and keeps the old reading.
-        $nullRefusedByCallback = false;
-        $untypedRequiredObject = false;
-        // Through `allOf` too: `allOf: [{type: object, properties: …}]` builds a class whose own schema
-        // names no `type`, and `{"lemur": null}` passed as an empty object.
-        $targetPinsObject = $this->symfonySchemaPinsObject($this->run->dtoSchemas[ltrim($property['type'], '?\\')] ?? []);
-        // A union with a class member (`string|Leaf`) is read the same way: the serializer turned the
-        // null into `new Leaf()` — the optional case only, a required union keeps its typed parameter.
-        $unionClass = $this->parts->unionClassBesideScalars($property['type']);
-        $unionTargetPinsObject = $unionClass !== null && $this->symfonySchemaPinsObject($this->run->dtoSchemas[$unionClass] ?? []);
-        if (!$schemaNullable && !$required && $defaultLiteral === ' = null' && $unionTargetPinsObject) {
-            $inputType = $this->details->composePhpTypeHint($phpType, true);
-            $nullRefusedByCallback = true;
-        }
-        if (!$schemaNullable && $targetPinsObject) {
-            if ($required) {
-                // A class whose constructor requires an argument cannot be built from that null —
-                // `(array) null` lacks the argument — so the serializer refuses it at the class's
-                // own field, and the parameter keeps its type: an absent key is then reported with
-                // the class's name, not `of type unknown`.
-                $untypedRequiredObject = !$this->symfonyClassConstructorRequiresAnArgument($property['type']);
-            } elseif ($defaultLiteral === ' = null') {
-                $inputType = $this->details->composePhpTypeHint($phpType, true);
-                $nullRefusedByCallback = true;
-            }
-        }
-        // `?tint=` — the empty value of an optional query parameter the empty text is no value of (an enum, a
-        // number, a boolean, a date) — is a parameter not sent (5.3.2), as in every mode. The serializer
-        // reads a query value as CSV, where an empty string is null for a nullable type: the setter takes
-        // null, and null leaves the parameter unset. Only a query class, which holds no JSON body: there
-        // `{"limit": null}` stays refused. Only where `allowEmptyValue` is not stated.
-        // Not a boolean: Symfony reads one with `FILTER_BOOL`, where `""` is false and `x` is null, so a
-        // nullable setter would take an invalid `?flag=x` as not sent (README.support-matrix).
-        $emptyQueryIsAbsent = ltrim($phpType, '?') !== 'bool' && !$required && DtoParts::emptyQueryValueIsNotSent($property);
-        // A query cannot send null: a nullable type only let the serializer read `?x=` — and, for a boolean,
-        // an invalid `?flag=x` — as null, past `allowEmptyValue: false` and a required parameter alike. A
-        // query scalar takes its type as is, unless the empty value is a parameter not sent (5.3.3).
-        $queryScalar = ($property['inQuery'] ?? false) === true && !str_starts_with(ltrim($phpType, '?'), 'array') && ltrim($phpType, '?') !== 'mixed';
-        if ($emptyQueryIsAbsent) {
-            $inputType = $this->details->composePhpTypeHint($phpType, true);
-        } elseif ($queryScalar && !$nullRefusedByCallback) {
-            $inputType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
-        }
-        $queryReader = null;
-        $inputDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $schemaNullable) : null;
-        $factoryDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $required ? $declaredNullable : true) : null;
-        if (
-            (($property['inQuery'] ?? false) === true || ($property['inPath'] ?? false) === true)
-            && preg_match('/^array<\??(int|float|bool)(\|null)?>$/', $property['type'], $itemMatch) === 1
-        ) {
-            $queryReader = 'readOpenApiQuery' . ucfirst($itemMatch[1]) . 's';
-            $itemPattern = '/\b' . $itemMatch[1] . '\b/';
-            $loosened = $itemMatch[1] === 'bool' ? 'bool|string' : $itemMatch[1] . '|numeric-string';
-            $inputDocType = $inputDocType === null ? null : (string)preg_replace($itemPattern, $loosened, $inputDocType, 1);
-            $factoryDocType = $factoryDocType === null ? null : (string)preg_replace($itemPattern, $loosened, $factoryDocType, 1);
-        }
-        $assignedValue = '$' . $property['name'];
-        if ($queryReader !== null) {
-            $assignedValue = $schemaNullable
-                ? sprintf('$%1$s === null ? null : self::%2$s($%1$s)', $property['name'], $queryReader)
-                : sprintf('self::%s($%s)', $queryReader, $property['name']);
-        }
+        [
+            'inputType' => $inputType,
+            'nullRefusedByCallback' => $nullRefusedByCallback,
+            'untypedRequiredObject' => $untypedRequiredObject,
+            'emptyQueryIsAbsent' => $emptyQueryIsAbsent,
+            'queryScalar' => $queryScalar,
+        ] = $this->symfonyParamInput(
+            property: $property,
+            phpType: $phpType,
+            required: $required,
+            schemaNullable: $schemaNullable,
+            defaultLiteral: $defaultLiteral,
+        );
+        [
+            'queryReader' => $queryReader,
+            'inputDocType' => $inputDocType,
+            'factoryDocType' => $factoryDocType,
+            'assignedValue' => $assignedValue,
+        ] = $this->symfonyParamQueryReading(
+            property: $property,
+            docType: $docType,
+            required: $required,
+            schemaNullable: $schemaNullable,
+            declaredNullable: $declaredNullable,
+        );
 
-        // A query list as the spec's `style` sends it — `?ids=1,22` — reaches the DTO as one string.
-        // The serializer reads a setter by the PROPERTY's type, a list, and refuses the string before
-        // the setter runs; a constructor parameter it reads by the parameter's own type once that
-        // admits a type the property does not. So a query list is a constructor parameter of
-        // `array|string`, optional ones included, and the DTO splits the string itself.
-        $queryList = $schemaNullable ? null : $this->symfonyQueryList($property, $namespace);
-        $constructorType = ($required && $schemaNullable) || $untypedRequiredObject ? '' : $declaredType;
-        if ($required && $queryScalar) {
-            $constructorType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
-        }
-        $constructorDocType = ($required && $schemaNullable) || $untypedRequiredObject ? ($inputDocType ?? $declaredType) : $inputDocType;
-        if ($required && $queryScalar) {
-            // The serializer reads the docblock first: a `?bool` there read `?flag=x` as null, then false.
-            $constructorDocType = $inputDocType === null ? null : (string)preg_replace('/^\?/', '', $inputDocType);
-        }
-        // An optional query boolean is a constructor parameter of `?string`, read by the DTO itself (5.3.5).
-        // The serializer reads a boolean by the Symfony version it is: 7.4.6 refused `?flag=` as "must be
-        // bool", a later 7.4 reads `?flag=` as false and, through a nullable type, `?flag=x` as not sent.
-        // A string parameter takes the URL's text as it came in every version, and the DTO answers: the
-        // empty text is a parameter not sent, the words runtime reads are the boolean, and anything else
-        // is kept for its callback to refuse at the field. So is a list (`?flag[]=true`, 5.3.6): typed `?string`,
-        // the serializer refused it with "should be of type null|string", naming no boolean.
-        $queryBoolText = !$required
-            && ltrim($phpType, '?') === 'bool'
-            && DtoParts::emptyQueryValueIsNotSent($property);
-        if ($queryBoolText) {
-            $constructorType = 'array|string|null';
-            $constructorDocType = null;
-        }
-        $constructorValue = $assignedValue;
-        if ($queryList !== null) {
-            $constructorType = $required ? 'array|string' : 'array|string|null';
-            $constructorDocType = $queryList['docType'] . ($required ? '|string' : '|string|null');
-            $constructorValue = sprintf(
-                'self::readOpenApiQueryList($%s, %s)',
-                $property['name'],
-                $queryList['delimiter'] === null ? 'null' : var_export($queryList['delimiter'], true),
-            );
-            if ($queryReader !== null) {
-                $constructorValue = sprintf('self::%s(%s)', $queryReader, $constructorValue);
-            } elseif ($queryList['enumReader'] !== null) {
-                $constructorValue = sprintf('self::%s(%s::class, %s)', $queryList['enumReader'], $queryList['enumClass'], $constructorValue);
-            }
-        }
+        [
+            'constructorType' => $constructorType,
+            'constructorDocType' => $constructorDocType,
+            'constructorValue' => $constructorValue,
+            'queryList' => $queryList,
+            'queryBoolText' => $queryBoolText,
+        ] = $this->symfonyParamConstructor(
+            property: $property,
+            namespace: $namespace,
+            phpType: $phpType,
+            required: $required,
+            schemaNullable: $schemaNullable,
+            untypedRequiredObject: $untypedRequiredObject,
+            queryScalar: $queryScalar,
+            declaredType: $declaredType,
+            inputDocType: $inputDocType,
+            queryReader: $queryReader,
+            assignedValue: $assignedValue,
+        );
 
         // A map is a PHP array to the serializer, and the empty one encodes as `[]`: `{"widths": {}}` came
         // back `{"widths": []}`. A property held as a generated class is the serializer's own object, and
@@ -1944,6 +1822,280 @@ PHP;
                     && $this->parts->unionHasArrayMember($property['type']),
                 holdsGeneratedObjects: $this->symfonyHoldsGeneratedObjects($property['type']),
             ),
+        ];
+    }
+
+    /**
+     * The parameter's PHP type as the namespace spells it, and the docblock type a generic one needs.
+     *
+     * @param SchemaProperty $property
+     * @return array{phpType: string, docType: ?string}
+     */
+    private function symfonyParamTypes(array $property, string $namespace): array
+    {
+        $phpType = $property['type'];
+        $docType = null;
+
+        if (str_contains($phpType, '<')) {
+            $docType = $this->emission->formatDocblockTypeForNamespace($phpType, $namespace);
+            // A list beside other members (`array<Shape>|int`, see `symfonyWithUnionListsTyped()`)
+            // keeps them natively; a list alone is `array`, its nullability the schema's below.
+            // Unique: `array|…|array<string, mixed>` folds to one `array`, which PHP refuses to name twice.
+            $nativeMembers = array_values(array_unique(array_map(
+                callback: static fn(string $member): string => str_contains($member, '<') ? 'array' : $member,
+                array: $this->details->topLevelTypeMembers(ltrim($phpType, '?')),
+            )));
+            $phpType = count($nativeMembers) > 1
+                ? $this->emission->formatPhpTypeForNamespace(implode('|', $nativeMembers), $namespace)
+                : 'array';
+        } else {
+            $phpType = $this->emission->formatPhpTypeForNamespace($phpType, $namespace);
+        }
+
+        return ['phpType' => $phpType, 'docType' => $docType];
+    }
+
+    /**
+     * Where the schema's default goes: the property initialiser, the constructor body (a temporal one), or
+     * `create()` (a required property's). An optional property without one starts as null.
+     *
+     * @param SchemaProperty $property
+     * @return array{defaultLiteral: string, temporalDefault: ?string, factoryDefault: string, hasDefault: bool}
+     */
+    private function symfonyParamDefaults(array $property, string $phpType, bool $required): array
+    {
+        $default = $property['default'] ?? null;
+        // A temporal default is `new DateTimeImmutable(...)`, and PHP forbids `new` in a PROPERTY
+        // initialiser — which is what an optional property here is, since the serializer fills it
+        // through the setter rather than the constructor. The constructor BODY is the one place that
+        // can hold the expression, so the property is left uninitialised and assigned there. The PHP
+        // type decides, as it does for `renderDefaultValue()`: a date-time beside a null spelled as a
+        // `oneOf` / `anyOf` carries its format as `unionTemporalFormats`, not `temporalFormat`, and its
+        // `new` landed in the initialiser — "New expressions are not supported in this context".
+        $temporalDefault = null;
+        $defaultLiteral = '';
+        if (!$required && $default !== null) {
+            $rendered = $this->details->renderDefaultValue($default, $phpType, $property['type']);
+            if (PhpEmission::shortClassName(ltrim($phpType, '?')) === 'DateTimeImmutable') {
+                $expression = ltrim($rendered, ' =');
+                $temporalDefault = $expression === '' ? null : $expression;
+            } else {
+                $defaultLiteral = $rendered;
+            }
+        }
+        // A REQUIRED property's default lives in `create()` only. The constructor is what the
+        // serializer calls, and a default there would let a request that omits the field through
+        // without an error; the factory is what code building a response calls, and it is where
+        // the default saves the caller from repeating it. PHP allows `new` in a parameter default,
+        // so a temporal default needs no special case here.
+        $factoryDefault = '';
+        if ($required && $default !== null) {
+            $factoryDefault = $this->details->renderDefaultValue($default, $phpType, $property['type']);
+        }
+
+        // Without a usable default an optional property starts as null, so its type must admit it.
+        $hasDefault = $defaultLiteral !== '' || $temporalDefault !== null;
+        if (!$required && !$hasDefault) {
+            $defaultLiteral = ' = null';
+        }
+
+        return [
+            'defaultLiteral' => $defaultLiteral,
+            'temporalDefault' => $temporalDefault,
+            'factoryDefault' => $factoryDefault,
+            'hasDefault' => $hasDefault,
+        ];
+    }
+
+    /**
+     * What a caller — the serializer included — may hand the setter, and how a null or an empty query value
+     * reaches it.
+     *
+     * @param SchemaProperty $property
+     * @return array{inputType: string, nullRefusedByCallback: bool, untypedRequiredObject: bool, emptyQueryIsAbsent: bool, queryScalar: bool}
+     */
+    private function symfonyParamInput(array $property, string $phpType, bool $required, bool $schemaNullable, string $defaultLiteral): array
+    {
+        // `#[MapQueryString]` casts a single query value to the declared scalar, but leaves the items
+        // of a list as the strings the URL carried, so `?ids[]=1` reached the property as `['1']` and
+        // failed its own item check. The DTO reads such a list through a method of its own, the way
+        // `filter_var` does for `#[MapQueryParameter]`; an item that does not read as the type stays a
+        // string, for validation to report at its index.
+        // What a caller — the serializer included — may hand in: null only where the schema allows it.
+        // The property of an optional field is nullable for the "never set" state alone; a setter that
+        // took null as well let `{"limit": null}` and `?limit=` through as "not given" (the serializer
+        // turns an empty query value into null for a nullable type). A non-nullable setter makes the
+        // serializer refuse both at the field's path.
+        $inputType = $this->details->composePhpTypeHint($phpType, $schemaNullable);
+        // A generated object class is the exception: given `null` for it, the serializer does not
+        // refuse — it denormalizes the null into an EMPTY object, `new Inner()`, and the typed
+        // parameter takes it, so `{"inner": null}` passed as `{"inner": {}}` (refused only by accident,
+        // where the class requires a property). The parameter admits the null instead, so it arrives
+        // as itself: an optional setter stores it, and the interpreter refuses it at the field's path
+        // (`nullRefusedByCallback`); a required constructor parameter is untyped — a nullable type
+        // would turn a missing key into null — and assigning null to the property refuses it.
+        // Only a class whose schema PINS `object`: an untyped one (`{properties: …}` with no `type`)
+        // admits every value, null included, and keeps the old reading.
+        $nullRefusedByCallback = false;
+        $untypedRequiredObject = false;
+        // Through `allOf` too: `allOf: [{type: object, properties: …}]` builds a class whose own schema
+        // names no `type`, and `{"lemur": null}` passed as an empty object.
+        $targetPinsObject = $this->symfonySchemaPinsObject($this->run->dtoSchemas[ltrim($property['type'], '?\\')] ?? []);
+        // A union with a class member (`string|Leaf`) is read the same way: the serializer turned the
+        // null into `new Leaf()` — the optional case only, a required union keeps its typed parameter.
+        $unionClass = $this->parts->unionClassBesideScalars($property['type']);
+        $unionTargetPinsObject = $unionClass !== null && $this->symfonySchemaPinsObject($this->run->dtoSchemas[$unionClass] ?? []);
+        if (!$schemaNullable && !$required && $defaultLiteral === ' = null' && $unionTargetPinsObject) {
+            $inputType = $this->details->composePhpTypeHint($phpType, true);
+            $nullRefusedByCallback = true;
+        }
+        if (!$schemaNullable && $targetPinsObject) {
+            if ($required) {
+                // A class whose constructor requires an argument cannot be built from that null —
+                // `(array) null` lacks the argument — so the serializer refuses it at the class's
+                // own field, and the parameter keeps its type: an absent key is then reported with
+                // the class's name, not `of type unknown`.
+                $untypedRequiredObject = !$this->symfonyClassConstructorRequiresAnArgument($property['type']);
+            } elseif ($defaultLiteral === ' = null') {
+                $inputType = $this->details->composePhpTypeHint($phpType, true);
+                $nullRefusedByCallback = true;
+            }
+        }
+        // `?tint=` — the empty value of an optional query parameter the empty text is no value of (an enum, a
+        // number, a boolean, a date) — is a parameter not sent (5.3.2), as in every mode. The serializer
+        // reads a query value as CSV, where an empty string is null for a nullable type: the setter takes
+        // null, and null leaves the parameter unset. Only a query class, which holds no JSON body: there
+        // `{"limit": null}` stays refused. Only where `allowEmptyValue` is not stated.
+        // Not a boolean: Symfony reads one with `FILTER_BOOL`, where `""` is false and `x` is null, so a
+        // nullable setter would take an invalid `?flag=x` as not sent (README.support-matrix).
+        $emptyQueryIsAbsent = ltrim($phpType, '?') !== 'bool' && !$required && DtoParts::emptyQueryValueIsNotSent($property);
+        // A query cannot send null: a nullable type only let the serializer read `?x=` — and, for a boolean,
+        // an invalid `?flag=x` — as null, past `allowEmptyValue: false` and a required parameter alike. A
+        // query scalar takes its type as is, unless the empty value is a parameter not sent (5.3.3).
+        $queryScalar = ($property['inQuery'] ?? false) === true && !str_starts_with(ltrim($phpType, '?'), 'array') && ltrim($phpType, '?') !== 'mixed';
+        if ($emptyQueryIsAbsent) {
+            $inputType = $this->details->composePhpTypeHint($phpType, true);
+        } elseif ($queryScalar && !$nullRefusedByCallback) {
+            $inputType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
+        }
+
+        return [
+            'inputType' => $inputType,
+            'nullRefusedByCallback' => $nullRefusedByCallback,
+            'untypedRequiredObject' => $untypedRequiredObject,
+            'emptyQueryIsAbsent' => $emptyQueryIsAbsent,
+            'queryScalar' => $queryScalar,
+        ];
+    }
+
+    /**
+     * How a query or path list of numbers or booleans is read from the URL's strings: the DTO's own reader,
+     * and the docblock types loosened to the text the serializer hands over.
+     *
+     * @param SchemaProperty $property
+     * @return array{queryReader: ?string, inputDocType: ?string, factoryDocType: ?string, assignedValue: string}
+     */
+    private function symfonyParamQueryReading(array $property, ?string $docType, bool $required, bool $schemaNullable, bool $declaredNullable): array
+    {
+        $queryReader = null;
+        $inputDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $schemaNullable) : null;
+        $factoryDocType = $docType !== null ? $this->details->composePhpTypeHint($docType, $required ? $declaredNullable : true) : null;
+        if (
+            (($property['inQuery'] ?? false) === true || ($property['inPath'] ?? false) === true)
+            && preg_match('/^array<\??(int|float|bool)(\|null)?>$/', $property['type'], $itemMatch) === 1
+        ) {
+            $queryReader = 'readOpenApiQuery' . ucfirst($itemMatch[1]) . 's';
+            $itemPattern = '/\b' . $itemMatch[1] . '\b/';
+            $loosened = $itemMatch[1] === 'bool' ? 'bool|string' : $itemMatch[1] . '|numeric-string';
+            $inputDocType = $inputDocType === null ? null : (string)preg_replace($itemPattern, $loosened, $inputDocType, 1);
+            $factoryDocType = $factoryDocType === null ? null : (string)preg_replace($itemPattern, $loosened, $factoryDocType, 1);
+        }
+        $assignedValue = '$' . $property['name'];
+        if ($queryReader !== null) {
+            $assignedValue = $schemaNullable
+                ? sprintf('$%1$s === null ? null : self::%2$s($%1$s)', $property['name'], $queryReader)
+                : sprintf('self::%s($%s)', $queryReader, $property['name']);
+        }
+
+        return [
+            'queryReader' => $queryReader,
+            'inputDocType' => $inputDocType,
+            'factoryDocType' => $factoryDocType,
+            'assignedValue' => $assignedValue,
+        ];
+    }
+
+    /**
+     * The constructor parameter: its type, its docblock type and the value the constructor assigns — a
+     * query list split, an optional query boolean read from the URL's text.
+     *
+     * @param SchemaProperty $property
+     * @return array{constructorType: string, constructorDocType: ?string, constructorValue: string, queryList: array{delimiter: ?string, enumReader: ?string, enumClass: ?string, docType: string}|null, queryBoolText: bool}
+     */
+    private function symfonyParamConstructor(
+        array $property,
+        string $namespace,
+        string $phpType,
+        bool $required,
+        bool $schemaNullable,
+        bool $untypedRequiredObject,
+        bool $queryScalar,
+        string $declaredType,
+        ?string $inputDocType,
+        ?string $queryReader,
+        string $assignedValue,
+    ): array {
+        // A query list as the spec's `style` sends it — `?ids=1,22` — reaches the DTO as one string.
+        // The serializer reads a setter by the PROPERTY's type, a list, and refuses the string before
+        // the setter runs; a constructor parameter it reads by the parameter's own type once that
+        // admits a type the property does not. So a query list is a constructor parameter of
+        // `array|string`, optional ones included, and the DTO splits the string itself.
+        $queryList = $schemaNullable ? null : $this->symfonyQueryList($property, $namespace);
+        $constructorType = ($required && $schemaNullable) || $untypedRequiredObject ? '' : $declaredType;
+        if ($required && $queryScalar) {
+            $constructorType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
+        }
+        $constructorDocType = ($required && $schemaNullable) || $untypedRequiredObject ? ($inputDocType ?? $declaredType) : $inputDocType;
+        if ($required && $queryScalar) {
+            // The serializer reads the docblock first: a `?bool` there read `?flag=x` as null, then false.
+            $constructorDocType = $inputDocType === null ? null : (string)preg_replace('/^\?/', '', $inputDocType);
+        }
+        // An optional query boolean is a constructor parameter of `?string`, read by the DTO itself (5.3.5).
+        // The serializer reads a boolean by the Symfony version it is: 7.4.6 refused `?flag=` as "must be
+        // bool", a later 7.4 reads `?flag=` as false and, through a nullable type, `?flag=x` as not sent.
+        // A string parameter takes the URL's text as it came in every version, and the DTO answers: the
+        // empty text is a parameter not sent, the words runtime reads are the boolean, and anything else
+        // is kept for its callback to refuse at the field. So is a list (`?flag[]=true`, 5.3.6): typed `?string`,
+        // the serializer refused it with "should be of type null|string", naming no boolean.
+        $queryBoolText = !$required
+            && ltrim($phpType, '?') === 'bool'
+            && DtoParts::emptyQueryValueIsNotSent($property);
+        if ($queryBoolText) {
+            $constructorType = 'array|string|null';
+            $constructorDocType = null;
+        }
+        $constructorValue = $assignedValue;
+        if ($queryList !== null) {
+            $constructorType = $required ? 'array|string' : 'array|string|null';
+            $constructorDocType = $queryList['docType'] . ($required ? '|string' : '|string|null');
+            $constructorValue = sprintf(
+                'self::readOpenApiQueryList($%s, %s)',
+                $property['name'],
+                $queryList['delimiter'] === null ? 'null' : var_export($queryList['delimiter'], true),
+            );
+            if ($queryReader !== null) {
+                $constructorValue = sprintf('self::%s(%s)', $queryReader, $constructorValue);
+            } elseif ($queryList['enumReader'] !== null) {
+                $constructorValue = sprintf('self::%s(%s::class, %s)', $queryList['enumReader'], $queryList['enumClass'], $constructorValue);
+            }
+        }
+
+        return [
+            'constructorType' => $constructorType,
+            'constructorDocType' => $constructorDocType,
+            'constructorValue' => $constructorValue,
+            'queryList' => $queryList,
+            'queryBoolText' => $queryBoolText,
         ];
     }
 

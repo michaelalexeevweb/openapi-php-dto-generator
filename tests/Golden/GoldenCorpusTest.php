@@ -36,7 +36,7 @@ use Symfony\Component\Yaml\Yaml;
  * Snapshots are text (`.snapshot.txt`), not PHP files: a `.php` snapshot named `Test.php` matches
  * PHPUnit's default test-file suffix and php-cs-fixer would rewrite the very formatting under test.
  *
- * To accept a deliberate change: `UPDATE_GOLDEN_CORPUS=1 vendor/bin/phpunit --filter GoldenCorpus`
+ * To accept a deliberate change: `make golden` (one process per mode)
  * then read the diff before committing it.
  */
 final class GoldenCorpusTest extends TestCase

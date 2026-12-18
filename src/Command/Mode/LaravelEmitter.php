@@ -114,7 +114,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         return $traitName === $this->interpreter->wireFormatTraitName()
             ? $this->renderLaravelWireFormatTrait($namespace)
-            : $this->laravelRules->renderLaravelValidationTrait($namespace);
+            : $this->laravelRules->renderLaravelValidationTrait(namespace: $namespace, traitName: $traitName);
     }
 
     public function endRendering(): array

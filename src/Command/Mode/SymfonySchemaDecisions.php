@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\InterpreterConstraintFilter;
 use OpenapiPhpDtoGenerator\Command\Emit\KeywordCoverage;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
@@ -85,6 +86,7 @@ final class SymfonySchemaDecisions
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly InterpreterConstraintFilter $constraintFilter,
         private readonly DtoParts $parts,
     ) {
     }
@@ -918,7 +920,7 @@ final class SymfonySchemaDecisions
                     continue;
                 }
                 // The raw object is no class, so none judges the `allOf` it is built from: below a container.
-                $schemas[$property['openApiName']][$referenced] = $this->interpreter->filterInterpreterConstraints(
+                $schemas[$property['openApiName']][$referenced] = $this->constraintFilter->filterInterpreterConstraints(
                     constraints: $this->constraints->extractValidationConstraints($this->symfonyRawContainerInlined(['$ref' => $ref])),
                     allowScalarKeywords: true,
                     belowContainer: true,
@@ -1127,7 +1129,7 @@ final class SymfonySchemaDecisions
                 // An `allOf` with a `false` member admits nothing, and merged it lost the `false` (5.3.4).
                 if (is_array($branch['allOf'] ?? null) && in_array(false, $branch['allOf'], true)) {
                     $branch = false;
-                } elseif (is_array($branch['allOf'] ?? null) && $this->interpreter->interpreterShadowType($branch) === 'object') {
+                } elseif (is_array($branch['allOf'] ?? null) && $this->constraintFilter->interpreterShadowType($branch) === 'object') {
                     $branch = $this->symfonyRawContainerInlined($this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $branch, className: $className));
                 }
                 $schema[$keyword][$index] = $branch;
@@ -1484,7 +1486,7 @@ final class SymfonySchemaDecisions
     public function symfonyAttributeConstraints(array $property): array
     {
         return $this->parts->withoutKeywordsTheTypeDoesNotPin(
-            schema: $this->interpreter->foldScalarAllOfConstraints(
+            schema: $this->constraintFilter->foldScalarAllOfConstraints(
                 constraints: is_array($property['constraints'] ?? null) ? $property['constraints'] : [],
             ),
             phpType: $property['type'],
@@ -1613,7 +1615,7 @@ final class SymfonySchemaDecisions
             }
         }
 
-        if (!$this->schemaClassifier->declaresNull($constraints) && !$this->interpreter->enumRequiresJsonEquality($constraints) && is_array($constraints['enum'] ?? null) && $constraints['enum'] !== []) {
+        if (!$this->schemaClassifier->declaresNull($constraints) && !$this->constraintFilter->enumRequiresJsonEquality($constraints) && is_array($constraints['enum'] ?? null) && $constraints['enum'] !== []) {
             $choices = [];
             $allLiteralizable = true;
             foreach ($constraints['enum'] as $enumValue) {
@@ -2028,7 +2030,7 @@ final class SymfonySchemaDecisions
         // `pattern` beside no `type`, `minimum` beside `type: [string, integer]`: no attribute says
         // "only if the value is a string", so `resolveSymfonyAttributes()` emits none and the callback,
         // which applies each keyword to its own type, takes them — `Assert\Regex` refused `true`.
-        $folded = $this->interpreter->foldScalarAllOfConstraints($constraints);
+        $folded = $this->constraintFilter->foldScalarAllOfConstraints($constraints);
         if (count($this->parts->withoutKeywordsTheTypeDoesNotPin(schema: $folded, phpType: $property['type'])) !== count($folded)) {
             return true;
         }
@@ -2782,7 +2784,7 @@ final class SymfonySchemaDecisions
         return [
             'x-php-instanceof' => $interface,
             // Nothing is built from a raw value, so no class judges an `allOf` in it: below a container.
-            'x-php-raw-object' => $this->interpreter->filterInterpreterConstraints(
+            'x-php-raw-object' => $this->constraintFilter->filterInterpreterConstraints(
                 constraints: $this->constraints->extractValidationConstraints($members),
                 allowScalarKeywords: true,
                 belowContainer: true,

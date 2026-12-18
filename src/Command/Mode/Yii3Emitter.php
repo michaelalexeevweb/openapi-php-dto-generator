@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\InterpreterConstraintFilter;
 use OpenapiPhpDtoGenerator\Command\Emit\KeywordCoverage;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
@@ -267,6 +268,7 @@ final class Yii3Emitter implements ModeEmitter
         private readonly TypeResolver $types,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly SchemaInterpreterRenderer $interpreter,
+        private readonly InterpreterConstraintFilter $constraintFilter,
         private readonly WireSchema $wire,
         private readonly DtoParts $parts,
     ) {
@@ -309,7 +311,7 @@ final class Yii3Emitter implements ModeEmitter
         return match ($traitName) {
             $this->interpreter->wireFormatTraitName() => $this->renderYii3WireFormatTrait($namespace),
             SchemaInterpreterRenderer::WIRE_VALIDATOR_NAME => $this->interpreter->renderWireValidatorFile($namespace),
-            default => $this->renderYii3ValidationTrait($namespace),
+            default => $this->renderYii3ValidationTrait(namespace: $namespace, traitName: $traitName),
         };
     }
 
@@ -416,7 +418,7 @@ final class Yii3Emitter implements ModeEmitter
         // accepted. What the emitted rules DO cover is pruned below instead, so one mistake is still
         // reported once.
         $interpreterConstraints = $this->yii3PruneNativelyCovered(
-            constraints: $this->interpreter->filterInterpreterConstraints(
+            constraints: $this->constraintFilter->filterInterpreterConstraints(
                 constraints: $this->shapes->withConstraintSourceOf(
                     className: $className,
                     extraction: fn(): array => $this->constraints->extractValidationConstraints(
@@ -434,7 +436,7 @@ final class Yii3Emitter implements ModeEmitter
                 ),
                 allowScalarKeywords: true,
                 unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $this->yii3HeldDecodedPropertyNames($properties),
-                aroundNestedDtoProperties: $this->interpreter->propertiesBesideTheirReferencedClass(
+                aroundNestedDtoProperties: $this->constraintFilter->propertiesBesideTheirReferencedClass(
                     classSchema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
                     properties: $properties,
                     className: $className,
@@ -1456,7 +1458,7 @@ final class Yii3Emitter implements ModeEmitter
         // And through an `allOf` whose parts disagree on `type`: no value satisfies it, and the part the
         // property is declared as is what lets the raw rule below refuse what the cast would drop.
         $declaredType = $constraints['type']
-            ?? $this->interpreter->foldScalarAllOfConstraints($constraints)['type']
+            ?? $this->constraintFilter->foldScalarAllOfConstraints($constraints)['type']
             ?? $this->yii3TypeBesideANullMember($constraints)
             ?? $this->yii3TypeOfAnAllOfPartDeclared(constraints: $constraints, phpType: $property['type']);
         $typeRule = is_string($declaredType)
@@ -2827,7 +2829,7 @@ final class Yii3Emitter implements ModeEmitter
         $consts = $this->interpreter->renderInterpreterConstants(
             constraints: $constraints,
             recursiveSchemas: array_map(
-                $this->interpreter->interpreterRecursiveFold(...),
+                $this->constraintFilter->interpreterRecursiveFold(...),
                 $this->constraints->recursiveFoldsReachedFrom($constraints),
             ),
         );
@@ -2844,7 +2846,7 @@ final class Yii3Emitter implements ModeEmitter
      * The validation trait of yii3 mode: the interpreter every DTO of a namespace shares, plus the
      * result builder its `#[Callback]` entry returns.
      */
-    private function renderYii3ValidationTrait(string $namespace): string
+    private function renderYii3ValidationTrait(string $namespace, string $traitName): string
     {
         $reporter = <<<'PHP'
     /**
@@ -2888,9 +2890,11 @@ PHP;
 
         return $this->interpreter->renderInterpreterTraitFile(
             namespace: $namespace,
+            traitName: $traitName,
             purpose: ' * The OpenAPI schema interpreter of the yii3-mode DTOs: it checks what the rule attributes cannot'
                 . "\n * say — `oneOf`, `not`, `if`, a discriminator — through the DTO's class-level `#[Callback]`.",
-            methods: $reporter . "\n\n" . $this->interpreter->renderEveryInterpreterBranch(
+            reporter: $reporter,
+            branches: $this->interpreter->renderEveryInterpreterBranch(
                 // The payload view hands the interpreter what the object HOLDS — a generated backed enum,
                 // a DateTimeImmutable — not the scalar the client sent.
                 valueKinds: ['enum' => true, 'temporal' => true],
@@ -3918,7 +3922,7 @@ PHP;
                     continue;
                 }
                 $branch = $this->yii3WithHeldObjectBranchesSpelledOut($branch, $className, $depth + 1);
-                if ($this->interpreter->interpreterShadowType($branch) !== 'object') {
+                if ($this->constraintFilter->interpreterShadowType($branch) !== 'object') {
                     $schema[$keyword][$index] = $branch;
 
                     continue;

@@ -3,6 +3,30 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.11 — 2026-12-18
+
+- validation trait split in three
+- generator: interpreter filter split out
+- golden corpus: runs per mode
+
+**Validation trait split in three.** The validation trait of symfony, laravel, laravel-data and yii3
+(`OpenApi<Mode>Validation`) held the walk over the schema, the keyword verdicts and the format checks in one
+file of about 2500 lines. The verdicts (`const`, `enum`, `type`, the length, number and count bounds,
+`uniqueItems`, comparing two JSON values) are now `OpenApi<Mode>KeywordChecks`, the formats with the
+`pattern` dialect and `content*` are `OpenApi<Mode>FormatChecks`; the validation trait `use`s both — named to
+sort before it, so a directory loaded file by file in name order still loads. Every
+method is the same text as before, only the file it is in changed. The two new files are written wherever the
+validation trait is — beside the DTOs, or into `--traits-directory` — and a DTO still names only the
+validation trait, so regenerating is all an application does. A schema named like one of the new traits is
+refused, as one named like the validation trait was. `OpenApiWireValidation` stays one file.
+
+**Generator: interpreter filter split out.** What decides which keywords the interpreter judges moved from
+`SchemaInterpreterRenderer` to its own class, one method per keyword family; the symfony parameter reader and
+the runtime deserializer's main loop were cut into named steps the same way. Nothing generated changes.
+
+**Golden corpus: runs per mode.** `make golden` and the new `make golden-check` run the corpus test as one
+process per mode, about five times faster. Nothing generated changes.
+
 ## 5.3.10 — 2026-12-18
 
 - symfony: merged `anyOf` counts as evaluated
@@ -13,14 +37,16 @@ This file starts at 2.9.0. Notes for every earlier tag are the
 false` — whose branch names a class with an `anyOf` merged into it, `anyOf: [{allOf: [$ref Self, {anyOf:
 [{required: [b]}, {additionalProperties: {}}]}]}]`, refused `{"y": -1}` as having an unevaluated property.
 The keys a branch evaluates were counted from the class's schema alone, while the checks judged the branch
-with what is written beside the class (5.3.9); both read it the same way now.
+with what is written beside the class (5.3.9); both read it the same way now. The fix is one line of the
+shared validation trait (`openApiRawObjectSchema()` in the walk that counts evaluated keys), so the trait
+changes in every mode that writes one — symfony, laravel, laravel-data and yii3; the DTO classes do not.
 
 **symfony: raw branches attached in one place.** A class branch that meets the decoded array rather than a
 built object — below a property held as `array`, in a recursive fold, on the class's own `oneOf` / `anyOf` /
 `allOf` — points at the schema the array is judged by. Seven places attached it, at different steps, and a
 step in between could drop it: the 5.3.9 regressions were two such steps. One rule
 (`SymfonyRawBranches::attached()`) now decides it, applied before the filter that reads it and once more after
-the last step that adds a branch. The generated code is the same.
+the last step that adds a branch. On its own this changes no generated code.
 
 **Output invariants: no bare class in a raw schema.** The soak's check of the generated output now also looks
 inside every schema written out for the decoded array: a class branch there meets an array too, and must
