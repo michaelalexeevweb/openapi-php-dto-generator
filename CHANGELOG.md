@@ -3,6 +3,29 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.10 — 2026-12-18
+
+- symfony: merged `anyOf` counts as evaluated
+- symfony: raw branches attached in one place
+- output invariants: no bare class in a raw schema
+
+**symfony: merged `anyOf` counts as evaluated.** A regression of 5.3.8. A closed item — `unevaluatedProperties:
+false` — whose branch names a class with an `anyOf` merged into it, `anyOf: [{allOf: [$ref Self, {anyOf:
+[{required: [b]}, {additionalProperties: {}}]}]}]`, refused `{"y": -1}` as having an unevaluated property.
+The keys a branch evaluates were counted from the class's schema alone, while the checks judged the branch
+with what is written beside the class (5.3.9); both read it the same way now.
+
+**symfony: raw branches attached in one place.** A class branch that meets the decoded array rather than a
+built object — below a property held as `array`, in a recursive fold, on the class's own `oneOf` / `anyOf` /
+`allOf` — points at the schema the array is judged by. Seven places attached it, at different steps, and a
+step in between could drop it: the 5.3.9 regressions were two such steps. One rule
+(`SymfonyRawBranches::attached()`) now decides it, applied before the filter that reads it and once more after
+the last step that adds a branch. The generated code is the same.
+
+**Output invariants: no bare class in a raw schema.** The soak's check of the generated output now also looks
+inside every schema written out for the decoded array: a class branch there meets an array too, and must
+point at its own.
+
 ## 5.3.9 — 2026-12-17
 
 - symfony: `allOf` of classes: no false refusal

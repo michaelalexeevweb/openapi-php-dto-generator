@@ -301,6 +301,9 @@ final class FrameworkCompositionSoakTest extends TestCase
         // An `allOf` part's `oneOf` merged into a branch naming a class: the raw item was judged by the class's schema
         // alone, and the branch matched where its `oneOf` matched twice (5.3.9).
         ['{"oneOf":[{"allOf":[{"oneOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Four"}]},{"$ref":"#/components/schemas/Self"}]},{}]}', '{"b":null}'],
+        // A closed item whose class branch has an `anyOf` merged into it: the keys that `anyOf` evaluates were counted
+        // from the class's schema alone, and `{"y": -1}` was refused as unevaluated (5.3.10).
+        ['{"anyOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"anyOf":[{"required":["b"]},{"properties":{},"additionalProperties":{}}]}]}],"unevaluatedProperties":false}', '{"y":-1}'],
         // Unrolled, symfony wrote this one out to 79 MB; cycles are folded (5.3.8) — and `testACycleStaysSmall()`.
         [self::CYCLE_UNROLLED_TO_MEGABYTES, '{}'],
     ];

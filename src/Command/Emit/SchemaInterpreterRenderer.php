@@ -3122,13 +3122,15 @@ PHP
             // the decoded object the serializer left — as the `oneOf` / `anyOf` checks judge it. Read as the
             // wrapper, the branch evaluated no key, and a closed object refused the keys its matching
             // branch declares: `{oneOf: [{$ref: One}, …], unevaluatedProperties: false}` refused `{"b": 1}`.
+            // With what is written beside the class, as the checks read it: the class's schema alone left out an
+            // `anyOf` merged into the branch, and `{"y": -1}` was refused as unevaluated (5.3.10).
             $rawObjectArm = $this->schemaUsesKeyword($constraints, 'x-php-raw-object')
                 ? <<<'PHP'
                 if (
                     is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
                     && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof \stdClass)
                 ) {
-                    $branch = $branch['x-php-raw-object'];
+                    $branch = self::openApiRawObjectSchema($branch);
                 }
 
 PHP

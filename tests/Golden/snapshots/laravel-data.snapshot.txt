@@ -16107,7 +16107,7 @@ trait OpenApiLaravelValidation
                     is_array($branch) && is_array($branch['x-php-raw-object'] ?? null)
                     && ((is_array($value) && ($value === [] || !array_is_list($value))) || $value instanceof stdClass)
                 ) {
-                    $branch = $branch['x-php-raw-object'];
+                    $branch = self::openApiRawObjectSchema($branch);
                 }
                 if (is_array($branch) && self::validateOpenApiNode($value, $branch, '', $depth + 1) === []) {
                     $branches[] = $branch;

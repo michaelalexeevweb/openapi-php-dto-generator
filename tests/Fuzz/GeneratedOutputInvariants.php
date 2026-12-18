@@ -63,6 +63,12 @@ final class GeneratedOutputInvariants
                     foreach (self::bareClassBranches(node: self::ownApplicators($reflection->getConstant($constant)), namespace: $namespace, path: $constant) as $violation) {
                         $violations[] = sprintf('%s: %s::%s', $mode, basename($file, '.php'), $violation);
                     }
+                    // A schema written out for the decoded array is all raw: a class branch inside it meets an array too.
+                    foreach (self::rawObjectSchemas(node: $reflection->getConstant($constant), path: $constant) as $path => $rawObject) {
+                        foreach (self::bareClassBranches(node: $rawObject, namespace: $namespace, path: $path) as $violation) {
+                            $violations[] = sprintf('%s: %s::%s', $mode, basename($file, '.php'), $violation);
+                        }
+                    }
                 }
             }
         }
@@ -120,6 +126,27 @@ final class GeneratedOutputInvariants
         }
 
         return $chain;
+    }
+
+    /**
+     * Every `x-php-raw-object` in the tree, outermost only, by path.
+     *
+     * @return array<string, mixed>
+     */
+    private static function rawObjectSchemas(mixed $node, string $path): array
+    {
+        if (!is_array($node)) {
+            return [];
+        }
+        if (array_key_exists('x-php-raw-object', $node)) {
+            return [$path . '.x-php-raw-object' => $node['x-php-raw-object']];
+        }
+        $found = [];
+        foreach ($node as $key => $child) {
+            $found = [...$found, ...self::rawObjectSchemas(node: $child, path: $path . '.' . $key)];
+        }
+
+        return $found;
     }
 
     /**

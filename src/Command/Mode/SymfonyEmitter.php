@@ -98,6 +98,7 @@ final class SymfonyEmitter implements ModeEmitter
         private readonly WireSchema $wire,
         private readonly DtoParts $parts,
         private readonly SymfonySchemaDecisions $decisions,
+        private readonly SymfonyRawBranches $rawBranches,
     ) {
     }
 
@@ -433,10 +434,12 @@ final class SymfonyEmitter implements ModeEmitter
             schemaDefinition: $schemaDefinition,
             mixedProperties: $this->parts->mixedPropertyNames($properties),
         );
+        $rawHeld = $this->decisions->symfonyRawHeldClassSchemas(className: $className, schemaDefinition: $schemaDefinition);
+        // Attached before the filter as well as after it: a closing keyword beside a class branch is kept only
+        // where the branch can judge the decoded array (`appliesAClassBranch()`), and the filter decides that.
+        $extractedClassConstraints = $this->rawBranches->attached(constraints: $extractedClassConstraints, reach: RawReach::OwnView, rawHeld: $rawHeld);
         $validationConstraints = $this->interpreter->filterInterpreterConstraints(
-            // Folds first: a closing keyword beside a branch naming a cyclic class is kept only where the
-            // branch can judge the decoded array (`appliesAClassBranch()`), and the filter decides that.
-            constraints: $this->decisions->symfonyCyclicClassBranchesWrittenOut($extractedClassConstraints),
+            constraints: $extractedClassConstraints,
             allowScalarKeywords: false,
             // Nothing is built below a union held as the decoded value: the callback judges all of it.
             forceScalarOnProperties: $forceRootCallbackBounds + $heldDecoded,
@@ -457,12 +460,15 @@ final class SymfonyEmitter implements ModeEmitter
             className: $className,
         );
 
-        $validationConstraints = $this->decisions->symfonyWithOwnClassBranchesFolded(
+        // Sealed once every step that adds or puts back a branch is done: those came back bare, and a class merged
+        // from `allOf: [{oneOf: [$ref Pebble]}, …]` refused every payload (5.3.9).
+        $validationConstraints = $this->rawBranches->attached(
             constraints: $this->parts->withUnevaluatedPropertiesEvaluated(
                 constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
                 className: $className,
             ),
-            className: $className,
+            reach: RawReach::OwnView,
+            rawHeld: $rawHeld,
         );
         // The null an optional object setter now admits — see `resolveSymfonyParam()` — is refused
         // here, at the field's path: `type: object` passes the nested DTO and nothing else.
@@ -517,7 +523,7 @@ final class SymfonyEmitter implements ModeEmitter
                 constraints: $validationConstraints,
                 recursiveSchemas: array_map(
                     $this->interpreter->interpreterRecursiveFold(...),
-                    $this->recursiveFoldsWithClassBranchesWrittenOut($validationConstraints),
+                    $this->rawBranches->foldsReachedFrom($validationConstraints),
                 ),
             ),
             'methods' => '',
@@ -824,8 +830,9 @@ final class SymfonyEmitter implements ModeEmitter
     {
         // Its class branches judge the class's own payload view, an array: each points at its class's stored
         // schema for it, as the class's own branches do (`symfonyExtractedClassConstraints()`, 5.3.8).
-        $unions = $this->decisions->symfonyFoldWithClassBranchesWrittenOut(
-            $this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted),
+        $unions = $this->rawBranches->attached(
+            constraints: $this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted),
+            reach: RawReach::RawView,
         );
         $oneOf = $unions['oneOf'] ?? null;
         $schemaOneOf = $this->run->dtoSchemas[$className]['oneOf'] ?? null;
@@ -2859,30 +2866,5 @@ PHP;
 
         return $this->shapes->soleTypeBesidesNull($constraints['type'] ?? null) === 'array'
             && ($arrayType === 'array' || str_starts_with($arrayType, 'array<'));
-    }
-
-    /**
-     * The recursive folds the constraints reach, each class branch in them written out for the raw value a
-     * cycle below a raw container meets (`SymfonySchemaDecisions::symfonyFoldWithClassBranchesWrittenOut()`),
-     * and the folds those written-out classes reach in turn.
-     *
-     * @param array<string, mixed> $validationConstraints
-     * @return array<string, array<string, mixed>>
-     */
-    private function recursiveFoldsWithClassBranchesWrittenOut(array $validationConstraints): array
-    {
-        $folds = [];
-        $pending = $this->constraints->recursiveFoldsReachedFrom($validationConstraints);
-        while ($pending !== []) {
-            $reached = [];
-            foreach ($pending as $className => $fold) {
-                $folds[$className] = $this->decisions->symfonyFoldWithClassBranchesWrittenOut($fold);
-                $reached = [...$reached, ...$this->constraints->recursiveFoldsReachedFrom($folds[$className])];
-            }
-            $pending = array_diff_key($reached, $folds);
-        }
-        ksort($folds);
-
-        return $folds;
     }
 }
