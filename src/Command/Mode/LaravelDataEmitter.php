@@ -50,6 +50,10 @@ use RuntimeException;
  * Made per run with the run's config, state and services (`DtoGenerator::beginRun()`).
  *
  * @phpstan-import-type SchemaProperty from GenerateDtoCommand
+ * @phpstan-type LaravelDataParam array{declaredType: string, propertyType: string, parameterType: string, assignment: ?string,
+ *     docType: ?string, name: string, required: bool, openApiName: string, readOnly: bool, docDescription: ?string,
+ *     attributes: array<int, string>, attributeImports: array<int, string>, tracksPresence: bool, nullableWithDefault: bool,
+ *     defaultExpression: ?string, absentAsOptional: bool, schemaDefaulted: bool, promoted: bool}
  *
  * @internal
  */
@@ -170,6 +174,130 @@ final class LaravelDataEmitter implements ModeEmitter
         $dataBase = $morphBase === null
             ? $this->emission->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements)
             : null;
+        $collected = $this->laravelDataCollectProperties(
+            className: $className,
+            properties: $properties,
+            namespace: $namespace,
+            morphBase: $morphBase,
+            morphDiscriminator: $morphDiscriminator,
+            useStatements: $useStatements,
+        );
+        $params = $collected['params'];
+        $transform = $this->laravelDataTransformParts(
+            properties: $properties,
+            params: $params,
+            morphBase: $morphBase,
+            morphDiscriminator: $morphDiscriminator,
+            namespace: $namespace,
+            useStatements: $useStatements,
+        );
+        $pipeline = $this->laravelDataPipelineParts(
+            className: $className,
+            properties: $properties,
+            params: $params,
+            morphBase: $morphBase,
+            jsonObjectsLiteral: $transform['jsonObjectsLiteral'],
+            namespace: $namespace,
+            useStatements: $useStatements,
+        );
+        $nestedVars = $collected['nestedVars'];
+        $validation = $this->laravelDataValidationParts(
+            className: $className,
+            properties: $properties,
+            checksPaths: $nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'],
+            // The check `validate()` runs first is run by `withValidator()` too: see `laravelDataMorphGuard()`.
+            guardsMorphs: array_key_exists($className, $this->laravelDataMorphReach()),
+            namespace: $namespace,
+            useStatements: $useStatements,
+        );
+        $implementedInterfaces = $this->laravelDataImplementedInterfaces($className, $morphBase, $namespace, $useStatements);
+
+        $extends = null;
+        if ($morphBase !== null) {
+            $this->emission->appendImportForClass($useStatements, $morphBase, $namespace, $className);
+            $extends = $this->emission->formatClassNameForNamespace($morphBase, $namespace);
+        }
+        $morphGuard = $this->laravelDataMorphGuard($className, $namespace, $useStatements);
+
+        $useStatements = array_values(array_unique($useStatements));
+        sort($useStatements);
+
+        return $this->interpreter->withGeneratedTraitUses(
+            php: $this->emission->renderPhpTemplate(templateName: 'dto.laravel-data.php.twig', context: [
+                'namespace' => $namespace,
+                'imports' => $useStatements,
+                'className' => $className,
+                'extends' => $extends ?? $dataBase,
+                'parentArguments' => $collected['parentArguments'],
+                'declaresProperties' => $this->laravelDataDeclaresProperties($className, $params),
+                'declaredParams' => $this->parts->inSchemaOrder($className, $params),
+                ...$transform,
+                'tracksJsonObjects' => $transform['jsonObjectsLiteral'] !== null,
+                ...$pipeline,
+                'rulesKeyType' => $this->laravelRules->laravelRulesKeyType(array_column($collected['rules'], 'path')),
+                'morphBase' => null,
+                'implementedInterfaces' => $implementedInterfaces,
+                'inputAliasesLiteral' => $collected['inputAliases'] === []
+                    ? null
+                    : $this->interpreter->renderPhpArrayLiteral($collected['inputAliases'], 3),
+                'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
+                ...$this->laravelDataSourceContext($className),
+                ...$this->laravelDataWireContext($properties),
+                'params' => $params,
+                'rules' => $collected['rules'],
+                'objectShapePaths' => $collected['objectShapePaths'],
+                'scalarTypePaths' => $collected['scalarTypePaths'],
+                'morphGuard' => $morphGuard,
+                ...$nestedVars,
+                ...$validation,
+                'unionMembers' => null,
+                'interfaceExtends' => [],
+                'discriminatorProperty' => null,
+            ]),
+            usesValidation: $validation['usesInterpreter'],
+            // `toJson()` and `toResponse()`, which write an empty object as `{}`.
+            usesWireFormat: $transform['emptyObjectWrite']['rootMayBeEmpty'],
+            validationHelpers: [],
+            wireHelpers: [...LaravelValidationRules::LARAVEL_SHARED_TRAIT_HELPERS, ...self::LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS],
+        );
+    }
+
+    /**
+     * The constructor parameters and the rules beside them, one property at a time, with what the
+     * nested checks of `withValidator()` need; the imports go to `$useStatements`.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param string|null $morphDiscriminator the tag the morph base declares for this member, if it does
+     * @param array<int, string> $useStatements
+     * @return array{
+     *   params: list<LaravelDataParam>,
+     *   rules: list<array{path: array-key, rules: string}>,
+     *   objectShapePaths: list<string>,
+     *   scalarTypePaths: array<string, string>,
+     *   parentArguments: list<string>,
+     *   inputAliases: array<string, string>,
+     *   nestedVars: array{
+     *     nestedChildren: list<array{ref: string, suffix: string}>,
+     *     nestedValidation: array<string, mixed>|null,
+     *     checksObjectPaths: bool,
+     *     checksScalarPaths: bool,
+     *     objectPathsExpression: string,
+     *     scalarPathsExpression: string,
+     *     nestedPathsEscapeDots: bool,
+     *     rawPathsSelectMembers: bool,
+     *     selfReachable: bool,
+     *     reachesRecursion: bool,
+     *   },
+     * }
+     */
+    private function laravelDataCollectProperties(
+        string $className,
+        array $properties,
+        string $namespace,
+        ?string $morphBase,
+        ?string $morphDiscriminator,
+        array &$useStatements,
+    ): array {
         $params = [];
         $rules = [];
         $objectShapePaths = [];
@@ -186,32 +314,7 @@ final class LaravelDataEmitter implements ModeEmitter
                 $inputAliases[$property['openApiName']] = $property['name'];
             }
             if ($morphBase !== null && $morphDiscriminator !== null && $property['openApiName'] === $morphDiscriminator) {
-                $param['promoted'] = false;
-                // laravel-data fills the property the BASE declares, so it hands this parameter the
-                // base's type: a member typing its one-value `enum` tag as its own enum got the raw
-                // string from the payload and died in the constructor, a 500 on every valid payload.
-                // Its rule still holds the value to the member's tag.
-                $param['declaredType'] = $this->laravelDataMorphDiscriminatorType(
-                    baseClass: $morphBase,
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                );
-                $param['parameterType'] = $param['declaredType'];
-                // The default follows the type: an untyped tag (`kind: {}`) the member does not require
-                // defaulted to `null`, which its own `mixed` takes and the base's `string|Optional`
-                // does not — a deprecation on every load and a TypeError on `new Circle(radius: 3)`.
-                // The base declares the property, so an untyped tag is not this class's to make `Optional`.
-                if ($param['absentAsOptional']) {
-                    $param['absentAsOptional'] = false;
-                    $param['defaultExpression'] = 'null';
-                }
-                if ($param['defaultExpression'] === 'null' && $param['declaredType'] !== self::LARAVEL_DATA_UNTYPED) {
-                    // Already imported by the type above wherever it names `Optional`.
-                    $optionalRef = $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements);
-                    if (in_array($optionalRef, explode('|', $param['declaredType']), true)) {
-                        $param['defaultExpression'] = sprintf('new %s()', $optionalRef);
-                    }
-                }
+                $param = $this->laravelDataMorphMemberTagParam($param, $morphBase, $namespace, $useStatements);
                 $parentArguments[] = $param['name'];
             }
             $params[] = $param;
@@ -268,36 +371,80 @@ final class LaravelDataEmitter implements ModeEmitter
             checksScalarPaths: $checksScalarPaths,
         );
 
-        // A wire name PHP reads as an integer key — `2` — loses itself on the way out: laravel-data
-        // `array_merge()`s the transformed array with the additional data, which renumbers integer keys,
-        // and `{"2":"view","4":"edit"}` came out `["view","edit"]`. The class puts the names back in its
-        // own `transform()`. A `writeOnly` property is `#[Hidden]` and never written, so it takes no slot.
-        $integerWireNames = [];
-        foreach ($properties as $property) {
-            $wireName = $property['openApiName'];
-            if ((string)(int)$wireName === $wireName && ($property['writeOnly'] ?? null) !== true) {
-                $integerWireNames[$property['name']] = $wireName;
+        return [
+            'params' => $params,
+            'rules' => $rules,
+            'objectShapePaths' => $objectShapePaths,
+            'scalarTypePaths' => $scalarTypePaths,
+            'parentArguments' => $parentArguments,
+            'inputAliases' => $inputAliases,
+            'nestedVars' => $nestedVars,
+        ];
+    }
+
+    /**
+     * The discriminator of a morph member as a plain constructor parameter forwarded to the base, which
+     * declares the property.
+     *
+     * @param LaravelDataParam $param
+     * @param array<int, string> $useStatements
+     * @return LaravelDataParam
+     */
+    private function laravelDataMorphMemberTagParam(array $param, string $morphBase, string $namespace, array &$useStatements): array
+    {
+        $param['promoted'] = false;
+        // laravel-data fills the property the BASE declares, so it hands this parameter the
+        // base's type: a member typing its one-value `enum` tag as its own enum got the raw
+        // string from the payload and died in the constructor, a 500 on every valid payload.
+        // Its rule still holds the value to the member's tag.
+        $param['declaredType'] = $this->laravelDataMorphDiscriminatorType(
+            baseClass: $morphBase,
+            namespace: $namespace,
+            useStatements: $useStatements,
+        );
+        $param['parameterType'] = $param['declaredType'];
+        // The default follows the type: an untyped tag (`kind: {}`) the member does not require
+        // defaulted to `null`, which its own `mixed` takes and the base's `string|Optional`
+        // does not — a deprecation on every load and a TypeError on `new Circle(radius: 3)`.
+        // The base declares the property, so an untyped tag is not this class's to make `Optional`.
+        if ($param['absentAsOptional']) {
+            $param['absentAsOptional'] = false;
+            $param['defaultExpression'] = 'null';
+        }
+        if ($param['defaultExpression'] === 'null' && $param['declaredType'] !== self::LARAVEL_DATA_UNTYPED) {
+            // Already imported by the type above wherever it names `Optional`.
+            $optionalRef = $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements);
+            if (in_array($optionalRef, explode('|', $param['declaredType']), true)) {
+                $param['defaultExpression'] = sprintf('new %s()', $optionalRef);
             }
         }
-        $wireNameRestore = null;
-        if ($integerWireNames !== []) {
-            $wireNameRestore = [
-                'namesLiteral' => $this->interpreter->renderPhpArrayLiteral($integerWireNames, 2),
-                'contextRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'contextFactoryRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'optionalRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
-                'reflectionRef' => $this->emission->libraryClassRef('ReflectionObject', $namespace, $useStatements),
-                'propertyRef' => $this->emission->libraryClassRef('ReflectionProperty', $namespace, $useStatements),
-            ];
-        }
+
+        return $param;
+    }
+
+    /**
+     * What the class's own `transform()` puts back after laravel-data has written the array.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param list<LaravelDataParam> $params
+     * @param array<int, string> $useStatements
+     * @return array{
+     *   wireNameRestore: array{namesLiteral: ?string, contextRef: string, contextFactoryRef: string, optionalRef: ?string, reflectionRef: ?string, propertyRef: ?string}|null,
+     *   emptyObjectWrite: array{writesNested: bool, nestedLiteral: string|null, itemsLiteral: string|null, shapesLiteral: string|null, rootMayBeEmpty: bool, stdClassRef: string, dataRef: string},
+     *   temporalWrite: array{datesLiteral: string|null, momentsLiteral: string|null, dateRef: string}|null,
+     *   schemaKeyOrderLiteral: ?string,
+     *   jsonObjectsLiteral: ?string,
+     * }
+     */
+    private function laravelDataTransformParts(
+        array $properties,
+        array $params,
+        ?string $morphBase,
+        ?string $morphDiscriminator,
+        string $namespace,
+        array &$useStatements,
+    ): array {
+        $wireNameRestore = $this->laravelDataIntegerWireNameRestore($properties, $namespace, $useStatements);
 
         // An EMPTY object goes out as `[]`: laravel-data transforms a `Data` into a PHP array, and an
         // empty one cannot say it was an object — `{"owl":{}}` came back `{"owl":[]}`, and a root with
@@ -316,6 +463,91 @@ final class LaravelDataEmitter implements ModeEmitter
             namespace: $namespace,
             useStatements: $useStatements,
         );
+        $jsonObjectsLiteral = $this->laravelDataJsonObjectsLiteral($properties, $params, $morphBase);
+        $schemaKeyOrderLiteral = $this->laravelDataSchemaKeyOrderLiteral($properties, $morphDiscriminator);
+        $transforms = $emptyObjectWrite['writesNested'] || $temporalWrite !== null || $jsonObjectsLiteral !== null || $schemaKeyOrderLiteral !== null;
+        if ($wireNameRestore === null && $transforms) {
+            $wireNameRestore = [
+                'namesLiteral' => null,
+                ...$this->laravelDataTransformContextRefs($namespace, $useStatements),
+                'optionalRef' => null,
+                'reflectionRef' => null,
+                'propertyRef' => null,
+            ];
+        }
+
+        return [
+            'wireNameRestore' => $wireNameRestore,
+            'emptyObjectWrite' => $emptyObjectWrite,
+            'temporalWrite' => $temporalWrite,
+            'schemaKeyOrderLiteral' => $schemaKeyOrderLiteral,
+            'jsonObjectsLiteral' => $jsonObjectsLiteral,
+        ];
+    }
+
+    /**
+     * The two classes every `transform()` override names.
+     *
+     * @param array<int, string> $useStatements
+     * @return array{contextRef: string, contextFactoryRef: string}
+     */
+    private function laravelDataTransformContextRefs(string $namespace, array &$useStatements): array
+    {
+        return [
+            'contextRef' => $this->emission->libraryClassRef(
+                fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
+                namespace: $namespace,
+                useStatements: $useStatements,
+            ),
+            'contextFactoryRef' => $this->emission->libraryClassRef(
+                fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
+                namespace: $namespace,
+                useStatements: $useStatements,
+            ),
+        ];
+    }
+
+    /**
+     * The integer-like wire names `transform()` puts back, with the classes it needs to do so.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param array<int, string> $useStatements
+     * @return array{namesLiteral: string, contextRef: string, contextFactoryRef: string, optionalRef: string, reflectionRef: string, propertyRef: string}|null
+     */
+    private function laravelDataIntegerWireNameRestore(array $properties, string $namespace, array &$useStatements): ?array
+    {
+        // A wire name PHP reads as an integer key — `2` — loses itself on the way out: laravel-data
+        // `array_merge()`s the transformed array with the additional data, which renumbers integer keys,
+        // and `{"2":"view","4":"edit"}` came out `["view","edit"]`. The class puts the names back in its
+        // own `transform()`. A `writeOnly` property is `#[Hidden]` and never written, so it takes no slot.
+        $integerWireNames = [];
+        foreach ($properties as $property) {
+            $wireName = $property['openApiName'];
+            if ((string)(int)$wireName === $wireName && ($property['writeOnly'] ?? null) !== true) {
+                $integerWireNames[$property['name']] = $wireName;
+            }
+        }
+        if ($integerWireNames === []) {
+            return null;
+        }
+
+        return [
+            'namesLiteral' => $this->interpreter->renderPhpArrayLiteral($integerWireNames, 2),
+            ...$this->laravelDataTransformContextRefs($namespace, $useStatements),
+            'optionalRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
+            'reflectionRef' => $this->emission->libraryClassRef('ReflectionObject', $namespace, $useStatements),
+            'propertyRef' => $this->emission->libraryClassRef('ReflectionProperty', $namespace, $useStatements),
+        ];
+    }
+
+    /**
+     * The properties holding a JSON object as a PHP list, as the `name => wire name` literal.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param list<LaravelDataParam> $params
+     */
+    private function laravelDataJsonObjectsLiteral(array $properties, array $params, ?string $morphBase): ?string
+    {
         // A list-or-map union holds `{}` and `{"0": 1}` as the PHP lists `[]` and `[1]`, and wrote them back
         // as JSON arrays. Built from the request, the pipe notes the properties the body sent an object
         // for, and `transform()` writes those as one. Not on a morph member: its constructor is the base's.
@@ -327,26 +559,17 @@ final class LaravelDataEmitter implements ModeEmitter
                 }
             }
         }
-        $jsonObjectsLiteral = $jsonObjectProperties === [] ? null : '[' . implode(', ', $jsonObjectProperties) . ']';
-        if ($wireNameRestore === null && ($emptyObjectWrite['writesNested'] || $temporalWrite !== null || $jsonObjectsLiteral !== null)) {
-            $wireNameRestore = [
-                'namesLiteral' => null,
-                'contextRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'contextFactoryRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'optionalRef' => null,
-                'reflectionRef' => null,
-                'propertyRef' => null,
-            ];
-        }
 
+        return $jsonObjectProperties === [] ? null : '[' . implode(', ', $jsonObjectProperties) . ']';
+    }
+
+    /**
+     * The wire names in schema order, where a morph member would otherwise write its tag last.
+     *
+     * @param array<int, SchemaProperty> $properties
+     */
+    private function laravelDataSchemaKeyOrderLiteral(array $properties, ?string $morphDiscriminator): ?string
+    {
         // laravel-data transforms the properties in reflection order — the class's own first, then the
         // ones its base declares — so a member of a discriminated union wrote the tag its base holds
         // LAST, where the schema and every other mode write it in place. The class puts the keys back
@@ -363,25 +586,60 @@ final class LaravelDataEmitter implements ModeEmitter
                 $schemaKeyOrderLiteral = $this->interpreter->renderPhpArrayLiteral($wireOrder, 2);
             }
         }
-        if ($wireNameRestore === null && $schemaKeyOrderLiteral !== null) {
-            $wireNameRestore = [
-                'namesLiteral' => null,
-                'contextRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContext',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'contextFactoryRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Transformation\TransformationContextFactory',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'optionalRef' => null,
-                'reflectionRef' => null,
-                'propertyRef' => null,
-            ];
-        }
 
+        return $schemaKeyOrderLiteral;
+    }
+
+    /**
+     * What the class's own `pipeline()` does before laravel-data casts and fills the properties.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param list<LaravelDataParam> $params
+     * @param array<int, string> $useStatements
+     * @return array{temporalUnionCast: array<string, string|null>|null, untypedAbsence: array<string, mixed>|null, tracksDefaultedPresence: bool}
+     */
+    private function laravelDataPipelineParts(
+        string $className,
+        array $properties,
+        array $params,
+        ?string $morphBase,
+        ?string $jsonObjectsLiteral,
+        string $namespace,
+        array &$useStatements,
+    ): array {
+        $temporalUnionCast = $this->laravelDataTemporalUnionCast($properties, $namespace, $useStatements);
+        // A property with a schema `default` holds that default when its key was not sent, so the value
+        // alone cannot say whether it was: the pipe notes the names the payload left out, and
+        // `is<Name>Provided()` reads them — as Laravel and yii3 mode answer. A class built in code has
+        // every such property provided, as there. Not on a morph member: its constructor is the base's.
+        $defaultedNames = $morphBase === null && !in_array('openApiAbsentDefaults', array_column($params, 'name'), true)
+            ? array_column(array_filter($params, static fn(array $param): bool => $param['schemaDefaulted']), 'name')
+            : [];
+
+        return [
+            'temporalUnionCast' => $temporalUnionCast,
+            'untypedAbsence' => $this->laravelDataUntypedAbsence(
+                className: $className,
+                properties: $properties,
+                params: $params,
+                defaultedNames: $defaultedNames,
+                jsonObjectsLiteral: $jsonObjectsLiteral,
+                namespace: $namespace,
+                useStatements: $useStatements,
+            ),
+            'tracksDefaultedPresence' => $defaultedNames !== [],
+        ];
+    }
+
+    /**
+     * The unions laravel-data's cast pipe must be kept away from, in part or altogether.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param array<int, string> $useStatements
+     * @return array<string, string|null>|null
+     */
+    private function laravelDataTemporalUnionCast(array $properties, string $namespace, array &$useStatements): ?array
+    {
         // A date beside a non-string scalar is cast only when a string arrives — see the template.
         // A date beside a string enum (`BoxA|DateTimeImmutable`) is cast only when a string arrives
         // that is no case of the enum: the constructor turns the case into the enum, and the date
@@ -424,28 +682,49 @@ final class LaravelDataEmitter implements ModeEmitter
                 $uncastUnionNames[] = $property['name'];
             }
         }
-        $temporalUnionCast = null;
-        if ($temporalUnionNames !== [] || $uncastUnionNames !== []) {
-            $temporalUnionCast = [
-                'namesLiteral' => $temporalUnionNames === []
-                    ? null
-                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $temporalUnionNames)) . ']',
-                'uncastLiteral' => $uncastUnionNames === []
-                    ? null
-                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $uncastUnionNames)) . ']',
-                'enumsLiteral' => $enumBesideDateEntries === [] ? null : '[' . implode(', ', $enumBesideDateEntries) . ']',
-                'pipelineRef' => $this->emission->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
-                'castPipeRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\DataPipes\CastPropertiesDataPipe',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'containerRef' => $this->emission->libraryClassRef('Illuminate\Container\Container', $namespace, $useStatements),
-                'configRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataConfig', $namespace, $useStatements),
-                'propertyRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataProperty', $namespace, $useStatements),
-            ];
+        if ($temporalUnionNames === [] && $uncastUnionNames === []) {
+            return null;
         }
 
+        return [
+            'namesLiteral' => $temporalUnionNames === []
+                ? null
+                : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $temporalUnionNames)) . ']',
+            'uncastLiteral' => $uncastUnionNames === []
+                ? null
+                : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $uncastUnionNames)) . ']',
+            'enumsLiteral' => $enumBesideDateEntries === [] ? null : '[' . implode(', ', $enumBesideDateEntries) . ']',
+            'pipelineRef' => $this->emission->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
+            'castPipeRef' => $this->emission->libraryClassRef(
+                fqcn: 'Spatie\LaravelData\DataPipes\CastPropertiesDataPipe',
+                namespace: $namespace,
+                useStatements: $useStatements,
+            ),
+            'containerRef' => $this->emission->libraryClassRef('Illuminate\Container\Container', $namespace, $useStatements),
+            'configRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataConfig', $namespace, $useStatements),
+            'propertyRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataProperty', $namespace, $useStatements),
+        ];
+    }
+
+    /**
+     * What `pipeline()` needs to tell an absent key from a sent one, and to keep a free-form value as
+     * the body sent it.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param list<LaravelDataParam> $params
+     * @param list<string> $defaultedNames the properties whose presence is tracked beside a schema default
+     * @param array<int, string> $useStatements
+     * @return array<string, mixed>|null
+     */
+    private function laravelDataUntypedAbsence(
+        string $className,
+        array $properties,
+        array $params,
+        array $defaultedNames,
+        ?string $jsonObjectsLiteral,
+        string $namespace,
+        array &$useStatements,
+    ): ?array {
         // laravel-data fills a missing key of a `mixed` property with null before the constructor sees it
         // — `mixed` admits null, and its `Optional` default is not a default to it — so the absent
         // untyped optional is put back to `Optional` first, which `toArray()` then leaves out.
@@ -453,13 +732,52 @@ final class LaravelDataEmitter implements ModeEmitter
             array: array_filter($params, static fn(array $param): bool => $param['absentAsOptional']),
             column_key: 'name',
         );
-        // A property with a schema `default` holds that default when its key was not sent, so the value
-        // alone cannot say whether it was: the pipe notes the names the payload left out, and
-        // `is<Name>Provided()` reads them — as Laravel and yii3 mode answer. A class built in code has
-        // every such property provided, as there. Not on a morph member: its constructor is the base's.
-        $defaultedNames = $morphBase === null && !in_array('openApiAbsentDefaults', array_column($params, 'name'), true)
-            ? array_column(array_filter($params, static fn(array $param): bool => $param['schemaDefaulted']), 'name')
-            : [];
+        $rawUntyped = $this->laravelDataRawUntypedEntries($className, $properties);
+        if ($untypedAbsentNames === [] && $defaultedNames === [] && $rawUntyped === [] && $jsonObjectsLiteral === null) {
+            return null;
+        }
+
+        $readsBody = $rawUntyped !== [] || $jsonObjectsLiteral !== null;
+
+        return [
+            'rawLiteral' => $rawUntyped === [] ? null : '[' . implode(', ', $rawUntyped) . ']',
+            'jsonObjectsLiteral' => $jsonObjectsLiteral,
+            'requestRef' => $readsBody ? $this->emission->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements) : 'Request',
+            'stdClassRef' => $readsBody ? $this->emission->libraryClassRef('stdClass', $namespace, $useStatements) : 'stdClass',
+            'namesLiteral' => $untypedAbsentNames === []
+                ? null
+                : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $untypedAbsentNames)) . ']',
+            'defaultedLiteral' => $defaultedNames === []
+                ? null
+                : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $defaultedNames)) . ']',
+            'defaultedProperties' => array_map(
+                callback: static fn(string $name): array => ['name' => $name, 'method' => 'is' . ucfirst($name) . 'Provided'],
+                array: $defaultedNames,
+            ),
+            'pipelineRef' => $this->emission->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
+            'defaultsPipeRef' => $this->emission->libraryClassRef(
+                fqcn: 'Spatie\LaravelData\DataPipes\DefaultValuesDataPipe',
+                namespace: $namespace,
+                useStatements: $useStatements,
+            ),
+            'classRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataClass', $namespace, $useStatements),
+            'contextRef' => $this->emission->libraryClassRef(
+                fqcn: 'Spatie\LaravelData\Support\Creation\CreationContext',
+                namespace: $namespace,
+                useStatements: $useStatements,
+            ),
+            'optionalRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
+        ];
+    }
+
+    /**
+     * The free-form properties read from the raw body, as `name => [wire name, members only]` entries.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, string>
+     */
+    private function laravelDataRawUntypedEntries(string $className, array $properties): array
+    {
         // A free-form value — a property with no type, the members of a `type: object` that names none,
         // the items of a `type: array` that names none — holds what the body decoded to, and decoded,
         // `{}` is the `[]` a list is: it went out as `[]`, at any depth. Read from the request body, each
@@ -479,40 +797,17 @@ final class LaravelDataEmitter implements ModeEmitter
                 }
             }
         }
-        $untypedAbsence = null;
-        if ($untypedAbsentNames !== [] || $defaultedNames !== [] || $rawUntyped !== [] || $jsonObjectsLiteral !== null) {
-            $readsBody = $rawUntyped !== [] || $jsonObjectsLiteral !== null;
-            $untypedAbsence = [
-                'rawLiteral' => $rawUntyped === [] ? null : '[' . implode(', ', $rawUntyped) . ']',
-                'jsonObjectsLiteral' => $jsonObjectsLiteral,
-                'requestRef' => $readsBody ? $this->emission->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements) : 'Request',
-                'stdClassRef' => $readsBody ? $this->emission->libraryClassRef('stdClass', $namespace, $useStatements) : 'stdClass',
-                'namesLiteral' => $untypedAbsentNames === []
-                    ? null
-                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $untypedAbsentNames)) . ']',
-                'defaultedLiteral' => $defaultedNames === []
-                    ? null
-                    : '[' . implode(', ', array_map($this->emission->phpStringLiteral(...), $defaultedNames)) . ']',
-                'defaultedProperties' => array_map(
-                    callback: static fn(string $name): array => ['name' => $name, 'method' => 'is' . ucfirst($name) . 'Provided'],
-                    array: $defaultedNames,
-                ),
-                'pipelineRef' => $this->emission->libraryClassRef('Spatie\LaravelData\DataPipeline', $namespace, $useStatements),
-                'defaultsPipeRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\DataPipes\DefaultValuesDataPipe',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'classRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Support\DataClass', $namespace, $useStatements),
-                'contextRef' => $this->emission->libraryClassRef(
-                    fqcn: 'Spatie\LaravelData\Support\Creation\CreationContext',
-                    namespace: $namespace,
-                    useStatements: $useStatements,
-                ),
-                'optionalRef' => $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $useStatements),
-            ];
-        }
 
+        return $rawUntyped;
+    }
+
+    /**
+     * Whether the properties are declared above the constructor instead of promoted in it.
+     *
+     * @param list<LaravelDataParam> $params
+     */
+    private function laravelDataDeclaresProperties(string $className, array $params): bool
+    {
         // laravel-data writes `toArray()` in the order the PROPERTIES are declared, and a promoted property
         // is declared where its parameter is — required ones first, as PHP needs. Where that differs from
         // the schema's order, the properties are declared above the constructor in the schema's order
@@ -525,10 +820,38 @@ final class LaravelDataEmitter implements ModeEmitter
         ];
         // A property whose constructor picks its enum case is declared apart from the constructor whatever
         // the order; a nullable one with a schema default then stays promoted — see `nullableWithDefault`.
-        $declaresProperties = array_filter($params, static fn(array $param): bool => $param['assignment'] !== null) !== []
+        return array_filter($params, static fn(array $param): bool => $param['assignment'] !== null) !== []
             || ($schemaOrder !== $constructorOrder
                 && array_filter($params, static fn(array $param): bool => $param['nullableWithDefault']) === []);
+    }
 
+    /**
+     * What `withValidator()` judges the payload with, as the template names it.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param bool $checksPaths whether the class checks object or scalar paths against the raw body
+     * @param bool $guardsMorphs whether the class walks its payload before laravel-data validates it
+     * @param array<int, string> $useStatements
+     * @return array{
+     *   validatorRef: ?string,
+     *   stdClassRef: ?string,
+     *   interpreterConstsBlock: string,
+     *   hasObjectConstraints: bool,
+     *   usesInterpreter: bool,
+     *   judgesWire: bool,
+     *   rootIsObject: bool,
+     *   readsEmptyContainers: bool,
+     *   readsRawJsonShapes: bool,
+     * }
+     */
+    private function laravelDataValidationParts(
+        string $className,
+        array $properties,
+        bool $checksPaths,
+        bool $guardsMorphs,
+        string $namespace,
+        array &$useStatements,
+    ): array {
         $interpreterConstraints = $this->laravelRules->laravelInterpreterConstraints($properties, $className);
         $recursiveSchemas = $this->laravelRules->laravelRecursiveSchemas();
         $readsEmptyContainers = $this->laravelRules->laravelReadsEmptyContainers(
@@ -551,10 +874,10 @@ final class LaravelDataEmitter implements ModeEmitter
         $rootIsObject = array_key_exists($className, $this->run->requestPayloadClasses)
             && !array_key_exists($className, $this->run->parameterPayloadClasses);
         $hasWithValidator = $interpreter['consts'] !== ''
-            || $nestedVars['checksObjectPaths']
-            || $nestedVars['checksScalarPaths']
+            || $checksPaths
             || $rootIsObject
-            || $readsEmptyContainers;
+            || $readsEmptyContainers
+            || $guardsMorphs;
 
         $validatorRef = $hasWithValidator
             ? $this->emission->libraryClassRef('Illuminate\Validation\Validator', $namespace, $useStatements)
@@ -563,10 +886,31 @@ final class LaravelDataEmitter implements ModeEmitter
         // the container and the request itself.
         $stdClassRef = null;
         // A judged class has no shape checks of its own: the wire schema owns them.
-        if ($wireSchema === null && ($nestedVars['checksObjectPaths'] || $nestedVars['checksScalarPaths'])) {
+        if ($wireSchema === null && $checksPaths) {
             $stdClassRef = $this->emission->libraryClassRef('stdClass', $namespace, $useStatements);
         }
 
+        return [
+            'validatorRef' => $validatorRef,
+            'stdClassRef' => $stdClassRef,
+            'interpreterConstsBlock' => $interpreter['consts'],
+            'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
+            'usesInterpreter' => $interpreter['consts'] !== '',
+            'judgesWire' => $wireSchema !== null,
+            'rootIsObject' => $rootIsObject,
+            'readsEmptyContainers' => $readsEmptyContainers,
+            'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
+        ];
+    }
+
+    /**
+     * The union interfaces the class implements, imported and spelled for the namespace.
+     *
+     * @param array<int, string> $useStatements
+     * @return list<string>
+     */
+    private function laravelDataImplementedInterfaces(string $className, ?string $morphBase, string $namespace, array &$useStatements): array
+    {
         $implementedInterfaces = [];
         foreach ($this->laravelRules->laravelImplementedUnionInterfaces($className) as $unionInterface) {
             // The discriminated base is `extends`, not `implements` — it is a class in this mode.
@@ -577,84 +921,50 @@ final class LaravelDataEmitter implements ModeEmitter
             $implementedInterfaces[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
         }
 
-        $extends = null;
-        if ($morphBase !== null) {
-            $this->emission->appendImportForClass($useStatements, $morphBase, $namespace, $className);
-            $extends = $this->emission->formatClassNameForNamespace($morphBase, $namespace);
-        }
-        $morphGuard = $this->laravelDataMorphGuard($className, $namespace, $useStatements);
+        return $implementedInterfaces;
+    }
 
-        $useStatements = array_values(array_unique($useStatements));
-        sort($useStatements);
+    /**
+     * Where the class comes from in the document, for its docblock.
+     *
+     * @return array<string, mixed>
+     */
+    private function laravelDataSourceContext(string $className): array
+    {
+        return [
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+        ];
+    }
 
-        return $this->interpreter->withGeneratedTraitUses(
-            php: $this->emission->renderPhpTemplate(templateName: 'dto.laravel-data.php.twig', context: [
-                'namespace' => $namespace,
-                'imports' => $useStatements,
-                'className' => $className,
-                'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
-                'extends' => $extends ?? $dataBase,
-                'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
-                'validatorRef' => $validatorRef,
-                'stdClassRef' => $stdClassRef,
-                'parentArguments' => $parentArguments,
-                'declaresProperties' => $declaresProperties,
-                'declaredParams' => $this->parts->inSchemaOrder($className, $params),
-                'wireNameRestore' => $wireNameRestore,
-                'emptyObjectWrite' => $emptyObjectWrite,
-                'temporalWrite' => $temporalWrite,
-                'schemaKeyOrderLiteral' => $schemaKeyOrderLiteral,
-                'temporalUnionCast' => $temporalUnionCast,
-                'untypedAbsence' => $untypedAbsence,
-                'tracksDefaultedPresence' => $defaultedNames !== [],
-                'tracksJsonObjects' => $jsonObjectsLiteral !== null,
-                'jsonObjectsLiteral' => $jsonObjectsLiteral,
-                'parameterReads' => $this->laravelRules->laravelParameterReads($properties),
-                'routeParameters' => array_values(array_map(
-                    static fn(array $property): string => $property['openApiName'],
-                    array_filter($properties, static fn(array $property): bool => ($property['inPath'] ?? null) === true),
-                )),
-                'rulesKeyType' => $this->laravelRules->laravelRulesKeyType(array_column($rules, 'path')),
-                'morphBase' => null,
-                'implementedInterfaces' => $implementedInterfaces,
-                'interpreterConstsBlock' => $interpreter['consts'],
-                'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
-                'inputAliasesLiteral' => $inputAliases === [] ? null : $this->interpreter->renderPhpArrayLiteral($inputAliases, 3),
-                'usesInterpreter' => $interpreter['consts'] !== '',
-                'judgesWire' => $wireSchema !== null,
-                // One judge (5.0): a rule only carries its key to the payload laravel-data builds from, and
-                // takes the key away from laravel-data's rule inferrers.
-                'wireRuleKeys' => array_values(array_unique(array_map(
-                    callback: fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
-                    array: $properties,
-                ))),
-                // The judge runs once, under the first key — named as Laravel hands it to the rule, its dots
-                // literal; a class with no property judges under a key of its own.
-                'wireJudgeAttribute' => $properties === [] ? null : array_values($properties)[0]['openApiName'],
-                'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
-                'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-                'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
-                'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-                'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
-                'params' => $params,
-                'rules' => $rules,
-                'objectShapePaths' => $objectShapePaths,
-                'scalarTypePaths' => $scalarTypePaths,
-                'morphGuard' => $morphGuard,
-                ...$nestedVars,
-                'rootIsObject' => $rootIsObject,
-                'readsEmptyContainers' => $readsEmptyContainers,
-                'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
-                'unionMembers' => null,
-                'interfaceExtends' => [],
-                'discriminatorProperty' => null,
-            ]),
-            usesValidation: $interpreter['consts'] !== '',
-            // `toJson()` and `toResponse()`, which write an empty object as `{}`.
-            usesWireFormat: $emptyObjectWrite['rootMayBeEmpty'],
-            validationHelpers: [],
-            wireHelpers: [...LaravelValidationRules::LARAVEL_SHARED_TRAIT_HELPERS, ...self::LARAVEL_DATA_WIRE_FORMAT_TRAIT_HELPERS],
-        );
+    /**
+     * The wire names the class reads its input by: parameters, route segments, the judge's rule keys.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, mixed>
+     */
+    private function laravelDataWireContext(array $properties): array
+    {
+        return [
+            'parameterReads' => $this->laravelRules->laravelParameterReads($properties),
+            'routeParameters' => array_values(array_map(
+                static fn(array $property): string => $property['openApiName'],
+                array_filter($properties, static fn(array $property): bool => ($property['inPath'] ?? null) === true),
+            )),
+            // One judge (5.0): a rule only carries its key to the payload laravel-data builds from, and
+            // takes the key away from laravel-data's rule inferrers.
+            'wireRuleKeys' => array_values(array_unique(array_map(
+                callback: fn(array $property): string => $this->propertyRules->laravelPathSegment($property['openApiName']),
+                array: $properties,
+            ))),
+            // The judge runs once, under the first key — named as Laravel hands it to the rule, its dots
+            // literal; a class with no property judges under a key of its own.
+            'wireJudgeAttribute' => $properties === [] ? null : array_values($properties)[0]['openApiName'],
+        ];
     }
 
     /**
@@ -690,58 +1000,36 @@ final class LaravelDataEmitter implements ModeEmitter
         );
         $dataBase = $this->emission->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements);
 
-        // The discriminator needs its wire name here as much as any other property, and for one more
-        // reason: `DataMorphClassResolver` looks the value up by the property's name and by its INPUT
-        // MAPPED name, so without the attribute a `pet_type` payload reaches neither. It then finds no
-        // value at all, `morph()` is never asked, and a payload every other mode hydrates comes back as
-        // `validation.required` on a property name the document never used.
         $property = $this->shapes->normalizePropertyName($propertyName);
-        $attributes = [sprintf('#[%s]', $morphForRef)];
-        if ($property !== $propertyName) {
-            $attributes[] = sprintf(
-                '#[%s(%s)]',
-                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $useStatements),
-                $this->emission->phpStringLiteral($propertyName),
-            );
-        }
+        $attributes = $this->laravelDataMorphDiscriminatorAttributes(
+            propertyName: $propertyName,
+            property: $property,
+            morphForRef: $morphForRef,
+            namespace: $namespace,
+            useStatements: $useStatements,
+        );
 
         $propertyType = $this->laravelDataMorphDiscriminatorType(
             baseClass: $className,
             namespace: $namespace,
             useStatements: $useStatements,
         );
-        $enumTyped = false;
-        foreach ($this->types->getSchemaProperties($className) as $baseProperty) {
-            if ($baseProperty['openApiName'] !== $propertyName) {
-                continue;
-            }
-            $enumClass = $this->propertyRules->laravelEnumClass($baseProperty);
-            if ($enumClass !== null) {
-                $this->emission->appendImportForClass($useStatements, $enumClass, $namespace, $className);
-                $enumTyped = true;
-            }
-        }
+        $enumTyped = $this->laravelDataMorphDiscriminatorIsEnum(
+            className: $className,
+            propertyName: $propertyName,
+            namespace: $namespace,
+            useStatements: $useStatements,
+        );
 
         // An `allOf` base declares what its schema declares, so code typed with the base reads the common
         // properties too. The discriminator carries `#[PropertyForMorph]` on its declaration.
-        $declaredProperties = $this->laravelDataMorphBaseProperties($className, $namespace);
-        if ($declaredProperties !== null) {
-            foreach ($this->types->getSchemaProperties($className) as $baseProperty) {
-                foreach ($this->laravelRules->laravelImportsForProperty($baseProperty, $namespace, $className) as $import) {
-                    if ($import !== 'InvalidArgumentException') {
-                        $useStatements[] = $import;
-                    }
-                }
-            }
-            foreach ($declaredProperties as $index => $declared) {
-                foreach ($declared['attributeImports'] as $attributeImport) {
-                    $useStatements[] = $attributeImport;
-                }
-                if ($declared['openApiName'] === $propertyName) {
-                    $declaredProperties[$index]['attributes'] = [sprintf('#[%s]', $morphForRef), ...$declared['attributes']];
-                }
-            }
-        }
+        $declaredProperties = $this->laravelDataMorphDeclaredProperties(
+            className: $className,
+            namespace: $namespace,
+            propertyName: $propertyName,
+            morphForRef: $morphForRef,
+            useStatements: $useStatements,
+        );
 
         // `DataMorphClassResolver` casts an enum-typed discriminator to its case before `morph()` sees
         // it, so the match has to read the value back out.
@@ -750,32 +1038,19 @@ final class LaravelDataEmitter implements ModeEmitter
         // laravel-data resolves the member class BEFORE it validates anything, so a root payload with an
         // unknown discriminator never reached a rule: `CannotCreateAbstractClass`, a 500. The base checks
         // the discriminator with the framework's validator first.
-        $guard = [
-            'arrayableRef' => $this->emission->libraryClassRef('Illuminate\Contracts\Support\Arrayable', $namespace, $useStatements),
-            'requestRef' => $this->emission->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements),
-            'ruleRef' => $this->emission->libraryClassRef('Illuminate\Validation\Rule', $namespace, $useStatements),
-            'validatorRef' => $this->emission->libraryClassRef('Illuminate\Support\Facades\Validator', $namespace, $useStatements),
-            'exceptionRef' => $this->emission->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
-            // `strval`: a numeric discriminator value is an INT key once PHP has the mapping.
-            'values' => '[' . implode(separator: ', ', array: array_map(
-                callback: $this->emission->phpStringLiteral(...),
-                array: $this->unions->discriminatorValuesOf(className: $className, tag: $propertyName, mapping: $mapping),
-            )) . ']',
-        ];
-
-        $members = [];
-        $reachingMembers = [];
-        foreach ($mapping as $discriminatorValue => $memberClass) {
-            $this->emission->appendImportForClass($useStatements, $memberClass, $namespace, $className);
-            $memberRef = $this->emission->formatClassNameForNamespace($memberClass, $namespace);
-            $members[] = [
-                'value' => $this->emission->phpStringLiteral((string)$discriminatorValue),
-                'class' => $memberRef,
-            ];
-            if (array_key_exists($memberClass, $this->laravelDataMorphReach())) {
-                $reachingMembers[$memberRef] = true;
-            }
-        }
+        $guard = $this->laravelDataMorphBaseGuard(
+            className: $className,
+            namespace: $namespace,
+            propertyName: $propertyName,
+            mapping: $mapping,
+            useStatements: $useStatements,
+        );
+        $morphMembers = $this->laravelDataMorphMembers(
+            className: $className,
+            namespace: $namespace,
+            mapping: $mapping,
+            useStatements: $useStatements,
+        );
 
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
@@ -799,10 +1074,10 @@ final class LaravelDataEmitter implements ModeEmitter
                 'guard' => $guard,
                 'attributes' => $attributes,
                 'declaredProperties' => $declaredProperties,
-                'members' => $members,
+                'members' => $morphMembers['members'],
                 // Only these carry `openApiMorphNodeErrors()` of their own; asked of any other member,
                 // the base's static method would resolve back to itself.
-                'reachingMembers' => array_keys($reachingMembers),
+                'reachingMembers' => $morphMembers['reachingMembers'],
                 'dataBase' => $dataBase,
                 'morphable' => $morphableRef,
             ],
@@ -826,6 +1101,145 @@ final class LaravelDataEmitter implements ModeEmitter
             'interfaceExtends' => [],
             'discriminatorProperty' => $propertyName,
         ]);
+    }
+
+    /**
+     * The attributes on the discriminator of a morph base: `#[PropertyForMorph]`, and its wire name where
+     * that differs from the PHP one.
+     *
+     * @param array<int, string> $useStatements
+     * @return list<string>
+     */
+    private function laravelDataMorphDiscriminatorAttributes(
+        string $propertyName,
+        string $property,
+        string $morphForRef,
+        string $namespace,
+        array &$useStatements,
+    ): array {
+        // The discriminator needs its wire name here as much as any other property, and for one more
+        // reason: `DataMorphClassResolver` looks the value up by the property's name and by its INPUT
+        // MAPPED name, so without the attribute a `pet_type` payload reaches neither. It then finds no
+        // value at all, `morph()` is never asked, and a payload every other mode hydrates comes back as
+        // `validation.required` on a property name the document never used.
+        $attributes = [sprintf('#[%s]', $morphForRef)];
+        if ($property !== $propertyName) {
+            $attributes[] = sprintf(
+                '#[%s(%s)]',
+                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $useStatements),
+                $this->emission->phpStringLiteral($propertyName),
+            );
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * Whether the base types its discriminator as an enum; the enum is imported on the way.
+     *
+     * @param array<int, string> $useStatements
+     */
+    private function laravelDataMorphDiscriminatorIsEnum(string $className, string $propertyName, string $namespace, array &$useStatements): bool
+    {
+        $enumTyped = false;
+        foreach ($this->types->getSchemaProperties($className) as $baseProperty) {
+            if ($baseProperty['openApiName'] !== $propertyName) {
+                continue;
+            }
+            $enumClass = $this->propertyRules->laravelEnumClass($baseProperty);
+            if ($enumClass !== null) {
+                $this->emission->appendImportForClass($useStatements, $enumClass, $namespace, $className);
+                $enumTyped = true;
+            }
+        }
+
+        return $enumTyped;
+    }
+
+    /**
+     * The properties a morph base declares, null for a base that declares none — with their imports
+     * collected and `#[PropertyForMorph]` put on the discriminator.
+     *
+     * @param array<int, string> $useStatements
+     * @return array<int, LaravelDataParam>|null
+     */
+    private function laravelDataMorphDeclaredProperties(
+        string $className,
+        string $namespace,
+        string $propertyName,
+        string $morphForRef,
+        array &$useStatements,
+    ): ?array {
+        $declaredProperties = $this->laravelDataMorphBaseProperties($className, $namespace);
+        if ($declaredProperties !== null) {
+            foreach ($this->types->getSchemaProperties($className) as $baseProperty) {
+                foreach ($this->laravelRules->laravelImportsForProperty($baseProperty, $namespace, $className) as $import) {
+                    if ($import !== 'InvalidArgumentException') {
+                        $useStatements[] = $import;
+                    }
+                }
+            }
+            foreach ($declaredProperties as $index => $declared) {
+                foreach ($declared['attributeImports'] as $attributeImport) {
+                    $useStatements[] = $attributeImport;
+                }
+                if ($declared['openApiName'] === $propertyName) {
+                    $declaredProperties[$index]['attributes'] = [sprintf('#[%s]', $morphForRef), ...$declared['attributes']];
+                }
+            }
+        }
+
+        return $declaredProperties;
+    }
+
+    /**
+     * What the guard of a morph base is rendered from: the class references it uses and the
+     * discriminator values it admits.
+     *
+     * @param array<array-key, string> $mapping
+     * @param array<int, string> $useStatements
+     * @return array{arrayableRef: string, requestRef: string, ruleRef: string, validatorRef: string, exceptionRef: string, values: string}
+     */
+    private function laravelDataMorphBaseGuard(string $className, string $namespace, string $propertyName, array $mapping, array &$useStatements): array
+    {
+        return [
+            'arrayableRef' => $this->emission->libraryClassRef('Illuminate\Contracts\Support\Arrayable', $namespace, $useStatements),
+            'requestRef' => $this->emission->libraryClassRef('Illuminate\Http\Request', $namespace, $useStatements),
+            'ruleRef' => $this->emission->libraryClassRef('Illuminate\Validation\Rule', $namespace, $useStatements),
+            'validatorRef' => $this->emission->libraryClassRef('Illuminate\Support\Facades\Validator', $namespace, $useStatements),
+            'exceptionRef' => $this->emission->libraryClassRef('Illuminate\Validation\ValidationException', $namespace, $useStatements),
+            // `strval`: a numeric discriminator value is an INT key once PHP has the mapping.
+            'values' => '[' . implode(separator: ', ', array: array_map(
+                callback: $this->emission->phpStringLiteral(...),
+                array: $this->unions->discriminatorValuesOf(className: $className, tag: $propertyName, mapping: $mapping),
+            )) . ']',
+        ];
+    }
+
+    /**
+     * The members of a morph base, in mapping order, and those among them that reach a morph node.
+     *
+     * @param array<array-key, string> $mapping
+     * @param array<int, string> $useStatements
+     * @return array{members: list<array{value: string, class: string}>, reachingMembers: list<string>}
+     */
+    private function laravelDataMorphMembers(string $className, string $namespace, array $mapping, array &$useStatements): array
+    {
+        $members = [];
+        $reachingMembers = [];
+        foreach ($mapping as $discriminatorValue => $memberClass) {
+            $this->emission->appendImportForClass($useStatements, $memberClass, $namespace, $className);
+            $memberRef = $this->emission->formatClassNameForNamespace($memberClass, $namespace);
+            $members[] = [
+                'value' => $this->emission->phpStringLiteral((string)$discriminatorValue),
+                'class' => $memberRef,
+            ];
+            if (array_key_exists($memberClass, $this->laravelDataMorphReach())) {
+                $reachingMembers[$memberRef] = true;
+            }
+        }
+
+        return ['members' => $members, 'reachingMembers' => array_keys($reachingMembers)];
     }
 
     /**
@@ -892,7 +1306,7 @@ final class LaravelDataEmitter implements ModeEmitter
      * member, so a property some member types differently stays the members' alone; a discriminator typed
      * differently keeps the old layout for the whole union.
      *
-     * @return array<int, array<string, mixed>>|null
+     * @return array<int, LaravelDataParam>|null
      */
     private function laravelDataMorphBaseProperties(string $baseClass, string $namespace): ?array
     {
@@ -1239,12 +1653,111 @@ final class LaravelDataEmitter implements ModeEmitter
      * normalize it.
      *
      * @param SchemaProperty $property
-     * @return array{declaredType: string, propertyType: string, assignment: ?string, docType: ?string,
-     *     name: string, required: bool, openApiName: string, docDescription: ?string, attributes: array<int, string>,
-     *     attributeImports: array<int, string>, tracksPresence: bool, nullableWithDefault: bool,
-     *     defaultExpression: ?string, absentAsOptional: bool, schemaDefaulted: bool, promoted: bool}
+     * @return LaravelDataParam
      */
     private function resolveLaravelDataParam(array $property, string $namespace): array
+    {
+        [$phpType, $docType] = $this->laravelDataParamTypes($property, $namespace);
+        [$itemClass, $enumItemClass] = $this->laravelDataItemClasses($property);
+        $attributeImports = [];
+        $attributes = $this->laravelDataParamAttributes($property, $itemClass, $namespace, $attributeImports);
+
+        // `$property['nullable']` is the PHP type's nullability, which the walker sets for every
+        // optional property — see `laravelSchemaDeclaresNullable()`. Here `null` and `Optional` are
+        // separate union members, so only the document's answer will do.
+        $nullable = $this->propertyRules->laravelSchemaDeclaresNullable($property);
+
+        // A readOnly property is required of a RESPONSE only, so on the way IN it is `Optional` like
+        // any other absent key — the `Optional` union member is this mode's answer to what runtime
+        // mode spells `UnsetValue`.
+        $requiredOnInput = $this->unions->propertyIsRequiredOnInput($property);
+
+        $schemaDefault = $this->laravelDataSchemaDefault($property, $phpType, $requiredOnInput);
+        $typedAsRequired = $requiredOnInput || $schemaDefault !== null;
+
+        // Resolved before the type is composed: `Optional` is spelled INTO the union, so a document with
+        // a schema of that name has to get the fully qualified spelling in the type itself.
+        $optionalRef = $typedAsRequired
+            ? 'Optional'
+            : $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $attributeImports);
+
+        // An optional property with no type is `mixed`, which takes an `Optional` instance as it is: absent
+        // is that instance, as for every typed optional, so `toArray()` leaves the key out. It defaulted to
+        // `null`, and an unsent key went out as `"x": null`. laravel-data itself fills a missing `mixed`
+        // key with null, which `pipeline()` turns back into `Optional` — see `untypedAbsence`.
+        $absentAsOptional = !$requiredOnInput && $phpType === self::LARAVEL_DATA_UNTYPED;
+
+        [$declaredType, $tracksPresence] = $this->laravelDataDeclaredType(
+            phpType: $phpType,
+            required: $typedAsRequired,
+            nullable: $nullable,
+            optionalRef: $optionalRef,
+        );
+
+        $variable = '$' . $property['name'];
+        $cast = $this->laravelDataConstructorCast(
+            property: $property,
+            variable: $variable,
+            enumItemClass: $enumItemClass,
+            namespace: $namespace,
+            attributeImports: $attributeImports,
+        );
+        [$propertyType, $parameterType] = $this->laravelDataCastTypes(
+            declaredType: $declaredType,
+            casts: $cast['expression'] !== $variable,
+            enumItemClass: $enumItemClass,
+            unionDataClass: $cast['unionDataClass'],
+            morphBase: $cast['morphBase'],
+            namespace: $namespace,
+            attributeImports: $attributeImports,
+        );
+
+        return [
+            'declaredType' => $declaredType,
+            'propertyType' => $propertyType,
+            'parameterType' => $parameterType,
+            'assignment' => $cast['expression'] === $variable ? null : $cast['expression'],
+            'docType' => $docType === null
+                ? null
+                : $this->laravelDataDeclaredType($docType, $typedAsRequired, $nullable, $optionalRef)[0],
+            'name' => $property['name'],
+            'required' => $requiredOnInput,
+            'openApiName' => $property['openApiName'],
+            'readOnly' => ($property['readOnly'] ?? false) === true,
+            'docDescription' => $this->parts->resolveDocDescription($property),
+            'attributes' => $attributes,
+            'attributeImports' => $attributeImports,
+            'tracksPresence' => $tracksPresence,
+            // An optional argument is optional in PHP too: without a default, `new X(success: true)` was an
+            // ArgumentCountError for every optional field left out. Absent is `Optional`, as when
+            // laravel-data hydrates a payload without the key.
+            // An untyped one has no `Optional` member; laravel-data hands it `null` when absent, so that is
+            // its default — and it keeps a defaulted argument from preceding one without a default.
+            // A nullable property with a schema default cannot be declared apart from the constructor:
+            // laravel-data reads a declared property's default from the declaration, which a readonly
+            // property cannot have, and fills an absent nullable one with null instead.
+            'nullableWithDefault' => $schemaDefault !== null && $nullable,
+            'defaultExpression' => match (true) {
+                $schemaDefault !== null => $schemaDefault,
+                $tracksPresence, $absentAsOptional => sprintf('new %s()', $optionalRef),
+                !$requiredOnInput => 'null',
+                default => null,
+            },
+            'absentAsOptional' => $absentAsOptional,
+            'schemaDefaulted' => $schemaDefault !== null,
+            // A promoted property unless the class inherits it from a morph base, where redeclaring a
+            // readonly property would be a fatal.
+            'promoted' => true,
+        ];
+    }
+
+    /**
+     * The PHP type the parameter is declared with and, for a container, the docblock type beside it.
+     *
+     * @param SchemaProperty $property
+     * @return array{0: string, 1: ?string}
+     */
+    private function laravelDataParamTypes(array $property, string $namespace): array
     {
         $phpType = $this->laravelDataMorphBasesLast($property['type']);
         $docType = null;
@@ -1278,31 +1791,20 @@ final class LaravelDataEmitter implements ModeEmitter
             $docType = $this->laravelDataHeldTwoContainersDeep($docType);
         }
 
-        $attributes = [];
-        $attributeImports = [];
+        return [$phpType, $docType];
+    }
 
-        // The wire name in both directions from one attribute: MapName defaults its output to its input.
-        if ($property['openApiName'] !== $property['name']) {
-            $attributes[] = sprintf(
-                '#[%s(%s)]',
-                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $attributeImports),
-                $this->emission->phpStringLiteral($property['openApiName']),
-            );
-        }
-
+    /**
+     * The class the items of a container are built as — a `Data` class first, an enum second.
+     *
+     * @param SchemaProperty $property
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function laravelDataItemClasses(array $property): array
+    {
         // An ENUM item is not a `Data` class, and `#[DataCollectionOf]` on one fails at hydration with
         // "does not implement BaseData::class". laravel-data casts a backed enum through its own
         // EnumCast from the docblock item type, so the attribute is only for nested DTOs.
-        // `writeOnly` means the value goes IN and never comes back out, which is exactly what
-        // `#[Hidden]` says: hydrated from the payload, excluded from `toArray()`. Runtime mode drops it
-        // unconditionally too; Symfony mode can only do it through serialization groups.
-        if (($property['writeOnly'] ?? null) === true) {
-            $attributes[] = sprintf(
-                '#[%s]',
-                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\Hidden', $namespace, $attributeImports),
-            );
-        }
-
         $itemClass = $this->unions->laravelDtoItemClass($property);
         $enumItemClass = null;
         if ($itemClass !== null && $this->unions->laravelIsEnumClass($itemClass)) {
@@ -1314,6 +1816,39 @@ final class LaravelDataEmitter implements ModeEmitter
         // 500, `{}` included. The items stay the decoded arrays, checked by the emitted interpreter.
         if ($itemClass !== null && $this->laravelDataIsUnionInterface($itemClass)) {
             $itemClass = null;
+        }
+
+        return [$itemClass, $enumItemClass];
+    }
+
+    /**
+     * The attributes laravel-data reads off the parameter, in the order they are written.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $attributeImports
+     * @return list<string>
+     */
+    private function laravelDataParamAttributes(array $property, ?string $itemClass, string $namespace, array &$attributeImports): array
+    {
+        $attributes = [];
+
+        // The wire name in both directions from one attribute: MapName defaults its output to its input.
+        if ($property['openApiName'] !== $property['name']) {
+            $attributes[] = sprintf(
+                '#[%s(%s)]',
+                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\MapName', $namespace, $attributeImports),
+                $this->emission->phpStringLiteral($property['openApiName']),
+            );
+        }
+
+        // `writeOnly` means the value goes IN and never comes back out, which is exactly what
+        // `#[Hidden]` says: hydrated from the payload, excluded from `toArray()`. Runtime mode drops it
+        // unconditionally too; Symfony mode can only do it through serialization groups.
+        if (($property['writeOnly'] ?? null) === true) {
+            $attributes[] = sprintf(
+                '#[%s]',
+                $this->emission->libraryClassRef('Spatie\LaravelData\Attributes\Hidden', $namespace, $attributeImports),
+            );
         }
 
         if ($this->laravelDataSuppressesInferredNestedRules($property, $itemClass)) {
@@ -1351,16 +1886,16 @@ final class LaravelDataEmitter implements ModeEmitter
             }
         }
 
-        // `$property['nullable']` is the PHP type's nullability, which the walker sets for every
-        // optional property — see `laravelSchemaDeclaresNullable()`. Here `null` and `Optional` are
-        // separate union members, so only the document's answer will do.
-        $nullable = $this->propertyRules->laravelSchemaDeclaresNullable($property);
+        return $attributes;
+    }
 
-        // A readOnly property is required of a RESPONSE only, so on the way IN it is `Optional` like
-        // any other absent key — the `Optional` union member is this mode's answer to what runtime
-        // mode spells `UnsetValue`.
-        $requiredOnInput = $this->unions->propertyIsRequiredOnInput($property);
-
+    /**
+     * The schema `default` as the constructor's default expression, where the parameter takes one.
+     *
+     * @param SchemaProperty $property
+     */
+    private function laravelDataSchemaDefault(array $property, string $phpType, bool $requiredOnInput): ?string
+    {
         // A schema default is the constructor's default, and laravel-data takes that for an absent key —
         // as runtime, Symfony and Laravel mode do. The property then always holds a value, so it is not
         // `Optional`: absent was reported as `Optional` and the default had to be applied by hand.
@@ -1370,34 +1905,31 @@ final class LaravelDataEmitter implements ModeEmitter
             $literal = $this->details->renderDefaultValue($default, ltrim($phpType, '?'), $property['type']);
             $schemaDefault = $literal === '' ? null : substr($literal, strlen(' = '));
         }
-        $typedAsRequired = $requiredOnInput || $schemaDefault !== null;
 
-        // Resolved before the type is composed: `Optional` is spelled INTO the union, so a document with
-        // a schema of that name has to get the fully qualified spelling in the type itself.
-        $optionalRef = $typedAsRequired
-            ? 'Optional'
-            : $this->emission->libraryClassRef('Spatie\LaravelData\Optional', $namespace, $attributeImports);
+        return $schemaDefault;
+    }
 
-        // An optional property with no type is `mixed`, which takes an `Optional` instance as it is: absent
-        // is that instance, as for every typed optional, so `toArray()` leaves the key out. It defaulted to
-        // `null`, and an unsent key went out as `"x": null`. laravel-data itself fills a missing `mixed`
-        // key with null, which `pipeline()` turns back into `Optional` — see `untypedAbsence`.
-        $absentAsOptional = !$requiredOnInput && $phpType === self::LARAVEL_DATA_UNTYPED;
-
-        [$declaredType, $tracksPresence] = $this->laravelDataDeclaredType(
-            phpType: $phpType,
-            required: $typedAsRequired,
-            nullable: $nullable,
-            optionalRef: $optionalRef,
-        );
-
+    /**
+     * What the constructor assigns to the property: `$variable` itself where laravel-data's own cast
+     * will do, else the expression that picks the enum case or builds the `Data` class the value is.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $attributeImports
+     * @return array{expression: string, unionDataClass: ?string, morphBase: ?string}
+     */
+    private function laravelDataConstructorCast(
+        array $property,
+        string $variable,
+        ?string $enumItemClass,
+        string $namespace,
+        array &$attributeImports,
+    ): array {
         // A scalar union with an enum member — `Tone|string|int` — is the enum case when the value is one
         // of its members and the scalar otherwise, as in Laravel mode. laravel-data's own EnumCast reads
         // the PROPERTY type and takes every scalar for the enum: `"8812"` died in `Tone::from()`, a 500.
         // Spelled `UnitEnum` on the property, the type is no `BackedEnum` to that cast, and the
         // constructor picks the case itself; `@var` keeps the real union, and the parameter takes the
         // backing value the payload carries as well.
-        $variable = '$' . $property['name'];
         $enumCast = $this->laravelRules->laravelWithUnionEnumCast($property['type'], $variable, $variable);
 
         // The items of a list or map of enum values, likewise: laravel-data casts container items only
@@ -1434,35 +1966,8 @@ final class LaravelDataEmitter implements ModeEmitter
         // class whose own schema the value matches — the validator has already decided one does.
         $unionDataClasses = $enumItemClass === null && $unionDataClass === null ? $this->unions->laravelUndiscriminatedUnionClasses($property) : [];
         if ($unionDataClasses !== []) {
-            $lastDataClass = array_pop($unionDataClasses);
-            $arms = [];
-            // A union interface among them (`Shape|Disc`) is chosen as a whole, then built as its member.
-            foreach ($unionDataClasses as $memberClass) {
-                $arms[] = sprintf(
-                    '%s => %s',
-                    $this->laravelRules->laravelUnionMemberMatchCondition($memberClass, $variable),
-                    $this->laravelDataBuildExpression(className: $memberClass, variable: $variable),
-                );
-            }
-            // Beside a free-form object branch (`ProbeOlive|array|ProbeTeal`), an object no member takes is held as
-            // sent: built as the last member, `{"a": "a"}` lacked its required key (5.3.4).
-            if (in_array('array', explode('|', ltrim($property['type'], '?')), true)) {
-                $arms[] = sprintf(
-                    '%s => %s',
-                    $this->laravelRules->laravelUnionMemberMatchCondition($lastDataClass, $variable),
-                    $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable),
-                );
-                $arms[] = 'default => ' . $variable;
-            } else {
-                $arms[] = 'default => ' . $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable);
-            }
-            $enumCast = sprintf(
-                '%s ? match (true) { %s } : (%s)',
-                $this->laravelRules->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $variable),
-                implode(', ', $arms),
-                $enumCast,
-            );
-            $unionDataClass = $lastDataClass;
+            $enumCast = $this->laravelDataUnionMatchCast($property, $variable, $unionDataClasses, $enumCast);
+            $unionDataClass = $unionDataClasses[array_key_last($unionDataClasses)];
         }
         // `Cat|Dog` with an inline `discriminator`: the tag names the member — the mapping's, else each
         // member's own name. Built by the first member that validates instead, `{"kind": "Dog", "bark":
@@ -1471,25 +1976,12 @@ final class LaravelDataEmitter implements ModeEmitter
         // one, it throws as Laravel mode's hydrator does.
         $inlineDiscriminator = $enumItemClass === null && $unionDataClass === null ? $this->laravelRules->laravelInlineDiscriminator($property) : null;
         if ($inlineDiscriminator !== null) {
-            $tagAccess = sprintf('%s[%s]', $variable, $this->emission->phpStringLiteral($inlineDiscriminator['propertyName']));
-            $arms = [];
-            foreach ($inlineDiscriminator['mapping'] as $tagValue => $taggedClass) {
-                $arms[] = sprintf('%s => %s::from(%s)', $this->emission->phpStringLiteral((string)$tagValue), PhpEmission::shortClassName($taggedClass), $variable);
-                // Any member: what matters below is that the parameter takes the payload array.
-                $unionDataClass = PhpEmission::shortClassName($taggedClass);
-            }
-            $arms[] = sprintf(
-                'default => throw new %s(sprintf(\'Unknown %s "%%s".\', (string)(%s ?? \'\')))',
-                $this->emission->libraryClassRef('InvalidArgumentException', $namespace, $attributeImports),
-                str_replace('%', '%%', PhpEmission::escapeSingleQuoted($inlineDiscriminator['propertyName'])),
-                $tagAccess,
-            );
-            $enumCast = sprintf(
-                'is_array(%1$s) ? match (%2$s ?? null) { %3$s } : (%4$s)',
-                $variable,
-                $tagAccess,
-                implode(', ', $arms),
-                $enumCast,
+            [$enumCast, $unionDataClass] = $this->laravelDataInlineDiscriminatorCast(
+                inlineDiscriminator: $inlineDiscriminator,
+                variable: $variable,
+                fallback: $enumCast,
+                namespace: $namespace,
+                attributeImports: $attributeImports,
             );
         }
         // `Pet|string`, `Pet` the abstract morph base: laravel-data resolves the morph of such a property
@@ -1502,9 +1994,110 @@ final class LaravelDataEmitter implements ModeEmitter
             $enumCast = sprintf('is_array(%1$s) ? %2$s::from(%1$s) : (%3$s)', $variable, $morphBase, $enumCast);
             $unionDataClass = $morphBase;
         }
+
+        return ['expression' => $enumCast, 'unionDataClass' => $unionDataClass, 'morphBase' => $morphBase];
+    }
+
+    /**
+     * The member of a union of `Data` classes with no discriminator, built as the first class whose own
+     * schema the value matches.
+     *
+     * @param SchemaProperty $property
+     * @param non-empty-list<string> $unionDataClasses
+     * @param string $fallback what a value that is no object of the union is assigned as
+     */
+    private function laravelDataUnionMatchCast(array $property, string $variable, array $unionDataClasses, string $fallback): string
+    {
+        $lastDataClass = array_pop($unionDataClasses);
+        $arms = [];
+        // A union interface among them (`Shape|Disc`) is chosen as a whole, then built as its member.
+        foreach ($unionDataClasses as $memberClass) {
+            $arms[] = sprintf(
+                '%s => %s',
+                $this->laravelRules->laravelUnionMemberMatchCondition($memberClass, $variable),
+                $this->laravelDataBuildExpression(className: $memberClass, variable: $variable),
+            );
+        }
+        // Beside a free-form object branch (`ProbeOlive|array|ProbeTeal`), an object no member takes is held as
+        // sent: built as the last member, `{"a": "a"}` lacked its required key (5.3.4).
+        if (in_array('array', explode('|', ltrim($property['type'], '?')), true)) {
+            $arms[] = sprintf(
+                '%s => %s',
+                $this->laravelRules->laravelUnionMemberMatchCondition($lastDataClass, $variable),
+                $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable),
+            );
+            $arms[] = 'default => ' . $variable;
+        } else {
+            $arms[] = 'default => ' . $this->laravelDataBuildExpression(className: $lastDataClass, variable: $variable);
+        }
+        return sprintf(
+            '%s ? match (true) { %s } : (%s)',
+            $this->laravelRules->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $variable),
+            implode(', ', $arms),
+            $fallback,
+        );
+    }
+
+    /**
+     * The member of a union with an inline `discriminator`, built as the class its tag names.
+     *
+     * @param array{propertyName: string, mapping: array<array-key, string>} $inlineDiscriminator
+     * @param string $fallback what a value that is no object is assigned as
+     * @param array<int, string> $attributeImports
+     * @return array{0: string, 1: ?string} the expression, and a member class where the mapping names one
+     */
+    private function laravelDataInlineDiscriminatorCast(
+        array $inlineDiscriminator,
+        string $variable,
+        string $fallback,
+        string $namespace,
+        array &$attributeImports,
+    ): array {
+        $unionDataClass = null;
+        $tagAccess = sprintf('%s[%s]', $variable, $this->emission->phpStringLiteral($inlineDiscriminator['propertyName']));
+        $arms = [];
+        foreach ($inlineDiscriminator['mapping'] as $tagValue => $taggedClass) {
+            $arms[] = sprintf('%s => %s::from(%s)', $this->emission->phpStringLiteral((string)$tagValue), PhpEmission::shortClassName($taggedClass), $variable);
+            // Any member: what matters below is that the parameter takes the payload array.
+            $unionDataClass = PhpEmission::shortClassName($taggedClass);
+        }
+        $arms[] = sprintf(
+            'default => throw new %s(sprintf(\'Unknown %s "%%s".\', (string)(%s ?? \'\')))',
+            $this->emission->libraryClassRef('InvalidArgumentException', $namespace, $attributeImports),
+            str_replace('%', '%%', PhpEmission::escapeSingleQuoted($inlineDiscriminator['propertyName'])),
+            $tagAccess,
+        );
+        $expression = sprintf(
+            'is_array(%1$s) ? match (%2$s ?? null) { %3$s } : (%4$s)',
+            $variable,
+            $tagAccess,
+            implode(', ', $arms),
+            $fallback,
+        );
+
+        return [$expression, $unionDataClass];
+    }
+
+    /**
+     * The types a property the constructor assigns is declared and taken with: the property spelled so
+     * laravel-data's own casts leave it alone, the parameter widened to what the payload carries.
+     *
+     * @param bool $casts whether the constructor assigns anything but the parameter itself
+     * @param array<int, string> $attributeImports
+     * @return array{0: string, 1: string} the property type, then the parameter type
+     */
+    private function laravelDataCastTypes(
+        string $declaredType,
+        bool $casts,
+        ?string $enumItemClass,
+        ?string $unionDataClass,
+        ?string $morphBase,
+        string $namespace,
+        array &$attributeImports,
+    ): array {
         $propertyType = $declaredType;
         $parameterType = $declaredType;
-        if ($enumCast !== $variable) {
+        if ($casts) {
             $unitEnumRef = $this->emission->libraryClassRef('UnitEnum', $namespace, $attributeImports);
             $morphableRef = $morphBase === null
                 ? null
@@ -1518,50 +2111,14 @@ final class LaravelDataEmitter implements ModeEmitter
                 array: explode('|', $declaredType),
             )));
         }
-        if ($enumCast !== $variable && $enumItemClass === null) {
+        if ($casts && $enumItemClass === null) {
             $parameterType = $this->laravelDataWithEnumBackingTypes($declaredType);
         }
         if ($unionDataClass !== null && !in_array('array', explode('|', $parameterType), true)) {
             $parameterType .= '|array';
         }
 
-        return [
-            'declaredType' => $declaredType,
-            'propertyType' => $propertyType,
-            'parameterType' => $parameterType,
-            'assignment' => $enumCast === $variable ? null : $enumCast,
-            'docType' => $docType === null
-                ? null
-                : $this->laravelDataDeclaredType($docType, $typedAsRequired, $nullable, $optionalRef)[0],
-            'name' => $property['name'],
-            'required' => $requiredOnInput,
-            'openApiName' => $property['openApiName'],
-            'readOnly' => ($property['readOnly'] ?? false) === true,
-            'docDescription' => $this->parts->resolveDocDescription($property),
-            'attributes' => $attributes,
-            'attributeImports' => $attributeImports,
-            'tracksPresence' => $tracksPresence,
-            // An optional argument is optional in PHP too: without a default, `new X(success: true)` was an
-            // ArgumentCountError for every optional field left out. Absent is `Optional`, as when
-            // laravel-data hydrates a payload without the key.
-            // An untyped one has no `Optional` member; laravel-data hands it `null` when absent, so that is
-            // its default — and it keeps a defaulted argument from preceding one without a default.
-            // A nullable property with a schema default cannot be declared apart from the constructor:
-            // laravel-data reads a declared property's default from the declaration, which a readonly
-            // property cannot have, and fills an absent nullable one with null instead.
-            'nullableWithDefault' => $schemaDefault !== null && $nullable,
-            'defaultExpression' => match (true) {
-                $schemaDefault !== null => $schemaDefault,
-                $tracksPresence, $absentAsOptional => sprintf('new %s()', $optionalRef),
-                !$requiredOnInput => 'null',
-                default => null,
-            },
-            'absentAsOptional' => $absentAsOptional,
-            'schemaDefaulted' => $schemaDefault !== null,
-            // A promoted property unless the class inherits it from a morph base, where redeclaring a
-            // readonly property would be a fatal.
-            'promoted' => true,
-        ];
+        return [$propertyType, $parameterType];
     }
 
     /**

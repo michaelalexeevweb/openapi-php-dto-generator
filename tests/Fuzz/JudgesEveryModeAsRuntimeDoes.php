@@ -421,6 +421,13 @@ trait JudgesEveryModeAsRuntimeDoes
                     if ((new DtoValidator())->judgingTheWire()->validate('payload', $decoded, $runtimeClass::getOpenApiSchema()) !== []) {
                         return true;
                     }
+                    // An empty array the built object holds is `{}` as much as `[]`: the framework decoded the
+                    // two into one value, and written back as `[]` it is no object for the wire's judge — a closed
+                    // `oneOf` branch naming a class then fails where the mode, reading `{}`, counts it. Judged
+                    // decoded as well, each empty array read as what the schema asks for there (5.3.12).
+                    if (self::holdsAnEmptyArray($view) && self::decodedRuntimeKind(class: $runtimeClass, json: (string)json_encode($view, JSON_PRESERVE_ZERO_FRACTION)) === PayloadVerdict::Refused->name) {
+                        return true;
+                    }
                 }
             } catch (Throwable) {
             }
@@ -437,6 +444,23 @@ trait JudgesEveryModeAsRuntimeDoes
                 } elseif (is_object($value) && !$value instanceof BackedEnum && !$value instanceof DateTimeInterface && self::builtIsRefusedByItsOwnSchema($value, $runtimeNamespace, $depth + 1)) {
                     return true;
                 }
+            }
+        }
+
+        return false;
+    }
+
+    private static function holdsAnEmptyArray(mixed $value): bool
+    {
+        if (!is_array($value)) {
+            return false;
+        }
+        if ($value === []) {
+            return true;
+        }
+        foreach ($value as $member) {
+            if (self::holdsAnEmptyArray($member)) {
+                return true;
             }
         }
 

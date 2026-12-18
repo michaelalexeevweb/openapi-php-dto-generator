@@ -786,20 +786,72 @@ final class SymfonySchemaDecisions
     }
 
     /**
-     * Per property held beside `array`, the schema each class it names is judged by when the serializer left the
-     * decoded array — see `symfonyRawObjectSchemasOfHeldClasses()`. Read by `SymfonyRawBranches::attached()`.
+     * The references each property's schema writes, by the class they name — the document's own spelling,
+     * whatever keyword holds them, so that a class of another document (`--ref`) is found through the path its
+     * reference writes. Read with `symfonyClassWrittenOut()`.
      *
      * @param array<string, mixed> $schemaDefinition
-     * @return array<string, array<string, array<string, mixed>>>
+     * @return array<string, array<string, string>> OpenAPI name => class => reference
      */
-    public function symfonyRawHeldClassSchemas(string $className, array $schemaDefinition): array
+    public function symfonyPropertyReferences(string $className, array $schemaDefinition): array
+    {
+        $classSchema = $this->shapes->withConstraintSourceOf(
+            className: $className,
+            extraction: fn(): array => $this->symfonyClassSchemaForExtraction($className, $schemaDefinition),
+        );
+        $sourceFile = $this->shapes->getSchemaSourceFile($className);
+        $references = [];
+        foreach (is_array($classSchema['properties'] ?? null) ? $classSchema['properties'] : [] as $name => $propertySchema) {
+            if (!is_array($propertySchema)) {
+                continue;
+            }
+            $ofProperty = [];
+            array_walk_recursive($propertySchema, function (mixed $value, int|string $key) use (&$ofProperty, $sourceFile): void {
+                if ($key === '$ref' && is_string($value)) {
+                    $ofProperty[$this->registry->schemaRefToClassName(ref: $value, currentSourceFile: $sourceFile)] ??= $value;
+                }
+            });
+            $references[(string)$name] = $ofProperty;
+        }
+
+        return $references;
+    }
+
+    /**
+     * The schema a generated class is judged by where a property of `$className` holds the decoded array
+     * instead of it (`SymfonyRawBranches::ofClass()`), or null for anything that is no generated class.
+     *
+     * The serializer falls back to the array member when it cannot build the class — an unknown or missing tag,
+     * `[]`, a key the class refuses — and builds nothing at all below a property no class member types. The
+     * branch "is that class" let that raw object through unjudged: `{"tern": {"kind": null}}` and `{"tern": []}`
+     * passed `anyOf: [{type: array, minItems: 1}, $ref Pet]`. The interpreter judges such a value against this
+     * schema (`x-php-raw-object`), as the runtime validator judges a raw object against the class's metadata.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function symfonyClassWrittenOut(string $className, string $ref): ?array
     {
         return $this->shapes->withConstraintSourceOf(
             className: $className,
-            extraction: fn(): array => $this->symfonyRawObjectSchemasOfHeldClasses(
-                classSchema: $this->symfonyClassSchemaForExtraction($className, $schemaDefinition),
-                className: $className,
-            ),
+            extraction: function () use ($className, $ref): ?array {
+                $referenced = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+                if (!array_key_exists($referenced, $this->run->dtoSchemas)) {
+                    return null;
+                }
+                // A class that reaches itself is not written out in place: cycles are folded (5.3.8), and the
+                // copy came out empty, which takes every value — the raw object meets its stored schema.
+                $folded = $this->nested->refReachesItself($ref) ? $this->constraints->recursiveFoldMarker($referenced) : [];
+                if ($folded !== []) {
+                    return $folded;
+                }
+
+                // The raw object is no class, so none judges the `allOf` it is built from: below a container.
+                return $this->constraintFilter->filterInterpreterConstraints(
+                    constraints: $this->constraints->extractValidationConstraints($this->symfonyRawContainerInlined(['$ref' => $ref])),
+                    allowScalarKeywords: true,
+                    belowContainer: true,
+                );
+            },
         );
     }
 
@@ -868,124 +920,6 @@ final class SymfonySchemaDecisions
         }
 
         return $schema;
-    }
-
-    /**
-     * The written-out schema of each generated class a property holds beside `array` (`array|Pet`), per
-     * property and class. The serializer falls back to the array member when it cannot build the class
-     * — an unknown or missing tag, `[]`, a key the class refuses — and the branch "is that class" let
-     * that raw object through unjudged: `{"tern": {"kind": null}}` and `{"tern": []}` passed `anyOf:
-     * [{type: array, minItems: 1}, $ref Pet]`. The interpreter judges such a value against this schema
-     * (`x-php-raw-object`), as the runtime validator judges a raw object against the class's metadata.
-     *
-     * @param array<string, mixed> $classSchema
-     * @return array<string, array<string, array<string, mixed>>>
-     */
-    private function symfonyRawObjectSchemasOfHeldClasses(array $classSchema, string $className): array
-    {
-        if (!is_array($classSchema['properties'] ?? null)) {
-            return [];
-        }
-        $rendered = $this->symfonyWithFreeFormObjectUnionsHeldAsArray(
-            className: $className,
-            properties: $this->symfonyWithUnionListsTyped($className, $this->types->getSchemaProperties($className)),
-        );
-        $schemas = [];
-        foreach ($rendered as $property) {
-            $typeMembers = array_map(PhpEmission::shortClassName(...), explode('|', ltrim($property['type'], '?')));
-            $propertySchema = $classSchema['properties'][$property['openApiName']] ?? null;
-            if (!in_array('array', $typeMembers, true) || !is_array($propertySchema)) {
-                continue;
-            }
-            // A property no class member types (`array`, a list of raw objects) hydrates nothing below it:
-            // every class a union there names meets the decoded array, an item's included (5.3.8).
-            $holdsNoClass = array_filter(
-                array: $typeMembers,
-                callback: fn(string $member): bool => array_key_exists($member, $this->run->dtoSchemas),
-            ) === [];
-            foreach ($this->symfonyUnionBranchReferences(schema: $propertySchema, throughContainers: $holdsNoClass) as $ref) {
-                $referenced = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
-                if ((!$holdsNoClass && !in_array($referenced, $typeMembers, true)) || !array_key_exists($referenced, $this->run->dtoSchemas)) {
-                    continue;
-                }
-                if (array_key_exists($referenced, $schemas[$property['openApiName']] ?? [])) {
-                    continue;
-                }
-                // A class that reaches itself is not written out in place: cycles are folded (5.3.8), and the
-                // copy came out empty, which takes every value — the raw object meets its stored schema.
-                $folded = $this->nested->refReachesItself($ref) ? $this->constraints->recursiveFoldMarker($referenced) : [];
-                if ($folded !== []) {
-                    $schemas[$property['openApiName']][$referenced] = $folded;
-
-                    continue;
-                }
-                // The raw object is no class, so none judges the `allOf` it is built from: below a container.
-                $schemas[$property['openApiName']][$referenced] = $this->constraintFilter->filterInterpreterConstraints(
-                    constraints: $this->constraints->extractValidationConstraints($this->symfonyRawContainerInlined(['$ref' => $ref])),
-                    allowScalarKeywords: true,
-                    belowContainer: true,
-                );
-            }
-        }
-
-        return $schemas;
-    }
-
-    /**
-     * The `$ref`s that stand as branches of a property's `oneOf` / `anyOf`, through `allOf` parts and
-     * nested unions.
-     *
-     * @param array<mixed> $schema
-     * @return list<string>
-     */
-    private function symfonyUnionBranchReferences(array $schema, bool $throughContainers = false, int $depth = 0): array
-    {
-        if ($depth >= 8) {
-            return [];
-        }
-        $refs = [];
-        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
-            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $branch) {
-                if (!is_array($branch)) {
-                    continue;
-                }
-                $ref = $this->constraints->splitBranchReference($branch)[0];
-                if ($ref !== null && $keyword !== 'allOf') {
-                    $refs[] = $ref;
-
-                    continue;
-                }
-                $refs = [...$refs, ...$this->symfonyUnionBranchReferences(schema: $branch, throughContainers: $throughContainers, depth: $depth + 1)];
-            }
-        }
-        foreach ($throughContainers ? self::rawContainerChildren($schema) : [] as $child) {
-            $refs = [...$refs, ...$this->symfonyUnionBranchReferences(schema: $child, throughContainers: true, depth: $depth + 1)];
-        }
-
-        return $refs;
-    }
-
-    /**
-     * The subschemas a raw value's parts are judged by: its items, its properties, its other values.
-     *
-     * @param array<mixed> $schema
-     * @return list<array<mixed>>
-     */
-    private static function rawContainerChildren(array $schema): array
-    {
-        $children = [];
-        foreach (['items', 'additionalProperties'] as $keyword) {
-            if (is_array($schema[$keyword] ?? null) && !array_is_list($schema[$keyword])) {
-                $children[] = $schema[$keyword];
-            }
-        }
-        foreach (is_array($schema['properties'] ?? null) ? $schema['properties'] : [] as $child) {
-            if (is_array($child)) {
-                $children[] = $child;
-            }
-        }
-
-        return $children;
     }
 
     /**

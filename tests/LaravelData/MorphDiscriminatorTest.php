@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\LaravelData;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -244,6 +245,58 @@ final class MorphDiscriminatorTest extends TestCase
         yield 'a string for the list' => ['{"pets":"x"}', ['pets']];
         // Judged by the tag alone: a member the tag does not name is not asked for its fields.
         yield 'an unmapped discriminator' => ['{"pet":{"kind":"cow"}}', ['pet.kind']];
+    }
+
+    /**
+     * laravel-data 4.24 builds the validator of a payload it hydrates itself and no longer calls the
+     * class's `validate()`, where the check of those values ran: a null item was built into a class, a
+     * `CannotCreateData`. `withValidator()` — the hook 4.23 and 4.24 both call — runs the check too.
+     * Asked directly here, so the case holds whichever laravel-data is installed.
+     *
+     * @param array<int, string> $errorKeys
+     */
+    #[DataProvider('validatorHookProvider')]
+    public function testTheValidatorHookRunsTheSameCheck(string $json, array $errorKeys): void
+    {
+        $namespace = $this->generateSpec(spec: self::positionSpec(), salt: 'positions');
+        /** @var class-string $holder */
+        $holder = $namespace . '\Holder';
+        $validator = Validator::make((array)json_decode($json, true), []);
+
+        try {
+            $holder::withValidator($validator);
+            $this->fail('withValidator() must refuse it: ' . $json);
+        } catch (ValidationException $exception) {
+            $this->assertSame($errorKeys, array_keys($exception->errors()), $json);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, array<int, string>}>
+     */
+    public static function validatorHookProvider(): iterable
+    {
+        yield 'a number for the union' => ['{"pet":5}', ['pet']];
+        yield 'null in a list' => ['{"pets":[null]}', ['pets.0']];
+        yield 'null as a map value' => ['{"byName":{"a":null}}', ['byName.a']];
+        yield 'in a list of classes' => ['{"kennels":[{"pet":"x"}]}', ['kennels.0.pet']];
+        yield 'inside the member chosen' => ['{"pet":{"kind":"dog","size":2,"friend":"x"}}', ['pet.friend']];
+    }
+
+    /**
+     * A payload with nothing to refuse passes the hook, and is left to the rules.
+     */
+    public function testTheValidatorHookPassesAValidPayload(): void
+    {
+        $namespace = $this->generateSpec(spec: self::positionSpec(), salt: 'positions');
+        /** @var class-string $holder */
+        $holder = $namespace . '\Holder';
+        $validator = Validator::make(['pet' => ['kind' => 'cat', 'lives' => 9], 'pets' => []], []);
+
+        $holder::withValidator($validator);
+
+        // Nothing thrown: the rules and the judge have not run yet.
+        $this->addToAssertionCount(1);
     }
 
     /**

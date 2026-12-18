@@ -984,7 +984,7 @@ final class DtoGenerator
         $this->constraints = new ConstraintExtractor(config: $this->config, run: $this->run, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
         $this->details = new PropertyDetails(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, schemaClassifier: $this->schemaClassifier);
         $this->types = new TypeResolver(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, constraints: $this->constraints, details: $this->details, schemaClassifier: $this->schemaClassifier);
-        $constraintFilter = new InterpreterConstraintFilter(config: $this->config, run: $this->run, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier);
+        $constraintFilter = new InterpreterConstraintFilter(config: $this->config, run: $this->run, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier, constraints: $this->constraints);
         $this->interpreter = new SchemaInterpreterRenderer(config: $this->config, emission: $this->emission);
         $this->parts = new DtoParts(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types);
         $this->propertyRules = new LaravelPropertyRules(config: $this->config, run: $this->run, emission: $this->emission, registry: $this->registry, unions: $this->unions, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts);
@@ -1094,13 +1094,53 @@ final class DtoGenerator
         // Multiple output roots still require an inactive build directory during publication.
         /** @var array<string, string> $pendingFiles absolute path => file contents */
         $pendingFiles = [];
-
-        $generatedCount = 0;
         /** @var array<string, true> $generatedClasses */
         $generatedClasses = [];
-        /** @var array<string, array<string, string>> $traitPlacements trait => namespace => output directory of a DTO using it */
-        $traitPlacements = [];
 
+        $analysedClasses = $this->analyseGeneratedClasses();
+        if ($this->renderInReverseOrder) {
+            $analysedClasses = array_reverse($analysedClasses, true);
+        }
+        ['count' => $generatedCount, 'traitPlacements' => $traitPlacements] = $this->queueDtoClasses(
+            analysedClasses: $analysedClasses,
+            files: $pendingFiles,
+            classes: $generatedClasses,
+        );
+        $this->warnAboutValueUnionBodies();
+        $this->warnAboutHydratedReadOnlyProperties();
+
+        $generatedCount += $this->queueEnums(files: $pendingFiles, classes: $generatedClasses);
+        $retired = $this->queueTraits(traitPlacements: $traitPlacements, files: $pendingFiles, classes: $generatedClasses);
+
+        // Last, when every schema — declared, extracted and synthesised — is registered, and still
+        // before a single byte has been written.
+        $this->registry->assertEveryLocalReferenceResolved();
+        foreach ($this->documents->specWarnings() as $warning) {
+            $this->run->warnOnce($warning);
+        }
+        $this->warnAboutImportsShadowingGeneratedClasses($pendingFiles);
+        $this->warnAboutStaleTraitCopies($pendingFiles);
+        foreach ($this->modeEmitter->endRendering() as $warning) {
+            $this->run->warn($warning);
+        }
+
+        $this->publishGeneratedFiles($pendingFiles, [$this->run->baseOutputDirectory]);
+        if ($this->deferOutputPublication) {
+            $this->run->staleOutputFiles = [...$this->run->staleOutputFiles, ...$retired];
+        } else {
+            self::removeStaleOutputFiles($retired);
+        }
+
+        return $generatedCount;
+    }
+
+    /**
+     * Every class the run writes, analysed and widened to its schema, in registration order.
+     *
+     * @return array<string, SchemaMetadata>
+     */
+    private function analyseGeneratedClasses(): array
+    {
         // Every class is analysed before the first one is rendered. Analysis registers what a class
         // only implies — an inline enum becomes an enum class, a reference is resolved and recorded —
         // and rendering reads the registry (which short names a namespace already declares, which
@@ -1143,9 +1183,22 @@ final class DtoGenerator
             }
         }
 
-        if ($this->renderInReverseOrder) {
-            $analysedClasses = array_reverse($analysedClasses, true);
-        }
+        return $analysedClasses;
+    }
+
+    /**
+     * Renders every analysed class, with the classes its mode writes beside it, into the pending files.
+     *
+     * @param array<string, SchemaMetadata> $analysedClasses in rendering order
+     * @param array<string, string> $files absolute path => file contents
+     * @param array<string, true> $classes
+     * @return array{count: int, traitPlacements: array<string, array<string, string>>} the files queued, and trait => namespace => output directory of a DTO using it
+     */
+    private function queueDtoClasses(array $analysedClasses, array &$files, array &$classes): array
+    {
+        $generatedCount = 0;
+        /** @var array<string, array<string, string>> $traitPlacements trait => namespace => output directory of a DTO using it */
+        $traitPlacements = [];
         foreach ($analysedClasses as $className => $schemaMetadata) {
             $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
@@ -1179,8 +1232,8 @@ final class DtoGenerator
                 className: $className,
                 filePath: $filePath,
                 content: $classCode,
-                files: $pendingFiles,
-                classes: $generatedClasses,
+                files: $files,
+                classes: $classes,
             );
             $generatedCount++;
 
@@ -1193,17 +1246,26 @@ final class DtoGenerator
                     className: $companionName,
                     filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $companionName . '.php',
                     content: $companionCode,
-                    files: $pendingFiles,
-                    classes: $generatedClasses,
+                    files: $files,
+                    classes: $classes,
                 );
                 $generatedCount++;
             }
 
             $this->warnAboutUnionBodyWithoutEntryPoint($className);
         }
-        $this->warnAboutValueUnionBodies();
-        $this->warnAboutHydratedReadOnlyProperties();
 
+        return ['count' => $generatedCount, 'traitPlacements' => $traitPlacements];
+    }
+
+    /**
+     * @param array<string, string> $files absolute path => file contents
+     * @param array<string, true> $classes
+     * @return int the files queued
+     */
+    private function queueEnums(array &$files, array &$classes): int
+    {
+        $generatedCount = 0;
         foreach ($this->run->enumSchemas as $enumName => $enumDefinition) {
             $namespace = $this->run->enumNamespaces[$enumName] ?? $this->run->baseNamespace;
             $outputDirectory = $this->run->enumOutputDirectories[$enumName] ?? $this->run->baseOutputDirectory;
@@ -1221,15 +1283,27 @@ final class DtoGenerator
                 className: $enumName,
                 filePath: $filePath,
                 content: $enumCode,
-                files: $pendingFiles,
-                classes: $generatedClasses,
+                files: $files,
+                classes: $classes,
             );
             $generatedCount++;
         }
 
-        // One copy of each of the mode's traits next to the DTOs that `use` it — a `--ref` placement gets
-        // its own — or one in `--traits-directory` for all of them. Queued after every class, so a schema
-        // class of the same name is already known.
+        return $generatedCount;
+    }
+
+    /**
+     * One copy of each of the mode's traits next to the DTOs that `use` it — a `--ref` placement gets
+     * its own — or one in `--traits-directory` for all of them. Queued after every class, so a schema
+     * class of the same name is already known.
+     *
+     * @param array<string, array<string, string>> $traitPlacements trait => namespace => output directory of a DTO using it
+     * @param array<string, string> $files absolute path => file contents
+     * @param array<string, true> $classes
+     * @return list<string> the wire validator copies this run retires
+     */
+    private function queueTraits(array $traitPlacements, array &$files, array &$classes): array
+    {
         if ($this->config->traitsPlacement !== null) {
             foreach ($traitPlacements as $traitName => $placements) {
                 $traitPlacements[$traitName] = [$this->config->traitsPlacement['namespace'] => $this->config->traitsPlacement['directory']];
@@ -1240,7 +1314,7 @@ final class DtoGenerator
         foreach ($traitPlacements as $traitName => $placements) {
             foreach ($placements as $namespace => $outputDirectory) {
                 $fqcn = strtolower(trim($namespace, '\\') . '\\' . $traitName);
-                if (array_key_exists($fqcn, $generatedClasses)) {
+                if (array_key_exists($fqcn, $classes)) {
                     throw new RuntimeException(sprintf(
                         'A generated class is named %s in namespace %s, which is the name of the %s '
                         . 'the generated DTOs there use. Rename the schema (or move it with --ref).',
@@ -1259,32 +1333,13 @@ final class DtoGenerator
                     className: $traitName,
                     filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $traitName . '.php',
                     content: $this->modeEmitter->renderTrait(traitName: $traitName, namespace: $namespace),
-                    files: $pendingFiles,
-                    classes: $generatedClasses,
+                    files: $files,
+                    classes: $classes,
                 );
             }
         }
 
-        // Last, when every schema — declared, extracted and synthesised — is registered, and still
-        // before a single byte has been written.
-        $this->registry->assertEveryLocalReferenceResolved();
-        foreach ($this->documents->specWarnings() as $warning) {
-            $this->run->warnOnce($warning);
-        }
-        $this->warnAboutImportsShadowingGeneratedClasses($pendingFiles);
-        $this->warnAboutStaleTraitCopies($pendingFiles);
-        foreach ($this->modeEmitter->endRendering() as $warning) {
-            $this->run->warn($warning);
-        }
-
-        $this->publishGeneratedFiles($pendingFiles, [$this->run->baseOutputDirectory]);
-        if ($this->deferOutputPublication) {
-            $this->run->staleOutputFiles = [...$this->run->staleOutputFiles, ...$retired];
-        } else {
-            self::removeStaleOutputFiles($retired);
-        }
-
-        return $generatedCount;
+        return $retired;
     }
 
     /**

@@ -34,6 +34,15 @@ final class TypeResolver
     /** @var array<string, true> array aliases whose type is being resolved, see `resolveArrayAliasRefType()` */
     private array $arrayAliasesInProgress = [];
 
+    /** @var array<string, string> the one class of each reference that reaches itself, see `sharedObjectClass()` */
+    private array $sharedObjectClasses = [];
+
+    /** @var array<string, bool> whether a reference reaches itself, by `sharedObjectReference()` */
+    private array $sharedObjectsReachingThemselves = [];
+
+    /** @var array<string, true> the references and classes one `holdsSharedObject()` walk went through */
+    private array $sharedObjectsWalked = [];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -128,132 +137,8 @@ final class TypeResolver
      */
     public function analyzeSchema(string $className, array $schemaDefinition): array
     {
-        $extends = null;
-        $unionTypes = [];
-
         if (array_key_exists('allOf', $schemaDefinition) && is_array($schemaDefinition['allOf'])) {
-            $allProperties = [];
-
-            // Referenced class names, in declaration order, used to detect a discriminator base.
-            $refClassNames = [];
-            foreach ($schemaDefinition['allOf'] as $allOfItem) {
-                if (is_array($allOfItem) && array_key_exists('$ref', $allOfItem) && is_string($allOfItem['$ref'])) {
-                    $refClassNames[] = $this->registry->schemaRefToClassName(
-                        ref: $allOfItem['$ref'],
-                        currentSourceFile: $this->shapes->getSchemaSourceFile($className),
-                    );
-                }
-            }
-
-            // A discriminator variant is usually declared as `allOf: [$ref base, $ref mixin, ...]`.
-            // The plain ref-count rule below would flatten every branch and drop the `extends base`
-            // link, so `is_a($variant, $base)` fails at runtime and a property typed as the base
-            // cannot hold the variant. When this schema is a mapping target of one of its own allOf
-            // refs, make that ref the parent and merge the remaining branches as own properties.
-            // Otherwise keep the historical rule: a single $ref means inheritance, multiple $refs
-            // are merged.
-            $discriminatorParent = $this->inheritance->findDiscriminatorBaseAmongRefs($className, $refClassNames);
-            $extends = $discriminatorParent ?? $this->inheritance->singleRefParent($refClassNames);
-            // A mapping target of a `oneOf` / `anyOf` discriminator base composed with `allOf` is a
-            // member of that base as much as a plain object is: it extends the abstract base, and a
-            // `$ref` it would otherwise extend is merged like any other branch. Unlinked, runtime
-            // refused its payload — "Discriminator mapping class Kit must extend or implement Hue" —
-            // and a property typed with the base could not hold it.
-            // Runtime keeps the `$ref` parent: the base extends it when every member names it
-            // (`unionBaseParent()`), and a member with a parent of its own does not extend the base.
-            $memberBase = $discriminatorParent === null ? $this->inheritance->discriminatorBaseForMember($className) : null;
-            if ($memberBase !== null && $this->inheritance->memberExtendsUnionBase($className, $memberBase)) {
-                $extends = $memberBase;
-            }
-            // The base's parent arrives through the base, like the parent branch itself.
-            $inheritedRef = $extends === null ? null : $this->inheritance->unionBaseParent($extends);
-
-            foreach ($schemaDefinition['allOf'] as $allOfItem) {
-                if (!is_array($allOfItem)) {
-                    continue;
-                }
-
-                if (array_key_exists('$ref', $allOfItem) && is_string($allOfItem['$ref'])) {
-                    $refClassName = $this->registry->schemaRefToClassName(
-                        ref: $allOfItem['$ref'],
-                        currentSourceFile: $this->shapes->getSchemaSourceFile($className),
-                    );
-
-                    // The parent branch is inherited (its properties arrive via getParentProperties);
-                    // every other branch is merged as own properties.
-                    if ($refClassName === $extends || $refClassName === $inheritedRef) {
-                        continue;
-                    }
-
-                    foreach ($this->getSchemaProperties($refClassName) as $property) {
-                        $allProperties[] = $property;
-                    }
-                    continue;
-                }
-
-                foreach (
-                    $this->extractProperties(
-                        schemaDefinition: $allOfItem,
-                        ownerClassName: $className,
-                        siblingProperties: $this->allOfBranchProperties($schemaDefinition, $className),
-                    ) as $property
-                ) {
-                    $allProperties[] = $property;
-                }
-            }
-
-            // The `properties` beside the `allOf` are the class's own as well — see `getSchemaProperties()`.
-            if (is_array($schemaDefinition['properties'] ?? null) && $schemaDefinition['properties'] !== []) {
-                foreach (
-                    $this->extractProperties(
-                        schemaDefinition: $schemaDefinition,
-                        ownerClassName: $className,
-                        siblingProperties: $this->allOfBranchProperties($schemaDefinition, $className),
-                    ) as $property
-                ) {
-                    $allProperties[] = $property;
-                }
-            }
-
-            $allProperties = [
-                ...$allProperties,
-                ...$this->unionBranchOnlyProperties(
-                    schemaDefinition: $schemaDefinition,
-                    className: $className,
-                    declared: [...$allProperties, ...($extends === null ? [] : $this->getSchemaProperties($extends))],
-                ),
-            ];
-
-            // Several branches may declare the same property: each narrows it, so they are merged, and
-            // only types no value can satisfy at once are refused.
-            $allProperties = $this->details->mergeRestatedProperties(
-                properties: $this->details->withSiblingRequired($allProperties, $schemaDefinition),
-                className: $className,
-            );
-            if ($extends !== null) {
-                $allProperties = $this->withInheritedRestatements(
-                    properties: $allProperties,
-                    parentClassName: $extends,
-                    schemaDefinition: $schemaDefinition,
-                    className: $className,
-                );
-            }
-
-            // Own properties must not collide — case-insensitively — with the inherited accessors.
-            $inheritedNames = $extends === null
-                ? []
-                : array_map(
-                    callback: static fn(array $property): string => $property['name'],
-                    array: $this->getSchemaProperties($extends),
-                );
-            $allProperties = $this->details->dedupeCaseInsensitivePropertyNames($allProperties, $inheritedNames);
-
-            return [
-                'properties' => $allProperties,
-                'extends' => $extends,
-                'unionTypes' => [],
-                'discriminator' => $this->run->discriminatorSchemas[$className] ?? null,
-            ];
+            return $this->analyzeAllOfSchema(className: $className, schemaDefinition: $schemaDefinition, allOf: $schemaDefinition['allOf']);
         }
 
         // Requirement-only arms beside the properties: a class, the arms checked at the class level.
@@ -267,43 +152,11 @@ final class TypeResolver
         }
 
         if (array_key_exists('oneOf', $schemaDefinition) && is_array($schemaDefinition['oneOf'])) {
-            if (array_key_exists($className, $this->run->discriminatorSchemas)) {
-                return $this->discriminatorBaseMetadata($className, $schemaDefinition);
-            }
-
-            $unionTypes = $this->inheritance->collectUnionTypes(
-                ownerClassName: $className,
-                variants: $schemaDefinition['oneOf'],
-                keyword: 'oneOf',
-                owner: $schemaDefinition,
-            );
-
-            return [
-                'properties' => [],
-                'extends' => null,
-                'unionTypes' => $unionTypes,
-                'discriminator' => null,
-            ];
+            return $this->analyzeUnionSchema(className: $className, schemaDefinition: $schemaDefinition, variants: $schemaDefinition['oneOf'], keyword: 'oneOf');
         }
 
         if (array_key_exists('anyOf', $schemaDefinition) && is_array($schemaDefinition['anyOf'])) {
-            if (array_key_exists($className, $this->run->discriminatorSchemas)) {
-                return $this->discriminatorBaseMetadata($className, $schemaDefinition);
-            }
-
-            $unionTypes = $this->inheritance->collectUnionTypes(
-                ownerClassName: $className,
-                variants: $schemaDefinition['anyOf'],
-                keyword: 'anyOf',
-                owner: $schemaDefinition,
-            );
-
-            return [
-                'properties' => [],
-                'extends' => null,
-                'unionTypes' => $unionTypes,
-                'discriminator' => null,
-            ];
+            return $this->analyzeUnionSchema(className: $className, schemaDefinition: $schemaDefinition, variants: $schemaDefinition['anyOf'], keyword: 'anyOf');
         }
 
         // A plain-object schema that is a mapping target of a oneOf/anyOf discriminator base has no
@@ -317,6 +170,201 @@ final class TypeResolver
             'unionTypes' => [],
             'discriminator' => $this->run->discriminatorSchemas[$className] ?? null,
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $schemaDefinition
+     * @param array<mixed> $variants the branches under `$keyword`
+     * @param 'oneOf'|'anyOf' $keyword
+     * @return SchemaMetadata
+     */
+    private function analyzeUnionSchema(string $className, array $schemaDefinition, array $variants, string $keyword): array
+    {
+        if (array_key_exists($className, $this->run->discriminatorSchemas)) {
+            return $this->discriminatorBaseMetadata($className, $schemaDefinition);
+        }
+
+        $unionTypes = $this->inheritance->collectUnionTypes(
+            ownerClassName: $className,
+            variants: $variants,
+            keyword: $keyword,
+            owner: $schemaDefinition,
+        );
+
+        return [
+            'properties' => [],
+            'extends' => null,
+            'unionTypes' => $unionTypes,
+            'discriminator' => null,
+        ];
+    }
+
+    /**
+     * A schema composed with `allOf`: one branch may be its parent, the others are merged as its own properties.
+     *
+     * @param array<string, mixed> $schemaDefinition
+     * @param array<mixed> $allOf the schema's `allOf` branches
+     * @return SchemaMetadata
+     */
+    private function analyzeAllOfSchema(string $className, array $schemaDefinition, array $allOf): array
+    {
+        $extends = $this->allOfParent($className, $allOf);
+        // The base's parent arrives through the base, like the parent branch itself.
+        $inheritedRef = $extends === null ? null : $this->inheritance->unionBaseParent($extends);
+
+        $allProperties = $this->allOfOwnProperties(
+            className: $className,
+            schemaDefinition: $schemaDefinition,
+            allOf: $allOf,
+            extends: $extends,
+            inheritedRef: $inheritedRef,
+        );
+
+        $allProperties = [
+            ...$allProperties,
+            ...$this->unionBranchOnlyProperties(
+                schemaDefinition: $schemaDefinition,
+                className: $className,
+                declared: [...$allProperties, ...($extends === null ? [] : $this->getSchemaProperties($extends))],
+            ),
+        ];
+
+        // Several branches may declare the same property: each narrows it, so they are merged, and
+        // only types no value can satisfy at once are refused.
+        $allProperties = $this->details->mergeRestatedProperties(
+            properties: $this->details->withSiblingRequired($allProperties, $schemaDefinition),
+            className: $className,
+        );
+        if ($extends !== null) {
+            $allProperties = $this->withInheritedRestatements(
+                properties: $allProperties,
+                parentClassName: $extends,
+                schemaDefinition: $schemaDefinition,
+                className: $className,
+            );
+        }
+
+        // Own properties must not collide — case-insensitively — with the inherited accessors.
+        $inheritedNames = $extends === null
+            ? []
+            : array_map(
+                callback: static fn(array $property): string => $property['name'],
+                array: $this->getSchemaProperties($extends),
+            );
+        $allProperties = $this->details->dedupeCaseInsensitivePropertyNames($allProperties, $inheritedNames);
+
+        return [
+            'properties' => $allProperties,
+            'extends' => $extends,
+            'unionTypes' => [],
+            'discriminator' => $this->run->discriminatorSchemas[$className] ?? null,
+        ];
+    }
+
+    /**
+     * The class an `allOf` schema extends, null when every branch is merged.
+     *
+     * @param array<mixed> $allOf the schema's `allOf` branches
+     */
+    private function allOfParent(string $className, array $allOf): ?string
+    {
+        // Referenced class names, in declaration order, used to detect a discriminator base.
+        $refClassNames = [];
+        foreach ($allOf as $allOfItem) {
+            if (is_array($allOfItem) && array_key_exists('$ref', $allOfItem) && is_string($allOfItem['$ref'])) {
+                $refClassNames[] = $this->registry->schemaRefToClassName(
+                    ref: $allOfItem['$ref'],
+                    currentSourceFile: $this->shapes->getSchemaSourceFile($className),
+                );
+            }
+        }
+
+        // A discriminator variant is usually declared as `allOf: [$ref base, $ref mixin, ...]`.
+        // The plain ref-count rule below would flatten every branch and drop the `extends base`
+        // link, so `is_a($variant, $base)` fails at runtime and a property typed as the base
+        // cannot hold the variant. When this schema is a mapping target of one of its own allOf
+        // refs, make that ref the parent and merge the remaining branches as own properties.
+        // Otherwise keep the historical rule: a single $ref means inheritance, multiple $refs
+        // are merged.
+        $discriminatorParent = $this->inheritance->findDiscriminatorBaseAmongRefs($className, $refClassNames);
+        $extends = $discriminatorParent ?? $this->inheritance->singleRefParent($refClassNames);
+        // A mapping target of a `oneOf` / `anyOf` discriminator base composed with `allOf` is a
+        // member of that base as much as a plain object is: it extends the abstract base, and a
+        // `$ref` it would otherwise extend is merged like any other branch. Unlinked, runtime
+        // refused its payload — "Discriminator mapping class Kit must extend or implement Hue" —
+        // and a property typed with the base could not hold it.
+        // Runtime keeps the `$ref` parent: the base extends it when every member names it
+        // (`unionBaseParent()`), and a member with a parent of its own does not extend the base.
+        $memberBase = $discriminatorParent === null ? $this->inheritance->discriminatorBaseForMember($className) : null;
+        if ($memberBase !== null && $this->inheritance->memberExtendsUnionBase($className, $memberBase)) {
+            $extends = $memberBase;
+        }
+
+        return $extends;
+    }
+
+    /**
+     * What the branches of an `allOf` schema, and the `properties` beside them, declare as its own — the
+     * parent branch left out, in declaration order, before any merging.
+     *
+     * @param array<string, mixed> $schemaDefinition
+     * @param array<mixed> $allOf the schema's `allOf` branches
+     * @param ?string $extends the class the schema extends
+     * @param ?string $inheritedRef the parent that arrives through `$extends`
+     * @return array<int, SchemaProperty>
+     */
+    private function allOfOwnProperties(string $className, array $schemaDefinition, array $allOf, ?string $extends, ?string $inheritedRef): array
+    {
+        $allProperties = [];
+
+        foreach ($allOf as $allOfItem) {
+            if (!is_array($allOfItem)) {
+                continue;
+            }
+
+            if (array_key_exists('$ref', $allOfItem) && is_string($allOfItem['$ref'])) {
+                $refClassName = $this->registry->schemaRefToClassName(
+                    ref: $allOfItem['$ref'],
+                    currentSourceFile: $this->shapes->getSchemaSourceFile($className),
+                );
+
+                // The parent branch is inherited (its properties arrive via getParentProperties);
+                // every other branch is merged as own properties.
+                if ($refClassName === $extends || $refClassName === $inheritedRef) {
+                    continue;
+                }
+
+                foreach ($this->getSchemaProperties($refClassName) as $property) {
+                    $allProperties[] = $property;
+                }
+                continue;
+            }
+
+            foreach (
+                $this->extractProperties(
+                    schemaDefinition: $allOfItem,
+                    ownerClassName: $className,
+                    siblingProperties: $this->allOfBranchProperties($schemaDefinition, $className),
+                ) as $property
+            ) {
+                $allProperties[] = $property;
+            }
+        }
+
+        // The `properties` beside the `allOf` are the class's own as well — see `getSchemaProperties()`.
+        if (is_array($schemaDefinition['properties'] ?? null) && $schemaDefinition['properties'] !== []) {
+            foreach (
+                $this->extractProperties(
+                    schemaDefinition: $schemaDefinition,
+                    ownerClassName: $className,
+                    siblingProperties: $this->allOfBranchProperties($schemaDefinition, $className),
+                ) as $property
+            ) {
+                $allProperties[] = $property;
+            }
+        }
+
+        return $allProperties;
     }
 
     /**
@@ -425,70 +473,16 @@ final class TypeResolver
             );
             $isRequired = array_key_exists($openApiPropertyName, $requiredMap);
             $nullable = $nullableBySchema || !$isRequired;
-            $default = $this->details->extractDefaultValue($propertySchema, $type);
-            if (!array_key_exists('default', $propertySchema)) {
-                // No inline default on the property itself: a pure `$ref` (or single-ref allOf)
-                // inherits the `default` declared on the referenced schema. OpenAPI 3.0/3.1 both
-                // treat this as valid — the default belongs to the target schema.
-                $referencedDefault = $this->details->resolveReferencedDefault($propertySchema, $ownerClassName);
-                if ($referencedDefault !== null) {
-                    $default = $referencedDefault;
-                }
-            }
+            $default = $this->resolvePropertyDefault($propertySchema, $type, $ownerClassName);
             $description = $this->details->extractDescription($propertySchema);
             $example = $this->details->extractExample($propertySchema);
             $temporalFormat = $this->details->resolveTemporalPhpDocFormat($propertySchema);
             $itemsTemporalFormat = $this->details->resolveItemsTemporalPhpDocFormat($propertySchema);
-            // A `$ref` the extraction resolves is relative to the file that declares this property; an
-            // inline object has no file of its own and keeps the one it was found in.
-            //
-            // A property is the ROOT of its own extraction, even when its class is read in the middle of
-            // another one — Laravel spells a `$ref` union member out from its class's properties while the
-            // union is still being extracted. Read as a nested entry, the property skipped the inlining,
-            // and a `$ref` to a list alias kept `type: array` and lost its `items.maxLength`.
-            $sourceFileBefore = $this->run->constraintSourceFile;
-            $rootUnmaterializedBefore = $this->run->constraintRootUnmaterialized;
-            $extractionDepthBefore = $this->run->constraintExtractionDepth;
-            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($ownerClassName) ?? $sourceFileBefore;
-            $this->run->constraintRootUnmaterialized = ltrim($type, '?') === 'mixed';
-            $this->run->constraintExtractionDepth = 0;
-            try {
-                $constraints = $this->constraints->extractValidationConstraints($propertySchema);
-            } finally {
-                $this->run->constraintSourceFile = $sourceFileBefore;
-                $this->run->constraintRootUnmaterialized = $rootUnmaterializedBefore;
-                $this->run->constraintExtractionDepth = $extractionDepthBefore;
-            }
-            $constraints = $this->unions->withOwnUnionBranchClassMarked(
-                constraints: $constraints,
+            $constraints = $this->extractPropertyConstraints(
                 propertySchema: $propertySchema,
                 type: $type,
                 ownerClassName: $ownerClassName,
             );
-            $constraints = $this->unions->withUnionBranchMembersGrouped(
-                constraints: $constraints,
-                propertySchema: $propertySchema,
-                type: $type,
-                ownerClassName: $ownerClassName,
-            );
-
-            $paramIn = $propertySchema['x-parameter-in'] ?? null;
-            $isInPath = $paramIn === 'path';
-            $isInQuery = $paramIn === 'query';
-            $isInHeader = $paramIn === 'header';
-            $isInCookie = $paramIn === 'cookie';
-            // OAS 3.2 `in: querystring` binds the raw query string, so it is a source of its own.
-            $isInQueryString = $paramIn === 'querystring';
-            $parameterStyle = is_string($propertySchema['x-parameter-style'] ?? null)
-                ? $propertySchema['x-parameter-style']
-                : null;
-            $parameterExplode = is_bool($propertySchema['x-parameter-explode'] ?? null)
-                ? $propertySchema['x-parameter-explode']
-                : null;
-            $allowReserved = (bool)($propertySchema['x-parameter-allow-reserved'] ?? false);
-            $allowEmptyValue = is_bool($propertySchema['x-parameter-allow-empty-value'] ?? null)
-                ? $propertySchema['x-parameter-allow-empty-value']
-                : null;
 
             // A parameter whose name collides with another parameter's IN A DIFFERENT LOCATION is
             // keyed by a disambiguated string so both survive — `id` and `idQuery` — while the name
@@ -498,40 +492,12 @@ final class TypeResolver
                 ? $propertySchema['x-parameter-name']
                 : $openApiPropertyName;
 
-            $normalizedName = $this->shapes->normalizePropertyName($openApiPropertyName);
-            $alreadyMappedOpenApiName = $normalizedToOpenApiName[$normalizedName] ?? null;
-            if ($alreadyMappedOpenApiName !== null && $alreadyMappedOpenApiName !== $openApiPropertyName) {
-                throw new RuntimeException(sprintf(
-                    'Property name collision in %s: "%s" and "%s" normalize to "$%s".',
-                    $ownerClassName,
-                    $alreadyMappedOpenApiName,
-                    $openApiPropertyName,
-                    $normalizedName,
-                ));
-            }
-            $caseName = $this->details->disambiguateCaseInsensitiveName($normalizedName, $openApiPropertyName, $normalizedToOpenApiName);
-            $classPropertyNames = [
-                ...array_map(
-                    callback: $this->shapes->normalizePropertyName(...),
-                    array: array_map('strval', array_keys($properties)),
-                ),
-                ...array_map('strval', array_keys($siblingProperties)),
-            ];
-            $reserved = $this->details->generatedMemberNames($classPropertyNames);
-            // Another `allOf` branch emits this PHP name for a DIFFERENT wire key — its own rename of
-            // `this`, say — so the two must not merge as an override; the same wire key is one.
-            $siblingWireName = $siblingProperties[$caseName] ?? null;
-            if ($siblingWireName !== null && $siblingWireName !== $openApiPropertyName) {
-                $reserved[strtolower($caseName)] = true;
-            }
-            // The suffixed name must miss the properties still to come as well: `this` renamed to
-            // `this2` beside a real `this2` later in the list was a collision the order decided. A
-            // case-only rename (`NAme` to `nAme2`) is a new name too, with members of its own.
-            $normalizedName = $this->details->avoidGeneratedMemberName(
-                name: $caseName,
-                reserved: $reserved,
-                taken: [...array_keys($normalizedToOpenApiName), ...$classPropertyNames],
-                renamed: $caseName !== $normalizedName,
+            $normalizedName = $this->claimPhpPropertyName(
+                openApiPropertyName: $openApiPropertyName,
+                ownerClassName: $ownerClassName,
+                properties: $properties,
+                siblingProperties: $siblingProperties,
+                normalizedToOpenApiName: $normalizedToOpenApiName,
             );
             $normalizedToOpenApiName[$normalizedName] = $openApiPropertyName;
 
@@ -548,15 +514,7 @@ final class TypeResolver
                 'temporalFormat' => $temporalFormat,
                 'unionTemporalFormats' => $this->details->unionTemporalFormats($propertySchema),
                 'itemsTemporalFormat' => $itemsTemporalFormat,
-                'inPath' => $isInPath,
-                'inQuery' => $isInQuery,
-                'inHeader' => $isInHeader,
-                'inCookie' => $isInCookie,
-                'inQueryString' => $isInQueryString,
-                'parameterStyle' => $parameterStyle,
-                'parameterExplode' => $parameterExplode,
-                'allowReserved' => $allowReserved,
-                'allowEmptyValue' => $allowEmptyValue,
+                ...self::parameterBindingOf($propertySchema),
                 'constraints' => $constraints,
                 'readOnly' => (bool)($propertySchema['readOnly'] ?? false),
                 'writeOnly' => (bool)($propertySchema['writeOnly'] ?? false),
@@ -567,6 +525,161 @@ final class TypeResolver
         }
 
         return $result;
+    }
+
+    /**
+     * The `default` of a property: its own, or the one its reference declares.
+     *
+     * @param array<string, mixed> $propertySchema
+     */
+    private function resolvePropertyDefault(array $propertySchema, string $type, string $ownerClassName): mixed
+    {
+        $default = $this->details->extractDefaultValue($propertySchema, $type);
+        if (!array_key_exists('default', $propertySchema)) {
+            // No inline default on the property itself: a pure `$ref` (or single-ref allOf)
+            // inherits the `default` declared on the referenced schema. OpenAPI 3.0/3.1 both
+            // treat this as valid — the default belongs to the target schema.
+            $referencedDefault = $this->details->resolveReferencedDefault($propertySchema, $ownerClassName);
+            if ($referencedDefault !== null) {
+                $default = $referencedDefault;
+            }
+        }
+
+        return $default;
+    }
+
+    /**
+     * The constraints of a property, extracted as the root of its own extraction and with its
+     * owner's file in force.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    private function extractPropertyConstraints(array $propertySchema, string $type, string $ownerClassName): array
+    {
+        // A `$ref` the extraction resolves is relative to the file that declares this property; an
+        // inline object has no file of its own and keeps the one it was found in.
+        //
+        // A property is the ROOT of its own extraction, even when its class is read in the middle of
+        // another one — Laravel spells a `$ref` union member out from its class's properties while the
+        // union is still being extracted. Read as a nested entry, the property skipped the inlining,
+        // and a `$ref` to a list alias kept `type: array` and lost its `items.maxLength`.
+        $sourceFileBefore = $this->run->constraintSourceFile;
+        $rootUnmaterializedBefore = $this->run->constraintRootUnmaterialized;
+        $extractionDepthBefore = $this->run->constraintExtractionDepth;
+        $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($ownerClassName) ?? $sourceFileBefore;
+        $this->run->constraintRootUnmaterialized = ltrim($type, '?') === 'mixed';
+        $this->run->constraintExtractionDepth = 0;
+        try {
+            $constraints = $this->constraints->extractValidationConstraints($propertySchema);
+        } finally {
+            $this->run->constraintSourceFile = $sourceFileBefore;
+            $this->run->constraintRootUnmaterialized = $rootUnmaterializedBefore;
+            $this->run->constraintExtractionDepth = $extractionDepthBefore;
+        }
+        $constraints = $this->unions->withOwnUnionBranchClassMarked(
+            constraints: $constraints,
+            propertySchema: $propertySchema,
+            type: $type,
+            ownerClassName: $ownerClassName,
+        );
+        return $this->unions->withUnionBranchMembersGrouped(
+            constraints: $constraints,
+            propertySchema: $propertySchema,
+            type: $type,
+            ownerClassName: $ownerClassName,
+        );
+    }
+
+    /**
+     * Where a parameter is bound from and how it is serialized, as the `x-parameter-*` keys say.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array{inPath: bool, inQuery: bool, inHeader: bool, inCookie: bool, inQueryString: bool, parameterStyle: ?string, parameterExplode: ?bool, allowReserved: bool, allowEmptyValue: ?bool}
+     */
+    private static function parameterBindingOf(array $propertySchema): array
+    {
+        $paramIn = $propertySchema['x-parameter-in'] ?? null;
+        $isInPath = $paramIn === 'path';
+        $isInQuery = $paramIn === 'query';
+        $isInHeader = $paramIn === 'header';
+        $isInCookie = $paramIn === 'cookie';
+        // OAS 3.2 `in: querystring` binds the raw query string, so it is a source of its own.
+        $isInQueryString = $paramIn === 'querystring';
+        $parameterStyle = is_string($propertySchema['x-parameter-style'] ?? null)
+            ? $propertySchema['x-parameter-style']
+            : null;
+        $parameterExplode = is_bool($propertySchema['x-parameter-explode'] ?? null)
+            ? $propertySchema['x-parameter-explode']
+            : null;
+        $allowReserved = (bool)($propertySchema['x-parameter-allow-reserved'] ?? false);
+        $allowEmptyValue = is_bool($propertySchema['x-parameter-allow-empty-value'] ?? null)
+            ? $propertySchema['x-parameter-allow-empty-value']
+            : null;
+
+        return [
+            'inPath' => $isInPath,
+            'inQuery' => $isInQuery,
+            'inHeader' => $isInHeader,
+            'inCookie' => $isInCookie,
+            'inQueryString' => $isInQueryString,
+            'parameterStyle' => $parameterStyle,
+            'parameterExplode' => $parameterExplode,
+            'allowReserved' => $allowReserved,
+            'allowEmptyValue' => $allowEmptyValue,
+        ];
+    }
+
+    /**
+     * The PHP name a property is emitted under: normalized, and clear of the names already taken,
+     * of the generated members and of what the sibling `allOf` branches declare.
+     *
+     * @param array<mixed> $properties the `properties` of the class
+     * @param array<string, string> $siblingProperties PHP name => wire name of what the `allOf` branches of the class declare
+     * @param array<string, string> $normalizedToOpenApiName PHP name => key of the properties named so far
+     */
+    private function claimPhpPropertyName(
+        string $openApiPropertyName,
+        string $ownerClassName,
+        array $properties,
+        array $siblingProperties,
+        array $normalizedToOpenApiName,
+    ): string {
+        $normalizedName = $this->shapes->normalizePropertyName($openApiPropertyName);
+        $alreadyMappedOpenApiName = $normalizedToOpenApiName[$normalizedName] ?? null;
+        if ($alreadyMappedOpenApiName !== null && $alreadyMappedOpenApiName !== $openApiPropertyName) {
+            throw new RuntimeException(sprintf(
+                'Property name collision in %s: "%s" and "%s" normalize to "$%s".',
+                $ownerClassName,
+                $alreadyMappedOpenApiName,
+                $openApiPropertyName,
+                $normalizedName,
+            ));
+        }
+        $caseName = $this->details->disambiguateCaseInsensitiveName($normalizedName, $openApiPropertyName, $normalizedToOpenApiName);
+        $classPropertyNames = [
+            ...array_map(
+                callback: $this->shapes->normalizePropertyName(...),
+                array: array_map('strval', array_keys($properties)),
+            ),
+            ...array_map('strval', array_keys($siblingProperties)),
+        ];
+        $reserved = $this->details->generatedMemberNames($classPropertyNames);
+        // Another `allOf` branch emits this PHP name for a DIFFERENT wire key — its own rename of
+        // `this`, say — so the two must not merge as an override; the same wire key is one.
+        $siblingWireName = $siblingProperties[$caseName] ?? null;
+        if ($siblingWireName !== null && $siblingWireName !== $openApiPropertyName) {
+            $reserved[strtolower($caseName)] = true;
+        }
+        // The suffixed name must miss the properties still to come as well: `this` renamed to
+        // `this2` beside a real `this2` later in the list was a collision the order decided. A
+        // case-only rename (`NAme` to `nAme2`) is a new name too, with members of its own.
+        return $this->details->avoidGeneratedMemberName(
+            name: $caseName,
+            reserved: $reserved,
+            taken: [...array_keys($normalizedToOpenApiName), ...$classPropertyNames],
+            renamed: $caseName !== $normalizedName,
+        );
     }
 
     /**
@@ -617,119 +730,24 @@ final class TypeResolver
         }
 
         if (array_key_exists('allOf', $propertySchema) && is_array($propertySchema['allOf'])) {
-            // Every member taking null takes it for the whole: `{allOf: [{type: [object, null]}], unevaluatedProperties:
-            // false}` built a class that refused the null its schema takes (5.3.4).
-            if (!$nullable) {
-                $nullable = $this->schemaClassifier->componentAdmitsNull($propertySchema);
-            }
-            // A BOOLEAN member is a legal subschema — `true` is the empty schema, `false` is the one
-            // nothing satisfies — and neither carries a type. Every reader below assumes an array:
-            // `array_key_exists('$ref', false)` is a TypeError, and it was an uncaught one, so a
-            // document with `allOf: [false]` anywhere took the whole run down with a stack trace and
-            // wrote no files at all, in all five modes.
-            //
-            // The members are dropped HERE, for the type decision only. The constraints keep the
-            // boolean untouched, which is what makes the document still mean something:
-            // `DtoValidator` reads `allOf: [false]` in that spelling already and refuses every value
-            // against it. Nothing to expand, nothing to translate.
-            $schemaMembers = array_values(array_filter(
-                array: $propertySchema['allOf'],
-                callback: static fn(mixed $member): bool => is_array($member),
-            ));
+            return $this->resolveAllOfPropertyType(
+                propertySchema: $propertySchema,
+                allOf: $propertySchema['allOf'],
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
+            );
+        }
 
-            // Only booleans were there. `false` admits nothing and `true` constrains nothing, so
-            // either way no type can be read off the keyword and the property stays `mixed`.
-            if ($schemaMembers === []) {
-                return ['mixed', $nullable];
-            }
-
-            $propertySchema['allOf'] = $schemaMembers;
-
-            $normalizedAllOf = $this->inheritance->normalizeAllOfPropertySchema($propertySchema);
-            if ($normalizedAllOf !== null) {
-                return $this->resolvePropertyType(
-                    propertySchema: $normalizedAllOf,
+        foreach (['oneOf', 'anyOf'] as $unionKeyword) {
+            if (array_key_exists($unionKeyword, $propertySchema) && is_array($propertySchema[$unionKeyword])) {
+                return $this->resolveComposedUnionPropertyType(
+                    propertySchema: $propertySchema,
+                    keyword: $unionKeyword,
                     ownerClassName: $ownerClassName,
                     propertyName: $propertyName,
                 );
             }
-
-            // Keep legacy allOf behavior for refs/objects: single ref -> ref type, multi-part -> merged DTO.
-            if (count($propertySchema['allOf']) === 1 && array_key_exists('$ref', $propertySchema['allOf'][0])) {
-                $binaryType = $this->details->resolveBinaryRefType((string)$propertySchema['allOf'][0]['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-                if ($binaryType !== null) {
-                    return [$binaryType, $nullable];
-                }
-
-                $temporalType = $this->details->resolveTemporalRefType((string)$propertySchema['allOf'][0]['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-                if ($temporalType !== null) {
-                    return [$temporalType, $nullable];
-                }
-
-                $refType = $this->registry->schemaRefToClassName(
-                    ref: $propertySchema['allOf'][0]['$ref'],
-                    currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                );
-                return [$refType, $nullable];
-            }
-
-            // allOf wrapping a single composed union (e.g. `allOf: [{ oneOf: [...] }]`) resolves to
-            // the union type, not an empty merged object. Without this the property collapses to a
-            // standalone empty DTO whose toArray() is always [].
-            // No `is_array()` on the member any more — the filter above left only arrays here, and
-            // that is the whole point of it: every reader below this line used to assume as much.
-            if (count($propertySchema['allOf']) === 1) {
-                $only = $propertySchema['allOf'][0];
-                foreach (['oneOf', 'anyOf'] as $unionKeyword) {
-                    if (array_key_exists($unionKeyword, $only) && is_array($only[$unionKeyword])) {
-                        [$unionType, $unionNullable] = $this->resolveComposedUnionPropertyType(
-                            propertySchema: $only,
-                            keyword: $unionKeyword,
-                            ownerClassName: $ownerClassName,
-                            propertyName: $propertyName,
-                        );
-                        return [$unionType, $nullable || $unionNullable];
-                    }
-                }
-            }
-
-            // Branches that describe no key — `allOf: [{maximum: 30}, {minimum: 20}]`, an `if` in one
-            // branch and its `then` in another — admit any value. Merged into a class, they refused
-            // the number they were written for with `Cannot deserialize nested DTO … from non-array
-            // value`; the value stays `mixed` and the `allOf` is checked as the constraint it is.
-            // Read as JSON Schema reads it, as every inline schema is: the OpenAPI convention that a schema
-            // describing keys is an object is a COMPONENT's (README.support-matrix). An inline `allOf` of
-            // `{maxItems: 3}` beside `unevaluatedProperties: false` admits a list, which the class refused.
-            if (!$this->registry->shapesAnObject(schema: $propertySchema, convention: false)) {
-                return ['mixed', $nullable];
-            }
-
-            $mergedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $mergedClassName = $this->registry->registerSynthesizedSchema(
-                className: $mergedClassName,
-                schemaDefinition: $propertySchema,
-                sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-            );
-            $this->shapes->recordSynthesizedOrigin($mergedClassName, $ownerClassName, $propertyName);
-            return [$mergedClassName, $nullable];
-        }
-
-        if (array_key_exists('oneOf', $propertySchema) && is_array($propertySchema['oneOf'])) {
-            return $this->resolveComposedUnionPropertyType(
-                propertySchema: $propertySchema,
-                keyword: 'oneOf',
-                ownerClassName: $ownerClassName,
-                propertyName: $propertyName,
-            );
-        }
-
-        if (array_key_exists('anyOf', $propertySchema) && is_array($propertySchema['anyOf'])) {
-            return $this->resolveComposedUnionPropertyType(
-                propertySchema: $propertySchema,
-                keyword: 'anyOf',
-                ownerClassName: $ownerClassName,
-                propertyName: $propertyName,
-            );
         }
 
         // `{$ref: Swatch, properties: {alpha}, unevaluatedProperties: false}` describes ONE object the
@@ -738,47 +756,24 @@ final class TypeResolver
         // declare on hydration: `alpha` went unchecked and an undeclared key could no longer be refused.
         $sharedObject = $this->inheritance->referencedObjectSharedWithSiblings($propertySchema, $ownerClassName);
         if ($sharedObject !== null) {
-            $mergedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $mergedClassName = $this->registry->registerSynthesizedSchema(
-                className: $mergedClassName,
-                schemaDefinition: $sharedObject,
-                sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-            );
-            $this->shapes->recordSynthesizedOrigin($mergedClassName, $ownerClassName, $propertyName);
-
-            return [$mergedClassName, $nullable];
-        }
-
-        if (array_key_exists('$ref', $propertySchema) && is_string($propertySchema['$ref'])) {
-            $binaryType = $this->details->resolveBinaryRefType($propertySchema['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-            if ($binaryType !== null) {
-                return [$binaryType, $nullable];
-            }
-
-            $temporalType = $this->details->resolveTemporalRefType($propertySchema['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-            if ($temporalType !== null) {
-                return [$temporalType, $nullable];
-            }
-
-            // A $ref to a component schema whose top-level type is `array` is a type alias, not an
-            // object: resolve it to the aliased array type (e.g. array<Item>) so the property
-            // is typed as a list, instead of pointing at an empty generated class.
-            $aliasArrayType = $this->resolveArrayAliasRefType(
-                ref: $propertySchema['$ref'],
-                ownerClassName: $ownerClassName,
-                propertyName: $propertyName,
-            );
-            if ($aliasArrayType !== null) {
-                return [$aliasArrayType, $nullable];
-            }
-
             return [
-                $this->registry->schemaRefToClassName(
-                    ref: $propertySchema['$ref'],
-                    currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+                $this->sharedObjectClass(
+                    propertySchema: $propertySchema,
+                    sharedObject: $sharedObject,
+                    ownerClassName: $ownerClassName,
+                    propertyName: $propertyName,
                 ),
                 $nullable,
             ];
+        }
+
+        if (array_key_exists('$ref', $propertySchema) && is_string($propertySchema['$ref'])) {
+            return $this->resolveRefPropertyType(
+                ref: $propertySchema['$ref'],
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
+            );
         }
 
         if (
@@ -787,25 +782,12 @@ final class TypeResolver
             ) && $propertySchema['enum'] !== []
             && $this->enums->canGenerateBackedEnumFromSchema($propertySchema)
         ) {
-            $parentEnumType = $this->resolveParentEnumTypeForOverride($ownerClassName, $propertyName, $propertySchema);
-            if ($parentEnumType !== null) {
-                return [$parentEnumType, $nullable];
-            }
-
-            $enumName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $type = $this->enums->resolveEnumBackingType($propertySchema);
-            /** @var array<int, string|int> $values */
-            $values = $this->enums->enumClassSpelling($propertySchema)['enum'];
-            $enumName = $this->enums->registerSynthesizedEnum(
-                enumName: $enumName,
-                type: $type,
-                values: $values,
-                sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                varnames: EnumRegistry::extractEnumVarnames($propertySchema, $values),
-                descriptions: EnumRegistry::extractEnumDescriptions($propertySchema, $values),
+            return $this->resolveInlineEnumPropertyType(
+                propertySchema: $propertySchema,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
             );
-            $this->shapes->recordSynthesizedOrigin($enumName, $ownerClassName, $propertyName);
-            return [$enumName, $nullable];
         }
 
         $type = $propertySchema['type'] ?? $this->details->typeOfTypelessValues($propertySchema);
@@ -817,33 +799,7 @@ final class TypeResolver
             $nullable = count($nonNullTypes) !== count($type);
 
             if (count($nonNullTypes) > 1) {
-                // OAS 3.1 multi-type: type: [string, integer]  →  string|int
-                $phpUnionParts = array_values(
-                    array: array_unique(
-                        array: array_map(
-                            callback: static fn(string $t): string => match ($t) {
-                                'integer' => 'int',
-                                'number' => 'float',
-                                'string' => 'string',
-                                'boolean' => 'bool',
-                                'array' => 'array',
-                                default => 'mixed',
-                            },
-                            array: $nonNullTypes,
-                        ),
-                    ),
-                );
-
-                // `mixed` cannot stand in a union — PHP refuses `string|mixed` at COMPILE time, so a
-                // document writing `type: [string, object]` produced a file that could not be loaded at
-                // all. One member that maps to nothing narrower therefore collapses the whole union:
-                // `mixed` already includes every other member, so nothing is lost but the declaration.
-                // It also swallows the nullability, because `?mixed` is a fatal for the same reason.
-                if (in_array('mixed', $phpUnionParts, true)) {
-                    return ['mixed', false];
-                }
-
-                return [implode('|', $phpUnionParts), $nullable];
+                return self::phpTypeOfSeveralSchemaTypes($nonNullTypes, $nullable);
             }
 
             $type = $nonNullTypes[0] ?? 'mixed';
@@ -861,238 +817,726 @@ final class TypeResolver
         }
 
         if ($type === 'object') {
-            if ($this->shapes->isPatternPropertiesOnlyObjectSchema($propertySchema)) {
-                $mapValueType = $this->resolvePatternPropertiesValueType(
-                    propertySchema: $propertySchema,
-                    ownerClassName: $ownerClassName,
-                    propertyName: $propertyName,
-                );
-                return ['array<string, ' . $mapValueType . '>', $nullable];
-            }
-
-            if ($this->shapes->isMapLikeObjectSchema($propertySchema)) {
-                $mapValueType = $this->resolveAdditionalPropertiesValueType(
-                    propertySchema: $propertySchema,
-                    ownerClassName: $ownerClassName,
-                    propertyName: $propertyName,
-                );
-                return ['array<string, ' . $mapValueType . '>', $nullable];
-            }
-
-            $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
-            $nestedClassName = $this->registry->registerSynthesizedSchema(
-                className: $nestedClassName,
-                schemaDefinition: $propertySchema,
-                sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            return $this->resolveInlineObjectPropertyType(
+                propertySchema: $propertySchema,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
             );
-            $this->shapes->recordSynthesizedOrigin($nestedClassName, $ownerClassName, $propertyName);
-            return [$nestedClassName, $nullable];
         }
 
         if ($type === 'array') {
-            $items = $propertySchema['items'] ?? null;
-
-            // `items` beside `prefixItems` judges only the positions past the tuple: typed by it, the
-            // list made `[-75, "a"]` of `prefixItems: [{type: integer}], items: {type: string}` a list
-            // of strings, and position 0 was refused. The members are told apart by the validator.
-            if (!is_array($items) || $this->details->hasPrefixItems($propertySchema)) {
-                return ['array', $nullable];
-            }
-
-            // An item that names a nullable array alias admits null like the alias does.
-            // So does an inline `allOf` item each of whose members admits null (5.3.4).
-            $itemNullable = $this->schemaClassifier->declaresNull($items) || $this->registry->arrayAliasAllowsNull(
-                ref: is_string($items['$ref'] ?? null) ? $items['$ref'] : null,
-            ) || (
-                is_array($items['allOf'] ?? null)
-                && !array_key_exists('$ref', $items)
-                && $this->schemaClassifier->componentAdmitsNull($items)
+            return $this->resolveArrayPropertyType(
+                propertySchema: $propertySchema,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
             );
-            $itemPrefix = $itemNullable ? '?' : '';
+        }
 
-            if (array_key_exists('$ref', $items) && is_string($items['$ref'])) {
-                $binaryItemType = $this->details->resolveBinaryRefType($items['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-                if ($binaryItemType !== null) {
-                    return ['array<' . $itemPrefix . $binaryItemType . '>', $nullable];
-                }
+        return [self::phpScalarType($type), $nullable];
+    }
 
-                $temporalItemType = $this->details->resolveTemporalRefType($items['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-                if ($temporalItemType !== null) {
-                    return ['array<' . $itemPrefix . $temporalItemType . '>', $nullable];
-                }
+    /**
+     * The type of a property that carries an `allOf`.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @param array<mixed> $allOf the keyword as the document spells it, boolean members included
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveAllOfPropertyType(
+        array $propertySchema,
+        array $allOf,
+        string $ownerClassName,
+        string $propertyName,
+        bool $nullable,
+    ): array {
+        // Every member taking null takes it for the whole: `{allOf: [{type: [object, null]}], unevaluatedProperties:
+        // false}` built a class that refused the null its schema takes (5.3.4).
+        if (!$nullable) {
+            $nullable = $this->schemaClassifier->componentAdmitsNull($propertySchema);
+        }
+        // A BOOLEAN member is a legal subschema — `true` is the empty schema, `false` is the one
+        // nothing satisfies — and neither carries a type. Every reader below assumes an array:
+        // `array_key_exists('$ref', false)` is a TypeError, and it was an uncaught one, so a
+        // document with `allOf: [false]` anywhere took the whole run down with a stack trace and
+        // wrote no files at all, in all five modes.
+        //
+        // The members are dropped HERE, for the type decision only. The constraints keep the
+        // boolean untouched, which is what makes the document still mean something:
+        // `DtoValidator` reads `allOf: [false]` in that spelling already and refuses every value
+        // against it. Nothing to expand, nothing to translate.
+        $schemaMembers = array_values(array_filter(
+            array: $allOf,
+            callback: static fn(mixed $member): bool => is_array($member),
+        ));
 
-                // A component whose top level is a CONTAINER is a type alias, not an object — the
-                // same thing the property level says two hundred lines up, and it has to be said
-                // here too. Naming the class instead produced code that could not run: a `$ref` to
-                // a `type: array` component wrote `array<StrList>` and no `StrList.php`, so a VALID
-                // payload died with `unknown type "…\StrList"`; a `$ref` to a map component wrote
-                // `array<IntMap>` and an EMPTY class, so `{"f":[{"a":7}]}` came back as `{"f":[{}]}`
-                // — the keys silently gone.
-                $aliasItemType = $this->resolveArrayAliasRefType(
-                    ref: $items['$ref'],
-                    ownerClassName: $ownerClassName,
-                    propertyName: $propertyName . 'Item',
-                    inAContainer: true,
-                );
-                if ($aliasItemType !== null) {
-                    return ['array<' . $itemPrefix . $aliasItemType . '>', $nullable];
-                }
+        // Only booleans were there. `false` admits nothing and `true` constrains nothing, so
+        // either way no type can be read off the keyword and the property stays `mixed`.
+        if ($schemaMembers === []) {
+            return ['mixed', $nullable];
+        }
 
-                $memberUnion = $this->unions->memberUnionOfRef($items['$ref']);
-                if ($memberUnion !== null) {
-                    return ['array<' . $this->details->composePhpTypeHint($memberUnion, $itemNullable) . '>', $nullable];
-                }
+        $propertySchema['allOf'] = $schemaMembers;
 
-                return [
-                    'array<' . $itemPrefix . $this->registry->schemaRefToClassName(
-                        ref: $items['$ref'],
-                        currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                    ) . '>',
-                    $nullable,
-                ];
+        $normalizedAllOf = $this->inheritance->normalizeAllOfPropertySchema($propertySchema);
+        if ($normalizedAllOf !== null) {
+            return $this->resolvePropertyType(
+                propertySchema: $normalizedAllOf,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+            );
+        }
+
+        // Keep legacy allOf behavior for refs/objects: single ref -> ref type, multi-part -> merged DTO.
+        if (count($propertySchema['allOf']) === 1 && array_key_exists('$ref', $propertySchema['allOf'][0])) {
+            $binaryType = $this->details->resolveBinaryRefType((string)$propertySchema['allOf'][0]['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
+            if ($binaryType !== null) {
+                return [$binaryType, $nullable];
             }
 
-            if (array_key_exists('enum', $items) && is_array($items['enum']) && $items['enum'] !== []) {
-                if ($this->enums->canGenerateBackedEnumFromSchema($items)) {
-                    $enumName = $ownerClassName . SchemaNames::normalizeClassName($propertyName) . 'Item';
-                    $enumType = $this->enums->resolveEnumBackingType($items);
-                    /** @var array<int, string|int> $values */
-                    $values = $this->enums->enumClassSpelling($items)['enum'];
-                    $enumName = $this->enums->registerSynthesizedEnum(
-                        enumName: $enumName,
-                        type: $enumType,
-                        values: $values,
-                        sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                        varnames: EnumRegistry::extractEnumVarnames($items, $values),
-                        descriptions: EnumRegistry::extractEnumDescriptions($items, $values),
+            $temporalType = $this->details->resolveTemporalRefType((string)$propertySchema['allOf'][0]['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
+            if ($temporalType !== null) {
+                return [$temporalType, $nullable];
+            }
+
+            $refType = $this->registry->schemaRefToClassName(
+                ref: $propertySchema['allOf'][0]['$ref'],
+                currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            );
+            return [$refType, $nullable];
+        }
+
+        // allOf wrapping a single composed union (e.g. `allOf: [{ oneOf: [...] }]`) resolves to
+        // the union type, not an empty merged object. Without this the property collapses to a
+        // standalone empty DTO whose toArray() is always [].
+        // No `is_array()` on the member any more — the filter above left only arrays here, and
+        // that is the whole point of it: every reader below this line used to assume as much.
+        if (count($propertySchema['allOf']) === 1) {
+            $only = $propertySchema['allOf'][0];
+            foreach (['oneOf', 'anyOf'] as $unionKeyword) {
+                if (array_key_exists($unionKeyword, $only) && is_array($only[$unionKeyword])) {
+                    [$unionType, $unionNullable] = $this->resolveComposedUnionPropertyType(
+                        propertySchema: $only,
+                        keyword: $unionKeyword,
+                        ownerClassName: $ownerClassName,
+                        propertyName: $propertyName,
                     );
-                    $this->shapes->recordSynthesizedOrigin($enumName, $ownerClassName, $propertyName, arrayItem: true);
-                    return ['array<' . $itemPrefix . $enumName . '>', $nullable];
-                }
-
-                $itemEnumType = $items['type'] ?? null;
-                if ($itemEnumType === 'boolean') {
-                    return ['array<' . $itemPrefix . 'bool>', $nullable];
+                    return [$unionType, $nullable || $unionNullable];
                 }
             }
+        }
 
-            $itemsType = $this->shapes->soleTypeBesidesNull($items['type'] ?? null);
+        // Branches that describe no key — `allOf: [{maximum: 30}, {minimum: 20}]`, an `if` in one
+        // branch and its `then` in another — admit any value. Merged into a class, they refused
+        // the number they were written for with `Cannot deserialize nested DTO … from non-array
+        // value`; the value stays `mixed` and the `allOf` is checked as the constraint it is.
+        // Read as JSON Schema reads it, as every inline schema is: the OpenAPI convention that a schema
+        // describing keys is an object is a COMPONENT's (README.support-matrix). An inline `allOf` of
+        // `{maxItems: 3}` beside `unevaluatedProperties: false` admits a list, which the class refused.
+        if (!$this->registry->shapesAnObject(schema: $propertySchema, convention: false)) {
+            return ['mixed', $nullable];
+        }
 
-            // An object ITEM behind a composition — `items: {allOf: [{type: object, …}]}`, `{anyOf:
-            // [{type: object, …}, {type: null}]}` — is an object with its own class, as the same schema
-            // as a property or a map value is. Left to the type mapping below it became `mixed` and
-            // stayed the decoded array: an empty item `{}` was written back as `[]`.
-            $composedItemClass = $itemsType === null
-                ? $this->composedObjectItemClass($items, $ownerClassName, $propertyName)
-                : null;
-            if ($composedItemClass !== null) {
-                [$itemClassName, $itemClassNullable] = $composedItemClass;
+        return [$this->synthesizePropertyClass($propertySchema, $ownerClassName, $propertyName), $nullable];
+    }
 
-                return ['array<' . $this->details->composePhpTypeHint($itemClassName, $itemNullable || $itemClassNullable) . '>', $nullable];
-            }
+    /**
+     * The type of a property that is a `$ref` with nothing beside it to merge.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveRefPropertyType(string $ref, string $ownerClassName, string $propertyName, bool $nullable): array
+    {
+        $binaryType = $this->details->resolveBinaryRefType($ref, $this->shapes->getSchemaSourceFile($ownerClassName));
+        if ($binaryType !== null) {
+            return [$binaryType, $nullable];
+        }
 
-            // A temporal ITEM behind a composition — `items: {allOf: [{format: date}]}`, `{oneOf:
-            // [{format: date}]}`, `{anyOf: [{format: date}, {type: null}]}` — is a date, as the plain
-            // `items: {format: date}` is and as the same schema is as a property or a map value. Left
-            // to the mapping below the list stayed one of wire strings while every other spelling
-            // held DateTimeImmutable objects.
-            if ($itemsType === null && $this->details->unionBranchTemporalFormats(branch: $items, depth: 0) !== []) {
-                [$composedItemType, $composedItemNullable] = $this->resolvePropertyType(
-                    propertySchema: $items,
-                    ownerClassName: $ownerClassName,
-                    propertyName: $propertyName . 'Item',
-                );
-                // Not in Symfony mode when the item admits null: its `ArrayDenormalizer` hands a null
-                // element to `DateTimeNormalizer`, which refuses it — the boundary the plain
-                // `items: {type: [string, null], format: date}` hits (README.support-matrix). Held as
-                // the strings it arrives as, the null the document allows stays accepted.
-                $symfonyRefusesNullItem = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY
-                    && ($itemNullable || $composedItemNullable);
-                if ($composedItemType === 'DateTimeImmutable' && !$symfonyRefusesNullItem) {
-                    return ['array<' . $this->details->composePhpTypeHint('DateTimeImmutable', $itemNullable || $composedItemNullable) . '>', $nullable];
-                }
-            }
+        $temporalType = $this->details->resolveTemporalRefType($ref, $this->shapes->getSchemaSourceFile($ownerClassName));
+        if ($temporalType !== null) {
+            return [$temporalType, $nullable];
+        }
 
-            // A list of lists. Left to the scalar mapping below it landed on `default => 'mixed'`, so
-            // `array<array<int>>` was declared `array<mixed>` — and `mixed` is the one item type
-            // `DtoNormalizer::validate()` skips, which is why a matrix with a scalar where a row
-            // belonged passed in silence.
-            if ($itemsType === 'array') {
-                return [
-                    'array<' . $itemPrefix . $this->details->resolveNestedContainerDocType(
-                        schema: $items,
-                        currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                    ) . '>',
-                    $nullable,
-                ];
-            }
-
-            if ($itemsType === 'object') {
-                // Free-form / pattern-keyed item objects have no fixed properties: synthesizing a
-                // DTO for them would yield a class with an empty constructor and the payload data
-                // would be dropped at deserialization. Keep them as maps instead.
-                // So is an item union none of whose branches is an object of its own — `{type: object, anyOf: [{oneOf:
-                // [{else: true}, {type: number}]}]}`: the interface it became had no member to build (5.3.4).
-                if (
-                    $this->shapes->isPatternPropertiesOnlyObjectSchema($items)
-                    || $this->shapes->isMapLikeObjectSchema($items)
-                    || ($this->shapes->rendersAsUnion($items) && !array_key_exists('discriminator', $items) && !array_key_exists('properties', $items) && !$this->aBranchIsAnObjectOfItsOwn([...(is_array($items['oneOf'] ?? null) ? $items['oneOf'] : []), ...(is_array($items['anyOf'] ?? null) ? $items['anyOf'] : [])]))
-                    // …or one of whose branches takes an object and names no class (`{properties: {}}`, `{if: …, then:
-                    // …}`): an item only that branch takes has no class to be built as — laravel threw "a union with
-                    // no discriminator" for `{}` (5.3.4).
-                    || ($this->shapes->rendersAsUnion($items) && !array_key_exists('discriminator', $items) && !array_key_exists('properties', $items) && $this->aBranchIsAClasslessObject([...(is_array($items['oneOf'] ?? null) ? $items['oneOf'] : []), ...(is_array($items['anyOf'] ?? null) ? $items['anyOf'] : [])]))
-                ) {
-                    return [
-                        'array<' . $itemPrefix . $this->details->resolveNestedContainerDocType(
-                            schema: $items,
-                            currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                        ) . '>',
-                        $nullable,
-                    ];
-                }
-
-                $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName) . 'Item';
-                $nestedClassName = $this->registry->registerSynthesizedSchema(
-                    className: $nestedClassName,
-                    schemaDefinition: $items,
-                    sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
-                );
-                $this->shapes->recordSynthesizedOrigin($nestedClassName, $ownerClassName, $propertyName, arrayItem: true);
-                return ['array<' . $itemPrefix . $nestedClassName . '>', $nullable];
-            }
-
-            if ($itemsType === 'string') {
-                $itemsFormatType = $this->details->mapStringFormatType($items['format'] ?? null);
-                if ($itemsFormatType !== null) {
-                    return ['array<' . $itemPrefix . $itemsFormatType . '>', $nullable];
-                }
-            }
-
-            if (is_string($itemsType)) {
-                $mapped = match ($itemsType) {
-                    'integer' => 'int',
-                    'number' => 'float',
-                    'string' => 'string',
-                    'boolean' => 'bool',
-                    default => 'mixed',
-                };
-
-                return ['array<' . $this->details->composePhpTypeHint($mapped, $itemNullable) . '>', $nullable];
-            }
-
-            return ['array', $nullable];
+        // A $ref to a component schema whose top-level type is `array` is a type alias, not an
+        // object: resolve it to the aliased array type (e.g. array<Item>) so the property
+        // is typed as a list, instead of pointing at an empty generated class.
+        $aliasArrayType = $this->resolveArrayAliasRefType(
+            ref: $ref,
+            ownerClassName: $ownerClassName,
+            propertyName: $propertyName,
+        );
+        if ($aliasArrayType !== null) {
+            return [$aliasArrayType, $nullable];
         }
 
         return [
-            match ($type) {
-                'integer' => 'int',
-                'number' => 'float',
-                'string' => 'string',
-                'boolean' => 'bool',
-                default => 'mixed',
-            },
+            $this->registry->schemaRefToClassName(
+                ref: $ref,
+                currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            ),
             $nullable,
         ];
+    }
+
+    /**
+     * The type of a property whose inline `enum` becomes a backed enum: the parent's, when the
+     * property overrides an inherited one, or a class of its own.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveInlineEnumPropertyType(array $propertySchema, string $ownerClassName, string $propertyName, bool $nullable): array
+    {
+        $parentEnumType = $this->resolveParentEnumTypeForOverride($ownerClassName, $propertyName, $propertySchema);
+        if ($parentEnumType !== null) {
+            return [$parentEnumType, $nullable];
+        }
+
+        $enumName = $ownerClassName . SchemaNames::normalizeClassName($propertyName);
+        $type = $this->enums->resolveEnumBackingType($propertySchema);
+        /** @var array<int, string|int> $values */
+        $values = $this->enums->enumClassSpelling($propertySchema)['enum'];
+        $enumName = $this->enums->registerSynthesizedEnum(
+            enumName: $enumName,
+            type: $type,
+            values: $values,
+            sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            varnames: EnumRegistry::extractEnumVarnames($propertySchema, $values),
+            descriptions: EnumRegistry::extractEnumDescriptions($propertySchema, $values),
+        );
+        $this->shapes->recordSynthesizedOrigin($enumName, $ownerClassName, $propertyName);
+        return [$enumName, $nullable];
+    }
+
+    /**
+     * OAS 3.1 `type: [string, integer]` as a PHP union.
+     *
+     * @param array<int, string> $nonNullTypes
+     * @return array{0: string, 1: bool}
+     */
+    private static function phpTypeOfSeveralSchemaTypes(array $nonNullTypes, bool $nullable): array
+    {
+        $phpUnionParts = array_values(
+            array: array_unique(
+                array: array_map(
+                    callback: static fn(string $t): string => match ($t) {
+                        'integer' => 'int',
+                        'number' => 'float',
+                        'string' => 'string',
+                        'boolean' => 'bool',
+                        'array' => 'array',
+                        default => 'mixed',
+                    },
+                    array: $nonNullTypes,
+                ),
+            ),
+        );
+
+        // `mixed` cannot stand in a union — PHP refuses `string|mixed` at COMPILE time, so a
+        // document writing `type: [string, object]` produced a file that could not be loaded at
+        // all. One member that maps to nothing narrower therefore collapses the whole union:
+        // `mixed` already includes every other member, so nothing is lost but the declaration.
+        // It also swallows the nullability, because `?mixed` is a fatal for the same reason.
+        if (in_array('mixed', $phpUnionParts, true)) {
+            return ['mixed', false];
+        }
+
+        return [implode('|', $phpUnionParts), $nullable];
+    }
+
+    /**
+     * The type of an inline `type: object` property: a map, or a class of its own.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveInlineObjectPropertyType(array $propertySchema, string $ownerClassName, string $propertyName, bool $nullable): array
+    {
+        if ($this->shapes->isPatternPropertiesOnlyObjectSchema($propertySchema)) {
+            $mapValueType = $this->resolvePatternPropertiesValueType(
+                propertySchema: $propertySchema,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+            );
+            return ['array<string, ' . $mapValueType . '>', $nullable];
+        }
+
+        if ($this->shapes->isMapLikeObjectSchema($propertySchema)) {
+            $mapValueType = $this->resolveAdditionalPropertiesValueType(
+                propertySchema: $propertySchema,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+            );
+            return ['array<string, ' . $mapValueType . '>', $nullable];
+        }
+
+        return [$this->synthesizePropertyClass($propertySchema, $ownerClassName, $propertyName), $nullable];
+    }
+
+    /**
+     * Registers the class an inline object of a property becomes, `<Owner><Property>`, in the
+     * owner's file, and returns the name it was registered under.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function synthesizePropertyClass(array $schema, string $ownerClassName, string $propertyName): string
+    {
+        $className = $this->registry->registerSynthesizedSchema(
+            className: $ownerClassName . SchemaNames::normalizeClassName($propertyName),
+            schemaDefinition: $schema,
+            sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+        );
+        $this->shapes->recordSynthesizedOrigin($className, $ownerClassName, $propertyName);
+        $this->run->placeBelow($className, $ownerClassName);
+
+        return $className;
+    }
+
+    /**
+     * The class of a reference that shares its object with the `unevaluatedProperties` beside it
+     * (`InheritanceModel::referencedObjectSharedWithSiblings()`): `<Owner><Property>`, holding the
+     * target's schema — and with it every such reference the target holds, the one that led here too.
+     * `Vine: {properties: {next: {$ref: Vine, unevaluatedProperties: false}}}` makes `VineNext` out of
+     * Vine's schema, which holds `next` again: built anew each time (`VineNextNext`, `VineNextNextNext`,
+     * …) the registry never completed, and the run ended when memory did, in every mode (5.3.12).
+     *
+     * The same target with the same keywords beside it is the same schema, so a reference that reaches
+     * itself — directly, through other classes, below a list, a map, an inline object or a union branch
+     * — is ONE class, named where the document holds it first. One per property instead, a round
+     * through four classes came to a class for every way through them, and the Laravel modes wrote
+     * megabytes. A reference that does not reach itself keeps a class per property, as it always had.
+     *
+     * @param array<string, mixed> $propertySchema the reference and the keywords beside it
+     * @param array<string, mixed> $sharedObject
+     */
+    private function sharedObjectClass(array $propertySchema, array $sharedObject, string $ownerClassName, string $propertyName): string
+    {
+        $reference = $this->sharedObjectReference($propertySchema, $ownerClassName);
+        // Whatever the walk below misses, the way down from a class never holds the same reference twice.
+        $above = $this->run->sharedObjectClassesAbove[$ownerClassName] ?? [];
+        if (array_key_exists($reference, $above)) {
+            return $above[$reference];
+        }
+        if (!array_key_exists($reference, $this->sharedObjectsReachingThemselves)) {
+            $this->sharedObjectsWalked = [];
+            $this->sharedObjectsReachingThemselves[$reference] = $this->holdsSharedObject(
+                schema: $sharedObject,
+                reference: $reference,
+                ownerClassName: $ownerClassName,
+                branchesInherit: false,
+            );
+        }
+        $reachesItself = $this->sharedObjectsReachingThemselves[$reference];
+        if ($reachesItself && array_key_exists($reference, $this->sharedObjectClasses)) {
+            return $this->sharedObjectClasses[$reference];
+        }
+
+        $className = $this->synthesizePropertyClass($sharedObject, $ownerClassName, $propertyName);
+        $this->run->sharedObjectClassesAbove[$className] = [...$above, $reference => $className];
+        if ($reachesItself) {
+            $this->sharedObjectClasses[$reference] = $className;
+        }
+
+        return $className;
+    }
+
+    /**
+     * What tells one `sharedObjectClass()` reference from another: the class it names, the document it is
+     * read against and the keywords beside it. Not the target's schema, which later passes rewrite: the
+     * reference must stay the one it was when its class was built.
+     *
+     * @param array<string, mixed> $propertySchema
+     */
+    private function sharedObjectReference(array $propertySchema, string $ownerClassName): string
+    {
+        $sourceFile = $this->shapes->getSchemaSourceFile($ownerClassName);
+        $ref = $propertySchema['$ref'] ?? null;
+
+        return hash('xxh128', serialize([
+            $sourceFile,
+            is_string($ref) ? $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $sourceFile) : null,
+            array_diff_key($propertySchema, ['$ref' => true]),
+        ]));
+    }
+
+    /**
+     * Whether `$schema` holds the `sharedObjectClass()` reference `$reference` — in itself, in the target of
+     * another such reference it holds, or in a class one of its `allOf` branches names, whose properties
+     * it takes over. A plain reference is not followed: it is the class it names, and builds none.
+     *
+     * @param array<mixed> $schema
+     * @param bool $branchesInherit whether `$schema` is the list of an `allOf`
+     */
+    private function holdsSharedObject(array $schema, string $reference, string $ownerClassName, bool $branchesInherit): bool
+    {
+        foreach ($schema as $keyword => $value) {
+            if (!is_array($value)) {
+                continue;
+            }
+            $followed = $this->schemaHeldThroughReference(schema: $value, ownerClassName: $ownerClassName, inherits: $branchesInherit);
+            if ($followed !== null) {
+                [$held, $heldSchema] = $followed;
+                if ($held === $reference) {
+                    return true;
+                }
+                if (!array_key_exists($held, $this->sharedObjectsWalked)) {
+                    $this->sharedObjectsWalked[$held] = true;
+                    if ($this->holdsSharedObject(schema: $heldSchema, reference: $reference, ownerClassName: $ownerClassName, branchesInherit: false)) {
+                        return true;
+                    }
+                }
+            }
+            if ($this->holdsSharedObject(schema: $value, reference: $reference, ownerClassName: $ownerClassName, branchesInherit: $keyword === 'allOf')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What a schema that is a reference brings into the class holding it: the object it shares with the
+     * keywords beside it, under its `sharedObjectReference()` — or, as a branch of an `allOf`, the class it
+     * names, under that name. Null for any other schema, and for a plain reference elsewhere.
+     *
+     * @param array<mixed> $schema
+     * @return array{string, array<mixed>}|null
+     */
+    private function schemaHeldThroughReference(array $schema, string $ownerClassName, bool $inherits): ?array
+    {
+        $ref = $schema['$ref'] ?? null;
+        if (!is_string($ref)) {
+            return null;
+        }
+        /** @var array<string, mixed> $schema */
+        $shared = $this->inheritance->referencedObjectSharedWithSiblings($schema, $ownerClassName);
+        if ($shared !== null) {
+            return [$this->sharedObjectReference($schema, $ownerClassName), $shared];
+        }
+        $className = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName));
+        $definition = $this->run->dtoSchemas[$className] ?? null;
+
+        return $inherits && is_array($definition) ? [$className, $definition] : null;
+    }
+
+    /**
+     * The type of a `type: array` property, read off its `items`.
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveArrayPropertyType(array $propertySchema, string $ownerClassName, string $propertyName, bool $nullable): array
+    {
+        $items = $propertySchema['items'] ?? null;
+
+        // `items` beside `prefixItems` judges only the positions past the tuple: typed by it, the
+        // list made `[-75, "a"]` of `prefixItems: [{type: integer}], items: {type: string}` a list
+        // of strings, and position 0 was refused. The members are told apart by the validator.
+        if (!is_array($items) || $this->details->hasPrefixItems($propertySchema)) {
+            return ['array', $nullable];
+        }
+
+        $itemNullable = $this->itemsAdmitNull($items);
+        $itemPrefix = $itemNullable ? '?' : '';
+
+        if (array_key_exists('$ref', $items) && is_string($items['$ref'])) {
+            return $this->resolveRefItemsType(
+                ref: $items['$ref'],
+                itemPrefix: $itemPrefix,
+                itemNullable: $itemNullable,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
+            );
+        }
+
+        if (array_key_exists('enum', $items) && is_array($items['enum']) && $items['enum'] !== []) {
+            $enumItemsType = $this->resolveEnumItemsType(
+                items: $items,
+                itemPrefix: $itemPrefix,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
+            );
+            if ($enumItemsType !== null) {
+                return $enumItemsType;
+            }
+        }
+
+        $itemsType = $this->shapes->soleTypeBesidesNull($items['type'] ?? null);
+
+        // An object ITEM behind a composition — `items: {allOf: [{type: object, …}]}`, `{anyOf:
+        // [{type: object, …}, {type: null}]}` — is an object with its own class, as the same schema
+        // as a property or a map value is. Left to the type mapping below it became `mixed` and
+        // stayed the decoded array: an empty item `{}` was written back as `[]`.
+        $composedItemClass = $itemsType === null
+            ? $this->composedObjectItemClass($items, $ownerClassName, $propertyName)
+            : null;
+        if ($composedItemClass !== null) {
+            [$itemClassName, $itemClassNullable] = $composedItemClass;
+
+            return ['array<' . $this->details->composePhpTypeHint($itemClassName, $itemNullable || $itemClassNullable) . '>', $nullable];
+        }
+
+        // A temporal ITEM behind a composition — `items: {allOf: [{format: date}]}`, `{oneOf:
+        // [{format: date}]}`, `{anyOf: [{format: date}, {type: null}]}` — is a date, as the plain
+        // `items: {format: date}` is and as the same schema is as a property or a map value. Left
+        // to the mapping below the list stayed one of wire strings while every other spelling
+        // held DateTimeImmutable objects.
+        if ($itemsType === null && $this->details->unionBranchTemporalFormats(branch: $items, depth: 0) !== []) {
+            $temporalItemsType = $this->composedTemporalItemsType(
+                items: $items,
+                itemNullable: $itemNullable,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
+            );
+            if ($temporalItemsType !== null) {
+                return $temporalItemsType;
+            }
+        }
+
+        // A list of lists. Left to the scalar mapping below it landed on `default => 'mixed'`, so
+        // `array<array<int>>` was declared `array<mixed>` — and `mixed` is the one item type
+        // `DtoNormalizer::validate()` skips, which is why a matrix with a scalar where a row
+        // belonged passed in silence.
+        if ($itemsType === 'array') {
+            return [
+                'array<' . $itemPrefix . $this->details->resolveNestedContainerDocType(
+                    schema: $items,
+                    currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+                ) . '>',
+                $nullable,
+            ];
+        }
+
+        if ($itemsType === 'object') {
+            return $this->resolveObjectItemsType(
+                items: $items,
+                itemPrefix: $itemPrefix,
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
+            );
+        }
+
+        if ($itemsType === 'string') {
+            $itemsFormatType = $this->details->mapStringFormatType($items['format'] ?? null);
+            if ($itemsFormatType !== null) {
+                return ['array<' . $itemPrefix . $itemsFormatType . '>', $nullable];
+            }
+        }
+
+        if (is_string($itemsType)) {
+            return ['array<' . $this->details->composePhpTypeHint(self::phpScalarType($itemsType), $itemNullable) . '>', $nullable];
+        }
+
+        return ['array', $nullable];
+    }
+
+    /**
+     * An item that names a nullable array alias admits null like the alias does.
+     * So does an inline `allOf` item each of whose members admits null (5.3.4).
+     *
+     * @param array<string, mixed> $items
+     */
+    private function itemsAdmitNull(array $items): bool
+    {
+        return $this->schemaClassifier->declaresNull($items) || $this->registry->arrayAliasAllowsNull(
+            ref: is_string($items['$ref'] ?? null) ? $items['$ref'] : null,
+        ) || (
+            is_array($items['allOf'] ?? null)
+            && !array_key_exists('$ref', $items)
+            && $this->schemaClassifier->componentAdmitsNull($items)
+        );
+    }
+
+    /**
+     * The type of a list whose `items` is a `$ref`.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveRefItemsType(
+        string $ref,
+        string $itemPrefix,
+        bool $itemNullable,
+        string $ownerClassName,
+        string $propertyName,
+        bool $nullable,
+    ): array {
+        $binaryItemType = $this->details->resolveBinaryRefType($ref, $this->shapes->getSchemaSourceFile($ownerClassName));
+        if ($binaryItemType !== null) {
+            return ['array<' . $itemPrefix . $binaryItemType . '>', $nullable];
+        }
+
+        $temporalItemType = $this->details->resolveTemporalRefType($ref, $this->shapes->getSchemaSourceFile($ownerClassName));
+        if ($temporalItemType !== null) {
+            return ['array<' . $itemPrefix . $temporalItemType . '>', $nullable];
+        }
+
+        // A component whose top level is a CONTAINER is a type alias, not an object — the
+        // same thing the property level says two hundred lines up, and it has to be said
+        // here too. Naming the class instead produced code that could not run: a `$ref` to
+        // a `type: array` component wrote `array<StrList>` and no `StrList.php`, so a VALID
+        // payload died with `unknown type "…\StrList"`; a `$ref` to a map component wrote
+        // `array<IntMap>` and an EMPTY class, so `{"f":[{"a":7}]}` came back as `{"f":[{}]}`
+        // — the keys silently gone.
+        $aliasItemType = $this->resolveArrayAliasRefType(
+            ref: $ref,
+            ownerClassName: $ownerClassName,
+            propertyName: $propertyName . 'Item',
+            inAContainer: true,
+        );
+        if ($aliasItemType !== null) {
+            return ['array<' . $itemPrefix . $aliasItemType . '>', $nullable];
+        }
+
+        $memberUnion = $this->unions->memberUnionOfRef($ref);
+        if ($memberUnion !== null) {
+            return ['array<' . $this->details->composePhpTypeHint($memberUnion, $itemNullable) . '>', $nullable];
+        }
+
+        return [
+            'array<' . $itemPrefix . $this->registry->schemaRefToClassName(
+                ref: $ref,
+                currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            ) . '>',
+            $nullable,
+        ];
+    }
+
+    /**
+     * The type of a list whose `items` carries an `enum`: a backed enum of its own, or `bool` for a
+     * boolean one. Null for any other, which is typed by what follows.
+     *
+     * @param array<string, mixed> $items
+     * @return array{0: string, 1: bool}|null
+     */
+    private function resolveEnumItemsType(
+        array $items,
+        string $itemPrefix,
+        string $ownerClassName,
+        string $propertyName,
+        bool $nullable,
+    ): ?array {
+        if ($this->enums->canGenerateBackedEnumFromSchema($items)) {
+            $enumName = $ownerClassName . SchemaNames::normalizeClassName($propertyName) . 'Item';
+            $enumType = $this->enums->resolveEnumBackingType($items);
+            /** @var array<int, string|int> $values */
+            $values = $this->enums->enumClassSpelling($items)['enum'];
+            $enumName = $this->enums->registerSynthesizedEnum(
+                enumName: $enumName,
+                type: $enumType,
+                values: $values,
+                sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+                varnames: EnumRegistry::extractEnumVarnames($items, $values),
+                descriptions: EnumRegistry::extractEnumDescriptions($items, $values),
+            );
+            $this->shapes->recordSynthesizedOrigin($enumName, $ownerClassName, $propertyName, arrayItem: true);
+            return ['array<' . $itemPrefix . $enumName . '>', $nullable];
+        }
+
+        $itemEnumType = $items['type'] ?? null;
+        if ($itemEnumType === 'boolean') {
+            return ['array<' . $itemPrefix . 'bool>', $nullable];
+        }
+
+        return null;
+    }
+
+    /**
+     * The type of a list whose item is a date behind a composition, or null when the item resolves
+     * to something else or Symfony would refuse its null.
+     *
+     * @param array<string, mixed> $items
+     * @return array{0: string, 1: bool}|null
+     */
+    private function composedTemporalItemsType(
+        array $items,
+        bool $itemNullable,
+        string $ownerClassName,
+        string $propertyName,
+        bool $nullable,
+    ): ?array {
+        [$composedItemType, $composedItemNullable] = $this->resolvePropertyType(
+            propertySchema: $items,
+            ownerClassName: $ownerClassName,
+            propertyName: $propertyName . 'Item',
+        );
+        // Not in Symfony mode when the item admits null: its `ArrayDenormalizer` hands a null
+        // element to `DateTimeNormalizer`, which refuses it — the boundary the plain
+        // `items: {type: [string, null], format: date}` hits (README.support-matrix). Held as
+        // the strings it arrives as, the null the document allows stays accepted.
+        $symfonyRefusesNullItem = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY
+            && ($itemNullable || $composedItemNullable);
+        if ($composedItemType === 'DateTimeImmutable' && !$symfonyRefusesNullItem) {
+            return ['array<' . $this->details->composePhpTypeHint('DateTimeImmutable', $itemNullable || $composedItemNullable) . '>', $nullable];
+        }
+
+        return null;
+    }
+
+    /**
+     * The type of a list of `type: object` items: a list of maps, or of a class of its own.
+     *
+     * @param array<string, mixed> $items
+     * @return array{0: string, 1: bool}
+     */
+    private function resolveObjectItemsType(
+        array $items,
+        string $itemPrefix,
+        string $ownerClassName,
+        string $propertyName,
+        bool $nullable,
+    ): array {
+        // Free-form / pattern-keyed item objects have no fixed properties: synthesizing a
+        // DTO for them would yield a class with an empty constructor and the payload data
+        // would be dropped at deserialization. Keep them as maps instead.
+        // So is an item union none of whose branches is an object of its own — `{type: object, anyOf: [{oneOf:
+        // [{else: true}, {type: number}]}]}`: the interface it became had no member to build (5.3.4).
+        if (
+            $this->shapes->isPatternPropertiesOnlyObjectSchema($items)
+            || $this->shapes->isMapLikeObjectSchema($items)
+            || ($this->shapes->rendersAsUnion($items) && !array_key_exists('discriminator', $items) && !array_key_exists('properties', $items) && !$this->aBranchIsAnObjectOfItsOwn([...(is_array($items['oneOf'] ?? null) ? $items['oneOf'] : []), ...(is_array($items['anyOf'] ?? null) ? $items['anyOf'] : [])]))
+            // …or one of whose branches takes an object and names no class (`{properties: {}}`, `{if: …, then:
+            // …}`): an item only that branch takes has no class to be built as — laravel threw "a union with
+            // no discriminator" for `{}` (5.3.4).
+            || ($this->shapes->rendersAsUnion($items) && !array_key_exists('discriminator', $items) && !array_key_exists('properties', $items) && $this->aBranchIsAClasslessObject([...(is_array($items['oneOf'] ?? null) ? $items['oneOf'] : []), ...(is_array($items['anyOf'] ?? null) ? $items['anyOf'] : [])]))
+        ) {
+            return [
+                'array<' . $itemPrefix . $this->details->resolveNestedContainerDocType(
+                    schema: $items,
+                    currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+                ) . '>',
+                $nullable,
+            ];
+        }
+
+        $nestedClassName = $ownerClassName . SchemaNames::normalizeClassName($propertyName) . 'Item';
+        $nestedClassName = $this->registry->registerSynthesizedSchema(
+            className: $nestedClassName,
+            schemaDefinition: $items,
+            sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+        );
+        $this->shapes->recordSynthesizedOrigin($nestedClassName, $ownerClassName, $propertyName, arrayItem: true);
+        $this->run->placeBelow($nestedClassName, $ownerClassName);
+
+        return ['array<' . $itemPrefix . $nestedClassName . '>', $nullable];
+    }
+
+    /**
+     * The PHP type of a scalar schema `type`; `mixed` for any other.
+     */
+    private static function phpScalarType(string $schemaType): string
+    {
+        return match ($schemaType) {
+            'integer' => 'int',
+            'number' => 'float',
+            'string' => 'string',
+            'boolean' => 'bool',
+            default => 'mixed',
+        };
     }
 
     /**
@@ -1128,7 +1572,9 @@ final class TypeResolver
         $itemPropertyName = $propertyName . 'Item';
         [$itemType, $itemNullable] = $this->resolvePropertyType($items, $ownerClassName, $itemPropertyName);
         if ($itemType !== $ownerClassName . SchemaNames::normalizeClassName($itemPropertyName)) {
-            return null;
+            // A reference that reaches itself is the class built for it further up, under the name it has there
+            // (`sharedObjectClass()`).
+            return in_array($itemType, $this->sharedObjectClasses, true) ? [$itemType, $itemNullable] : null;
         }
         $this->shapes->recordSynthesizedOrigin($itemType, $ownerClassName, $propertyName, arrayItem: true);
 

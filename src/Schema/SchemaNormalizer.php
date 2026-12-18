@@ -1568,9 +1568,13 @@ final class SchemaNormalizer
 
     /**
      * Rule 8 at a use site: `{allOf: [{$ref: X}], S}` with X a list or a map and S more than annotations (a
-     * container bound, a `type`, a 3.1 `nullable`) is `{$ref: X, S}` — the spelling the bare reference with
-     * keywords beside it already has. An object X keeps its wrapper: beside a class the generator reads
-     * the two spellings apart. Annotations alone are rule 4's (`bareReference()`).
+     * container bound, a `type`, a 3.1 `nullable`, and since 5.3.12 any keyword: an `unevaluatedItems`, a
+     * `contains`, a `not`, an `if`) is `{$ref: X, S}` — the spelling the bare reference with keywords beside
+     * it already has, and the same schema: a `$ref` applies in place, so what stands beside it sees what X
+     * evaluates exactly as it does beside the `allOf`. Left wrapped beside a keyword outside the bounds, the
+     * value was typed by X's name, a class nothing writes for a list and one that checks nothing of a map.
+     * An object X keeps its wrapper: beside a class the generator reads the two spellings apart.
+     * Annotations alone are rule 4's (`bareReference()`).
      *
      * @param array<array-key, mixed> $schema
      * @return array<array-key, mixed>|null
@@ -1583,17 +1587,18 @@ final class SchemaNormalizer
             return null;
         }
 
-        return $this->valueReferenceBared(reference: $reference, siblings: $siblings);
+        return $this->valueReferenceBared(reference: $reference, siblings: $siblings, anyKeywordBesideAContainer: true);
     }
 
     /**
      * See `valueComponentTop()`: the wrapped reference bare, or null when X is no value or S says more.
+     * At a use site (`boundContainerReferenceBared()`) S beside a list or a map may say anything.
      *
      * @param array{'$ref': string} $reference
      * @param array<array-key, mixed> $siblings
      * @return array<array-key, mixed>|null
      */
-    private function valueReferenceBared(array $reference, array $siblings): ?array
+    private function valueReferenceBared(array $reference, array $siblings, bool $anyKeywordBesideAContainer = false): ?array
     {
         $kind = $this->valueKind(ref: $reference['$ref'], hops: 0);
         if ($kind === null) {
@@ -1603,7 +1608,10 @@ final class SchemaNormalizer
             if ($this->annotates($keyword) || $keyword === 'nullable') {
                 continue;
             }
-            if ($kind === self::KIND_SCALAR || !in_array($keyword, self::CONTAINER_TOP_KEYWORDS, true)) {
+            if ($kind === self::KIND_SCALAR) {
+                return null;
+            }
+            if (!$anyKeywordBesideAContainer && !in_array($keyword, self::CONTAINER_TOP_KEYWORDS, true)) {
                 return null;
             }
         }

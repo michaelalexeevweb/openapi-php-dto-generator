@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
+use Closure;
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
 use OpenapiPhpDtoGenerator\Command\Emit\InterpreterConstraintFilter;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
@@ -40,6 +41,39 @@ use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
  *
  * @phpstan-import-type SchemaProperty from GenerateDtoCommand
  * @phpstan-import-type SchemaMetadata from GenerateDtoCommand
+ * @phpstan-type SymfonyParam array{
+ *     declaredType: string,
+ *     docType: ?string,
+ *     name: string,
+ *     required: bool,
+ *     serializedName: ?string,
+ *     default: string,
+ *     attributes: array<int, string>,
+ *     docDescription: ?string,
+ *     getter: string,
+ *     setter: string,
+ *     providedFlag: string,
+ *     providedGetter: string,
+ *     presenceFallback: string,
+ *     contextAttribute: ?string,
+ *     factoryType: string,
+ *     factoryDefault: string,
+ *     factoryDocType: ?string,
+ *     temporalFormatter: ?string,
+ *     wireShape: ?string,
+ *     inputType: string,
+ *     nullRefusedByCallback: bool,
+ *     constructorType: string,
+ *     constructorDocType: ?string,
+ *     queryReader: ?string,
+ *     queryList: bool,
+ *     queryBoolText: bool,
+ *     enumReader: ?string,
+ *     inputDocType: ?string,
+ *     assignedValue: string,
+ *     constructorValue: string,
+ *     temporalDefault: ?string,
+ * }
  *
  * @internal
  */
@@ -113,6 +147,14 @@ final class SymfonyEmitter implements ModeEmitter
     {
         if (is_array($definition) && $this->shapes->rendersAsUnion($definition)) {
             return $this->decisions->symfonyUnionComponentBranch(ref: $ref, interface: $qualifiedBranchClass);
+        }
+        // A list, a map or a value alias is no class. Where it holds itself it is written out in place until it
+        // recurs, and the reference left there was "is that class" of a class nothing writes: a list of lists
+        // of itself refused every list three levels down. Its fold judges it, as a class's does (5.3.12).
+        if ($this->nested->refReachesItself($ref) && $this->nested->inlineArrayAliasForConstraints(['$ref' => $ref]) !== ['$ref' => $ref]) {
+            $fold = $this->constraints->recursiveFoldMarker($this->constraints->constraintRefClassName($ref) ?? '');
+
+            return $fold === [] ? null : $fold;
         }
 
         return null;
@@ -386,6 +428,97 @@ final class SymfonyEmitter implements ModeEmitter
         $heldDecoded = $this->decisions->symfonyUndiscriminatedUnionsHeldDecoded($className, $properties);
         $properties = $this->decisions->symfonyWithUndiscriminatedUnionsHeldDecoded($properties);
 
+        $useStatements = $this->symfonyDtoImports(namespace: $namespace, className: $className, properties: $properties, unionTypes: $unionTypes);
+        ['params' => $params, 'needsGroups' => $needsGroups, 'coveredByAttributes' => $coveredByAttributes] = $this->symfonyDtoParams(
+            namespace: $namespace,
+            className: $className,
+            properties: $properties,
+        );
+        ['constraints' => $validationConstraints, 'queryBoolTextNames' => $queryBoolTextNames] = $this->symfonyDtoValidationConstraints(
+            className: $className,
+            properties: $properties,
+            params: $params,
+            coveredByAttributes: $coveredByAttributes,
+            heldDecoded: $heldDecoded,
+            heldAsArray: $heldAsArray,
+        );
+
+        $receivedUndeclared = $this->symfonyReceivedUndeclaredSetters(className: $className, params: $params);
+        $receivedUndeclaredKeysProperty = $receivedUndeclared['property'] ?? null;
+        $unreadQueryValuesProperty = $queryBoolTextNames === []
+            ? null
+            : $this->symfonyUnreadQueryValuesProperty(params: $params, receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty);
+        $payloadExtras = array_values(array_filter([$receivedUndeclaredKeysProperty, $unreadQueryValuesProperty], static fn(?string $extra): bool => $extra !== null));
+        ['consts' => $validationConsts, 'methods' => $validationMethods, 'payloadConstant' => $payloadConstant] = $this->symfonyDtoValidationMembers(
+            properties: $properties,
+            params: $params,
+            validationConstraints: $validationConstraints,
+            payloadExtras: $payloadExtras,
+        );
+
+        if ($this->symfonyDtoUsesAssert($validationMethods, $params)) {
+            $useStatements[] = 'Symfony\Component\Validator\Constraints as Assert';
+        }
+        // The serializer's attributes, the callback's context and the formatters' `DateTimeInterface` are
+        // written out in full; the rendered file imports each one under its short name only where no
+        // class of the document owns that name. A schema named `Context` or `Ignore` was a file that
+        // never loaded, and in a sibling the import silently retargeted a property's type.
+        ['wireShapes' => $wireShapes, 'writesWireShapes' => $writesWireShapes] = $this->symfonyDtoWireUsage($params);
+        $implementedInterfaces = [];
+        foreach ($this->symfonyDtoUnionInterfaces($className, $extends) as $unionInterface) {
+            $this->emission->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
+            $implementedInterfaces[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
+        }
+
+        $useStatements = array_values(array_unique($useStatements));
+        sort($useStatements);
+
+        return $this->emission->renderPhpTemplate(templateName: 'dto.symfony.php.twig', context: [
+            'namespace' => $namespace,
+            'imports' => $useStatements,
+            'className' => $className,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'implementedInterfaces' => $implementedInterfaces,
+            'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
+            'unionMembers' => null,
+            'interfaceExtends' => [],
+            'discriminatorMap' => null,
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+            'extends' => null,
+            'params' => $params,
+            'wireShapes' => $wireShapes,
+            'writesWireShapes' => $writesWireShapes,
+            'payloadConstBlock' => $payloadConstant,
+            'factoryLocal' => $this->symfonyFactoryLocalName($params),
+            'interpreterTraitUse' => $this->interpreter->generatedTraitUses(
+                interpreterConstants: $validationConsts,
+                // The loop behind the payload view lives in the wire-format trait, with the formatters and readers.
+                usesWireFormat: $writesWireShapes || $payloadConstant !== '',
+            ),
+            'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
+                ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
+                : '',
+            'validationConstsBlock' => $validationConsts,
+            'validationMethodsBlock' => $validationMethods,
+            'serializationGroups' => $needsGroups,
+            'receivedUndeclared' => $receivedUndeclared,
+            'unreadQueryValues' => $unreadQueryValuesProperty,
+            'queryBoolTextNames' => $queryBoolTextNames,
+        ]);
+    }
+
+    /**
+     * The imports a DTO's property types need: the date and upload classes and the generated classes they name.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param array<int, string> $unionTypes
+     * @return array<int, string>
+     */
+    private function symfonyDtoImports(string $namespace, string $className, array $properties, array $unionTypes): array
+    {
         $useStatements = [];
         if ($this->emission->needsDateTimeImmutableImport($properties)) {
             $useStatements[] = 'DateTimeImmutable';
@@ -397,6 +530,18 @@ final class SymfonyEmitter implements ModeEmitter
             $useStatements[] = $import;
         }
 
+        return $useStatements;
+    }
+
+    /**
+     * A DTO's constructor parameters, with what the class reads of them as a whole: whether an attribute
+     * names a serialization group, and the keywords each property's attributes already check.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array{params: list<SymfonyParam>, needsGroups: bool, coveredByAttributes: array<string, array<int, string>>}
+     */
+    private function symfonyDtoParams(string $namespace, string $className, array $properties): array
+    {
         $params = [];
         $needsGroups = false;
         $coveredByAttributes = [];
@@ -414,63 +559,38 @@ final class SymfonyEmitter implements ModeEmitter
             }
             $params[] = $param;
         }
-        $schemaDefinition = $this->run->dtoSchemas[$className] ?? [];
-        $forceRootCallbackBounds = [];
-        $schemaProperties = is_array($schemaDefinition['properties'] ?? null) ? $schemaDefinition['properties'] : [];
-        foreach ($properties as $property) {
-            // A union with a member another document writes is held as the decoded array, and its
-            // members are written out in place (`symfonyContainerUnionReferenceInlined()`): an `anyOf` of
-            // them has no `AtLeastOneOf` spelling, so left to the attribute it was checked by nothing —
-            // `{"kind": "Azure"}` passed a member that requires `newt`.
-            $propertySchema = $schemaProperties[$property['openApiName']] ?? null;
-            if (
-                $this->decisions->shouldForceRootCallbackForProperty($property)
-                || (is_array($propertySchema) && $this->decisions->symfonyUnionHasMemberWrittenElsewhere($propertySchema))
-            ) {
-                $forceRootCallbackBounds[$property['openApiName']] = true;
-            }
-        }
 
-        $extractedClassConstraints = $this->decisions->symfonyExtractedClassConstraints(
+        return ['params' => $params, 'needsGroups' => $needsGroups, 'coveredByAttributes' => $coveredByAttributes];
+    }
+
+    /**
+     * What the class's callback checks, once the attributes, the PHP types and the constructor have taken
+     * their part — empty where nothing is left — and the query booleans kept as text, PHP name => OpenAPI name.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param array<int, SymfonyParam> $params
+     * @param array<string, array<int, string>> $coveredByAttributes keywords by OpenAPI property name
+     * @param array<string, true> $heldDecoded
+     * @param array<string, true> $heldAsArray
+     * @return array{constraints: array<mixed>, queryBoolTextNames: array<string, string>}
+     */
+    private function symfonyDtoValidationConstraints(
+        string $className,
+        array $properties,
+        array $params,
+        array $coveredByAttributes,
+        array $heldDecoded,
+        array $heldAsArray,
+    ): array {
+        $schemaDefinition = $this->run->dtoSchemas[$className] ?? [];
+        $validationConstraints = $this->symfonyClassConstraints(
             className: $className,
             schemaDefinition: $schemaDefinition,
-            mixedProperties: $this->parts->mixedPropertyNames($properties),
-        );
-        $rawHeld = $this->decisions->symfonyRawHeldClassSchemas(className: $className, schemaDefinition: $schemaDefinition);
-        // Attached before the filter as well as after it: a closing keyword beside a class branch is kept only
-        // where the branch can judge the decoded array (`appliesAClassBranch()`), and the filter decides that.
-        $extractedClassConstraints = $this->rawBranches->attached(constraints: $extractedClassConstraints, reach: RawReach::OwnView, rawHeld: $rawHeld);
-        $validationConstraints = $this->constraintFilter->filterInterpreterConstraints(
-            constraints: $extractedClassConstraints,
-            allowScalarKeywords: false,
-            // Nothing is built below a union held as the decoded value: the callback judges all of it.
-            forceScalarOnProperties: $forceRootCallbackBounds + $heldDecoded,
-            unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $heldDecoded + $heldAsArray,
-            aroundNestedDtoProperties: $this->constraintFilter->propertiesBesideTheirReferencedClass(
-                classSchema: $this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $schemaDefinition, className: $className),
-                properties: $properties,
-                className: $className,
-            ),
-        );
-        $validationConstraints = $this->symfonyWithClassLevelAnyOf(
-            filtered: $validationConstraints,
-            className: $className,
-            extracted: $extractedClassConstraints,
-        );
-        $validationConstraints = $this->symfonyWithAllOfParentObjectKeywords(
-            filtered: $this->symfonyWithoutUncountableMinProperties($validationConstraints),
-            className: $className,
-        );
-
-        // Sealed once every step that adds or puts back a branch is done: those came back bare, and a class merged
-        // from `allOf: [{oneOf: [$ref Pebble]}, …]` refused every payload (5.3.9).
-        $validationConstraints = $this->rawBranches->attached(
-            constraints: $this->parts->withUnevaluatedPropertiesEvaluated(
-                constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
-                className: $className,
-            ),
-            reach: RawReach::OwnView,
-            rawHeld: $rawHeld,
+            properties: $properties,
+            params: $params,
+            forceRootCallbackBounds: $this->symfonyForcedRootCallbackBounds(schemaDefinition: $schemaDefinition, properties: $properties),
+            heldDecoded: $heldDecoded,
+            heldAsArray: $heldAsArray,
         );
         // The null an optional object setter now admits — see `resolveSymfonyParam()` — is refused
         // here, at the field's path: `type: object` passes the nested DTO and nothing else.
@@ -512,12 +632,149 @@ final class SymfonyEmitter implements ModeEmitter
             $validationConstraints = [];
         }
 
-        $receivedUndeclared = $this->symfonyReceivedUndeclaredSetters(className: $className, params: $params);
-        $receivedUndeclaredKeysProperty = $receivedUndeclared['property'] ?? null;
-        $unreadQueryValuesProperty = $queryBoolTextNames === []
-            ? null
-            : $this->symfonyUnreadQueryValuesProperty(params: $params, receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty);
-        $payloadExtras = array_values(array_filter([$receivedUndeclaredKeysProperty, $unreadQueryValuesProperty], static fn(?string $extra): bool => $extra !== null));
+        return ['constraints' => $validationConstraints, 'queryBoolTextNames' => $queryBoolTextNames];
+    }
+
+    /**
+     * The properties whose bounds the class's callback checks whatever an attribute could say, by OpenAPI name.
+     *
+     * @param array<mixed> $schemaDefinition
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, true>
+     */
+    private function symfonyForcedRootCallbackBounds(array $schemaDefinition, array $properties): array
+    {
+        $forceRootCallbackBounds = [];
+        $schemaProperties = is_array($schemaDefinition['properties'] ?? null) ? $schemaDefinition['properties'] : [];
+        foreach ($properties as $property) {
+            // A union with a member another document writes is held as the decoded array, and its
+            // members are written out in place (`symfonyContainerUnionReferenceInlined()`): an `anyOf` of
+            // them has no `AtLeastOneOf` spelling, so left to the attribute it was checked by nothing —
+            // `{"kind": "Azure"}` passed a member that requires `newt`.
+            $propertySchema = $schemaProperties[$property['openApiName']] ?? null;
+            if (
+                $this->decisions->shouldForceRootCallbackForProperty($property)
+                || (is_array($propertySchema) && $this->decisions->symfonyUnionHasMemberWrittenElsewhere($propertySchema))
+            ) {
+                $forceRootCallbackBounds[$property['openApiName']] = true;
+            }
+        }
+
+        return $forceRootCallbackBounds;
+    }
+
+    /**
+     * The class schema's constraints as the interpreter takes them: extracted, filtered down to what the
+     * callback judges, with the class-level branches put back and every raw branch attached.
+     *
+     * @param array<mixed> $schemaDefinition
+     * @param array<int, SchemaProperty> $properties
+     * @param array<int, SymfonyParam> $params
+     * @param array<string, true> $forceRootCallbackBounds
+     * @param array<string, true> $heldDecoded
+     * @param array<string, true> $heldAsArray
+     * @return array<string, mixed>
+     */
+    private function symfonyClassConstraints(
+        string $className,
+        array $schemaDefinition,
+        array $properties,
+        array $params,
+        array $forceRootCallbackBounds,
+        array $heldDecoded,
+        array $heldAsArray,
+    ): array {
+        $extractedClassConstraints = $this->decisions->symfonyExtractedClassConstraints(
+            className: $className,
+            schemaDefinition: $schemaDefinition,
+            mixedProperties: $this->parts->mixedPropertyNames($properties),
+        );
+        // What each property holds is what its PHP type says, the type the class is written with.
+        $heldTypes = [];
+        foreach ($properties as $property) {
+            $heldTypes[$property['openApiName']] = HeldType::ofPhpType($property['type']);
+        }
+        $writtenOut = $this->symfonyClassesWrittenOut(className: $className, schemaDefinition: $schemaDefinition);
+        // Attached before the filter as well as after it: a closing keyword beside a class branch is kept only
+        // where the branch can judge the decoded array (`appliesAClassBranch()`), and the filter decides that.
+        $extractedClassConstraints = $this->rawBranches->ofClass(
+            constraints: $extractedClassConstraints,
+            heldTypes: $heldTypes,
+            writtenOut: $writtenOut,
+        );
+        $validationConstraints = $this->constraintFilter->filterInterpreterConstraints(
+            constraints: $extractedClassConstraints,
+            allowScalarKeywords: false,
+            // Nothing is built below a union held as the decoded value: the callback judges all of it.
+            forceScalarOnProperties: $forceRootCallbackBounds + $heldDecoded,
+            unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $heldDecoded + $heldAsArray,
+            aroundNestedDtoProperties: $this->constraintFilter->propertiesBesideTheirReferencedClass(
+                classSchema: $this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $schemaDefinition, className: $className),
+                properties: $properties,
+                className: $className,
+            ),
+        );
+        $validationConstraints = $this->symfonyWithClassLevelAnyOf(
+            filtered: $validationConstraints,
+            className: $className,
+            extracted: $extractedClassConstraints,
+        );
+        $validationConstraints = $this->symfonyWithAllOfParentObjectKeywords(
+            filtered: $this->symfonyWithoutUncountableMinProperties($validationConstraints),
+            className: $className,
+        );
+
+        // Sealed once every step that adds or puts back a branch is done: those came back bare, and a class merged
+        // from `allOf: [{oneOf: [$ref Pebble]}, …]` refused every payload (5.3.9).
+        return $this->rawBranches->ofClass(
+            constraints: $this->parts->withUnevaluatedPropertiesEvaluated(
+                constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
+                className: $className,
+            ),
+            heldTypes: $heldTypes,
+            writtenOut: $writtenOut,
+        );
+    }
+
+    /**
+     * The schema a class is judged by below a property of `$className` that holds the decoded value, by property
+     * and class: written out the first time a branch names it, once per class (`SymfonyRawBranches::ofClass()`).
+     *
+     * @param array<mixed> $schemaDefinition
+     * @return Closure(string, string): (array<string, mixed>|null)
+     */
+    private function symfonyClassesWrittenOut(string $className, array $schemaDefinition): Closure
+    {
+        $references = $this->decisions->symfonyPropertyReferences(className: $className, schemaDefinition: $schemaDefinition);
+        $writtenOut = [];
+
+        return function (string $property, string $class) use ($className, $references, &$writtenOut): ?array {
+            // As the document spells the reference: a class of another document is found through that path
+            // alone. A class the property's schema names nowhere is left to its fold, which needs no reference.
+            $ref = $references[$property][$class] ?? null;
+            if ($ref === null) {
+                return null;
+            }
+            if (!array_key_exists($ref, $writtenOut)) {
+                $writtenOut[$ref] = $this->decisions->symfonyClassWrittenOut(className: $className, ref: $ref);
+            }
+
+            return $writtenOut[$ref];
+        };
+    }
+
+    /**
+     * The validation members of a DTO: the interpreter's constants, the methods beside them, and the
+     * `OPENAPI_PAYLOAD` constant its payload view reads.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param array<int, SymfonyParam> $params
+     * @param array<mixed> $validationConstraints
+     * @param list<string> $payloadExtras
+     * @return array{consts: string, methods: string, payloadConstant: string}
+     */
+    private function symfonyDtoValidationMembers(array $properties, array $params, array $validationConstraints, array $payloadExtras): array
+    {
         // The entry Symfony calls, `validateOpenApiConstraints()`, is in the validation trait with the rest.
         $validationParts = [
             // A cycle below a raw container is re-entered through its fold, as in yii3 (5.3.8).
@@ -551,21 +808,35 @@ final class SymfonyEmitter implements ModeEmitter
             ? rtrim($validationParts['methods']) . "\n" . $cascade
             : $validationParts['methods'] . $cascade;
 
+        return ['consts' => $validationParts['consts'], 'methods' => $validationParts['methods'], 'payloadConstant' => $payloadConstant];
+    }
+
+    /**
+     * @param array<int, SymfonyParam> $params
+     */
+    private function symfonyDtoUsesAssert(string $validationMethods, array $params): bool
+    {
         // Only where an attribute uses it: since NotNull and the empty callback went, many classes
         // carry no constraint at all, and an unused import trips `no_unused_imports` in the consumer.
-        $usesAssert = str_contains($validationParts['methods'], 'Assert\\');
+        $usesAssert = str_contains($validationMethods, 'Assert\\');
         foreach ($params as $param) {
             foreach ($param['attributes'] as $attribute) {
                 $usesAssert = $usesAssert || str_contains($attribute, 'Assert\\');
             }
         }
-        if ($usesAssert) {
-            $useStatements[] = 'Symfony\Component\Validator\Constraints as Assert';
-        }
-        // The serializer's attributes, the callback's context and the formatters' `DateTimeInterface` are
-        // written out in full; the rendered file imports each one under its short name only where no
-        // class of the document owns that name. A schema named `Context` or `Ignore` was a file that
-        // never loaded, and in a sibling the import silently retargeted a property's type.
+
+        return $usesAssert;
+    }
+
+    /**
+     * What a DTO takes of the wire-format trait: the properties written in a wire shape, and whether any
+     * formatter, shape writer or query reader of the trait is called at all.
+     *
+     * @param array<int, SymfonyParam> $params
+     * @return array{wireShapes: array<int, SymfonyParam>, writesWireShapes: bool}
+     */
+    private function symfonyDtoWireUsage(array $params): array
+    {
         $queryReaders = [];
         $queryListReaders = [];
         foreach ($params as $param) {
@@ -589,11 +860,21 @@ final class SymfonyEmitter implements ModeEmitter
                 $wireShapes[] = $param;
             }
         }
-        // The formatters, the empty-object writer and the query readers live in the wire-format trait, and
-        // so does the loop behind the payload view.
-        $writesWireShapes = $temporalFormatters !== [] || $wireShapes !== [] || $queryReaders !== [] || $queryListReaders !== [];
-        $usesWireFormat = $writesWireShapes || $payloadConstant !== '';
-        $implementedInterfaces = [];
+
+        return [
+            'wireShapes' => $wireShapes,
+            // The formatters, the empty-object writer and the query readers live in the wire-format trait.
+            'writesWireShapes' => $temporalFormatters !== [] || $wireShapes !== [] || $queryReaders !== [] || $queryListReaders !== [],
+        ];
+    }
+
+    /**
+     * The union interfaces a DTO implements.
+     *
+     * @return array<int, string>
+     */
+    private function symfonyDtoUnionInterfaces(string $className, ?string $extends): array
+    {
         // A member two discriminated unions share has no one base to extend, so it implements each
         // interface whose own mapping names it (`symfonyDiscriminatedMembers()`).
         $unionInterfaces = $this->parts->implementedUnionInterfaces($className, $extends);
@@ -608,48 +889,8 @@ final class SymfonyEmitter implements ModeEmitter
                 $unionInterfaces[] = $baseClass;
             }
         }
-        foreach ($unionInterfaces as $unionInterface) {
-            $this->emission->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
-            $implementedInterfaces[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
-        }
 
-        $useStatements = array_values(array_unique($useStatements));
-        sort($useStatements);
-
-        return $this->emission->renderPhpTemplate(templateName: 'dto.symfony.php.twig', context: [
-            'namespace' => $namespace,
-            'imports' => $useStatements,
-            'className' => $className,
-            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
-            'implementedInterfaces' => $implementedInterfaces,
-            'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
-            'unionMembers' => null,
-            'interfaceExtends' => [],
-            'discriminatorMap' => null,
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
-            'extends' => null,
-            'params' => $params,
-            'wireShapes' => $wireShapes,
-            'writesWireShapes' => $writesWireShapes,
-            'payloadConstBlock' => $payloadConstant,
-            'factoryLocal' => $this->symfonyFactoryLocalName($params),
-            'interpreterTraitUse' => $this->interpreter->generatedTraitUses(
-                interpreterConstants: $validationParts['consts'],
-                usesWireFormat: $usesWireFormat,
-            ),
-            'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
-                ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
-                : '',
-            'validationConstsBlock' => $validationParts['consts'],
-            'validationMethodsBlock' => $validationParts['methods'],
-            'serializationGroups' => $needsGroups,
-            'receivedUndeclared' => $receivedUndeclared,
-            'unreadQueryValues' => $unreadQueryValuesProperty,
-            'queryBoolTextNames' => $queryBoolTextNames,
-        ]);
+        return $unionInterfaces;
     }
 
     private function resetSymfonyReachabilityCache(): void
@@ -832,10 +1073,7 @@ final class SymfonyEmitter implements ModeEmitter
     {
         // Its class branches judge the class's own payload view, an array: each points at its class's stored
         // schema for it, as the class's own branches do (`symfonyExtractedClassConstraints()`, 5.3.8).
-        $unions = $this->rawBranches->attached(
-            constraints: $this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted),
-            reach: RawReach::RawView,
-        );
+        $unions = $this->rawBranches->ofDecoded($this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted));
         $oneOf = $unions['oneOf'] ?? null;
         $schemaOneOf = $this->run->dtoSchemas[$className]['oneOf'] ?? null;
         if (is_array($oneOf) && is_array($schemaOneOf) && $this->unions->unionHasReferenceBranch($schemaOneOf)) {
@@ -1622,39 +1860,7 @@ PHP;
 
     /**
      * @param SchemaProperty $property
-     * @return array{
-     *     declaredType: string,
-     *     docType: ?string,
-     *     name: string,
-     *     required: bool,
-     *     serializedName: ?string,
-     *     default: string,
-     *     attributes: array<int, string>,
-     *     docDescription: ?string,
-     *     getter: string,
-     *     setter: string,
-     *     providedFlag: string,
-     *     providedGetter: string,
-     *     presenceFallback: string,
-     *     contextAttribute: ?string,
-     *     factoryType: string,
-     *     factoryDefault: string,
-     *     factoryDocType: ?string,
-     *     temporalFormatter: ?string,
-     *     wireShape: ?string,
-     *     inputType: string,
-     *     nullRefusedByCallback: bool,
-     *     constructorType: string,
-     *     constructorDocType: ?string,
-     *     queryReader: ?string,
-     *     queryList: bool,
-     *     queryBoolText: bool,
-     *     enumReader: ?string,
-     *     inputDocType: ?string,
-     *     assignedValue: string,
-     *     constructorValue: string,
-     *     temporalDefault: ?string,
-     * }
+     * @return SymfonyParam
      */
     private function resolveSymfonyParam(array $property, string $namespace, bool $underADateContext = false): array
     {
@@ -1790,16 +1996,43 @@ PHP;
                 defaultLiteral: $defaultLiteral,
                 temporalDefault: $temporalDefault,
             ),
-            // Symfony writes every property it can read; whether a null belongs in the output is set per
-            // property, since a parent's context reaches its children. Null on an optional property the
-            // schema does not let be null can only mean "never set", so it is dropped; a nullable one
-            // keeps its null even under a parent, or a global, that skips them.
-            // `create()` takes an optional property as nullable. Where the schema lets the property be
-            // null, the argument is written as passed — `null` included — and its default is the
-            // property's own, so leaving it out keeps the schema default. Anywhere else null means "not
-            // set": the setter refuses it, or (an untyped property) the schema never said null is a value
-            // — `{}`, `false` and `not: true` alike, where writing null for every argument left out made
-            // the DTO `create()` built invalid.
+            ...$this->symfonyParamFactoryArgument(
+                required: $required,
+                schemaNullable: $schemaNullable,
+                declaredType: $declaredType,
+                defaultLiteral: $defaultLiteral,
+                temporalDefault: $temporalDefault,
+            ),
+            'factoryDefault' => $factoryDefault,
+            'factoryDocType' => $factoryDocType,
+            'contextAttribute' => $this->symfonyParamContextAttribute(
+                property: $property,
+                underADateContext: $underADateContext,
+                nullIsAValue: $nullIsAValue,
+                declaredNullable: $declaredNullable,
+                wireShape: $wireShape,
+            ),
+        ];
+    }
+
+    /**
+     * How `create()` takes the property: an optional one as nullable. Where the schema lets the property
+     * be null, the argument is written as passed — `null` included — and its default is the property's
+     * own, so leaving it out keeps the schema default. Anywhere else null means "not set": the setter
+     * refuses it, or (an untyped property) the schema never said null is a value — `{}`, `false` and
+     * `not: true` alike, where writing null for every argument left out made the DTO `create()` built
+     * invalid.
+     *
+     * @return array{factoryType: string, factoryWritesNull: bool, factoryOptionalDefault: string}
+     */
+    private function symfonyParamFactoryArgument(
+        bool $required,
+        bool $schemaNullable,
+        string $declaredType,
+        string $defaultLiteral,
+        ?string $temporalDefault,
+    ): array {
+        return [
             'factoryType' => $required ? $declaredType : $this->details->composePhpTypeHint(ltrim($declaredType, '?'), true),
             'factoryWritesNull' => !$required && $schemaNullable,
             'factoryOptionalDefault' => match (true) {
@@ -1807,22 +2040,38 @@ PHP;
                 !$required && $schemaNullable && $defaultLiteral !== '' => $defaultLiteral,
                 default => ' = null',
             },
-            'factoryDefault' => $factoryDefault,
-            'factoryDocType' => $factoryDocType,
-            'contextAttribute' => $this->symfonyContextAttribute(
-                name: $property['name'],
-                skipNullValues: $nullIsAValue ? false : ($declaredNullable ? true : null),
-                temporalFormatter: $this->symfonyTemporalFormatter($property),
-                writesEmptyObjects: $wireShape !== null,
-                strictDate: $this->symfonyDateParsedStrictly($property),
-                freeDate: $underADateContext
-                    && !$this->symfonyDateParsedStrictly($property)
-                    && str_contains($property['type'], 'DateTimeImmutable'),
-                refuseExtraAttributes: $this->parts->unionClassBesideScalars($property['type']) !== null
-                    && $this->parts->unionHasArrayMember($property['type']),
-                holdsGeneratedObjects: $this->symfonyHoldsGeneratedObjects($property['type']),
-            ),
         ];
+    }
+
+    /**
+     * The property's `#[Context]`. Symfony writes every property it can read; whether a null belongs in
+     * the output is set per property, since a parent's context reaches its children. Null on an optional
+     * property the schema does not let be null can only mean "never set", so it is dropped; a nullable
+     * one keeps its null even under a parent, or a global, that skips them.
+     *
+     * @param SchemaProperty $property
+     * @param bool $nullIsAValue the schema lets the property be null, or it has no type
+     */
+    private function symfonyParamContextAttribute(
+        array $property,
+        bool $underADateContext,
+        bool $nullIsAValue,
+        bool $declaredNullable,
+        ?string $wireShape,
+    ): ?string {
+        return $this->symfonyContextAttribute(
+            name: $property['name'],
+            skipNullValues: $nullIsAValue ? false : ($declaredNullable ? true : null),
+            temporalFormatter: $this->symfonyTemporalFormatter($property),
+            writesEmptyObjects: $wireShape !== null,
+            strictDate: $this->symfonyDateParsedStrictly($property),
+            freeDate: $underADateContext
+                && !$this->symfonyDateParsedStrictly($property)
+                && str_contains($property['type'], 'DateTimeImmutable'),
+            refuseExtraAttributes: $this->parts->unionClassBesideScalars($property['type']) !== null
+                && $this->parts->unionHasArrayMember($property['type']),
+            holdsGeneratedObjects: $this->symfonyHoldsGeneratedObjects($property['type']),
+        );
     }
 
     /**

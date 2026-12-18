@@ -748,6 +748,7 @@ final class InheritanceModel
                     schemaDefinition: $variant,
                     sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
                 );
+                $this->run->placeBelow($nestedUnionName, $ownerClassName);
                 $result[] = $nestedUnionName;
                 continue;
             }
@@ -765,6 +766,7 @@ final class InheritanceModel
                 schemaDefinition: $variant,
                 sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
             );
+            $this->run->placeBelow($variantClassName, $ownerClassName);
             $result[] = $variantClassName;
         }
 

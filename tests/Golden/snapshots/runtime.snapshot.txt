@@ -21677,7 +21677,7 @@ final class TreeNode implements GeneratedDtoInterface, Stringable
     {
         $constraints = [];
         $constraints['label'] = ['type' => 'string', 'minLength' => 1];
-        $constraints['children'] = ['type' => 'object', 'additionalProperties' => ['oneOf' => [['type' => 'object', 'required' => ['label', 'children'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 1], 'children' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['type' => 'object', 'required' => ['label', 'children'], 'properties' => ['label' => ['type' => 'string', 'minLength' => 1], 'children' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['x-php-instanceof' => 'GoldenCorpus\TreeNode'], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]]]], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]]]], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]];
+        $constraints['children'] = ['type' => 'object', 'additionalProperties' => ['oneOf' => [['x-php-schema-of' => 'GoldenCorpus\TreeNode'], ['type' => 'object', 'additionalProperties' => ['type' => 'object', 'required' => ['id', 'name'], 'properties' => ['id' => ['type' => 'integer'], 'name' => ['type' => 'string']]]]]]];
 
         return $constraints;
     }

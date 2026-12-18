@@ -766,142 +766,78 @@ PHP;
         bool $readsDateTimeLeniently = false,
         bool $readsRawJsonShapes = false,
     ): array {
-        $canHoldEnum = $valueKinds['enum'];
-        $canHoldTemporal = $valueKinds['temporal'];
         // Skipping a nested DTO — it validates its own schema through its own callback — is a question
         // only a hydrated payload can raise. Over a raw decoded payload every value is an array or a
         // scalar, so the helper would be emitted to answer `false` at four call sites.
         $needsGeneratedDtoSkip = $payloadIsHydratedObject;
-        // What the nested DTO cannot see is the union AROUND it: a member class checks its own object
-        // keywords, never the `oneOf` / `anyOf` it is one branch of — only the enclosing schema can count
-        // which branches the value matches. Skipped together with the rest, an overlapping `oneOf` whose
-        // matched member had an interpreter of its own accepted `{}` as matching once. A `not` or an
-        // `allOf` beside the properties is not around the class but part of it — the class checks it
-        // itself, and judging it here too reported every violation twice.
-        $needsNestedDtoApplicators = $judgesUnionsAroundNestedDtos && $needsGeneratedDtoSkip;
-        // A subschema written AROUND the built class — the keywords beside `allOf: [$ref Coral]` — is no
-        // part of the class's own check: the value is judged against it like any other, through its
-        // payload view. Skipped, `required`, `minProperties`, `not`, `if` and every union beside the
-        // reference went unchecked wherever the class carried an interpreter of its own.
-        $judgesAroundNestedDtos = $needsGeneratedDtoSkip;
-        // The guard at each of the four places a nested value is walked into, emitted only when such a
-        // value can be a DTO at all.
-        $skipNestedDto = static function (
-            string $accessor,
-            string $schemaAccessor,
-            string $pathExpression,
-            string $indent = '                ',
-            string $extraBeforeContinue = '',
-        ) use (
-            $needsGeneratedDtoSkip,
-            $needsNestedDtoApplicators,
-            $judgesAroundNestedDtos,
-        ): string {
-            if (!$needsGeneratedDtoSkip) {
-                return '';
-            }
-            $notAround = $judgesAroundNestedDtos
-                ? sprintf(
-                    " && !(is_array(%s) && array_key_exists('%s', %s))",
-                    $schemaAccessor,
-                    InterpreterConstraintFilter::AROUND_NESTED_DTO_MARKER,
-                    $schemaAccessor,
-                )
-                : '';
-            $applicators = $needsNestedDtoApplicators
-                ? sprintf(
-                    "%s    \$errors = [...\$errors, ...\$this->validateOpenApiApplicatorsAroundDto(%s, %s, %s, \$depth + 1)];\n",
-                    $indent,
-                    $accessor,
-                    $schemaAccessor,
-                    $pathExpression,
-                )
-                : '';
+        // symfony and yii3 judge the values PHP built, where the JSON `[1]` and `{"0": 1}` are one array: read
+        // only as a map, a list failed `not: {type: object}`, an `if` or a `oneOf` that runtime, reading the body
+        // as sent, passes. A value is refused only when it fails read both ways — a non-empty list as a map
+        // first, as it always was, then as the JSON array it most likely was (README.support-matrix).
+        $readsListsBothWays = !$readsRawJsonShapes
+            && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true);
+        $options = new InterpreterWalkOptions(
+            payloadIsHydratedObject: $payloadIsHydratedObject,
+            resolvesRecursiveRefs: $resolvesRecursiveRefs,
+            readsDateTimeLeniently: $readsDateTimeLeniently,
+            readsRawJsonShapes: $readsRawJsonShapes,
+            canHoldEnum: $valueKinds['enum'],
+            canHoldTemporal: $valueKinds['temporal'],
+            needsGeneratedDtoSkip: $needsGeneratedDtoSkip,
+            // What the nested DTO cannot see is the union AROUND it: a member class checks its own object
+            // keywords, never the `oneOf` / `anyOf` it is one branch of — only the enclosing schema can count
+            // which branches the value matches. Skipped together with the rest, an overlapping `oneOf` whose
+            // matched member had an interpreter of its own accepted `{}` as matching once. A `not` or an
+            // `allOf` beside the properties is not around the class but part of it — the class checks it
+            // itself, and judging it here too reported every violation twice.
+            needsNestedDtoApplicators: $judgesUnionsAroundNestedDtos && $needsGeneratedDtoSkip,
+            // A subschema written AROUND the built class — the keywords beside `allOf: [$ref Coral]` — is no
+            // part of the class's own check: the value is judged against it like any other, through its
+            // payload view. Skipped, `required`, `minProperties`, `not`, `if` and every union beside the
+            // reference went unchecked wherever the class carried an interpreter of its own.
+            judgesAroundNestedDtos: $needsGeneratedDtoSkip,
+            // The value a union nothing matched is described by: an enum case as the scalar it holds.
+            mismatchValue: $valueKinds['enum'] ? '$value instanceof \BackedEnum ? $value->value : $value' : '$value',
+            readsListsBothWays: $readsListsBothWays,
+            // laravel and laravel-data read `[]` both ways as well: the `{}` a PHP client sends, and the empty list —
+            // inside the list branch of a union, `not: {type: object}` refused the `[]` runtime passes (5.3.4).
+            readsTwice: $readsListsBothWays || $readsRawJsonShapes,
+        );
 
-            return sprintf(
-                "%sif (\$this->isGeneratedOpenApiDtoObject(%s)%s) {\n%s%s%s    continue;\n%s}\n",
-                $indent,
-                $accessor,
-                $notAround,
-                $applicators,
-                $extraBeforeContinue,
-                $indent,
-                $indent,
-            );
-        };
-
-        // The value a union nothing matched is described by: an enum case as the scalar it holds.
-        $mismatchValue = $canHoldEnum ? '$value instanceof \BackedEnum ? $value->value : $value' : '$value';
-
-        $sections = [];
         // The two families beside the walk, each its own trait (`interpreterFamilyTraitNames()`): the keyword
         // verdicts, and the formats with `content*`. The walk calls them; they call nothing of it.
-        $keywordSections = [];
-        $formatSections = [];
+        return [
+            'walk' => $this->joinedSections([
+                ...$this->wireJudgeMethods(),
+                ...$this->wireSchemaReadingMethods(),
+                ...$this->walkEntrySections($options),
+                ...$this->constAndEnumSections(),
+                ...$this->oneOfSections($options),
+                ...$this->typeSections(),
+                ...$this->scalarKeywordSections(),
+                ...$this->objectKeywordSections($options),
+                ...$this->arrayKeywordSections($options),
+                ...$this->applicatorSections($options),
+                ...$this->unevaluatedSections($options),
+                ...$this->typeMatcherMethods($options),
+                ...$this->valueViewMethods($options),
+                ...$this->nestedDtoAndPathMethods($options),
+                ...$this->annotationApplicatorMethods($options),
+            ]),
+            'keywords' => $this->joinedSections($this->keywordVerdictSections()),
+            'formats' => $this->joinedSections($this->formatSections($options)),
+        ];
+    }
 
-        // A self-referential schema is stored once and pointed at. Resolved here, at the single entry
-        // point of the walk, so every position that can hold one — a property, an item, a branch — gets
-        // it for free. The local keywords win over the stored ones: `nullable` is added at the marker.
-        $resolveRecursiveRef = $resolvesRecursiveRefs
-            ? <<<'PHP'
-
-        $recursiveRef = $schema['x-openapi-recurse'] ?? null;
-        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
-            /** @var array<string, mixed> $resolved */
-            $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
-            $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
-        }
-PHP
-            : '';
-        // A wire schema's reference to a generated class (`x-php-schema-of`, 5.0): that class's own wire
-        // schema, read off its constant, as one more `allOf` member — what the reference says joins what
-        // stands beside it, and an `unevaluated*` beside it sees what it evaluated. The two Laravel modes
-        // judge a body by it, and so does the wire validator of symfony and yii3.
-        if ($this->walkReadsWireSchemas()) {
-            $resolveRecursiveRef .= <<<'PHP'
-
-        // A payload read off a form or a query string holds every scalar as the string it was sent as, which
-        // Laravel's own rules read as the number or the boolean it spells: judged so where no raw JSON says
-        // otherwise (`openApiJudgeWire()` raises the flag).
-        if (property_exists(self::class, 'openApiScalarsFromStrings') && self::$openApiScalarsFromStrings) {
-            $value = self::openApiScalarFromString($value, $schema['type'] ?? null);
-        }
-        $wireClass = $schema['x-php-schema-of'] ?? null;
-        if (is_string($wireClass) && !defined(self::openApiClassName($wireClass) . '::OPENAPI_WIRE_SCHEMA')) {
-            // Named and not there: a class generated by another run, or a generator defect. Never a silent pass.
-            throw new \LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
-        }
-        $schema = self::openApiWithWireSchemaOf($schema);
-        // `[]` where the node asks for an object alone is the empty object a PHP client sends, for the node and
-        // for every applicator below it alike: read as a list by an `allOf` member that states no `type`, it
-        // passed that member's `minProperties` while the member beside it took it as the object (5.3.4).
-        if (
-            $value === []
-            && property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown
-            && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)
-            // The class member of a union beside a list member says `not: {type: array}`: `[]` is the list there.
-            && !in_array('array', (array)(is_array($schema['not'] ?? null) ? ($schema['not']['type'] ?? []) : []), true)
-            // Not in the second reading, where `[]` is the list it says (`validateOpenApiNode()`).
-            && !self::openApiListsAreArrays()
-        ) {
-            // One value is one JSON value, decided here, where the value meets the node, for every applicator below
-            // alike: the empty object where the node takes an object and no list, the list everywhere else — each
-            // deciding for itself, `type: array` beside `oneOf: [{type: object}]` passed `[]` as both (5.3.4). An
-            // empty value holds nothing deeper, so the second reading's flag says "list" for the subtree.
-            if (self::openApiPinsObjectAlone($schema) || (self::openApiAdmitsKind($schema, 'object') && !self::openApiAdmitsKind($schema, 'array'))) {
-                $value = new \stdClass();
-            } elseif (self::openApiListsAreArrays(true)) {
-                // Only where the class keeps the flag: without it nothing changes, and the node met itself again.
-                try {
-                    return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
-                } finally {
-                    self::openApiListsAreArrays(false);
-                }
-            }
-        }
-PHP;
-        }
-
+    /**
+     * The methods the two Laravel modes judge a body with: the readings of `[]` and of a map, and the
+     * wire judge with its rule.
+     *
+     * @return list<string>
+     */
+    private function wireJudgeMethods(): array
+    {
+        $sections = [];
         if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true)) {
             $sections[] = <<<'PHP'
     /**
@@ -1096,6 +1032,19 @@ PHP;
     }
 PHP;
         }
+
+        return $sections;
+    }
+
+    /**
+     * What a walk over wire schemas asks of one: which kinds it admits, the class a reference names,
+     * a string read as the scalar it stands for.
+     *
+     * @return list<string>
+     */
+    private function wireSchemaReadingMethods(): array
+    {
+        $sections = [];
         if ($this->walkReadsWireSchemas()) {
             $sections[] = <<<'PHP'
     /**
@@ -1256,6 +1205,19 @@ PHP;
 PHP;
         }
 
+        return $sections;
+    }
+
+    /**
+     * `validateOpenApiNode()` and the head of `validateOpenApiNodeUnchecked()`: the depth limit, the
+     * recursive reference, the fast path, and the values the keywords below read.
+     *
+     * @return list<string>
+     */
+    private function walkEntrySections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
+        $resolveRecursiveRef = $this->recursiveRefResolution($options);
         // A scalar against a schema that says nothing but its type — a map's or a list's items, most often —
         // is judged by its type alone: the whole walk asks every keyword in turn, and a map of seven integers
         // cost seven such walks (5.3.1). After the reading of a string as a scalar above, before anything else.
@@ -1273,16 +1235,7 @@ PHP;
         }
 PHP;
         $scalarTypeFastPath .= "\n";
-        // symfony and yii3 judge the values PHP built, where the JSON `[1]` and `{"0": 1}` are one array: read
-        // only as a map, a list failed `not: {type: object}`, an `if` or a `oneOf` that runtime, reading the body
-        // as sent, passes. A value is refused only when it fails read both ways — a non-empty list as a map
-        // first, as it always was, then as the JSON array it most likely was (README.support-matrix).
-        $readsListsBothWays = !$readsRawJsonShapes
-            && in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true);
-        // laravel and laravel-data read `[]` both ways as well: the `{}` a PHP client sends, and the empty list —
-        // inside the list branch of a union, `not: {type: object}` refused the `[]` runtime passes (5.3.4).
-        $readsTwice = $readsListsBothWays || $readsRawJsonShapes;
-        $entryBody = $readsTwice
+        $entryBody = $options->readsTwice
             ? <<<'PHP'
         try {
             $errors = $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
@@ -1337,7 +1290,7 @@ PHP;
         // appended to that section instead of becoming blank-line separated sections of their own.
         $prologue = [];
         // With neither enums nor dates in play there is nothing to normalize, so skip the hop.
-        $prologue[] = $canHoldEnum || $canHoldTemporal
+        $prologue[] = $options->canHoldEnum || $options->canHoldTemporal
             ? '        $normalizedValue = $this->normalizeOpenApiCallbackValue($value, $schema);'
             : '        $normalizedValue = $value;';
 
@@ -1354,7 +1307,7 @@ PHP;
         // unchecked. `[]` is the empty object where `type` pins `object` alone — what `json_encode([])`
         // sends for `{}` — so `required` and `minProperties` judge it as one there; elsewhere it is the
         // list it says, which the object keywords leave alone.
-        $prologue[] = ($readsRawJsonShapes ? <<<'PHP'
+        $prologue[] = ($options->readsRawJsonShapes ? <<<'PHP'
         if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
             $structuredValue = is_array($value)
                 && ($value !== [] || self::openApiListsAreArrays() || !self::openApiPinsObjectAlone($schema)
@@ -1375,6 +1328,89 @@ PHP;
 
         $sections[array_key_last($sections)] .= "\n" . implode("\n", $prologue);
 
+        return $sections;
+    }
+
+    /**
+     * The lines that put a stored schema in place of what points at it, at the single entry point of
+     * the walk.
+     */
+    private function recursiveRefResolution(InterpreterWalkOptions $options): string
+    {
+        // A self-referential schema is stored once and pointed at. Resolved here, at the single entry
+        // point of the walk, so every position that can hold one — a property, an item, a branch — gets
+        // it for free. The local keywords win over the stored ones: `nullable` is added at the marker.
+        $resolveRecursiveRef = $options->resolvesRecursiveRefs
+            ? <<<'PHP'
+
+        $recursiveRef = $schema['x-openapi-recurse'] ?? null;
+        if (is_string($recursiveRef) && defined(self::class . '::OPENAPI_RECURSIVE_SCHEMAS') && array_key_exists($recursiveRef, self::OPENAPI_RECURSIVE_SCHEMAS)) {
+            /** @var array<string, mixed> $resolved */
+            $resolved = self::OPENAPI_RECURSIVE_SCHEMAS[$recursiveRef];
+            $schema = [...$resolved, ...array_diff_key($schema, ['x-openapi-recurse' => true])];
+        }
+PHP
+            : '';
+        // A wire schema's reference to a generated class (`x-php-schema-of`, 5.0): that class's own wire
+        // schema, read off its constant, as one more `allOf` member — what the reference says joins what
+        // stands beside it, and an `unevaluated*` beside it sees what it evaluated. The two Laravel modes
+        // judge a body by it, and so does the wire validator of symfony and yii3.
+        if ($this->walkReadsWireSchemas()) {
+            $resolveRecursiveRef .= <<<'PHP'
+
+        // A payload read off a form or a query string holds every scalar as the string it was sent as, which
+        // Laravel's own rules read as the number or the boolean it spells: judged so where no raw JSON says
+        // otherwise (`openApiJudgeWire()` raises the flag).
+        if (property_exists(self::class, 'openApiScalarsFromStrings') && self::$openApiScalarsFromStrings) {
+            $value = self::openApiScalarFromString($value, $schema['type'] ?? null);
+        }
+        $wireClass = $schema['x-php-schema-of'] ?? null;
+        if (is_string($wireClass) && !defined(self::openApiClassName($wireClass) . '::OPENAPI_WIRE_SCHEMA')) {
+            // Named and not there: a class generated by another run, or a generator defect. Never a silent pass.
+            throw new \LogicException(sprintf('%s names the wire schema of %s, which declares none: regenerate both.', $path, $wireClass));
+        }
+        $schema = self::openApiWithWireSchemaOf($schema);
+        // `[]` where the node asks for an object alone is the empty object a PHP client sends, for the node and
+        // for every applicator below it alike: read as a list by an `allOf` member that states no `type`, it
+        // passed that member's `minProperties` while the member beside it took it as the object (5.3.4).
+        if (
+            $value === []
+            && property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown
+            && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)
+            // The class member of a union beside a list member says `not: {type: array}`: `[]` is the list there.
+            && !in_array('array', (array)(is_array($schema['not'] ?? null) ? ($schema['not']['type'] ?? []) : []), true)
+            // Not in the second reading, where `[]` is the list it says (`validateOpenApiNode()`).
+            && !self::openApiListsAreArrays()
+        ) {
+            // One value is one JSON value, decided here, where the value meets the node, for every applicator below
+            // alike: the empty object where the node takes an object and no list, the list everywhere else — each
+            // deciding for itself, `type: array` beside `oneOf: [{type: object}]` passed `[]` as both (5.3.4). An
+            // empty value holds nothing deeper, so the second reading's flag says "list" for the subtree.
+            if (self::openApiPinsObjectAlone($schema) || (self::openApiAdmitsKind($schema, 'object') && !self::openApiAdmitsKind($schema, 'array'))) {
+                $value = new \stdClass();
+            } elseif (self::openApiListsAreArrays(true)) {
+                // Only where the class keeps the flag: without it nothing changes, and the node met itself again.
+                try {
+                    return self::validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+                } finally {
+                    self::openApiListsAreArrays(false);
+                }
+            }
+        }
+PHP;
+        }
+
+        return $resolveRecursiveRef;
+    }
+
+    /**
+     * `const` and `enum`, asked only of a value of the right type.
+     *
+     * @return list<string>
+     */
+    private function constAndEnumSections(): array
+    {
+        $sections = [];
         // A value of the wrong type is told so once (5.3.7), as `DtoValidator` tells it: the `type` check
         // below refuses it, and "must be one of: 0, 1." beside "must be of type integer." was noise.
         $typeGuard = '';
@@ -1398,6 +1434,15 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * The discriminator check, as `oneOf` carries it; a `discriminator` standing alone reads the same
+     * lines one level out.
+     */
+    private function discriminatorCheck(): string
+    {
         // A member held as the decoded value — an inline union nested in an outer one, whose classes
         // nothing builds — has no class to ask: the tag is read from its keys, a missing or unknown one
         // is refused, and the member it names must be the branch that matched (`x-discriminator-branches`,
@@ -1489,12 +1534,22 @@ PHP;
                 }
 PHP . $decodedDiscriminatorCheck;
         // A decoded object (`stdClass`) has no class either: it goes to the decoded check, not `instanceof`.
-        $discriminatorCheck = str_replace(
+        return str_replace(
             search: '__DECODED_OBJECT_GUARD__',
             replace: ' && !$value instanceof \stdClass',
             subject: $discriminatorCheck,
         );
+    }
 
+    /**
+     * `oneOf`: the branches counted, the discriminator beside them.
+     *
+     * @return list<string>
+     */
+    private function oneOfSections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
+        $discriminatorCheck = $this->discriminatorCheck();
         // Mirror the runtime validator: a branch whose declared type cannot match is skipped
         // instead of contributing a misleading "must be of type ..." reason.
         $oneOfTypeGate = <<<'PHP'
@@ -1521,7 +1576,7 @@ PHP;
         // A hydrated date has lost its wire shape, and each branch renders it in that branch's own
         // format — so `format: date` and `format: date-time` both matched it. On the wire the two
         // never overlap, so among the temporal branches one match is all a date can have.
-        $temporalMatchCount = $canHoldTemporal
+        $temporalMatchCount = $options->canHoldTemporal
             ? <<<'PHP'
                     if ($value instanceof \DateTimeInterface && in_array($branch['format'] ?? null, ['date', 'date-time'], true)) {
                         $temporalBranchMatched = true;
@@ -1530,8 +1585,8 @@ PHP;
 
 PHP
             : '';
-        $temporalMatchInit = $canHoldTemporal ? "\n            \$temporalBranchMatched = false;" : '';
-        $temporalMatchFold = $canHoldTemporal
+        $temporalMatchInit = $options->canHoldTemporal ? "\n            \$temporalBranchMatched = false;" : '';
+        $temporalMatchFold = $options->canHoldTemporal
             ? "\n\n            if (\$temporalBranchMatched) {\n                \$matchingBranches++;\n            }"
             : '';
         // A branch a generated class checks, which the interpreter cannot judge: a value of its
@@ -1636,7 +1691,7 @@ PHP;
                 \$errors[] = sprintf(ValidationError::SeveralOneOfBranches->template(), \$path);
             } elseif ({$noMatchCondition}) {
                 \$errors = \$branchErrors === []
-                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'oneOf', \$schema['oneOf'], {$mismatchValue})]
+                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'oneOf', \$schema['oneOf'], {$options->mismatchValue})]
                     : [...\$errors, ...array_values(array_unique(\$branchErrors))];
             }
 
@@ -1646,6 +1701,17 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * `type`, as one name or as a list of them.
+     *
+     * @return list<string>
+     */
+    private function typeSections(): array
+    {
+        $sections = [];
         $unionTypeBranch = match (true) {
             $this->config->emitterProfile->syntax->uses(Syntax::ARRAY_PREDICATES) => <<<'PHP'
             } elseif (is_array($typeConstraint)) {
@@ -1686,6 +1752,17 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * The numeric bounds, the string keywords and `content*`.
+     *
+     * @return list<string>
+     */
+    private function scalarKeywordSections(): array
+    {
+        $sections = [];
         $numericKeywordList = "'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf'";
 
         // The bounds are read in their canonical form only: `SchemaNormalizer` writes a 3.0 boolean
@@ -1770,9 +1847,21 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * The object keywords: the counts and `uniqueItems`, `required`, `properties`, `patternProperties`,
+     * `additionalProperties` and what depends on a property being there.
+     *
+     * @return list<string>
+     */
+    private function objectKeywordSections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
         // Over a raw body a non-empty array is a JSON array: no properties to count. `[]` where `type`
         // pins `object` alone is the empty object a PHP client sends, `json_encode([])`, and counts.
-        $rawShapeCount = $readsRawJsonShapes ? <<<'PHP'
+        $rawShapeCount = $options->readsRawJsonShapes ? <<<'PHP'
 
             if (property_exists(self::class, 'openApiJsonShapesKnown') && self::$openApiJsonShapesKnown) {
                 $countsProperties = !is_array($value)
@@ -1816,7 +1905,7 @@ PHP;
         // of a `{}` beside it — compared as a list, `[[], {}]` passed `uniqueItems` (5.3.4).
         $sections[array_key_last($sections)] = str_replace(
             search: 'RAW_UNIQUE_ITEMS',
-            replace: $readsRawJsonShapes
+            replace: $options->readsRawJsonShapes
                 ? 'self::openApiListsAreArrays() ? $valueArray : array_map(static fn(mixed $item): mixed => $item === [] ? new \stdClass() : $item, $valueArray)'
                 : '$valueArray',
             subject: $sections[array_key_last($sections)],
@@ -1844,7 +1933,8 @@ PHP;
 PHP;
 
         $trackDefined = "                \$definedProperties[\$propertyName] = true;\n";
-        $skipNestedDtoProperty = $skipNestedDto(
+        $skipNestedDtoProperty = $this->skipNestedDto(
+            options: $options,
             accessor: '$structuredValue[$propertyName]',
             schemaAccessor: '$propertySchema',
             pathExpression: '$this->openApiChildPath($path, $propertyName)',
@@ -2004,6 +2094,17 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * The array keywords: `prefixItems`, `items`, `contains`.
+     *
+     * @return list<string>
+     */
+    private function arrayKeywordSections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
         $listDeclarations = ['        $listValue = is_array($value) && array_is_list($value);'];
         $listDeclarations[] = '        $evaluatedItemIndices = [];';
         $listDeclarations[] = '        $prefixCount = 0;';
@@ -2011,7 +2112,8 @@ PHP;
 
         $prefixOffsetAssignment = "            \$prefixCount = count(\$schema['prefixItems']);\n";
         $trackPrefixIndex = "                \$evaluatedItemIndices[\$index] = true;\n";
-        $skipNestedDtoPrefixItem = $skipNestedDto(
+        $skipNestedDtoPrefixItem = $this->skipNestedDto(
+            options: $options,
             accessor: '$value[$index]',
             schemaAccessor: '$itemSchema',
             pathExpression: "\$path . '[' . \$index . ']'",
@@ -2032,7 +2134,8 @@ PHP;
 
         $skipPrefixItems = "                if (\$index < \$prefixCount) {\n                    continue;\n                }\n";
         $trackItemIndex = "                \$evaluatedItemIndices[\$index] = true;\n";
-        $skipNestedDtoItem = $skipNestedDto(
+        $skipNestedDtoItem = $this->skipNestedDto(
+            options: $options,
             accessor: '$itemValue',
             schemaAccessor: "\$schema['items']",
             pathExpression: "\$path . '[' . \$index . ']'",
@@ -2076,6 +2179,18 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * `allOf`, `anyOf` and a `discriminator` standing without `oneOf`.
+     *
+     * @return list<string>
+     */
+    private function applicatorSections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
+        $discriminatorCheck = $this->discriminatorCheck();
         // Every branch must pass, so there is no matching to do and no branch to skip on type:
         // each one is validated and its errors are all kept, exactly as the runtime validator
         // does it. Only a NESTED allOf gets here — see the filter — because a property-level one
@@ -2184,7 +2299,7 @@ PHP;
 
             if (!\$anyOfMatched) {
                 \$errors = \$anyOfErrors === []
-                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'anyOf', \$schema['anyOf'], {$mismatchValue})]
+                    ? [...\$errors, \$this->openApiUnionMismatchError(\$path, 'anyOf', \$schema['anyOf'], {$options->mismatchValue})]
                     : [...\$errors, ...array_values(array_unique(\$anyOfErrors))];
             }
         }
@@ -2199,6 +2314,18 @@ PHP;
         }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * `unevaluatedItems` and `unevaluatedProperties`, then the end of `validateOpenApiNodeUnchecked()`
+     * and `matchesOpenApiNode()` after it.
+     *
+     * @return list<string>
+     */
+    private function unevaluatedSections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
         // TWO spellings, and only the first was emitted until 2.15.14. `unevaluatedItems: false`
         // forbids an item the other keywords did not reach; `unevaluatedItems: {schema}` requires
         // such an item to MATCH that schema, which is the form a document uses to type the tail
@@ -2232,7 +2359,8 @@ PHP;
         }
 PHP,
             "            \$evaluatedItemIndices += \$this->collectOpenApiApplicatorItems(\$value, \$schema, \$depth);\n",
-            $skipNestedDto(
+            $this->skipNestedDto(
+                options: $options,
                 accessor: '$itemValue',
                 schemaAccessor: '$unevaluatedItemsSchema',
                 pathExpression: "\$path . '[' . \$index . ']'",
@@ -2257,7 +2385,8 @@ PHP;
             }
 PHP;
 
-        $skipNestedDtoExtra = $skipNestedDto(
+        $skipNestedDtoExtra = $this->skipNestedDto(
+            options: $options,
             accessor: '$propertyValue',
             schemaAccessor: '$extraPropertySchema',
             pathExpression: '$this->openApiChildPath($path, $propertyName)',
@@ -2311,7 +2440,8 @@ PHP;
                 }
             }
 PHP,
-            $skipNestedDto(
+            $this->skipNestedDto(
+                options: $options,
                 accessor: '$propertyValue',
                 schemaAccessor: '$unevaluatedProperties',
                 pathExpression: '$this->openApiChildPath($path, $propertyName)',
@@ -2346,17 +2476,17 @@ PHP;
     }
 PHP;
 
-        // The keyword verdicts themselves are the runtime validator's (`DtoSchemaKeywords`), copied in for the
-        // keywords this interpreter can meet.
-        $keywordSections[] = $this->kernel->methods('constErrors');
-        $keywordSections[] = $this->kernel->methods('enumErrors');
-        $keywordSections[] = $this->kernel->methods('typeError');
-        $keywordSections[] = $this->kernel->methods('unionMismatchError', 'jsonTypeName');
-        $keywordSections[] = $this->kernel->methods('notError');
-        $keywordSections[] = $this->kernel->methods('itemCountErrors', 'propertyCountErrors', 'uniqueItemsErrors');
-        $keywordSections[] = $this->kernel->methods('containsCountErrors');
-        $formatSections[] = $this->kernel->methods('contentDocument', 'decodeContent', 'isJsonMediaType');
+        return $sections;
+    }
 
+    /**
+     * The methods that tell whether a value is of a `type`, and which branch of a union a list belongs to.
+     *
+     * @return list<string>
+     */
+    private function typeMatcherMethods(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
         $typeTests = [
             // A JSON `42.0` is an integer per JSON Schema 2020-12 §6.1.1 — a number with a zero
             // fractional part — and PHP decodes it to a float. One past PHP's int range decodes to a
@@ -2376,9 +2506,9 @@ PHP;
             // an empty array, `json_encode([])`, so it is what every PHP client sends for `{}`.
             // The flag is the DTO's own (a trait declares no static state), and only a DTO that reads
             // the raw body declares it: without it no JSON object shape is known.
-            'object' => $readsRawJsonShapes
+            'object' => $options->readsRawJsonShapes
                 ? "is_object(\$value) || (is_array(\$value) && ((\$value === [] && !self::openApiListsAreArrays() && !(defined(self::class . '::OPENAPI_EMPTY_ARRAY_IS_A_LIST') && self::OPENAPI_EMPTY_ARRAY_IS_A_LIST)) || !(property_exists(self::class, 'openApiJsonShapesKnown') && self::\$openApiJsonShapesKnown)))"
-                : ($readsListsBothWays
+                : ($options->readsListsBothWays
                     ? 'is_object($value) || (is_array($value) && ($value === [] || !array_is_list($value) || !self::openApiListsAreArrays()))'
                     : 'is_array($value) || is_object($value)'),
             'null' => '$value === null',
@@ -2387,7 +2517,7 @@ PHP;
         foreach ($typeTests as $typeName => $test) {
             $typeArms .= sprintf("            '%s' => %s,\n", $typeName, $test);
         }
-        $enumUnwrapInMatcher = $canHoldEnum
+        $enumUnwrapInMatcher = $options->canHoldEnum
             ? <<<'PHP'
         if ($value instanceof \BackedEnum) {
             $value = $value->value;
@@ -2511,6 +2641,18 @@ PHP . $siblingAdmitsList . <<<'PHP'
     }
 PHP;
 
+        return $sections;
+    }
+
+    /**
+     * The methods a value is read through: a union branch a class checks, the enum and the date as
+     * their wire values, the payload view of an object.
+     *
+     * @return list<string>
+     */
+    private function valueViewMethods(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
         // A union branch a generated class checks: the interpreter can only ask whether the value
         // is of the branch's type. A non-empty list is an array and nothing else.
         $sections[] = <<<'PHP'
@@ -2532,8 +2674,8 @@ PHP;
     }
 PHP;
 
-        if ($canHoldEnum || $canHoldTemporal) {
-            $enumUnwrap = $canHoldEnum
+        if ($options->canHoldEnum || $options->canHoldTemporal) {
+            $enumUnwrap = $options->canHoldEnum
                 ? <<<'PHP'
         if ($value instanceof \BackedEnum) {
             $value = $value->value;
@@ -2541,7 +2683,7 @@ PHP;
 
 PHP
                 : '';
-            $temporalUnwrap = $canHoldTemporal
+            $temporalUnwrap = $options->canHoldTemporal
                 ? <<<'PHP'
         if (!$value instanceof \DateTimeInterface) {
             return $value;
@@ -2558,7 +2700,7 @@ PHP
         };
 PHP
                 : '        return $value;';
-            $schemaParameter = $canHoldTemporal ? 'array $schema' : 'array $_schema';
+            $schemaParameter = $options->canHoldTemporal ? 'array $schema' : 'array $_schema';
             $sections[] = <<<PHP
 
     private function normalizeOpenApiCallbackValue(mixed \$value, {$schemaParameter}): mixed
@@ -2571,7 +2713,7 @@ PHP;
         // The DTO branch belongs to the mode whose payload IS a DTO. Where the interpreter reads a
         // raw decoded payload, no value has a `toOpenApiValidationPayload()` to call — the method
         // is not even emitted there.
-        $dtoPayloadView = $payloadIsHydratedObject
+        $dtoPayloadView = $options->payloadIsHydratedObject
             ? <<<'PHP'
 
         // Generated DTOs expose their OpenAPI-named payload themselves.
@@ -2598,7 +2740,7 @@ PHP
     }
 PHP;
 
-        if ($readsTwice) {
+        if ($options->readsTwice) {
             $sections[] = <<<'PHP'
 
     /**
@@ -2619,11 +2761,20 @@ PHP;
     }
 PHP;
         }
-        $keywordSections[] = $this->kernel->methods('jsonValueFingerprint');
-        $keywordSections[] = $this->kernel->methods('equalsSchemaValue', 'schemaValue');
-        $sections[] = $this->renderOpenApiListStandsForObjectMethod($readsListsBothWays);
+        $sections[] = $this->renderOpenApiListStandsForObjectMethod($options->readsListsBothWays);
 
-        if ($needsGeneratedDtoSkip) {
+        return $sections;
+    }
+
+    /**
+     * The methods around a nested DTO, and the ones that read a path or a schema key.
+     *
+     * @return list<string>
+     */
+    private function nestedDtoAndPathMethods(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
+        if ($options->needsGeneratedDtoSkip) {
             $sections[] = <<<'PHP'
 
     private function isGeneratedOpenApiDtoObject(mixed $value): bool
@@ -2637,7 +2788,7 @@ PHP;
 PHP;
         }
 
-        if ($needsNestedDtoApplicators) {
+        if ($options->needsNestedDtoApplicators) {
             $sections[] = <<<'PHP'
 
     /**
@@ -2670,7 +2821,7 @@ PHP;
         // Only the two modes whose interpreter is entered once per OBJECT need to read a property name
         // back out of a message: laravel enters it once per PROPERTY and passes the name to
         // `errors()->add()` at the call site, so there is nothing to recover there.
-        if ($payloadIsHydratedObject) {
+        if ($options->payloadIsHydratedObject) {
             $sections[] = <<<'PHP'
 
     /**
@@ -2746,45 +2897,17 @@ PHP
     }
 PHP;
 
-        // `DtoSchemaKeywords::delimitPattern()` spells an ECMA-262 Unicode property name the way PCRE
-        // reads it (`\p{Letter}` → `\p{L}`), and so does this copy.
-        $formatSections[] = $this->kernel->methods('delimitPattern');
-        $formatSections[] = $this->renderOpenApiUnicodePropertyNameMethod();
+        return $sections;
+    }
 
-        // Read helpers follow their own keywords: lengths/counts need the int reader, the numeric
-        // bounds need the float one.
-        $keywordSections[] = $this->kernel->methods('intConstraint');
-
-        $keywordSections[] = $this->kernel->methods('lengthErrors');
-
-        $keywordSections[] = $this->kernel->methods('numericErrors', 'significantDigits');
-
-        $keywordSections[] = $this->kernel->methods('isDecimalMultiple', 'decimalParts');
-
-        $keywordSections[] = $this->kernel->methods('stringifyNumber');
-
-        // The checks are the runtime validator's own (`DtoSchemaKeywords`); only reading a date-time
-        // is the mode's.
-        $formatSections[] = $this->kernel->methods('isValidStringFormat', 'isValidDateFormat');
-        $formatSections[] = $this->renderOpenApiDateTimeFormatMethod(readsDateTimeLeniently: $readsDateTimeLeniently);
-        $formatSections[] = $this->kernel->methods(
-            'isValidTimeFormat',
-            'isValidUuid',
-            'isValidUri',
-            'isValidIdnEmail',
-            'isValidUriReference',
-            'isValidUriTemplate',
-            'isValidIri',
-            'isValidDuration',
-            'isValidJsonPointer',
-            'isValidRelativeJsonPointer',
-            'isValidRegexFormat',
-            'isValidIdnHostname',
-            'isValidBase64',
-        );
-
-        $formatSections[] = $this->kernel->methods('validateNumericFormat', 'validateIntegerFormat');
-
+    /**
+     * What the applicators evaluated: the reading `unevaluatedItems` and `unevaluatedProperties` ask for.
+     *
+     * @return list<string>
+     */
+    private function annotationApplicatorMethods(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
         // The annotation half of the applicators — the same walk `DtoValidator` makes in
         // `collectEvaluatedItems()` / `collectEvaluatedProperties()`: every `allOf` branch, the
         // passing `anyOf` / `oneOf` branches, the arm of `if` that applied, the triggered
@@ -2882,7 +3005,7 @@ PHP;
 %s
         return %s;
     }
-PHP, $rawObjectArm, $resolvesRecursiveRefs
+PHP, $rawObjectArm, $options->resolvesRecursiveRefs
             // A branch that is a recursive marker evaluated what its fold evaluates (5.3.5).
             ? <<<'PHP'
         foreach ($branches as $index => $branch) {
@@ -2962,11 +3085,125 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
         // A member's subject, once for both readers: the child path and the content shape check.
         $sections[] = $this->kernel->methods('memberSubject');
 
-        return [
-            'walk' => $this->joinedSections($sections),
-            'keywords' => $this->joinedSections($keywordSections),
-            'formats' => $this->joinedSections($formatSections),
-        ];
+        return $sections;
+    }
+
+    /**
+     * The keyword verdicts, a trait of their own (`interpreterFamilyTraitNames()`): the walk calls them,
+     * they call nothing of it.
+     *
+     * @return list<string>
+     */
+    private function keywordVerdictSections(): array
+    {
+        $sections = [];
+        // The keyword verdicts themselves are the runtime validator's (`DtoSchemaKeywords`), copied in for the
+        // keywords this interpreter can meet.
+        $sections[] = $this->kernel->methods('constErrors');
+        $sections[] = $this->kernel->methods('enumErrors');
+        $sections[] = $this->kernel->methods('typeError');
+        $sections[] = $this->kernel->methods('unionMismatchError', 'jsonTypeName');
+        $sections[] = $this->kernel->methods('notError');
+        $sections[] = $this->kernel->methods('itemCountErrors', 'propertyCountErrors', 'uniqueItemsErrors');
+        $sections[] = $this->kernel->methods('containsCountErrors');
+        $sections[] = $this->kernel->methods('jsonValueFingerprint');
+        $sections[] = $this->kernel->methods('equalsSchemaValue', 'schemaValue');
+        // Read helpers follow their own keywords: lengths/counts need the int reader, the numeric
+        // bounds need the float one.
+        $sections[] = $this->kernel->methods('intConstraint');
+
+        $sections[] = $this->kernel->methods('lengthErrors');
+
+        $sections[] = $this->kernel->methods('numericErrors', 'significantDigits');
+
+        $sections[] = $this->kernel->methods('isDecimalMultiple', 'decimalParts');
+
+        $sections[] = $this->kernel->methods('stringifyNumber');
+
+        return $sections;
+    }
+
+    /**
+     * The formats with `content*`, a trait of their own beside the keyword verdicts.
+     *
+     * @return list<string>
+     */
+    private function formatSections(InterpreterWalkOptions $options): array
+    {
+        $sections = [];
+        $sections[] = $this->kernel->methods('contentDocument', 'decodeContent', 'isJsonMediaType');
+        // `DtoSchemaKeywords::delimitPattern()` spells an ECMA-262 Unicode property name the way PCRE
+        // reads it (`\p{Letter}` → `\p{L}`), and so does this copy.
+        $sections[] = $this->kernel->methods('delimitPattern');
+        $sections[] = $this->renderOpenApiUnicodePropertyNameMethod();
+        // The checks are the runtime validator's own (`DtoSchemaKeywords`); only reading a date-time
+        // is the mode's.
+        $sections[] = $this->kernel->methods('isValidStringFormat', 'isValidDateFormat');
+        $sections[] = $this->renderOpenApiDateTimeFormatMethod(readsDateTimeLeniently: $options->readsDateTimeLeniently);
+        $sections[] = $this->kernel->methods(
+            'isValidTimeFormat',
+            'isValidUuid',
+            'isValidUri',
+            'isValidIdnEmail',
+            'isValidUriReference',
+            'isValidUriTemplate',
+            'isValidIri',
+            'isValidDuration',
+            'isValidJsonPointer',
+            'isValidRelativeJsonPointer',
+            'isValidRegexFormat',
+            'isValidIdnHostname',
+            'isValidBase64',
+        );
+
+        $sections[] = $this->kernel->methods('validateNumericFormat', 'validateIntegerFormat');
+
+        return $sections;
+    }
+
+    /**
+     * The guard at each of the four places a nested value is walked into, emitted only when such a
+     * value can be a DTO at all.
+     */
+    private function skipNestedDto(
+        InterpreterWalkOptions $options,
+        string $accessor,
+        string $schemaAccessor,
+        string $pathExpression,
+        string $indent = '                ',
+        string $extraBeforeContinue = '',
+    ): string {
+        if (!$options->needsGeneratedDtoSkip) {
+            return '';
+        }
+        $notAround = $options->judgesAroundNestedDtos
+            ? sprintf(
+                " && !(is_array(%s) && array_key_exists('%s', %s))",
+                $schemaAccessor,
+                InterpreterConstraintFilter::AROUND_NESTED_DTO_MARKER,
+                $schemaAccessor,
+            )
+            : '';
+        $applicators = $options->needsNestedDtoApplicators
+            ? sprintf(
+                "%s    \$errors = [...\$errors, ...\$this->validateOpenApiApplicatorsAroundDto(%s, %s, %s, \$depth + 1)];\n",
+                $indent,
+                $accessor,
+                $schemaAccessor,
+                $pathExpression,
+            )
+            : '';
+
+        return sprintf(
+            "%sif (\$this->isGeneratedOpenApiDtoObject(%s)%s) {\n%s%s%s    continue;\n%s}\n",
+            $indent,
+            $accessor,
+            $notAround,
+            $applicators,
+            $extraBeforeContinue,
+            $indent,
+            $indent,
+        );
     }
 
     /**

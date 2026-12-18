@@ -34,6 +34,12 @@ final class InterpreterConstraintFilter
      */
     private const array INTERPRETER_ANNOTATION_KEYWORDS = ['nullable'];
 
+    /** The keywords whose subschemas judge a value below the one they stand on, or its keys. */
+    private const array KEYWORDS_JUDGING_ANOTHER_VALUE = [
+        'properties', 'patternProperties', 'additionalProperties', 'unevaluatedProperties', 'propertyNames',
+        'items', 'prefixItems', 'unevaluatedItems', 'contains',
+    ];
+
     /**
      * Marks a subschema written AROUND a built class rather than by it — the keywords beside
      * `allOf: [$ref Coral]` on a property held as Coral, and everything below them. Coral never heard
@@ -49,6 +55,7 @@ final class InterpreterConstraintFilter
         private readonly SchemaRegistry $registry,
         private readonly InheritanceModel $inheritance,
         private readonly SchemaClassifier $schemaClassifier,
+        private readonly ConstraintExtractor $constraints,
     ) {
     }
 
@@ -79,11 +86,23 @@ final class InterpreterConstraintFilter
     /**
      * What an `allOf` branch EVALUATES, with nothing it asserts: each position it addresses maps to
      * `true`. `additionalProperties: false` and the like are left out — they are assertions.
+     *
+     * A branch that is a class reaching itself stands as the marker of its fold (`x-openapi-recurse`), which
+     * names no position: read as evaluating nothing, an `unevaluatedProperties: false` beside `allOf: [$ref
+     * Fern]` refused every key of a valid Fern (5.3.12). Its positions are the fold's, as a class written out
+     * names them itself.
+     *
+     * @param list<string> $foldsEntered the classes whose fold this branch is already read inside
      */
-    private function evaluationShadow(mixed $branch): mixed
+    private function evaluationShadow(mixed $branch, array $foldsEntered = []): mixed
     {
         if (!is_array($branch)) {
             return true;
+        }
+        $folded = $branch['x-openapi-recurse'] ?? null;
+        if (is_string($folded) && !in_array($folded, $foldsEntered, true)) {
+            $branch = [...$this->constraints->recursiveFoldOf($folded), ...array_diff_key($branch, ['x-openapi-recurse' => true])];
+            $foldsEntered[] = $folded;
         }
 
         $shadow = [];
@@ -101,10 +120,41 @@ final class InterpreterConstraintFilter
             $shadow['prefixItems'] = array_map(static fn(mixed $_schema): bool => true, $branch['prefixItems']);
         }
         if (is_array($branch['allOf'] ?? null)) {
-            $shadow['allOf'] = array_map($this->evaluationShadow(...), $branch['allOf']);
+            $shadow['allOf'] = array_map(fn(mixed $member): mixed => $this->evaluationShadow($member, $foldsEntered), $branch['allOf']);
         }
 
         return $shadow === [] ? true : $shadow;
+    }
+
+    /**
+     * What the folds `allOf` branches re-enter apply to the value itself: each fold named by a branch, or by an
+     * `allOf` member of one, without the subschemas that judge another value — a property's, an item's. An
+     * `anyOf` there decides which names the class evaluates; one below a property decides nothing here.
+     *
+     * @param array<mixed> $branches
+     * @param list<string> $foldsEntered
+     * @return list<array<mixed>>
+     */
+    private function foldsAppliedBy(array $branches, array $foldsEntered = []): array
+    {
+        $applied = [];
+        foreach ($branches as $branch) {
+            if (!is_array($branch)) {
+                continue;
+            }
+            $entered = $foldsEntered;
+            $folded = $branch['x-openapi-recurse'] ?? null;
+            if (is_string($folded) && !in_array($folded, $entered, true)) {
+                $branch = array_diff_key($this->constraints->recursiveFoldOf($folded), array_flip(self::KEYWORDS_JUDGING_ANOTHER_VALUE));
+                $entered[] = $folded;
+                $applied[] = array_diff_key($branch, ['allOf' => true]);
+            }
+            if (is_array($branch['allOf'] ?? null)) {
+                $applied = [...$applied, ...$this->foldsAppliedBy($branch['allOf'], $entered)];
+            }
+        }
+
+        return $applied;
     }
 
     /**
@@ -601,7 +651,7 @@ final class InterpreterConstraintFilter
                 is_array($value)
                 && (array_key_exists('unevaluatedProperties', $constraints) || array_key_exists('unevaluatedItems', $constraints))
             ) {
-                $kept[$key] = array_map($this->evaluationShadow(...), $value);
+                $kept[$key] = array_map(fn(mixed $branch): mixed => $this->evaluationShadow($branch), $value);
             }
             return $kept;
         }
@@ -818,7 +868,8 @@ final class InterpreterConstraintFilter
         ) {
             return false;
         }
-        $branchesJson = (string)json_encode($allOf);
+        // …and what a branch's fold applies to the value: a class that reaches itself is read off its fold.
+        $branchesJson = (string)json_encode([$allOf, $this->foldsAppliedBy($allOf)]);
         foreach (['"anyOf"', '"oneOf"', '"if"', '"dependentSchemas"', '"$ref"', '"x-php-schema-of"', '"x-php-instanceof"'] as $matchDependent) {
             if (str_contains($branchesJson, $matchDependent)) {
                 return true;

@@ -1261,29 +1261,13 @@ final class OperationSchemas
                     continue;
                 }
 
-                // A body reached through a `requestBodies` component spelled any other way than
-                // `#/components/requestBodies/X` — by the document's own file name, or in another
-                // file — generated nothing and recorded nothing, so a form it declares was refused
-                // by the class a JSON body names. It is now resolved too, but only attributed: the
-                // classes it may arrive as are generated from their own declarations.
-                $requestBody = $this->resolveComponentRef($operation['requestBody'] ?? null, 'requestBodies', $openApi);
-                $bodySourceFile = $this->run->rootSpecFile;
-                $attributionOnly = false;
-                if (!is_array($requestBody)) {
-                    $reached = $this->documents->resolveComponentAcrossFiles(
-                        node: $operation['requestBody'] ?? null,
-                        section: 'requestBodies',
-                        openApi: $openApi,
-                        sourceFile: $this->run->rootSpecFile,
-                    );
-                    if ($reached === null) {
-                        continue;
-                    }
-                    [$requestBody, $bodySourceFile] = $reached;
-                    $attributionOnly = true;
+                $requestBody = $this->operationRequestBody($operation, $openApi);
+                if ($requestBody === null) {
+                    continue;
                 }
+                ['body' => $body, 'sourceFile' => $bodySourceFile, 'attributionOnly' => $attributionOnly] = $requestBody;
 
-                $content = $requestBody['content'] ?? [];
+                $content = $body['content'] ?? [];
                 if (!is_array($content)) {
                     continue;
                 }
@@ -1291,139 +1275,276 @@ final class OperationSchemas
                 $mediaTypeSuffixes = $attributionOnly ? [] : $this->mediaTypeNameSuffixes($content, $openApi);
 
                 foreach ($content as $mediaType => $mediaTypeObject) {
-                    $schemaSourceFile = $bodySourceFile;
-                    $mediaTypeAttributionOnly = false;
-                    $resolvedMediaType = $attributionOnly ? null : $this->resolveComponentRef($mediaTypeObject, 'mediaTypes', $openApi);
-                    if (!is_array($resolvedMediaType)) {
-                        $reached = $this->documents->resolveComponentAcrossFiles(
-                            node: $mediaTypeObject,
-                            section: 'mediaTypes',
-                            openApi: $openApi,
-                            sourceFile: $bodySourceFile,
-                        );
-                        if ($reached === null) {
-                            continue;
-                        }
-                        [$resolvedMediaType, $schemaSourceFile] = $reached;
-                        // Reached only here: by a body of another spelling, or by a `mediaTypes`
-                        // reference of one — either way, the walk below never saw it.
-                        $mediaTypeAttributionOnly = true;
-                    }
-                    $mediaTypeObject = $resolvedMediaType;
-
-                    $schema = self::bodySchemaOf($mediaTypeObject, $mediaType);
-                    if (!is_array($schema)) {
-                        continue;
-                    }
-
-                    if ($mediaTypeAttributionOnly) {
-                        // An inline object here would be a class of its own that this walk never
-                        // generated, so nothing arrives as it; everything else names classes.
-                        if (
-                            (is_string($schema['$ref'] ?? null) || ($schema['type'] ?? null) !== 'object')
-                            && is_string($mediaType)
-                            && $mediaType !== ''
-                        ) {
-                            $this->run->referencedRequestBodies[] = [
-                                'schema' => $schema,
-                                'mediaType' => $mediaType,
-                                'sourceFile' => $schemaSourceFile,
-                                'operation' => strtoupper($method) . ' ' . $path,
-                                'document' => $this->run->rootSpecFile,
-                                'namesPayload' => false,
-                            ];
-                        }
-                        continue;
-                    }
-
-                    // A body that points at a named component declares no NEW class — the component
-                    // already has one — but it is still a request payload, and that is what decides
-                    // whether the class gets a FormRequest. A LOCAL pointer here; one into another file
-                    // names a class whose place is known only later (`attributeReferencedRequestBodies()`).
-                    $bodyRef = $schema['$ref'] ?? null;
-                    if (is_string($bodyRef)) {
-                        $referencedSchema = SchemaNames::externalPointerSchemaName($bodyRef);
-                        if ($referencedSchema !== null) {
-                            $this->run->requestPayloadClasses[SchemaNames::schemaClassName($referencedSchema)] = true;
-                        }
-                    }
-
-                    // The class such a body arrives as is not the name it spells: an alias component
-                    // is redirected to what it names, a single-reference `allOf` gets no class at
-                    // all. Recording its media type under the spelled name put a form type on a class
-                    // nobody generates and left the real one marked JSON-only — so it waits until
-                    // the aliases are known.
-                    // An inline union of references is the exception: it names no class, yet it is the
-                    // class the body arrives as — an interface of its members, as the same union written
-                    // as a component is. Left out, nothing was generated for the operation at all, and
-                    // no mode had an entry point for the body. Its media type still goes to the members,
-                    // which are what a payload is built as.
-                    $isInlineUnion = !is_string($bodyRef) && $this->isInlineUnionOfReferences($schema);
-                    if (!$isInlineUnion && (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object')) {
-                        $this->run->valueRequestBodies[] = ['operation' => strtoupper($method) . ' ' . $path, 'schema' => $schema];
-                    }
-                    if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
-                        // A list of objects written in place — `items: {type: object, …}`, or the
-                        // `itemSchema` of a line-delimited body — names no class, and was given none:
-                        // nothing could read such a body item by item. Its items get one now, named
-                        // after the operation, the way an inline object body is.
-                        $items = !is_string($bodyRef) && !$isInlineUnion && ($schema['type'] ?? null) === 'array'
-                            ? ($schema['items'] ?? null)
-                            : null;
-                        if (is_array($items) && !array_key_exists('$ref', $items) && ($items['type'] ?? null) === 'object') {
-                            $ownerKey = strtoupper($method) . ' ' . $path;
-                            $itemName = $this->uniqueEndpointSchemaName(
-                                path: $this->pathItemNamingKey($path),
-                                tail: ucfirst(strtolower($method)) . 'Request'
-                                    . self::itemClassTail($mediaType),
-                                ownerKey: $ownerKey,
-                                owners: $inlineOwners,
-                            );
-                            if (array_key_exists($itemName, $inlineSchemas) && is_string($mediaType)) {
-                                $itemName .= $this->mediaTypeNameSuffix($mediaType);
-                            }
-                            $inlineSchemas[$itemName] = $this->markSchemaDeprecatedByOperation($items, $operation);
-                            $inlineOwners[$itemName] = $ownerKey;
-                            $this->run->endpointByClass[SchemaNames::schemaClassName($itemName)] = $ownerKey;
-                        }
-                        if (is_string($mediaType) && $mediaType !== '') {
-                            $this->run->referencedRequestBodies[] = [
-                                'schema' => $schema,
-                                'mediaType' => $mediaType,
-                                'sourceFile' => $this->run->rootSpecFile,
-                                'operation' => strtoupper($method) . ' ' . $path,
-                                'document' => $this->run->rootSpecFile,
-                                'namesPayload' => true,
-                            ];
-                        }
-                        if (!$isInlineUnion) {
-                            continue;
-                        }
-                    }
-
-                    $schema = $this->applyEncodingToBodySchema($schema, $mediaTypeObject['encoding'] ?? null);
-                    $schema = $this->markSchemaDeprecatedByOperation($schema, $operation);
-
-                    $ownerKey = strtoupper($method) . ' ' . $path;
-                    $schemaName = $this->uniqueEndpointSchemaName(
-                        path: $this->pathItemNamingKey($path),
-                        tail: ucfirst(strtolower($method)) . 'Request'
-                            . (is_string($mediaType) ? ($mediaTypeSuffixes[$mediaType] ?? '') : ''),
-                        ownerKey: $ownerKey,
-                        owners: $inlineOwners,
+                    $this->collectRequestBodyMediaType(
+                        path: $path,
+                        method: $method,
+                        operation: $operation,
+                        mediaType: $mediaType,
+                        mediaTypeObject: $mediaTypeObject,
+                        bodySourceFile: $bodySourceFile,
+                        attributionOnly: $attributionOnly,
+                        mediaTypeSuffixes: $mediaTypeSuffixes,
+                        openApi: $openApi,
+                        inlineSchemas: $inlineSchemas,
+                        inlineOwners: $inlineOwners,
                     );
-                    $inlineSchemas[$schemaName] = $schema;
-                    $inlineOwners[$schemaName] = $ownerKey;
-                    $this->run->endpointByClass[SchemaNames::schemaClassName($schemaName)] = $ownerKey;
-                    $this->run->requestPayloadClasses[SchemaNames::schemaClassName($schemaName)] = true;
-                    if (!$isInlineUnion) {
-                        $this->recordRequestBodyMediaType(className: SchemaNames::schemaClassName($schemaName), mediaType: $mediaType);
-                    }
                 }
             }
         }
 
         return $inlineSchemas;
+    }
+
+    /**
+     * The request body an operation declares, null when it has none that resolves.
+     *
+     * A body reached through a `requestBodies` component spelled any other way than
+     * `#/components/requestBodies/X` — by the document's own file name, or in another
+     * file — generated nothing and recorded nothing, so a form it declares was refused
+     * by the class a JSON body names. It is now resolved too, but only attributed: the
+     * classes it may arrive as are generated from their own declarations.
+     *
+     * @param array<mixed> $operation
+     * @param array<mixed> $openApi
+     * @return array{body: array<mixed>, sourceFile: string|null, attributionOnly: bool}|null
+     */
+    private function operationRequestBody(array $operation, array $openApi): ?array
+    {
+        $requestBody = $this->resolveComponentRef($operation['requestBody'] ?? null, 'requestBodies', $openApi);
+        $bodySourceFile = $this->run->rootSpecFile;
+        $attributionOnly = false;
+        if (!is_array($requestBody)) {
+            $reached = $this->documents->resolveComponentAcrossFiles(
+                node: $operation['requestBody'] ?? null,
+                section: 'requestBodies',
+                openApi: $openApi,
+                sourceFile: $this->run->rootSpecFile,
+            );
+            if ($reached === null) {
+                return null;
+            }
+            [$requestBody, $bodySourceFile] = $reached;
+            $attributionOnly = true;
+        }
+
+        return ['body' => $requestBody, 'sourceFile' => $bodySourceFile, 'attributionOnly' => $attributionOnly];
+    }
+
+    /**
+     * One media type of an operation's request body: the class it declares in place, if any, and what
+     * the body arrives as.
+     *
+     * @param array<mixed> $operation
+     * @param array<string, string> $mediaTypeSuffixes
+     * @param array<mixed> $openApi
+     * @param array<string, mixed> $inlineSchemas
+     * @param array<string, string> $inlineOwners map of already-assigned name => owner key
+     */
+    private function collectRequestBodyMediaType(
+        string $path,
+        string $method,
+        array $operation,
+        mixed $mediaType,
+        mixed $mediaTypeObject,
+        ?string $bodySourceFile,
+        bool $attributionOnly,
+        array $mediaTypeSuffixes,
+        array $openApi,
+        array &$inlineSchemas,
+        array &$inlineOwners,
+    ): void {
+        $resolved = $this->resolveBodyMediaType(
+            mediaTypeObject: $mediaTypeObject,
+            bodySourceFile: $bodySourceFile,
+            attributionOnly: $attributionOnly,
+            openApi: $openApi,
+        );
+        if ($resolved === null) {
+            return;
+        }
+        ['mediaType' => $mediaTypeObject, 'sourceFile' => $schemaSourceFile, 'attributionOnly' => $mediaTypeAttributionOnly] = $resolved;
+
+        $schema = self::bodySchemaOf($mediaTypeObject, $mediaType);
+        if (!is_array($schema)) {
+            return;
+        }
+
+        if ($mediaTypeAttributionOnly) {
+            $this->attributeReachedRequestBody(
+                schema: $schema,
+                mediaType: $mediaType,
+                sourceFile: $schemaSourceFile,
+                operation: strtoupper($method) . ' ' . $path,
+            );
+
+            return;
+        }
+
+        // A body that points at a named component declares no NEW class — the component
+        // already has one — but it is still a request payload, and that is what decides
+        // whether the class gets a FormRequest. A LOCAL pointer here; one into another file
+        // names a class whose place is known only later (`attributeReferencedRequestBodies()`).
+        $bodyRef = $schema['$ref'] ?? null;
+        if (is_string($bodyRef)) {
+            $referencedSchema = SchemaNames::externalPointerSchemaName($bodyRef);
+            if ($referencedSchema !== null) {
+                $this->run->requestPayloadClasses[SchemaNames::schemaClassName($referencedSchema)] = true;
+            }
+        }
+
+        // The class such a body arrives as is not the name it spells: an alias component
+        // is redirected to what it names, a single-reference `allOf` gets no class at
+        // all. Recording its media type under the spelled name put a form type on a class
+        // nobody generates and left the real one marked JSON-only — so it waits until
+        // the aliases are known.
+        // An inline union of references is the exception: it names no class, yet it is the
+        // class the body arrives as — an interface of its members, as the same union written
+        // as a component is. Left out, nothing was generated for the operation at all, and
+        // no mode had an entry point for the body. Its media type still goes to the members,
+        // which are what a payload is built as.
+        $isInlineUnion = !is_string($bodyRef) && $this->isInlineUnionOfReferences($schema);
+        if (!$isInlineUnion && (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object')) {
+            $this->run->valueRequestBodies[] = ['operation' => strtoupper($method) . ' ' . $path, 'schema' => $schema];
+        }
+        if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
+            if (!is_string($bodyRef) && !$isInlineUnion) {
+                $this->registerInlineListItems(
+                    schema: $schema,
+                    path: $path,
+                    method: $method,
+                    mediaType: $mediaType,
+                    operation: $operation,
+                    inlineSchemas: $inlineSchemas,
+                    inlineOwners: $inlineOwners,
+                );
+            }
+            if (is_string($mediaType) && $mediaType !== '') {
+                $this->run->referencedRequestBodies[] = [
+                    'schema' => $schema,
+                    'mediaType' => $mediaType,
+                    'sourceFile' => $this->run->rootSpecFile,
+                    'operation' => strtoupper($method) . ' ' . $path,
+                    'document' => $this->run->rootSpecFile,
+                    'namesPayload' => true,
+                ];
+            }
+            if (!$isInlineUnion) {
+                return;
+            }
+        }
+
+        $schema = $this->applyEncodingToBodySchema($schema, $mediaTypeObject['encoding'] ?? null);
+        $schema = $this->markSchemaDeprecatedByOperation($schema, $operation);
+
+        $ownerKey = strtoupper($method) . ' ' . $path;
+        $schemaName = $this->uniqueEndpointSchemaName(
+            path: $this->pathItemNamingKey($path),
+            tail: ucfirst(strtolower($method)) . 'Request'
+                . (is_string($mediaType) ? ($mediaTypeSuffixes[$mediaType] ?? '') : ''),
+            ownerKey: $ownerKey,
+            owners: $inlineOwners,
+        );
+        $inlineSchemas[$schemaName] = $schema;
+        $inlineOwners[$schemaName] = $ownerKey;
+        $this->run->endpointByClass[SchemaNames::schemaClassName($schemaName)] = $ownerKey;
+        $this->run->requestPayloadClasses[SchemaNames::schemaClassName($schemaName)] = true;
+        if (!$isInlineUnion) {
+            $this->recordRequestBodyMediaType(className: SchemaNames::schemaClassName($schemaName), mediaType: $mediaType);
+        }
+    }
+
+    /**
+     * The Media Type Object behind an entry of a body's `content`, null when it resolves to none.
+     *
+     * @param array<mixed> $openApi
+     * @return array{mediaType: array<mixed>, sourceFile: string|null, attributionOnly: bool}|null
+     */
+    private function resolveBodyMediaType(mixed $mediaTypeObject, ?string $bodySourceFile, bool $attributionOnly, array $openApi): ?array
+    {
+        $schemaSourceFile = $bodySourceFile;
+        $mediaTypeAttributionOnly = false;
+        $resolvedMediaType = $attributionOnly ? null : $this->resolveComponentRef($mediaTypeObject, 'mediaTypes', $openApi);
+        if (!is_array($resolvedMediaType)) {
+            $reached = $this->documents->resolveComponentAcrossFiles(
+                node: $mediaTypeObject,
+                section: 'mediaTypes',
+                openApi: $openApi,
+                sourceFile: $bodySourceFile,
+            );
+            if ($reached === null) {
+                return null;
+            }
+            [$resolvedMediaType, $schemaSourceFile] = $reached;
+            // Reached only here: by a body of another spelling, or by a `mediaTypes`
+            // reference of one — either way, the walk below never saw it.
+            $mediaTypeAttributionOnly = true;
+        }
+
+        return ['mediaType' => $resolvedMediaType, 'sourceFile' => $schemaSourceFile, 'attributionOnly' => $mediaTypeAttributionOnly];
+    }
+
+    /**
+     * A body the walk reached only by a reference of another spelling: attributed, never generated.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function attributeReachedRequestBody(array $schema, mixed $mediaType, ?string $sourceFile, string $operation): void
+    {
+        // An inline object here would be a class of its own that this walk never
+        // generated, so nothing arrives as it; everything else names classes.
+        if (
+            (is_string($schema['$ref'] ?? null) || ($schema['type'] ?? null) !== 'object')
+            && is_string($mediaType)
+            && $mediaType !== ''
+        ) {
+            $this->run->referencedRequestBodies[] = [
+                'schema' => $schema,
+                'mediaType' => $mediaType,
+                'sourceFile' => $sourceFile,
+                'operation' => $operation,
+                'document' => $this->run->rootSpecFile,
+                'namesPayload' => false,
+            ];
+        }
+    }
+
+    /**
+     * A list of objects written in place — `items: {type: object, …}`, or the
+     * `itemSchema` of a line-delimited body — names no class, and was given none:
+     * nothing could read such a body item by item. Its items get one now, named
+     * after the operation, the way an inline object body is.
+     *
+     * @param array<array-key, mixed> $schema
+     * @param array<mixed> $operation
+     * @param array<string, mixed> $inlineSchemas
+     * @param array<string, string> $inlineOwners map of already-assigned name => owner key
+     */
+    private function registerInlineListItems(
+        array $schema,
+        string $path,
+        string $method,
+        mixed $mediaType,
+        array $operation,
+        array &$inlineSchemas,
+        array &$inlineOwners,
+    ): void {
+        $items = ($schema['type'] ?? null) === 'array' ? ($schema['items'] ?? null) : null;
+        if (is_array($items) && !array_key_exists('$ref', $items) && ($items['type'] ?? null) === 'object') {
+            $ownerKey = strtoupper($method) . ' ' . $path;
+            $itemName = $this->uniqueEndpointSchemaName(
+                path: $this->pathItemNamingKey($path),
+                tail: ucfirst(strtolower($method)) . 'Request'
+                    . self::itemClassTail($mediaType),
+                ownerKey: $ownerKey,
+                owners: $inlineOwners,
+            );
+            if (array_key_exists($itemName, $inlineSchemas) && is_string($mediaType)) {
+                $itemName .= $this->mediaTypeNameSuffix($mediaType);
+            }
+            $inlineSchemas[$itemName] = $this->markSchemaDeprecatedByOperation($items, $operation);
+            $inlineOwners[$itemName] = $ownerKey;
+            $this->run->endpointByClass[SchemaNames::schemaClassName($itemName)] = $ownerKey;
+        }
     }
 
     /**

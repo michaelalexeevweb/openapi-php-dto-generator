@@ -782,7 +782,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      * `#[DataCollectionOf]` builds the class out of the null. Walked along the payload, so it ends where
      * the data does, a union inside a union member included.
      *
-     * @internal called by `validate()` and by the classes that hold this one
+     * @internal called by `validate()`, by `withValidator()` and by the classes that hold this one
      * @param array<array-key, mixed> $node
      * @return array<string, string>
      */
@@ -826,6 +826,10 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      * laravel-data's validation, with the check above first: laravel-data builds its rules by resolving
      * every union in the payload, so the value that breaks that has to be refused before it runs. Those
      * errors are reported on their own, as the discriminator check of a union base reports its own.
+     *
+     * laravel-data 4.23 validates a payload it builds from (`from($request)`, `validateAndCreate()`)
+     * through this method; 4.24 builds the validator itself and never calls it, so `withValidator()`
+     * runs the same check there.
      *
      * @param {{ morphGuard.arrayableRef }}<array-key, mixed>|array<array-key, mixed> $payload
      * @return {{ morphGuard.arrayableRef }}<array-key, mixed>|array<array-key, mixed>
@@ -928,10 +932,13 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
 {% set checksScalarPaths = checksScalarPaths|default(false) %}
 {% set readsEmptyContainers = readsEmptyContainers|default(false) %}
-{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers %}
+{% set hooksValidator = usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers %}
+{% if hooksValidator or morphGuard|default(null) is not null %}
 
     /**
-{% if judgesWire|default(false) %}
+{% if not hooksValidator %}
+     * The check `validate()` runs first, for the validator laravel-data 4.24 builds without calling it.
+{% elseif judgesWire|default(false) %}
      * The one judge of the payload (5.0): the validator's data — what laravel-data builds from — against
      * the class's wire schema, every check the document states. The request's raw body, where there is
      * one, only says which arrays were JSON objects and which scalars were strings.
@@ -949,7 +956,9 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
      *
      * laravel-data calls this itself, and only on the ROOT object: a nested `Data` class never gets its
-{% if judgesWire|default(false) %}
+{% if not hooksValidator %}
+     * own `withValidator()` run, and the check walks down from the root.
+{% elseif judgesWire|default(false) %}
      * own `withValidator()` run: the root's wire schema reaches every nested class's.
 {% else %}
      * own `withValidator()` run, which is why every check above is flattened to a path from the root.
@@ -964,6 +973,19 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      */
     public static function withValidator({{ validatorRef }} $validator): void
     {
+{% if morphGuard|default(null) is not null %}
+        // laravel-data 4.24 validates a payload it builds from without calling `validate()`: the check it
+        // runs first is run here, before any rule, and its errors are reported on their own just the same.
+        // On 4.23 `validate()` ran it already and this walk only finds nothing again: no static flag to skip
+        // it, a generated class keeps no state between requests.
+        /** @var array<array-key, mixed> $checked */
+        $checked = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+        $errors = self::openApiMorphNodeErrors($checked, '');
+        if ($errors !== []) {
+            throw {{ morphGuard.exceptionRef }}::withMessages($errors);
+        }
+{% endif %}
+{% if hooksValidator %}
 {% if judgesWire|default(false) %}
         // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
@@ -1157,6 +1179,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
 {% endif %}
         });
+{% endif %}
     }
 {% endif %}
 {# A judged class has no shape checks of its own: the wire schema owns them. #}

@@ -800,6 +800,50 @@ final class SchemaNormalizerTest extends TestCase
         $this->assertSame($components['Pong'], $schemas['Pong']);
     }
 
+    /**
+     * @param array<string, mixed> $beside
+     */
+    #[DataProvider('keywordsBesideAWrappedContainer')]
+    public function testAWrappedListOrMapAtAUseSiteIsTheBareReferenceWhateverStandsBeside(array $beside): void
+    {
+        $components = [
+            'Teal' => ['type' => 'object', 'properties' => ['hue' => ['type' => 'string']]],
+            'Coral' => ['type' => 'array', 'items' => ['type' => 'string']],
+            'Lagoon' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer']],
+            'Amber' => ['type' => 'string', 'enum' => ['red', 'green']],
+        ];
+        foreach (['Coral', 'Lagoon'] as $container) {
+            $shade = (new SchemaNormalizer())->normalize(self::document(
+                openApi: '3.1.0',
+                property: ['allOf' => [['$ref' => self::REF . $container]]] + $beside,
+                components: $components,
+            ))['components']['schemas']['Probe']['properties']['shade'];
+
+            // The value was typed by the component's name, a class no mode writes for a list (5.3.12).
+            $this->assertSame(['$ref' => self::REF . $container] + $beside, $shade);
+        }
+        // A class keeps its wrapper, and so does a scalar: beside those the generator reads the spellings apart.
+        foreach (['Teal', 'Amber'] as $other) {
+            $wrapped = ['allOf' => [['$ref' => self::REF . $other]]] + $beside;
+            $shade = (new SchemaNormalizer())->normalize(self::document(openApi: '3.1.0', property: $wrapped, components: $components))['components']['schemas']['Probe']['properties']['shade'];
+
+            $this->assertSame($wrapped, $shade);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function keywordsBesideAWrappedContainer(): iterable
+    {
+        yield 'unevaluatedItems' => [['unevaluatedItems' => false]];
+        yield 'unevaluatedProperties' => [['unevaluatedProperties' => false]];
+        yield 'contains' => [['contains' => ['type' => 'string', 'minLength' => 2]]];
+        yield 'not' => [['not' => ['maxItems' => 0]]];
+        yield 'if and then' => [['if' => ['minItems' => 2], 'then' => ['maxItems' => 3]]];
+        yield 'a union' => [['anyOf' => [['maxItems' => 1], ['minItems' => 3]]]];
+    }
+
     public function testADiscriminatedMemberAndItsMappingFollowAnAliasTogether(): void
     {
         $union = [

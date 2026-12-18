@@ -1,4 +1,4 @@
-# laravel-data mode — 18 files, 8195 lines
+# laravel-data mode — 18 files, 8209 lines
 # spec: OpenApiExamples/example-multi-file/api.yaml, namespace: GoldenCorpus
 #
 # ApiTestGalleriesGetQueryParams.php
@@ -932,7 +932,7 @@ final class Gallery extends Data
      * `#[DataCollectionOf]` builds the class out of the null. Walked along the payload, so it ends where
      * the data does, a union inside a union member included.
      *
-     * @internal called by `validate()` and by the classes that hold this one
+     * @internal called by `validate()`, by `withValidator()` and by the classes that hold this one
      * @param array<array-key, mixed> $node
      * @return array<string, string>
      */
@@ -955,6 +955,10 @@ final class Gallery extends Data
      * laravel-data's validation, with the check above first: laravel-data builds its rules by resolving
      * every union in the payload, so the value that breaks that has to be refused before it runs. Those
      * errors are reported on their own, as the discriminator check of a union base reports its own.
+     *
+     * laravel-data 4.23 validates a payload it builds from (`from($request)`, `validateAndCreate()`)
+     * through this method; 4.24 builds the validator itself and never calls it, so `withValidator()`
+     * runs the same check there.
      *
      * @param Arrayable<array-key, mixed>|array<array-key, mixed> $payload
      * @return Arrayable<array-key, mixed>|array<array-key, mixed>
@@ -1066,6 +1070,16 @@ final class Gallery extends Data
      */
     public static function withValidator(Validator $validator): void
     {
+        // laravel-data 4.24 validates a payload it builds from without calling `validate()`: the check it
+        // runs first is run here, before any rule, and its errors are reported on their own just the same.
+        // On 4.23 `validate()` ran it already and this walk only finds nothing again: no static flag to skip
+        // it, a generated class keeps no state between requests.
+        /** @var array<array-key, mixed> $checked */
+        $checked = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
+        $errors = self::openApiMorphNodeErrors($checked, '');
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
         // The payload is judged below, after the rules: the judge in `rules()` steps aside.
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
         $validator->after(static function (Validator $validator): void {

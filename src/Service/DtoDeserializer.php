@@ -20,6 +20,7 @@ use PhpToken;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionNamedType;
+use ReflectionParameter;
 use ReflectionProperty;
 use ReflectionUnionType;
 use RuntimeException;
@@ -1335,41 +1336,17 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $rawSource = '';
         $rawWasProvided = false;
         if ($plainBodyOnly) {
-            // The SAME five checks `resolveRawRequestValue()` makes, in the same order, minus
-            // the call and its by-reference plumbing. Inlined rather than guarded by
-            // preconditions on purpose: an earlier attempt enumerated "when is the body the
-            // only source" and missed `$request->files`, which is exactly the kind of silent
-            // behaviour change this shape cannot produce. `plainBodyOnly` guarantees
-            // `sourceConstraint === null` for every property, so the resolver's first branch —
-            // the only one omitted here — is unreachable.
-            if ($request !== null && $request->attributes->has($requestFieldName)) {
-                $rawWasProvided = true;
-                $rawSource = 'path';
-                $rawValue = $request->attributes->get($requestFieldName);
-            } elseif (array_key_exists($requestFieldName, $bodyData)) {
-                $rawWasProvided = true;
-                $rawSource = $bodySource;
-                $rawValue = $bodyData[$requestFieldName];
-            } elseif ($readsUploadedFiles && $request !== null && $request->files->has($requestFieldName)) {
-                // Files before query, for the reason spelled out in `resolveRawRequestValue()`:
-                // a query string is never an upload, so `?avatar=x` must not stand in for the
-                // multipart `avatar`. The two routes MUST agree, which is why the same swap is made
-                // in both — an earlier fix that touched only the resolver left this branch taking
-                // the query string, and the measurement did not budge.
-                $rawWasProvided = true;
-                $rawSource = 'files';
-                $rawValue = $request->files->get($requestFieldName);
-            } elseif (array_key_exists($requestFieldName, $queryData)) {
-                $rawWasProvided = true;
-                $rawSource = 'query';
-                $rawValue = $queryData[$requestFieldName];
-            } elseif (array_key_exists($requestFieldName, $formData)) {
-                $rawWasProvided = true;
-                $rawSource = 'form';
-                $rawValue = $formData[$requestFieldName];
-            } else {
-                $rawValue = null;
-            }
+            $rawValue = $this->plainBodyRawValue(
+                request: $request,
+                requestFieldName: $requestFieldName,
+                bodyData: $bodyData,
+                queryData: $queryData,
+                formData: $formData,
+                wasProvided: $rawWasProvided,
+                source: $rawSource,
+                bodySource: $bodySource,
+                readsUploadedFiles: $readsUploadedFiles,
+            );
         } else {
             $rawValue = $this->resolveRawRequestValue(
                 request: $request,
@@ -1387,91 +1364,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         }
 
-        // OAS 3.2 `style: cookie` sends a value as RFC 6265 spells it — never percent-encoded — and
-        // an exploded list by repeating the name: `ids=1; ids=2`. `$_COOKIE`, and Symfony's cookie
-        // bag with it, decodes every value and keeps only the first repeat, so both are read back
-        // from the `Cookie` header itself. A request without the header — one built from a cookie
-        // bag — has only the bag's value to offer.
-        if ($request !== null && $rawWasProvided && $rawSource === 'cookie' && $paramMeta['parameterStyle'] === 'cookie') {
-            $headerValues = $this->findRawCookieValues(request: $request, name: $requestFieldName);
-            if ($paramMeta['arrayItemType'] !== null && !$paramMeta['allowsAssociativeArray'] && $paramMeta['parameterExplode'] === true) {
-                $rawValue = $headerValues !== [] ? $headerValues : (is_string($rawValue) ? [$rawValue] : $rawValue);
-                if ($rawValue === ['']) {
-                    $rawValue = [];
-                }
-            } elseif ($headerValues !== []) {
-                $rawValue = $headerValues[0];
-            }
+        if ($rawWasProvided && $rawSource === 'cookie') {
+            $rawValue = $this->cookieValueAsSent(
+                request: $request,
+                paramMeta: $paramMeta,
+                requestFieldName: $requestFieldName,
+                rawValue: $rawValue,
+            );
         }
 
-        // A cookie list in the default `form` style sent with no value is the empty list, as `?ids=` is
-        // in a query (RFC 6570): it was refused as no list at all, where laravel read it as `[]` (5.3.3).
-        if (
-            $rawWasProvided
-            && $rawSource === 'cookie'
-            && $rawValue === ''
-            && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
-            && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
-            && !$paramMeta['allowsAssociativeArray']
-        ) {
-            $rawValue = [];
-        }
-
-        // OpenAPI's DEFAULT array serialization is `style: form, explode: true` — the key
-        // REPEATED: `?ids=1&ids=2` in a query string, `tags=a&tags=b` in a form body. PHP does
-        // not keep the repeats. `$_GET` and `$_POST` — and Symfony's `$request->query` and
-        // `$request->request`, which read them — are built the way `parse_str()` builds them,
-        // where the LAST occurrence wins, so the value arrives as the string `"2"`. Only PHP's
-        // own `ids[]=1&ids[]=2` spelling arrayifies, and that spelling is a PHP convention no
-        // OpenAPI document can state. So a conformant client — anything generated from the
-        // spec — sent the documented form and got back `expects array, got string`.
-        //
-        // The repeats are still in the raw text (the QUERY_STRING, or the body for a urlencoded
-        // form), so they are read back from there for exactly this shape: an array-typed
-        // parameter with no delimiter to split on (`form`+`explode: true`, or a class that
-        // declares no styles at all). Excluded on purpose:
-        //   - a SCALAR parameter keeps `parse_str()` semantics (`?page=1&page=2` is 2). The
-        //     document cannot say which repeat was meant, and a list would break its cast;
-        //   - a MAP (`allowsAssociativeArray`) and `deepObject` arrive through the bracket
-        //     spelling, already arrayified — re-reading would double them;
-        //   - a delimited style (`form`+`explode: false`, `spaceDelimited`, `pipeDelimited`,
-        //     `simple`) carries its elements in ONE value and is split below instead;
-        //   - a MULTIPART body, whose parts Symfony has already separated — see
-        //     {@see getFormValueLists()}.
-        // A single occurrence still yields a one-element list, which is what the style means;
-        // a valueless `?ids=` yields the empty array, matching what the delimiter branch does
-        // with `''`.
         // The value as sent, before a list reads `?ids=` as `[]`: `allowEmptyValue: false` judges that one.
         $sentEmpty = $rawWasProvided && $rawValue === '';
-        if (
-            $request !== null
-            && $rawWasProvided
-            && ($rawSource === 'query' || $rawSource === 'form')
-            && is_string($rawValue)
-            && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
-            && !$paramMeta['allowsAssociativeArray']
-            && $paramMeta['arrayDelimiter'] === null
-            && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
-        ) {
-            if ($rawSource === 'query') {
-                if ($paramMeta['allowReserved']) {
-                    $reservedQueryValueLists ??= $this->getQueryValueLists($request, allowReserved: true);
-                    $lists = $reservedQueryValueLists;
-                } else {
-                    $queryValueLists ??= $this->getQueryValueLists($request);
-                    $lists = $queryValueLists;
-                }
-            } else {
-                $formValueLists ??= $this->getFormValueLists($request) ?? false;
-                $lists = $formValueLists === false ? null : $formValueLists;
-            }
-
-            if ($lists !== null) {
-                $rawValue = $lists[$requestFieldName] ?? [$rawValue];
-                if ($rawValue === ['']) {
-                    $rawValue = [];
-                }
-            }
+        if ($request !== null && $rawWasProvided && ($rawSource === 'query' || $rawSource === 'form') && is_string($rawValue)) {
+            $rawValue = $this->repeatedKeyValues(
+                request: $request,
+                paramMeta: $paramMeta,
+                requestFieldName: $requestFieldName,
+                rawValue: $rawValue,
+                rawSource: $rawSource,
+                queryValueLists: $queryValueLists,
+                reservedQueryValueLists: $reservedQueryValueLists,
+                formValueLists: $formValueLists,
+            );
         }
 
         // What the CAST treats the value as. It is the source, except for a JSON-content parameter:
@@ -1486,91 +1400,20 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $rawValue = self::spelledAsText($rawValue);
         }
 
-        // Every branch in here is gated on a parameter source, a serialization style or a
+        // Every branch in there is gated on a parameter source, a serialization style or a
         // delimiter. `plainBodyOnly` means the class declares none of those, so not one of
         // them can fire — skipping the group is a tautology, not an assumption.
         if (!$plainBodyOnly) {
-            // OpenAPI allowEmptyValue (query parameters only). The metadata is tri-state: `false`
-            // means the spec explicitly forbids `?flag=`, `true` explicitly permits it, and a
-            // missing entry means the spec is silent — those keep the historical behaviour of
-            // casting the empty string (e.g. `?verified=` -> false for a bool).
-            if (
-                $sentEmpty
-                && $rawSource === 'query'
-                && $paramMeta['allowEmptyValue'] === false
-            ) {
-                // Keep positional arg alignment; the collected error aborts before use.
-                return sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
-            }
-
-            // OAS 3.2 `in: querystring` described with a form media type: the raw query string is
-            // parsed into the array the schema expects.
-            if ($rawWasProvided && $paramMeta['formEncodedString'] && is_string($rawValue)) {
-                parse_str($rawValue, $parsedQueryString);
-                $rawValue = $parsedQueryString;
-            }
-
-            // content: application/json parameter: the raw value is a JSON document encoded as
-            // a string. Decode it before casting so an object/array schema validates against the
-            // parsed structure rather than the literal string.
-            if ($rawWasProvided && $paramMeta['contentJson'] && is_string($rawValue)) {
-                // A JSON `in: querystring` value arrives percent-encoded inside the URL.
-                if ($rawSource === 'querystring') {
-                    $rawValue = rawurldecode($rawValue);
-                }
-
-                try {
-                    // Objects stay stdClass, so `{"0":1}` is still an object and `[1]` a list.
-                    $rawValue = json_decode($rawValue, flags: JSON_THROW_ON_ERROR);
-                    $castSource = 'json';
-                } catch (JsonException) {
-                    // Keep positional arg alignment; the collected error aborts before use.
-                    return sprintf('Parameter "%s" must be valid JSON.', $requestFieldName);
-                }
-            }
-
-            // OpenAPI path serialization styles (matrix/label) embed the value in the path
-            // segment itself. Decode those raw strings before normal type casting.
-            if ($rawWasProvided && $castSource !== 'json' && is_string($rawValue)) {
-                try {
-                    $rawValue = $this->normalizeSerializedParameterValue(
-                        rawValue: $rawValue,
-                        paramName: $requestFieldName,
-                        source: $rawSource,
-                        paramMeta: $paramMeta,
-                        parameterStyle: $paramMeta['parameterStyle'],
-                        parameterExplode: $paramMeta['parameterExplode'],
-                    );
-                } catch (RuntimeException $e) {
-                    // Keep positional arg alignment; the collected error aborts before use.
-                    return $e->getMessage();
-                }
-            }
-
-            // OpenAPI delimited-array serialization: a single query/header/cookie string
-            // (e.g. "1,2,3" or "1 2 3") is split into elements per the parameter's style.
-            // Already-arrayified values (form+explode repeated keys, deepObject brackets)
-            // skip this and are cast as-is.
-            if (
-                $rawWasProvided
-                && $castSource !== 'json'
-                && $paramMeta['arrayDelimiter'] !== null
-                && is_string($rawValue)
-            ) {
-                $rawValue = $rawValue === ''
-                    ? []
-                    : explode($paramMeta['arrayDelimiter'], $rawValue);
-
-                // For non-string scalar item types, whitespace around delimiters (e.g.
-                // "1, 2, 3") is insignificant — trim so strict int/float/bool/enum casts
-                // accept it. String items are left untouched (their whitespace is data).
-                $itemType = $paramMeta['arrayItemType'];
-                if (
-                    $itemType !== null
-                    && in_array($this->resolveTypeKind($itemType), ['int', 'float', 'bool', 'enum'], true)
-                ) {
-                    $rawValue = array_map(trim(...), $rawValue);
-                }
+            $error = $this->decodeSerializedParam(
+                paramMeta: $paramMeta,
+                rawValue: $rawValue,
+                castSource: $castSource,
+                rawWasProvided: $rawWasProvided,
+                rawSource: $rawSource,
+                sentEmpty: $sentEmpty,
+            );
+            if ($error !== null) {
+                return $error;
             }
         }
 
@@ -1579,6 +1422,285 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         return ['rawValue' => $rawValue, 'rawWasProvided' => $rawWasProvided, 'rawSource' => $rawSource, 'castSource' => $castSource];
+    }
+
+    /**
+     * The raw value of a property of a class that binds no parameter source.
+     *
+     * The SAME five checks `resolveRawRequestValue()` makes, in the same order, minus its
+     * source-bound branch. Kept as its own list rather than guarded by preconditions on purpose: an
+     * earlier attempt enumerated "when is the body the only source" and missed `$request->files`,
+     * which is exactly the kind of silent behaviour change this shape cannot produce.
+     * `plainBodyOnly` guarantees `sourceConstraint === null` for every property, so the resolver's
+     * first branch — the only one omitted here — is unreachable.
+     *
+     * @param array<string, mixed> $bodyData
+     * @param array<string, mixed> $queryData
+     * @param array<string, mixed> $formData
+     */
+    private function plainBodyRawValue(
+        ?Request $request,
+        string $requestFieldName,
+        array $bodyData,
+        array $queryData,
+        array $formData,
+        bool &$wasProvided,
+        string &$source,
+        string $bodySource,
+        bool $readsUploadedFiles,
+    ): mixed {
+        if ($request !== null && $request->attributes->has($requestFieldName)) {
+            $wasProvided = true;
+            $source = 'path';
+
+            return $request->attributes->get($requestFieldName);
+        }
+        if (array_key_exists($requestFieldName, $bodyData)) {
+            $wasProvided = true;
+            $source = $bodySource;
+
+            return $bodyData[$requestFieldName];
+        }
+        if ($readsUploadedFiles && $request !== null && $request->files->has($requestFieldName)) {
+            // Files before query, for the reason spelled out in `resolveRawRequestValue()`:
+            // a query string is never an upload, so `?avatar=x` must not stand in for the
+            // multipart `avatar`. The two routes MUST agree, which is why the same swap is made
+            // in both — an earlier fix that touched only the resolver left this branch taking
+            // the query string, and the measurement did not budge.
+            $wasProvided = true;
+            $source = 'files';
+
+            return $request->files->get($requestFieldName);
+        }
+        if (array_key_exists($requestFieldName, $queryData)) {
+            $wasProvided = true;
+            $source = 'query';
+
+            return $queryData[$requestFieldName];
+        }
+        if (array_key_exists($requestFieldName, $formData)) {
+            $wasProvided = true;
+            $source = 'form';
+
+            return $formData[$requestFieldName];
+        }
+
+        return null;
+    }
+
+    /**
+     * A cookie's value as the `Cookie` header spells it, and an empty list for a list cookie sent
+     * with no value.
+     *
+     * @param ParamMeta $paramMeta
+     */
+    private function cookieValueAsSent(?Request $request, array $paramMeta, string $requestFieldName, mixed $rawValue): mixed
+    {
+        // OAS 3.2 `style: cookie` sends a value as RFC 6265 spells it — never percent-encoded — and
+        // an exploded list by repeating the name: `ids=1; ids=2`. `$_COOKIE`, and Symfony's cookie
+        // bag with it, decodes every value and keeps only the first repeat, so both are read back
+        // from the `Cookie` header itself. A request without the header — one built from a cookie
+        // bag — has only the bag's value to offer.
+        if ($request !== null && $paramMeta['parameterStyle'] === 'cookie') {
+            $headerValues = $this->findRawCookieValues(request: $request, name: $requestFieldName);
+            if ($paramMeta['arrayItemType'] !== null && !$paramMeta['allowsAssociativeArray'] && $paramMeta['parameterExplode'] === true) {
+                $rawValue = $headerValues !== [] ? $headerValues : (is_string($rawValue) ? [$rawValue] : $rawValue);
+                if ($rawValue === ['']) {
+                    $rawValue = [];
+                }
+            } elseif ($headerValues !== []) {
+                $rawValue = $headerValues[0];
+            }
+        }
+
+        // A cookie list in the default `form` style sent with no value is the empty list, as `?ids=` is
+        // in a query (RFC 6570): it was refused as no list at all, where laravel read it as `[]` (5.3.3).
+        if (
+            $rawValue === ''
+            && ($paramMeta['parameterStyle'] === null || $paramMeta['parameterStyle'] === 'form')
+            && ($paramMeta['arrayItemType'] !== null || $paramMeta['untypedListItems'] !== null)
+            && !$paramMeta['allowsAssociativeArray']
+        ) {
+            $rawValue = [];
+        }
+
+        return $rawValue;
+    }
+
+    /**
+     * Every value a repeated key carried, for a list parameter in the default serialization; the
+     * value itself for any other.
+     *
+     * OpenAPI's DEFAULT array serialization is `style: form, explode: true` — the key
+     * REPEATED: `?ids=1&ids=2` in a query string, `tags=a&tags=b` in a form body. PHP does
+     * not keep the repeats. `$_GET` and `$_POST` — and Symfony's `$request->query` and
+     * `$request->request`, which read them — are built the way `parse_str()` builds them,
+     * where the LAST occurrence wins, so the value arrives as the string `"2"`. Only PHP's
+     * own `ids[]=1&ids[]=2` spelling arrayifies, and that spelling is a PHP convention no
+     * OpenAPI document can state. So a conformant client — anything generated from the
+     * spec — sent the documented form and got back `expects array, got string`.
+     *
+     * The repeats are still in the raw text (the QUERY_STRING, or the body for a urlencoded
+     * form), so they are read back from there for exactly this shape: an array-typed
+     * parameter with no delimiter to split on (`form`+`explode: true`, or a class that
+     * declares no styles at all). Excluded on purpose:
+     *   - a SCALAR parameter keeps `parse_str()` semantics (`?page=1&page=2` is 2). The
+     *     document cannot say which repeat was meant, and a list would break its cast;
+     *   - a MAP (`allowsAssociativeArray`) and `deepObject` arrive through the bracket
+     *     spelling, already arrayified — re-reading would double them;
+     *   - a delimited style (`form`+`explode: false`, `spaceDelimited`, `pipeDelimited`,
+     *     `simple`) carries its elements in ONE value and is split by its delimiter instead;
+     *   - a MULTIPART body, whose parts Symfony has already separated — see
+     *     {@see getFormValueLists()}.
+     * A single occurrence still yields a one-element list, which is what the style means;
+     * a valueless `?ids=` yields the empty array, matching what the delimiter branch does
+     * with `''`.
+     *
+     * @param ParamMeta $paramMeta
+     * @param string $rawSource `query` or `form`
+     * @param array<string, list<string>>|null $queryValueLists parsed on first use, kept for the next parameter
+     * @param array<string, list<string>>|null $reservedQueryValueLists parsed on first use, kept for the next parameter
+     * @param array<string, list<string>>|false|null $formValueLists parsed on first use; `false` when the body cannot be recovered from
+     * @return string|list<string>
+     */
+    private function repeatedKeyValues(
+        Request $request,
+        array $paramMeta,
+        string $requestFieldName,
+        string $rawValue,
+        string $rawSource,
+        ?array &$queryValueLists,
+        ?array &$reservedQueryValueLists,
+        array|false|null &$formValueLists,
+    ): string|array {
+        if (
+            ($paramMeta['arrayItemType'] === null && $paramMeta['untypedListItems'] === null)
+            || $paramMeta['allowsAssociativeArray']
+            || $paramMeta['arrayDelimiter'] !== null
+            || ($paramMeta['parameterStyle'] !== null && $paramMeta['parameterStyle'] !== 'form')
+        ) {
+            return $rawValue;
+        }
+
+        if ($rawSource === 'query') {
+            if ($paramMeta['allowReserved']) {
+                $reservedQueryValueLists ??= $this->getQueryValueLists($request, allowReserved: true);
+                $lists = $reservedQueryValueLists;
+            } else {
+                $queryValueLists ??= $this->getQueryValueLists($request);
+                $lists = $queryValueLists;
+            }
+        } else {
+            $formValueLists ??= $this->getFormValueLists($request) ?? false;
+            $lists = $formValueLists === false ? null : $formValueLists;
+        }
+
+        if ($lists === null) {
+            return $rawValue;
+        }
+
+        $values = $lists[$requestFieldName] ?? [$rawValue];
+
+        return $values === [''] ? [] : $values;
+    }
+
+    /**
+     * Decodes a provided value from the way its parameter serialized it — form string, JSON content,
+     * path style, delimited list — and returns the message of the error that stops it, if one does.
+     *
+     * @param ParamMeta $paramMeta
+     */
+    private function decodeSerializedParam(
+        array $paramMeta,
+        mixed &$rawValue,
+        string &$castSource,
+        bool $rawWasProvided,
+        string $rawSource,
+        bool $sentEmpty,
+    ): ?string {
+        $requestFieldName = $paramMeta['requestFieldName'];
+
+        // OpenAPI allowEmptyValue (query parameters only). The metadata is tri-state: `false`
+        // means the spec explicitly forbids `?flag=`, `true` explicitly permits it, and a
+        // missing entry means the spec is silent — those keep the historical behaviour of
+        // casting the empty string (e.g. `?verified=` -> false for a bool).
+        if (
+            $sentEmpty
+            && $rawSource === 'query'
+            && $paramMeta['allowEmptyValue'] === false
+        ) {
+            return sprintf('Parameter "%s" does not allow an empty value.', $requestFieldName);
+        }
+
+        // OAS 3.2 `in: querystring` described with a form media type: the raw query string is
+        // parsed into the array the schema expects.
+        if ($rawWasProvided && $paramMeta['formEncodedString'] && is_string($rawValue)) {
+            parse_str($rawValue, $parsedQueryString);
+            $rawValue = $parsedQueryString;
+        }
+
+        // content: application/json parameter: the raw value is a JSON document encoded as
+        // a string. Decode it before casting so an object/array schema validates against the
+        // parsed structure rather than the literal string.
+        if ($rawWasProvided && $paramMeta['contentJson'] && is_string($rawValue)) {
+            // A JSON `in: querystring` value arrives percent-encoded inside the URL.
+            if ($rawSource === 'querystring') {
+                $rawValue = rawurldecode($rawValue);
+            }
+
+            try {
+                // Objects stay stdClass, so `{"0":1}` is still an object and `[1]` a list.
+                $rawValue = json_decode($rawValue, flags: JSON_THROW_ON_ERROR);
+                $castSource = 'json';
+            } catch (JsonException) {
+                return sprintf('Parameter "%s" must be valid JSON.', $requestFieldName);
+            }
+        }
+
+        // OpenAPI path serialization styles (matrix/label) embed the value in the path
+        // segment itself. Decode those raw strings before normal type casting.
+        if ($rawWasProvided && $castSource !== 'json' && is_string($rawValue)) {
+            try {
+                $rawValue = $this->normalizeSerializedParameterValue(
+                    rawValue: $rawValue,
+                    paramName: $requestFieldName,
+                    source: $rawSource,
+                    paramMeta: $paramMeta,
+                    parameterStyle: $paramMeta['parameterStyle'],
+                    parameterExplode: $paramMeta['parameterExplode'],
+                );
+            } catch (RuntimeException $e) {
+                return $e->getMessage();
+            }
+        }
+
+        // OpenAPI delimited-array serialization: a single query/header/cookie string
+        // (e.g. "1,2,3" or "1 2 3") is split into elements per the parameter's style.
+        // Already-arrayified values (form+explode repeated keys, deepObject brackets)
+        // skip this and are cast as-is.
+        if (
+            $rawWasProvided
+            && $castSource !== 'json'
+            && $paramMeta['arrayDelimiter'] !== null
+            && is_string($rawValue)
+        ) {
+            $rawValue = $rawValue === ''
+                ? []
+                : explode($paramMeta['arrayDelimiter'], $rawValue);
+
+            // For non-string scalar item types, whitespace around delimiters (e.g.
+            // "1, 2, 3") is insignificant — trim so strict int/float/bool/enum casts
+            // accept it. String items are left untouched (their whitespace is data).
+            $itemType = $paramMeta['arrayItemType'];
+            if (
+                $itemType !== null
+                && in_array($this->resolveTypeKind($itemType), ['int', 'float', 'bool', 'enum'], true)
+            ) {
+                $rawValue = array_map(trim(...), $rawValue);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1724,29 +1846,17 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // the query string or the form fields supply. Judged the same way, over the values each source gave.
         $judgesTheForm = !$judgesTheRequest && $request !== null && is_callable([$dtoClass, 'getOpenApiSchema']);
         if (!$this->judgedByWireSchema && ($judgesTheRequest || $judgesTheForm)) {
-            $wireErrors = $this->judgeRequestByWireSchema(
+            $this->refuseUnlessWireSchemaAccepts(
                 dtoClass: $dtoClass,
                 params: $classMeta['params'],
                 decodedParams: $decodedParams,
                 keyedByPhpName: $judgesTheRequest,
-                // The body's own keys, those the class declares none for among them: `additionalProperties`,
-                // `maxProperties` and the like judge them too. A query key is no part of the body.
-                bodyFields: $bodyData !== [] ? $bodyData : $formData,
+                errors: $errors,
+                bodyData: $bodyData,
+                queryData: $queryData,
+                formData: $formData,
+                request: $request,
             );
-            if ($wireErrors !== [] || $errors !== []) {
-                // Refused before anything is built — by the schema, or by a value its style could not
-                // decode: building the rest would only judge it again, the old way.
-                throw $this->withUnreadableBodyHint(
-                    exception: self::refusal([
-                        ...self::unreadable(...$errors),
-                        ...$wireErrors,
-                    ]),
-                    request: $request,
-                    bodyData: $bodyData,
-                    queryData: $queryData,
-                    formData: $formData,
-                );
-            }
             // Building only holds the values now, as for a body the wire schema accepted.
             $this->judgedByWireSchema = true;
         }
@@ -1829,25 +1939,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                             constraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
                         );
                     } else {
-                        $value = $this->castUnionValue(
-                            paramName: $requestFieldName,
-                            typeNames: $this->discriminatedUnionMember(typeNames: $paramMeta['typeNames'], value: $rawValue, constraints: $paramMeta['fieldConstraints']),
-                            rawValue: $rawValue,
-                            rawWasProvided: $rawWasProvided,
-                            exactlyOne: $this->unionMustMatchExactlyOne($paramMeta['fieldConstraints']),
-                            unionConstraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
-                            rawSource: $castSource,
-                            arrayItemType: $paramMeta['arrayItemType'],
-                            schemaAllowsNull: $paramMeta['schemaAllowsNull'],
-                            dtoReflection: $reflection,
-                            openApiFormat: $paramMeta['openApiFormat'],
-                            allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
-                            alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
-                            arrayItemsNullable: $paramMeta['arrayItemsNullable'],
-                            arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
-                            nestedArrayItemType: $paramMeta['nestedArrayItemType'],
-                            nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
-                        );
+                        $value = $this->castDecodedUnionParam(paramMeta: $paramMeta, rawValue: $rawValue, rawWasProvided: $rawWasProvided, castSource: $castSource, reflection: $reflection);
                     }
                 } catch (RuntimeException $e) {
                     // Collect errors and use null as placeholder so we can continue validating other params.
@@ -1897,6 +1989,82 @@ final class DtoDeserializer implements DtoDeserializerInterface
             dto: $this->withUndeclaredProperties(dto: $dto, undeclared: $undeclared),
             bodyData: $bodyData,
             requestFieldNames: $classMeta['requestFieldNames'],
+        );
+    }
+    /**
+     * Refuses a request its class's wire schema does not accept, or one a value of which could not be
+     * decoded, before anything is built. See {@see judgeRequestByWireSchema()}.
+     *
+     * @param list<ParamMeta> $params
+     * @param list<array{rawValue: mixed, rawWasProvided: bool, rawSource: string, castSource: string}|null> $decodedParams
+     * @param list<string> $errors the values a style could not decode, listed before the schema's own
+     * @param array<string, mixed> $bodyData
+     * @param array<string, mixed> $queryData
+     * @param array<string, mixed> $formData
+     */
+    private function refuseUnlessWireSchemaAccepts(
+        string $dtoClass,
+        array $params,
+        array $decodedParams,
+        bool $keyedByPhpName,
+        array $errors,
+        array $bodyData,
+        array $queryData,
+        array $formData,
+        ?Request $request,
+    ): void {
+        $wireErrors = $this->judgeRequestByWireSchema(
+            dtoClass: $dtoClass,
+            params: $params,
+            decodedParams: $decodedParams,
+            keyedByPhpName: $keyedByPhpName,
+            // The body's own keys, those the class declares none for among them: `additionalProperties`,
+            // `maxProperties` and the like judge them too. A query key is no part of the body.
+            bodyFields: $bodyData !== [] ? $bodyData : $formData,
+        );
+        if ($wireErrors !== [] || $errors !== []) {
+            // Refused before anything is built — by the schema, or by a value its style could not
+            // decode: building the rest would only judge it again, the old way.
+            throw $this->withUnreadableBodyHint(
+                exception: self::refusal([
+                    ...self::unreadable(...$errors),
+                    ...$wireErrors,
+                ]),
+                request: $request,
+                bodyData: $bodyData,
+                queryData: $queryData,
+                formData: $formData,
+            );
+        }
+    }
+
+    /**
+     * One decoded parameter whose type is a union, cast to the member the value is.
+     *
+     * @param ParamMeta $paramMeta
+     * @param ReflectionClass<object> $reflection
+     */
+    private function castDecodedUnionParam(array $paramMeta, mixed $rawValue, bool $rawWasProvided, string $castSource, ReflectionClass $reflection): mixed
+    {
+        $requestFieldName = $paramMeta['requestFieldName'];
+        return $this->castUnionValue(
+            paramName: $requestFieldName,
+            typeNames: $this->discriminatedUnionMember(typeNames: $paramMeta['typeNames'], value: $rawValue, constraints: $paramMeta['fieldConstraints']),
+            rawValue: $rawValue,
+            rawWasProvided: $rawWasProvided,
+            exactlyOne: $this->unionMustMatchExactlyOne($paramMeta['fieldConstraints']),
+            unionConstraints: is_array($paramMeta['fieldConstraints']) ? $paramMeta['fieldConstraints'] : [],
+            rawSource: $castSource,
+            arrayItemType: $paramMeta['arrayItemType'],
+            schemaAllowsNull: $paramMeta['schemaAllowsNull'],
+            dtoReflection: $reflection,
+            openApiFormat: $paramMeta['openApiFormat'],
+            allowsAssociativeArray: $paramMeta['allowsAssociativeArray'],
+            alsoAllowsJsonList: $paramMeta['alsoAllowsJsonList'],
+            arrayItemsNullable: $paramMeta['arrayItemsNullable'],
+            arrayItemTemporalFormat: $paramMeta['arrayItemTemporalFormat'],
+            nestedArrayItemType: $paramMeta['nestedArrayItemType'],
+            nestedArrayItemsNullable: $paramMeta['nestedArrayItemsNullable'],
         );
     }
 
@@ -2152,189 +2320,22 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         foreach ($constructor->getParameters() as $param) {
             $paramName = $param->getName();
-            $requestFieldName = $aliases[$paramName] ?? $paramName;
-            $paramType = $param->getType();
-            $hasDefaultValue = $param->isDefaultValueAvailable();
-            $fieldConstraints = $constraints[$paramName] ?? null;
-            $allowsAssociativeArray = $this->allowsAssociativeArray($fieldConstraints);
-            $alsoAllowsJsonList = $allowsAssociativeArray && is_array($fieldConstraints) && !DtoServiceSupport::admitsObjectContainerOnly($fieldConstraints);
-            $openApiFormat = $this->resolveOpenApiFormat($fieldConstraints);
-            $allowsNull = $paramType?->allowsNull() ?? false;
-            $isRequired = $this->resolveParameterRequiredFlag(
+            $params[] = $this->buildParamMeta(
                 reflection: $reflection,
-                paramName: $paramName,
-                allowsNull: $allowsNull,
-                hasDefaultValue: $hasDefaultValue,
+                param: $param,
+                dtoClass: $dtoClass,
+                requestFieldName: $aliases[$paramName] ?? $paramName,
+                fieldConstraints: $constraints[$paramName] ?? null,
+                sourceConstraint: $parameterSources[$paramName] ?? null,
+                styleEntry: $parameterStyles[$paramName] ?? null,
+                allowReserved: ($parameterAllowReserved[$paramName] ?? false) === true,
+                allowEmptyValue: $parameterAllowEmptyValue[$paramName] ?? null,
             );
-            $schemaAllowsNull = $this->resolveSchemaAllowsNull(
-                reflection: $reflection,
-                paramName: $paramName,
-                phpAllowsNull: $allowsNull,
-            );
-
-            $typeNames = [];
-            if ($paramType instanceof ReflectionNamedType) {
-                if (!$this->isInternalUnsetValueType($paramType->getName())) {
-                    $typeNames[] = $paramType->getName();
-                }
-            } elseif ($paramType instanceof ReflectionUnionType) {
-                foreach ($paramType->getTypes() as $unionType) {
-                    if (!$unionType instanceof ReflectionNamedType) {
-                        continue;
-                    }
-                    if ($unionType->getName() === 'null' || $this->isInternalUnsetValueType($unionType->getName())) {
-                        continue;
-                    }
-                    $typeNames[] = $unionType->getName();
-                }
-            } else {
-                // Unsupported intersection / no-type-hint param – surface the error immediately.
-                throw new RuntimeException(
-                    message: "Parameter \${$paramName} in {$dtoClass} has unsupported type.",
-                );
-            }
-
-            if ($typeNames === []) {
-                $typeNames[] = 'mixed';
-            }
-
-            // A schema with no `type` admits every JSON value, null included: optionality has no say.
-            // What else it asserts — `enum`, `const`, `not` — the constraint check still runs on null.
-            if (
-                $typeNames === ['mixed']
-                && !array_key_exists('type', $fieldConstraints ?? [])
-                && !array_key_exists('nullable', $fieldConstraints ?? [])
-            ) {
-                $schemaAllowsNull = true;
-            }
-
-            $arrayItemType = in_array('array', $typeNames, true)
-                ? $this->resolveArrayItemType(reflection: $reflection, paramName: $paramName)
-                : null;
-            $nestedArrayItemType = in_array($arrayItemType, ['array', 'list', 'container'], true)
-                ? $this->resolveNestedArrayItemType(reflection: $reflection, paramName: $paramName)
-                : null;
-            // The declared item type answers as well as the schema: the generator types an item `?X` when
-            // null can reach it, however the schema spells that (`allOf: [{items: {type: [array, "null"]}}, …]`
-            // carries no `items` at its top, and null was refused after the body was judged valid).
-            $arrayItemsNullable = $this->resolveArrayItemsNullable($fieldConstraints)
-                || ($arrayItemType !== null && $this->declaredItemAdmitsNull(reflection: $reflection, paramName: $paramName));
-            // One hop further: the `?Node` of `array<array<?Node>>`. Without it the inner null was cast
-            // as an object and refused before the constraints, which allow it, were ever read.
-            $itemSchema = $this->itemSchemaOf($fieldConstraints);
-            // An item the schema lets be EITHER container — `anyOf: [{type: array}, {type: object}]` — is
-            // read as either, whichever form the declaration spelled: `array<mixed>` refused the object.
-            if (
-                in_array($arrayItemType, ['array', 'list'], true)
-                && is_array($itemSchema)
-                && $this->allowsAssociativeArray($itemSchema)
-                && !DtoServiceSupport::admitsObjectContainerOnly($itemSchema)
-            ) {
-                $arrayItemType = 'container';
-            }
-            $nestedArrayItemsNullable = is_array($itemSchema) && $this->resolveArrayItemsNullable($itemSchema);
-
-            // Pre-compute temporal format for DateTimeImmutable fields.
-            $temporalFormat = in_array(DateTimeImmutable::class, $typeNames, true)
-                ? $this->resolveTemporalFormat(
-                    reflection: $reflection,
-                    paramName: $paramName,
-                    openApiFormat: $openApiFormat,
-                )
-                : null;
-
-            // Pre-compute temporal format for DateTimeImmutable[] array items and map values.
-            // The items schema (fieldConstraints['items']) or the value schema of a map
-            // (fieldConstraints['additionalProperties']) may carry format: date, which must be
-            // propagated so date-only strings are accepted without a time component. Read from the
-            // getter's docblock alone, a map value `anyOf: [{format: date}, {type: 'null'}]` — which
-            // carries none — was parsed as a date-time: every date refused, every date-time accepted.
-            $itemsConstraints = is_array($itemSchema) ? $itemSchema : null;
-            $arrayItemTemporalFormat = ($arrayItemType === DateTimeImmutable::class)
-                ? $this->resolveTemporalFormat(
-                    reflection: $reflection,
-                    paramName: $paramName,
-                    openApiFormat: $this->resolveOpenApiFormat($itemsConstraints) ?? $this->patternValueFormat($fieldConstraints),
-                )
-                : null;
 
             $providedProperties[$paramName] = $this->resolveReflectionProperty(
                 reflection: $reflection,
                 propName: $this->resolveTrackingFlagPropertyName(reflection: $reflection, paramName: $paramName, suffixes: ['Provided']),
             );
-
-            $sourceConstraint = $parameterSources[$paramName] ?? null;
-            $styleEntry = $parameterStyles[$paramName] ?? null;
-            // A list whose item has no PHP type of its own — a union of scalars (`items: {oneOf: [integer, …]}`)
-            // — is still a list on the wire: read like any other, its text items read as the item schema says.
-            $untypedListItems = $arrayItemType === null && $typeNames === ['array'] && !$allowsAssociativeArray && is_array($itemsConstraints)
-                ? $itemsConstraints
-                : null;
-            $arrayDelimiter = ($arrayItemType !== null || $untypedListItems !== null) && $styleEntry !== null
-                ? $this->resolveStyleDelimiter($styleEntry['style'], $styleEntry['explode'])
-                : null;
-            // A content:application/json parameter carries the 'json' style sentinel: its raw
-            // string value is JSON-decoded before casting (see the deserialize() loop).
-            $contentJson = ($styleEntry['style'] ?? null) === 'json';
-            // OAS 3.2 `in: querystring` with a form media type: the raw string is form-decoded.
-            $formEncodedString = ($styleEntry['style'] ?? null) === 'querystring';
-
-            $params[] = [
-                'name' => $paramName,
-                'requestFieldName' => $requestFieldName,
-                'typeNames' => $typeNames,
-                'allowsNull' => $allowsNull,
-                'isRequired' => $isRequired,
-                'hasDefaultValue' => $hasDefaultValue,
-                'defaultValue' => $hasDefaultValue ? $param->getDefaultValue() : null,
-                'schemaAllowsNull' => $schemaAllowsNull,
-                'arrayItemType' => $arrayItemType,
-                'untypedListItems' => $untypedListItems,
-                'nestedArrayItemType' => $nestedArrayItemType,
-                'openApiFormat' => $openApiFormat,
-                'allowsAssociativeArray' => $allowsAssociativeArray,
-                'alsoAllowsJsonList' => $alsoAllowsJsonList,
-                'temporalFormat' => $temporalFormat,
-                'arrayItemTemporalFormat' => $arrayItemTemporalFormat,
-                'fieldConstraints' => $fieldConstraints,
-                'readOnly' => ($fieldConstraints['readOnly'] ?? false) === true,
-                'sourceConstraint' => $sourceConstraint,
-                'arrayDelimiter' => $arrayDelimiter,
-                'parameterStyle' => $styleEntry['style'] ?? null,
-                'parameterExplode' => $styleEntry['explode'] ?? null,
-                'allowReserved' => ($parameterAllowReserved[$paramName] ?? false) === true,
-                'allowEmptyValue' => $parameterAllowEmptyValue[$paramName] ?? null,
-                'contentJson' => $contentJson,
-                'formEncodedString' => $formEncodedString,
-                'arrayItemsNullable' => $arrayItemsNullable,
-                'nestedArrayItemsNullable' => $nestedArrayItemsNullable,
-            ];
-        }
-
-        // Whether every property is a PLAIN BODY field: no bound source, no serialization style, no
-        // delimiter, no content/form decoding, no empty-value rule. `deserializeInternal()` uses it
-        // to skip a branch group those flags gate — provably dead for such a class. Computed once
-        // per class, with the rest of the metadata.
-        // Belt and braces, deliberately. Every OpenAPI parameter carries a source (`in:` is
-        // mandatory), so the first clause already excludes each property the others describe —
-        // mutation testing showed the remaining six can be dropped one at a time without any test
-        // noticing, which is a property of the DATA, not a gap in coverage. They stay because they
-        // state what makes a class ineligible, and because the first clause resting alone would make
-        // "a parameter always has a source" an invariant nothing checks.
-        $plainBodyOnly = true;
-        foreach ($params as $param) {
-            if (
-                $param['sourceConstraint'] !== null
-                || $param['allowReserved']
-                || $param['allowEmptyValue'] === false
-                || $param['formEncodedString']
-                || $param['contentJson']
-                || $param['parameterStyle'] !== null
-                || $param['arrayDelimiter'] !== null
-            ) {
-                $plainBodyOnly = false;
-                break;
-            }
         }
 
         // A class whose every declared request-body media type is JSON, and which reads no parameter
@@ -2369,13 +2370,264 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         return [
             'hasConstructor' => true,
-            'plainBodyOnly' => $plainBodyOnly,
+            'plainBodyOnly' => $this->isPlainBodyOnly($params),
             'jsonOnlyBody' => $jsonOnlyBody,
             'readsBody' => $readsBody,
             'params' => $params,
             'providedProperties' => $providedProperties,
             'requestFieldNames' => $requestFieldNames,
         ];
+    }
+
+    /**
+     * The metadata of one constructor parameter: its types, its item types and how the request
+     * carries it.
+     *
+     * @param ReflectionClass<object> $reflection
+     * @param array<string, mixed>|null $fieldConstraints
+     * @param array{style: string, explode: bool}|null $styleEntry
+     * @return ParamMeta
+     */
+    private function buildParamMeta(
+        ReflectionClass $reflection,
+        ReflectionParameter $param,
+        string $dtoClass,
+        string $requestFieldName,
+        ?array $fieldConstraints,
+        ?string $sourceConstraint,
+        ?array $styleEntry,
+        bool $allowReserved,
+        ?bool $allowEmptyValue,
+    ): array {
+        $paramName = $param->getName();
+        $hasDefaultValue = $param->isDefaultValueAvailable();
+        $allowsAssociativeArray = $this->allowsAssociativeArray($fieldConstraints);
+        $alsoAllowsJsonList = $allowsAssociativeArray && is_array($fieldConstraints) && !DtoServiceSupport::admitsObjectContainerOnly($fieldConstraints);
+        $openApiFormat = $this->resolveOpenApiFormat($fieldConstraints);
+        $allowsNull = $param->getType()?->allowsNull() ?? false;
+        $isRequired = $this->resolveParameterRequiredFlag(
+            reflection: $reflection,
+            paramName: $paramName,
+            allowsNull: $allowsNull,
+            hasDefaultValue: $hasDefaultValue,
+        );
+        $schemaAllowsNull = $this->resolveSchemaAllowsNull(
+            reflection: $reflection,
+            paramName: $paramName,
+            phpAllowsNull: $allowsNull,
+        );
+
+        $typeNames = $this->declaredTypeNames(param: $param, dtoClass: $dtoClass);
+
+        // A schema with no `type` admits every JSON value, null included: optionality has no say.
+        // What else it asserts — `enum`, `const`, `not` — the constraint check still runs on null.
+        if (
+            $typeNames === ['mixed']
+            && !array_key_exists('type', $fieldConstraints ?? [])
+            && !array_key_exists('nullable', $fieldConstraints ?? [])
+        ) {
+            $schemaAllowsNull = true;
+        }
+
+        $items = $this->arrayItemMeta(
+            reflection: $reflection,
+            paramName: $paramName,
+            typeNames: $typeNames,
+            fieldConstraints: $fieldConstraints,
+        );
+        $arrayItemType = $items['arrayItemType'];
+
+        // Pre-compute temporal format for DateTimeImmutable fields.
+        $temporalFormat = in_array(DateTimeImmutable::class, $typeNames, true)
+            ? $this->resolveTemporalFormat(
+                reflection: $reflection,
+                paramName: $paramName,
+                openApiFormat: $openApiFormat,
+            )
+            : null;
+
+        // A list whose item has no PHP type of its own — a union of scalars (`items: {oneOf: [integer, …]}`)
+        // — is still a list on the wire: read like any other, its text items read as the item schema says.
+        $untypedListItems = $arrayItemType === null && $typeNames === ['array'] && !$allowsAssociativeArray
+            ? $items['itemsConstraints']
+            : null;
+        $arrayDelimiter = ($arrayItemType !== null || $untypedListItems !== null) && $styleEntry !== null
+            ? $this->resolveStyleDelimiter($styleEntry['style'], $styleEntry['explode'])
+            : null;
+
+        return [
+            'name' => $paramName,
+            'requestFieldName' => $requestFieldName,
+            'typeNames' => $typeNames,
+            'allowsNull' => $allowsNull,
+            'isRequired' => $isRequired,
+            'hasDefaultValue' => $hasDefaultValue,
+            'defaultValue' => $hasDefaultValue ? $param->getDefaultValue() : null,
+            'schemaAllowsNull' => $schemaAllowsNull,
+            'arrayItemType' => $arrayItemType,
+            'untypedListItems' => $untypedListItems,
+            'nestedArrayItemType' => $items['nestedArrayItemType'],
+            'openApiFormat' => $openApiFormat,
+            'allowsAssociativeArray' => $allowsAssociativeArray,
+            'alsoAllowsJsonList' => $alsoAllowsJsonList,
+            'temporalFormat' => $temporalFormat,
+            'arrayItemTemporalFormat' => $items['arrayItemTemporalFormat'],
+            'fieldConstraints' => $fieldConstraints,
+            'readOnly' => ($fieldConstraints['readOnly'] ?? false) === true,
+            'sourceConstraint' => $sourceConstraint,
+            'arrayDelimiter' => $arrayDelimiter,
+            'parameterStyle' => $styleEntry['style'] ?? null,
+            'parameterExplode' => $styleEntry['explode'] ?? null,
+            'allowReserved' => $allowReserved,
+            'allowEmptyValue' => $allowEmptyValue,
+            // A content:application/json parameter carries the 'json' style sentinel: its raw
+            // string value is JSON-decoded before casting (see the deserialize() loop).
+            'contentJson' => ($styleEntry['style'] ?? null) === 'json',
+            // OAS 3.2 `in: querystring` with a form media type: the raw string is form-decoded.
+            'formEncodedString' => ($styleEntry['style'] ?? null) === 'querystring',
+            'arrayItemsNullable' => $items['arrayItemsNullable'],
+            'nestedArrayItemsNullable' => $items['nestedArrayItemsNullable'],
+        ];
+    }
+
+    /**
+     * The type names a constructor parameter declares, without `null` and the internal "unset" marker;
+     * `mixed` where it names none.
+     *
+     * @return non-empty-list<string>
+     */
+    private function declaredTypeNames(ReflectionParameter $param, string $dtoClass): array
+    {
+        $paramType = $param->getType();
+        $typeNames = [];
+        if ($paramType instanceof ReflectionNamedType) {
+            if (!$this->isInternalUnsetValueType($paramType->getName())) {
+                $typeNames[] = $paramType->getName();
+            }
+        } elseif ($paramType instanceof ReflectionUnionType) {
+            foreach ($paramType->getTypes() as $unionType) {
+                if (!$unionType instanceof ReflectionNamedType) {
+                    continue;
+                }
+                if ($unionType->getName() === 'null' || $this->isInternalUnsetValueType($unionType->getName())) {
+                    continue;
+                }
+                $typeNames[] = $unionType->getName();
+            }
+        } else {
+            // Unsupported intersection / no-type-hint param – surface the error immediately.
+            throw new RuntimeException(
+                message: "Parameter \${$param->getName()} in {$dtoClass} has unsupported type.",
+            );
+        }
+
+        return $typeNames === [] ? ['mixed'] : $typeNames;
+    }
+
+    /**
+     * What an array parameter's items are: their type, the type one level further, whether null can
+     * reach either, the format of a date item and the item schema itself.
+     *
+     * @param ReflectionClass<object> $reflection
+     * @param list<string> $typeNames
+     * @param array<string, mixed>|null $fieldConstraints
+     * @return array{
+     *   arrayItemType: string|null,
+     *   nestedArrayItemType: string|null,
+     *   arrayItemsNullable: bool,
+     *   nestedArrayItemsNullable: bool,
+     *   arrayItemTemporalFormat: string|null,
+     *   itemsConstraints: array<string, mixed>|null,
+     * }
+     */
+    private function arrayItemMeta(
+        ReflectionClass $reflection,
+        string $paramName,
+        array $typeNames,
+        ?array $fieldConstraints,
+    ): array {
+        $arrayItemType = in_array('array', $typeNames, true)
+            ? $this->resolveArrayItemType(reflection: $reflection, paramName: $paramName)
+            : null;
+        $nestedArrayItemType = in_array($arrayItemType, ['array', 'list', 'container'], true)
+            ? $this->resolveNestedArrayItemType(reflection: $reflection, paramName: $paramName)
+            : null;
+        // The declared item type answers as well as the schema: the generator types an item `?X` when
+        // null can reach it, however the schema spells that (`allOf: [{items: {type: [array, "null"]}}, …]`
+        // carries no `items` at its top, and null was refused after the body was judged valid).
+        $arrayItemsNullable = $this->resolveArrayItemsNullable($fieldConstraints)
+            || ($arrayItemType !== null && $this->declaredItemAdmitsNull(reflection: $reflection, paramName: $paramName));
+        // One hop further: the `?Node` of `array<array<?Node>>`. Without it the inner null was cast
+        // as an object and refused before the constraints, which allow it, were ever read.
+        $itemSchema = $this->itemSchemaOf($fieldConstraints);
+        // An item the schema lets be EITHER container — `anyOf: [{type: array}, {type: object}]` — is
+        // read as either, whichever form the declaration spelled: `array<mixed>` refused the object.
+        if (
+            in_array($arrayItemType, ['array', 'list'], true)
+            && is_array($itemSchema)
+            && $this->allowsAssociativeArray($itemSchema)
+            && !DtoServiceSupport::admitsObjectContainerOnly($itemSchema)
+        ) {
+            $arrayItemType = 'container';
+        }
+        $nestedArrayItemsNullable = is_array($itemSchema) && $this->resolveArrayItemsNullable($itemSchema);
+
+        // Pre-compute temporal format for DateTimeImmutable[] array items and map values.
+        // The items schema (fieldConstraints['items']) or the value schema of a map
+        // (fieldConstraints['additionalProperties']) may carry format: date, which must be
+        // propagated so date-only strings are accepted without a time component. Read from the
+        // getter's docblock alone, a map value `anyOf: [{format: date}, {type: 'null'}]` — which
+        // carries none — was parsed as a date-time: every date refused, every date-time accepted.
+        $itemsConstraints = is_array($itemSchema) ? $itemSchema : null;
+        $arrayItemTemporalFormat = ($arrayItemType === DateTimeImmutable::class)
+            ? $this->resolveTemporalFormat(
+                reflection: $reflection,
+                paramName: $paramName,
+                openApiFormat: $this->resolveOpenApiFormat($itemsConstraints) ?? $this->patternValueFormat($fieldConstraints),
+            )
+            : null;
+
+        return [
+            'arrayItemType' => $arrayItemType,
+            'nestedArrayItemType' => $nestedArrayItemType,
+            'arrayItemsNullable' => $arrayItemsNullable,
+            'nestedArrayItemsNullable' => $nestedArrayItemsNullable,
+            'arrayItemTemporalFormat' => $arrayItemTemporalFormat,
+            'itemsConstraints' => $itemsConstraints,
+        ];
+    }
+
+    /**
+     * Whether every property is a PLAIN BODY field: no bound source, no serialization style, no
+     * delimiter, no content/form decoding, no empty-value rule. `deserializeInternal()` uses it
+     * to skip a branch group those flags gate — provably dead for such a class. Computed once
+     * per class, with the rest of the metadata.
+     *
+     * @param list<ParamMeta> $params
+     */
+    private function isPlainBodyOnly(array $params): bool
+    {
+        // Belt and braces, deliberately. Every OpenAPI parameter carries a source (`in:` is
+        // mandatory), so the first clause already excludes each property the others describe —
+        // mutation testing showed the remaining six can be dropped one at a time without any test
+        // noticing, which is a property of the DATA, not a gap in coverage. They stay because they
+        // state what makes a class ineligible, and because the first clause resting alone would make
+        // "a parameter always has a source" an invariant nothing checks.
+        foreach ($params as $param) {
+            if (
+                $param['sourceConstraint'] !== null
+                || $param['allowReserved']
+                || $param['allowEmptyValue'] === false
+                || $param['formEncodedString']
+                || $param['contentJson']
+                || $param['parameterStyle'] !== null
+                || $param['arrayDelimiter'] !== null
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -3613,61 +3865,22 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $matchedBranch = null;
         $candidates = [];
         $textFallback = null;
-        // Builds one member from the raw value: the member, or the message it was refused with.
-        $attempt = function (string $typeName) use (
-            $rawValue,
-            $paramName,
-            $rawSource,
-            $arrayItemType,
-            $schemaAllowsNull,
-            $dtoReflection,
-            $openApiFormat,
-            $allowsAssociativeArray,
-            $alsoAllowsJsonList,
-            $arrayItemsNullable,
-            $arrayItemTemporalFormat,
-            $nestedArrayItemType,
-            $nestedArrayItemsNullable,
-            $unionConstraints,
-        ): array {
-            $temporalFormat = $typeName === DateTimeImmutable::class && $dtoReflection !== null
-                ? $this->resolveTemporalFormat(
-                    reflection: $dtoReflection,
-                    paramName: $paramName,
-                    openApiFormat: $openApiFormat,
-                )
-                : null;
-            try {
-                $cast = $this->castValue(
-                    value: $rawValue,
-                    paramName: $paramName,
-                    typeName: $typeName,
-                    allowsNull: false,
-                    source: $rawSource,
-                    arrayItemType: $arrayItemType,
-                    paramPath: $paramName,
-                    schemaAllowsNull: $schemaAllowsNull,
-                    temporalFormat: $temporalFormat,
-                    openApiFormat: $openApiFormat,
-                    allowsAssociativeArray: $allowsAssociativeArray,
-                    alsoAllowsJsonList: $alsoAllowsJsonList,
-                    arrayItemsNullable: $arrayItemsNullable,
-                    arrayItemTemporalFormat: $arrayItemTemporalFormat,
-                    nestedArrayItemType: $nestedArrayItemType,
-                    nestedArrayItemsNullable: $nestedArrayItemsNullable,
-                    constraints: $this->unionInterfaceBranch(typeName: $typeName, unionConstraints: $unionConstraints),
-                );
-            } catch (RuntimeException $e) {
-                return ['cast' => null, 'error' => $e->getMessage()];
-            }
-            // A class has no slot for a `required` name its branch does not declare: built, it says
-            // nothing about that name, and the raw value answers instead.
-            $missingName = is_object($cast) ? $this->missingUndeclaredRequiredName($typeName, $unionConstraints, $rawValue) : null;
-
-            return $missingName !== null
-                ? ['cast' => null, 'error' => "param \"{$paramName}\".{$missingName} is required"]
-                : ['cast' => $cast, 'error' => null];
-        };
+        $attempt = $this->unionMemberAttempt(
+            rawValue: $rawValue,
+            paramName: $paramName,
+            rawSource: $rawSource,
+            arrayItemType: $arrayItemType,
+            schemaAllowsNull: $schemaAllowsNull,
+            dtoReflection: $dtoReflection,
+            openApiFormat: $openApiFormat,
+            allowsAssociativeArray: $allowsAssociativeArray,
+            alsoAllowsJsonList: $alsoAllowsJsonList,
+            arrayItemsNullable: $arrayItemsNullable,
+            arrayItemTemporalFormat: $arrayItemTemporalFormat,
+            nestedArrayItemType: $nestedArrayItemType,
+            nestedArrayItemsNullable: $nestedArrayItemsNullable,
+            unionConstraints: $unionConstraints,
+        );
         // Under `anyOf`, a branch that is a `oneOf` of classes still takes exactly one of them.
         $oneOfGroups = $exactlyOne ? [] : $this->nestedOneOfGroups($unionConstraints);
         $failedGroups = [];
@@ -3728,16 +3941,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 // The `oneOf` branch this class came from fails when another of its classes accepts the
                 // value too: read as the `anyOf` alone, the first one built was taken and `{"size": 0}`,
                 // which two members of `anyOf: [{oneOf: [{…}, $ref Plate]}, {type: boolean}]` accept, passed.
-                foreach ($group !== null && is_object($cast) ? $oneOfGroups[$group] : [] as $sibling) {
-                    if ($sibling === ltrim($typeName, '\\') || !in_array($sibling, array_map(static fn(string $name): string => ltrim($name, '\\'), $typeNames), true)) {
-                        continue;
-                    }
-                    if ($attempt($sibling)['error'] === null) {
-                        $failedGroups[] = $group;
-                        $errors[] = "param \"{$paramName}\" matches more than one allowed oneOf branch";
+                if ($group !== null && is_object($cast) && $this->anotherGroupMemberBuilds(groupMembers: $oneOfGroups[$group], typeName: $typeName, typeNames: $typeNames, attempt: $attempt)) {
+                    $failedGroups[] = $group;
+                    $errors[] = "param \"{$paramName}\" matches more than one allowed oneOf branch";
 
-                        continue 2;
-                    }
+                    continue;
                 }
 
                 return $cast;
@@ -3749,6 +3957,20 @@ final class DtoDeserializer implements DtoDeserializerInterface
         if ($matched) {
             return $match;
         }
+
+        return $this->unionCastWithoutAMatch(candidates: $candidates, textFallback: $textFallback, errors: $errors, rawValue: $rawValue, rawSource: $rawSource);
+    }
+
+    /**
+     * What a union is cast to when no member ended the branch loop: the member the judge took, of those
+     * that built a judged value; else the text kept as the last resort; else every branch's complaint.
+     *
+     * @param list<array{cast: object, held: int, type: string}> $candidates
+     * @param array{0: string}|null $textFallback
+     * @param list<string> $errors
+     */
+    private function unionCastWithoutAMatch(array $candidates, ?array $textFallback, array $errors, mixed $rawValue, string $rawSource): mixed
+    {
         if ($candidates !== []) {
             return $this->memberTheJudgeTook(candidates: $candidates, rawValue: $rawValue, rawSource: $rawSource);
         }
@@ -3757,6 +3979,106 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         throw new RuntimeException(implode("\n", array_values(array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "')))));
+    }
+    /**
+     * Whether another class of the `oneOf` group `$typeName` came from, one the union lists, builds from
+     * the raw value as well.
+     *
+     * @param list<string> $groupMembers
+     * @param array<int, string> $typeNames
+     * @param Closure(string): array{cast: mixed, error: string|null} $attempt
+     */
+    private function anotherGroupMemberBuilds(array $groupMembers, string $typeName, array $typeNames, Closure $attempt): bool
+    {
+        foreach ($groupMembers as $sibling) {
+            if ($sibling === ltrim($typeName, '\\') || !in_array($sibling, array_map(static fn(string $name): string => ltrim($name, '\\'), $typeNames), true)) {
+                continue;
+            }
+            if ($attempt($sibling)['error'] === null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Builds one member of a union from the raw value: the member, or the message it was refused with.
+     *
+     * @param ReflectionClass<object>|null $dtoReflection
+     * @param array<array-key, mixed> $unionConstraints
+     * @return Closure(string): array{cast: mixed, error: string|null}
+     */
+    private function unionMemberAttempt(
+        mixed $rawValue,
+        string $paramName,
+        string $rawSource,
+        ?string $arrayItemType,
+        bool $schemaAllowsNull,
+        ?ReflectionClass $dtoReflection,
+        ?string $openApiFormat,
+        bool $allowsAssociativeArray,
+        bool $alsoAllowsJsonList,
+        bool $arrayItemsNullable,
+        ?string $arrayItemTemporalFormat,
+        ?string $nestedArrayItemType,
+        bool $nestedArrayItemsNullable,
+        array $unionConstraints,
+    ): Closure {
+        return function (string $typeName) use (
+            $rawValue,
+            $paramName,
+            $rawSource,
+            $arrayItemType,
+            $schemaAllowsNull,
+            $dtoReflection,
+            $openApiFormat,
+            $allowsAssociativeArray,
+            $alsoAllowsJsonList,
+            $arrayItemsNullable,
+            $arrayItemTemporalFormat,
+            $nestedArrayItemType,
+            $nestedArrayItemsNullable,
+            $unionConstraints,
+        ): array {
+            $temporalFormat = $typeName === DateTimeImmutable::class && $dtoReflection !== null
+                ? $this->resolveTemporalFormat(
+                    reflection: $dtoReflection,
+                    paramName: $paramName,
+                    openApiFormat: $openApiFormat,
+                )
+                : null;
+            try {
+                $cast = $this->castValue(
+                    value: $rawValue,
+                    paramName: $paramName,
+                    typeName: $typeName,
+                    allowsNull: false,
+                    source: $rawSource,
+                    arrayItemType: $arrayItemType,
+                    paramPath: $paramName,
+                    schemaAllowsNull: $schemaAllowsNull,
+                    temporalFormat: $temporalFormat,
+                    openApiFormat: $openApiFormat,
+                    allowsAssociativeArray: $allowsAssociativeArray,
+                    alsoAllowsJsonList: $alsoAllowsJsonList,
+                    arrayItemsNullable: $arrayItemsNullable,
+                    arrayItemTemporalFormat: $arrayItemTemporalFormat,
+                    nestedArrayItemType: $nestedArrayItemType,
+                    nestedArrayItemsNullable: $nestedArrayItemsNullable,
+                    constraints: $this->unionInterfaceBranch(typeName: $typeName, unionConstraints: $unionConstraints),
+                );
+            } catch (RuntimeException $e) {
+                return ['cast' => null, 'error' => $e->getMessage()];
+            }
+            // A class has no slot for a `required` name its branch does not declare: built, it says
+            // nothing about that name, and the raw value answers instead.
+            $missingName = is_object($cast) ? $this->missingUndeclaredRequiredName($typeName, $unionConstraints, $rawValue) : null;
+
+            return $missingName !== null
+                ? ['cast' => null, 'error' => "param \"{$paramName}\".{$missingName} is required"]
+                : ['cast' => $cast, 'error' => null];
+        };
     }
 
     /**
@@ -4370,22 +4692,15 @@ final class DtoDeserializer implements DtoDeserializerInterface
     ): mixed {
         $paramPath ??= $paramName;
         if ($value === null) {
-            if ($source === 'json') {
-                // Explicit null in JSON body: only allowed if schema declares nullable: true
-                if ($schemaAllowsNull) {
-                    return null;
-                }
-                throw new RuntimeException(DtoServiceSupport::finalizeMessage(
-                    message: "param \"{$paramPath}\" expects {$typeName}, got null",
-                    subject: 'param "',
-                ));
-            }
-            if ($allowsNull) {
-                return null;
-            }
-            throw new RuntimeException(
-                message: "Cannot cast null to non-nullable type {$typeName}.",
+            $this->refuseNullUnlessAllowed(
+                paramPath: $paramPath,
+                typeName: $typeName,
+                source: $source,
+                allowsNull: $allowsNull,
+                schemaAllowsNull: $schemaAllowsNull,
             );
+
+            return null;
         }
 
         // Free-form value (schema-less property → `mixed`): accept any non-null value as-is. A JSON
@@ -4397,45 +4712,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // JSON should stay strict: no implicit scalar conversions.
         if ($source === 'json') {
             if ($typeName === 'int') {
-                // Strict still means "an integer per the spec": JSON Schema 2020-12 §6.1.1 counts a
-                // number with a zero fractional part as one, and PHP decodes `42.0` to a float. A real
-                // fractional part, an out-of-range magnitude and a numeric STRING are all still refused.
-                if (!is_int($value) && !(is_float($value) && $this->isStrictIntValue($value))) {
-                    // An integer too large for PHP arrives as a float, so the type message would
-                    // answer "expects int, got float" to someone who did send an integer. Say what
-                    // actually happened instead; a float with a real fractional part keeps the
-                    // type message, because there the type IS the problem.
-                    throw new RuntimeException(
-                        message: is_float($value) && is_finite($value) && floor($value) === $value
-                            ? sprintf(
-                                'param "%s" must be within integer range (%s to %s), got %s',
-                                $paramPath,
-                                (string)PHP_INT_MIN,
-                                (string)PHP_INT_MAX,
-                                // `%.0F` writes no decimal point, so every trailing zero is significant: 1e20 is
-                                // `100000000000000000000`, not `1`.
-                                sprintf('%.0F', $value),
-                            )
-                            : $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'int', value: $value),
-                    );
-                }
-
-                return (int)$value;
+                return $this->castJsonInt(value: $value, paramPath: $paramPath);
             }
 
             if ($typeName === 'float') {
-                if (!is_float($value) && !is_int($value)) {
-                    throw new RuntimeException(
-                        message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'float', value: $value),
-                    );
-                }
-                // `1e400` decodes to INF, which toJson() cannot write back: a bad request, not a 500.
-                if (is_float($value) && !is_finite($value)) {
-                    throw new RuntimeException(
-                        message: $this->finalizeParamMessage("param \"{$paramPath}\" must be a finite number"),
-                    );
-                }
-                return (float)$value;
+                return $this->castJsonFloat(value: $value, paramPath: $paramPath);
             }
 
             if ($typeName === 'string') {
@@ -4456,67 +4737,6 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 }
                 return $value;
             }
-
-            if ($typeName === 'array') {
-                // Remembered BEFORE the conversion: `{"0":1,"1":2}` is a JSON object and decodes to a
-                // PHP list, so after `stdClassToArray()` it is indistinguishable from `[1,2]`.
-                $cameInAsJsonObject = $value instanceof stdClass;
-
-                if ($value instanceof stdClass) {
-                    if (!$allowsAssociativeArray) {
-                        throw new RuntimeException(
-                            message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: 'object'),
-                        );
-                    }
-                    $value = $this->stdClassToArray($value);
-                }
-
-                if (!is_array($value)) {
-                    throw new RuntimeException(
-                        message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: $value),
-                    );
-                }
-
-                if (!array_is_list($value) && !$allowsAssociativeArray) {
-                    throw new RuntimeException(
-                        message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: 'object'),
-                    );
-                }
-
-                // The mirror case: `type: object` means a JSON OBJECT, and a JSON array decoded into a
-                // list would silently become a map keyed 0..n-1. Here — unlike after hydration — the two
-                // are still distinguishable, so the wire shape is checked at the source. An empty array
-                // is refused only in a body decoded here, where `{}` would have stayed a `stdClass`;
-                // a pre-decoded value reports `{}` exactly that way.
-                // A union naming an array branch beside the object one takes either.
-                if (
-                    $allowsAssociativeArray
-                    && !$alsoAllowsJsonList
-                    && !$cameInAsJsonObject
-                    && array_is_list($value)
-                    && ($value !== [] || $this->jsonShapesKnown)
-                ) {
-                    throw new RuntimeException(
-                        message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'object', value: 'array'),
-                    );
-                }
-
-                if ($arrayItemType === null) {
-                    return $value;
-                }
-
-                return $this->castArrayItems(
-                    items: $value,
-                    arrayItemType: $arrayItemType,
-                    paramPath: $paramPath,
-                    source: $source,
-                    itemsNullable: $arrayItemsNullable,
-                    arrayItemTemporalFormat: $arrayItemTemporalFormat,
-                    nestedArrayItemType: $nestedArrayItemType,
-                    nestedArrayItemsNullable: $nestedArrayItemsNullable,
-                    itemConstraints: self::containerItemConstraints($constraints),
-                );
-            }
         }
 
         // Handle scalar types
@@ -4531,18 +4751,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         if ($typeName === 'float') {
-            if ((is_float($value) || is_string($value)) && is_numeric($value) && !is_finite((float)$value)) {
-                throw new RuntimeException(
-                    message: $this->finalizeParamMessage("param \"{$paramPath}\" must be a finite number"),
-                );
-            }
-            if (!$this->isStrictFloatValue($value)) {
-                throw new RuntimeException(
-                    message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'float', value: $value),
-                );
-            }
-
-            return (float)$value;
+            return $this->castTextFloat(value: $value, paramPath: $paramPath);
         }
 
         if ($typeName === 'string') {
@@ -4556,57 +4765,287 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         if ($typeName === 'bool') {
-            if (is_bool($value)) {
-                return $value;
+            return $this->castTextBool(value: $value, paramPath: $paramPath);
+        }
+
+        if ($typeName === 'array') {
+            return $this->castArrayValue(
+                value: $value,
+                paramPath: $paramPath,
+                source: $source,
+                arrayItemType: $arrayItemType,
+                allowsAssociativeArray: $allowsAssociativeArray,
+                alsoAllowsJsonList: $alsoAllowsJsonList,
+                arrayItemsNullable: $arrayItemsNullable,
+                arrayItemTemporalFormat: $arrayItemTemporalFormat,
+                nestedArrayItemType: $nestedArrayItemType,
+                nestedArrayItemsNullable: $nestedArrayItemsNullable,
+                constraints: $constraints,
+            );
+        }
+
+        return $this->castClassValue(
+            value: $value,
+            typeName: $typeName,
+            paramPath: $paramPath,
+            source: $source,
+            schemaAllowsNull: $schemaAllowsNull,
+            temporalFormat: $temporalFormat,
+            constraints: $constraints,
+        );
+    }
+
+    /**
+     * A null value: let through where the schema (a JSON body) or the declared type (any other source)
+     * admits it, refused otherwise.
+     */
+    private function refuseNullUnlessAllowed(
+        string $paramPath,
+        string $typeName,
+        string $source,
+        bool $allowsNull,
+        bool $schemaAllowsNull,
+    ): void {
+        if ($source === 'json') {
+            // Explicit null in JSON body: only allowed if schema declares nullable: true
+            if ($schemaAllowsNull) {
+                return;
             }
-            if (is_string($value)) {
-                $lower = strtolower($value);
-                if (in_array($lower, ['1', 'true', 'yes', 'on'], true)) {
-                    return true;
-                }
-                if (in_array($lower, ['0', 'false', 'no', 'off', ''], true)) {
-                    return false;
-                }
-                throw new RuntimeException(
-                    message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'bool', value: $value),
-                );
+            throw new RuntimeException(DtoServiceSupport::finalizeMessage(
+                message: "param \"{$paramPath}\" expects {$typeName}, got null",
+                subject: 'param "',
+            ));
+        }
+        if ($allowsNull) {
+            return;
+        }
+        throw new RuntimeException(
+            message: "Cannot cast null to non-nullable type {$typeName}.",
+        );
+    }
+
+    /**
+     * An integer of a JSON value, read strictly.
+     */
+    private function castJsonInt(mixed $value, string $paramPath): int
+    {
+        // Strict still means "an integer per the spec": JSON Schema 2020-12 §6.1.1 counts a
+        // number with a zero fractional part as one, and PHP decodes `42.0` to a float. A real
+        // fractional part, an out-of-range magnitude and a numeric STRING are all still refused.
+        if (!is_int($value) && !(is_float($value) && $this->isStrictIntValue($value))) {
+            // An integer too large for PHP arrives as a float, so the type message would
+            // answer "expects int, got float" to someone who did send an integer. Say what
+            // actually happened instead; a float with a real fractional part keeps the
+            // type message, because there the type IS the problem.
+            throw new RuntimeException(
+                message: is_float($value) && is_finite($value) && floor($value) === $value
+                    ? sprintf(
+                        'param "%s" must be within integer range (%s to %s), got %s',
+                        $paramPath,
+                        (string)PHP_INT_MIN,
+                        (string)PHP_INT_MAX,
+                        // `%.0F` writes no decimal point, so every trailing zero is significant: 1e20 is
+                        // `100000000000000000000`, not `1`.
+                        sprintf('%.0F', $value),
+                    )
+                    : $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'int', value: $value),
+            );
+        }
+
+        return (int)$value;
+    }
+
+    /**
+     * A number of a JSON value, read strictly.
+     */
+    private function castJsonFloat(mixed $value, string $paramPath): float
+    {
+        if (!is_float($value) && !is_int($value)) {
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'float', value: $value),
+            );
+        }
+        // `1e400` decodes to INF, which toJson() cannot write back: a bad request, not a 500.
+        if (is_float($value) && !is_finite($value)) {
+            throw new RuntimeException(
+                message: $this->finalizeParamMessage("param \"{$paramPath}\" must be a finite number"),
+            );
+        }
+        return (float)$value;
+    }
+
+    /**
+     * A number of a value carried as text: a path, query, header, cookie or form value.
+     */
+    private function castTextFloat(mixed $value, string $paramPath): float
+    {
+        if ((is_float($value) || is_string($value)) && is_numeric($value) && !is_finite((float)$value)) {
+            throw new RuntimeException(
+                message: $this->finalizeParamMessage("param \"{$paramPath}\" must be a finite number"),
+            );
+        }
+        if (!$this->isStrictFloatValue($value)) {
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'float', value: $value),
+            );
+        }
+
+        return (float)$value;
+    }
+
+    /**
+     * A boolean of a value carried as text: a path, query, header, cookie or form value.
+     */
+    private function castTextBool(mixed $value, string $paramPath): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_string($value)) {
+            $lower = strtolower($value);
+            if (in_array($lower, ['1', 'true', 'yes', 'on'], true)) {
+                return true;
             }
-            // Numeric scalars coerce (0/1 → bool) to match the lenient string handling above.
-            // Arrays, objects and other non-scalars are NOT booleans — reject instead of the
-            // silent (bool) cast, which would turn e.g. a multi-value form field into true.
-            if (is_int($value) || is_float($value)) {
-                return (bool)$value;
+            if (in_array($lower, ['0', 'false', 'no', 'off', ''], true)) {
+                return false;
             }
             throw new RuntimeException(
                 message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'bool', value: $value),
             );
         }
+        // Numeric scalars coerce (0/1 → bool) to match the lenient string handling above.
+        // Arrays, objects and other non-scalars are NOT booleans — reject instead of the
+        // silent (bool) cast, which would turn e.g. a multi-value form field into true.
+        if (is_int($value) || is_float($value)) {
+            return (bool)$value;
+        }
+        throw new RuntimeException(
+            message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'bool', value: $value),
+        );
+    }
 
-        if ($typeName === 'array') {
-            if (!is_array($value)) {
-                throw new RuntimeException(
-                    message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: $value),
-                );
-            }
-            $arrayValue = $value;
-
-            if ($arrayItemType === null) {
-                return $arrayValue;
-            }
-
-            return $this->castArrayItems(
-                items: $arrayValue,
-                arrayItemType: $arrayItemType,
+    /**
+     * A list or a map: the container checked for its wire shape, then its items cast.
+     *
+     * @param array<array-key, mixed> $constraints
+     * @return array<array-key, mixed>
+     */
+    private function castArrayValue(
+        mixed $value,
+        string $paramPath,
+        string $source,
+        ?string $arrayItemType,
+        bool $allowsAssociativeArray,
+        bool $alsoAllowsJsonList,
+        bool $arrayItemsNullable,
+        ?string $arrayItemTemporalFormat,
+        ?string $nestedArrayItemType,
+        bool $nestedArrayItemsNullable,
+        array $constraints,
+    ): array {
+        if ($source === 'json') {
+            $value = $this->jsonContainerAsArray(
+                value: $value,
                 paramPath: $paramPath,
-                source: $source,
-                itemsNullable: $arrayItemsNullable,
-                arrayItemTemporalFormat: $arrayItemTemporalFormat,
-                nestedArrayItemType: $nestedArrayItemType,
-                nestedArrayItemsNullable: $nestedArrayItemsNullable,
-                itemConstraints: self::containerItemConstraints($constraints),
+                allowsAssociativeArray: $allowsAssociativeArray,
+                alsoAllowsJsonList: $alsoAllowsJsonList,
+            );
+        } elseif (!is_array($value)) {
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: $value),
             );
         }
 
+        if ($arrayItemType === null) {
+            return $value;
+        }
+
+        return $this->castArrayItems(
+            items: $value,
+            arrayItemType: $arrayItemType,
+            paramPath: $paramPath,
+            source: $source,
+            itemsNullable: $arrayItemsNullable,
+            arrayItemTemporalFormat: $arrayItemTemporalFormat,
+            nestedArrayItemType: $nestedArrayItemType,
+            nestedArrayItemsNullable: $nestedArrayItemsNullable,
+            itemConstraints: self::containerItemConstraints($constraints),
+        );
+    }
+
+    /**
+     * A JSON container as a PHP array, refused where its wire shape — array or object — is not the one
+     * the schema declares.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function jsonContainerAsArray(
+        mixed $value,
+        string $paramPath,
+        bool $allowsAssociativeArray,
+        bool $alsoAllowsJsonList,
+    ): array {
+        // Remembered BEFORE the conversion: `{"0":1,"1":2}` is a JSON object and decodes to a
+        // PHP list, so after `stdClassToArray()` it is indistinguishable from `[1,2]`.
+        $cameInAsJsonObject = $value instanceof stdClass;
+
+        if ($value instanceof stdClass) {
+            if (!$allowsAssociativeArray) {
+                throw new RuntimeException(
+                    message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: 'object'),
+                );
+            }
+            $value = $this->stdClassToArray($value);
+        }
+
+        if (!is_array($value)) {
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: $value),
+            );
+        }
+
+        if (!array_is_list($value) && !$allowsAssociativeArray) {
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'array', value: 'object'),
+            );
+        }
+
+        // The mirror case: `type: object` means a JSON OBJECT, and a JSON array decoded into a
+        // list would silently become a map keyed 0..n-1. Here — unlike after hydration — the two
+        // are still distinguishable, so the wire shape is checked at the source. An empty array
+        // is refused only in a body decoded here, where `{}` would have stayed a `stdClass`;
+        // a pre-decoded value reports `{}` exactly that way.
+        // A union naming an array branch beside the object one takes either.
+        if (
+            $allowsAssociativeArray
+            && !$alsoAllowsJsonList
+            && !$cameInAsJsonObject
+            && array_is_list($value)
+            && ($value !== [] || $this->jsonShapesKnown)
+        ) {
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'object', value: 'array'),
+            );
+        }
+
+        return $value;
+    }
+
+    /**
+     * A value whose declared type is a class: a date, an uploaded file, an enum, a nested DTO or a
+     * union interface.
+     *
+     * @param array<array-key, mixed> $constraints the field's constraints, which name the members of a union interface
+     */
+    private function castClassValue(
+        mixed $value,
+        string $typeName,
+        string $paramPath,
+        string $source,
+        bool $schemaAllowsNull,
+        ?string $temporalFormat,
+        array $constraints,
+    ): mixed {
         // Object/class kinds: resolved once per type (cached), avoiding enum_exists()/
         // class_exists() on every value. Scalars are already handled above.
         $kind = $this->resolveTypeKind($typeName);
@@ -4639,42 +5078,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         if ($kind === 'dto') {
-            $decodedObject = $value instanceof stdClass ? $value : null;
-            if ($value instanceof stdClass) {
-                $value = $this->stdClassToArray($value);
-            } elseif (is_array($value) && ($value !== [] || ($source === 'json' && $this->jsonShapesKnown)) && array_is_list($value)) {
-                // Same rule as a map: a nested object is a JSON OBJECT, and a JSON array reaching here
-                // used to be deserialized as one — every key missing, so a schema with no required
-                // property accepted `[1,2]` as an object. `[]` is left alone only where it may be `{}`:
-                // in a pre-decoded value, not in a body decoded here — see `$jsonShapesKnown`.
-                throw new RuntimeException(
-                    message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'object', value: 'array'),
-                );
-            }
-            if (is_array($value)) {
-                $targetDtoClass = $this->resolveDiscriminatorTargetClass(
-                    baseClass: $typeName,
-                    value: $value,
-                    paramPath: $paramPath,
-                ) ?? $typeName;
-                // Recursively deserialize nested DTO.
-                // $targetDtoClass existence already guaranteed: resolveDiscriminatorTargetClass()
-                // either throws on unknown class, or returns null and we fall back to $typeName
-                // (already validated by the 'dto' kind resolution above).
-                /** @var class-string<object> $targetDtoClass */
-                return $this->hydrateNestedObject(
-                    decoded: $decodedObject,
-                    data: $value,
-                    dtoClass: $targetDtoClass,
-                    source: $source,
-                    paramPath: $paramPath,
-                );
-            }
-            throw new RuntimeException(
-                message: $this->finalizeParamMessage(
-                    message: "param \"{$paramPath}\": Cannot deserialize nested DTO {$typeName} from non-array value",
-                ),
-            );
+            return $this->castNestedDto(value: $value, typeName: $typeName, paramPath: $paramPath, source: $source);
         }
 
         // Once the wire schema judged the body, building needs a class that HOLDS the value, and the interface
@@ -4704,6 +5108,50 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         throw new RuntimeException(
             message: "Unsupported type: {$typeName}",
+        );
+    }
+
+    /**
+     * A nested DTO built from a JSON object or an array of its fields, as the subtype its
+     * discriminator names.
+     */
+    private function castNestedDto(mixed $value, string $typeName, string $paramPath, string $source): object
+    {
+        $decodedObject = $value instanceof stdClass ? $value : null;
+        if ($value instanceof stdClass) {
+            $value = $this->stdClassToArray($value);
+        } elseif (is_array($value) && ($value !== [] || ($source === 'json' && $this->jsonShapesKnown)) && array_is_list($value)) {
+            // Same rule as a map: a nested object is a JSON OBJECT, and a JSON array reaching here
+            // used to be deserialized as one — every key missing, so a schema with no required
+            // property accepted `[1,2]` as an object. `[]` is left alone only where it may be `{}`:
+            // in a pre-decoded value, not in a body decoded here — see `$jsonShapesKnown`.
+            throw new RuntimeException(
+                message: $this->expectsTypeMessage(paramPath: $paramPath, expectedType: 'object', value: 'array'),
+            );
+        }
+        if (is_array($value)) {
+            $targetDtoClass = $this->resolveDiscriminatorTargetClass(
+                baseClass: $typeName,
+                value: $value,
+                paramPath: $paramPath,
+            ) ?? $typeName;
+            // Recursively deserialize nested DTO.
+            // $targetDtoClass existence already guaranteed: resolveDiscriminatorTargetClass()
+            // either throws on unknown class, or returns null and we fall back to $typeName
+            // (already validated by the 'dto' kind resolution above).
+            /** @var class-string<object> $targetDtoClass */
+            return $this->hydrateNestedObject(
+                decoded: $decodedObject,
+                data: $value,
+                dtoClass: $targetDtoClass,
+                source: $source,
+                paramPath: $paramPath,
+            );
+        }
+        throw new RuntimeException(
+            message: $this->finalizeParamMessage(
+                message: "param \"{$paramPath}\": Cannot deserialize nested DTO {$typeName} from non-array value",
+            ),
         );
     }
 
@@ -4811,22 +5259,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // A union of classes (`Cat|Dog`): the tag the item's constraints map picks the member to build,
         // as it does for a property typed so; with no tag, each member is tried as the union says.
         if (str_contains($arrayItemType, '|')) {
-            $members = explode('|', $arrayItemType);
-
-            return $this->castUnionValue(
-                paramName: $itemPath,
-                typeNames: $this->discriminatedUnionMember(typeNames: $members, value: $itemValue, constraints: $itemConstraints),
-                rawValue: $itemValue,
-                rawWasProvided: true,
-                rawSource: $source,
-                arrayItemType: null,
-                schemaAllowsNull: $itemsNullable,
-                dtoReflection: null,
-                openApiFormat: null,
-                allowsAssociativeArray: false,
-                exactlyOne: $this->unionMustMatchExactlyOne($itemConstraints),
-                unionConstraints: $itemConstraints,
-            );
+            return $this->castArrayItemOfClassUnion(itemValue: $itemValue, arrayItemType: $arrayItemType, itemPath: $itemPath, source: $source, itemsNullable: $itemsNullable, itemConstraints: $itemConstraints);
         }
 
         // Type kind resolved once per type (cached) instead of enum_exists()/class_exists()
@@ -4924,6 +5357,42 @@ final class DtoDeserializer implements DtoDeserializerInterface
             );
         }
 
+        return $this->castArrayItemOfUnionInterface(itemValue: $itemValue, arrayItemType: $arrayItemType, itemPath: $itemPath, source: $source, itemConstraints: $itemConstraints);
+    }
+
+    /**
+     * An array item typed as a union of classes (`Cat|Dog`), built as the member the value is.
+     *
+     * @param array<array-key, mixed> $itemConstraints
+     */
+    private function castArrayItemOfClassUnion(mixed $itemValue, string $arrayItemType, string $itemPath, string $source, bool $itemsNullable, array $itemConstraints): mixed
+    {
+        $members = explode('|', $arrayItemType);
+
+        return $this->castUnionValue(
+            paramName: $itemPath,
+            typeNames: $this->discriminatedUnionMember(typeNames: $members, value: $itemValue, constraints: $itemConstraints),
+            rawValue: $itemValue,
+            rawWasProvided: true,
+            rawSource: $source,
+            arrayItemType: null,
+            schemaAllowsNull: $itemsNullable,
+            dtoReflection: null,
+            openApiFormat: null,
+            allowsAssociativeArray: false,
+            exactlyOne: $this->unionMustMatchExactlyOne($itemConstraints),
+            unionConstraints: $itemConstraints,
+        );
+    }
+
+    /**
+     * An array item typed as a union interface, built as one of the classes its constraints name; any
+     * other item type is one this deserializer does not know.
+     *
+     * @param array<array-key, mixed> $itemConstraints
+     */
+    private function castArrayItemOfUnionInterface(mixed $itemValue, string $arrayItemType, string $itemPath, string $source, array $itemConstraints): mixed
+    {
         $union = $this->unionMembersFromConstraints(typeName: $arrayItemType, constraints: $itemConstraints);
         // As for a property (see `castValue()`): an item whose constraints were spelled out names no member
         // class, and the interface names the classes the item can be built as, once the body was judged.

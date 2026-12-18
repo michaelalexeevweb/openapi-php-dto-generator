@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Mode;
 
+use Closure;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
@@ -13,9 +14,23 @@ use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
  * object, and the schema it judges that array by (`x-php-raw-object`).
  *
  * The serializer builds a class only where a property's PHP type names it. Everywhere else — a property held as
- * `array` and what lies below it, a recursive fold re-entered below a raw container, a class's own `oneOf` /
- * `anyOf` judged against its payload view — the value is the decoded array, and a bare class branch refuses it.
- * Every place that attaches the schema for such a branch lives here, so the rule is read and changed in one class.
+ * `array` and what lies below it, a recursive fold, a class's own `oneOf` / `anyOf` judged against its payload
+ * view — the value is the decoded array, and a bare class branch refuses it.
+ *
+ * Derived, not listed (5.3.12): ONE walk over the constraints carries what the PHP side holds at each position
+ * ({@see HeldType}), and the marker follows from that alone. The walk knows two things about a keyword — the shape
+ * of its value ({@see SUBSCHEMAS}) and whether it is applied to the value itself ({@see IN_PLACE}) or to a part
+ * of it — and three about values:
+ *
+ * - the class being written judges its own payload view, an array: its `oneOf` / `anyOf` / `allOf` / `not` / `if`
+ *   meet that array, and so does every keyword that is not a property the class declares;
+ * - a property of that class holds what its PHP type says;
+ * - a keyword applied in place hands on what the value is, and a keyword applied to a part of it meets what the
+ *   type says a part is ({@see HeldType::part()}).
+ *
+ * Up to 5.3.12 three walks did this, each with its own list of keywords and its own depth bound, over a list of
+ * properties "held as `array`" that read the type by its first spelling only: a keyword or a depth one of them
+ * lacked, a type written `array<string, mixed>`, was a class branch left bare.
  *
  * Asked by `SymfonyEmitter` alone; it asks nothing back. Made with it, see `DtoGenerator::beginRun()`.
  *
@@ -23,6 +38,36 @@ use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
  */
 final class SymfonyRawBranches
 {
+    private const string ONE = 'one';
+
+    private const string LIST = 'list';
+
+    private const string MAP = 'map';
+
+    /** Every keyword whose value holds schemas, and how: one schema, a list of them, a map of names to them. */
+    private const array SUBSCHEMAS = [
+        'allOf' => self::LIST,
+        'anyOf' => self::LIST,
+        'oneOf' => self::LIST,
+        'not' => self::ONE,
+        'if' => self::ONE,
+        'then' => self::ONE,
+        'else' => self::ONE,
+        'dependentSchemas' => self::MAP,
+        'items' => self::ONE,
+        'prefixItems' => self::LIST,
+        'contains' => self::ONE,
+        'unevaluatedItems' => self::ONE,
+        'properties' => self::MAP,
+        'patternProperties' => self::MAP,
+        'additionalProperties' => self::ONE,
+        'unevaluatedProperties' => self::ONE,
+        'propertyNames' => self::ONE,
+    ];
+
+    /** The keywords of {@see SUBSCHEMAS} applied to the value itself; every other one is applied to a part of it. */
+    private const array IN_PLACE = ['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'dependentSchemas'];
+
     public function __construct(
         private readonly NestedContainerValidation $nested,
         private readonly ConstraintExtractor $constraints,
@@ -30,154 +75,58 @@ final class SymfonyRawBranches
     }
 
     /**
-     * The constraints with every class branch that meets the decoded array pointing at the schema that array is
-     * judged by (`x-php-raw-object`) — the one rule for where that is, read off `RawReach`:
+     * A class's own constraints, every class branch that meets the decoded array pointing at the schema that
+     * array is judged by.
      *
-     * - the class's own `oneOf` / `anyOf` / `allOf` chain (`OwnView`): every class, see
-     *   `symfonyWithOwnClassBranchesWrittenOut()`;
-     * - below a property held beside `array` (`OwnView`, `$rawHeld`): the class written out, see
-     *   `SymfonySchemaDecisions::symfonyRawObjectSchemasOfHeldClasses()`;
-     * - everywhere a value is built (`Built`): a class that reaches itself;
-     * - everywhere, where nothing is built (`RawView`): every class — see `symfonyEveryClassBranchWrittenOut()`.
-     *
-     * A schema written out for a held property wins over a fold marker; a branch already pointing somewhere keeps
-     * it otherwise. Applying it twice changes nothing.
+     * The class judges its payload view, an array: every keyword but its `properties` meets that array, and each
+     * property holds what its PHP type says. A name the class declares no property for is never in that view.
+     * Applying it twice changes nothing.
      *
      * @param array<string, mixed> $constraints
-     * @param array<string, array<string, array<string, mixed>>> $rawHeld property => class => its schema for the array
+     * @param array<string, HeldType> $heldTypes what each property holds, by OpenAPI name
+     * @param Closure(string, string): (array<string, mixed>|null) $writtenOut the schema a class is written out
+     *                                                                         as below a property, by property
+     *                                                                         and class; null to leave it to
+     *                                                                         the class's fold
      * @return array<string, mixed>
      */
-    public function attached(array $constraints, RawReach $reach, array $rawHeld = []): array
+    public function ofClass(array $constraints, array $heldTypes, Closure $writtenOut): array
     {
-        if ($reach === RawReach::OwnView) {
-            $constraints = $this->symfonyWithRawObjectSchemasAttached(constraints: $constraints, rawObjectSchemas: $rawHeld);
-            $constraints = $this->symfonyWithOwnClassBranchesWrittenOut(constraints: $constraints);
-        }
-
-        return $this->symfonyEveryClassBranchWrittenOut($constraints, 0, cyclicOnly: $reach !== RawReach::RawView);
-    }
-
-    /**
-     * The class's own `oneOf` / `anyOf` branches that name a class, written out (`x-php-raw-object`).
-     *
-     * The class judges its own payload view, an array, and "is that class" never matches an array: a
-     * class merged from `allOf: [{anyOf: [...]}, {oneOf: [{$ref: Probe}]}]` refused every payload as
-     * matching no `oneOf` branch, valid ones included (5.3.8). The value is that class's fields, so it is
-     * judged against the class written out, as a raw object a property holds is.
-     *
-     * Asked again after the steps that put the document's branches back
-     * (`DtoParts::withUnevaluatedPropertiesEvaluated()`): those came back as bare "is that class", and a class
-     * merged from `allOf: [{oneOf: [$ref Pebble]}, {anyOf: [$ref Hoop, …]}]` refused every payload as matching
-     * no `oneOf` branch (5.3.9).
-     *
-     * @param array<string, mixed> $constraints
-     * @return array<string, mixed>
-     */
-    private function symfonyWithOwnClassBranchesWrittenOut(array $constraints, int $depth = 0): array
-    {
-        if ($depth >= 8) {
-            return $constraints;
-        }
-        $written = $constraints;
-        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
-            if (!is_array($constraints[$keyword] ?? null)) {
-                continue;
-            }
-            $branches = [];
-            foreach ($constraints[$keyword] as $index => $branch) {
-                if (!is_array($branch)) {
-                    $branches[$index] = $branch;
-
-                    continue;
-                }
-                $branches[$index] = $this->symfonyWithOwnClassBranchesWrittenOut(
-                    constraints: $this->symfonyClassBranchFolded($branch),
-                    depth: $depth + 1,
-                );
-            }
-            $written[$keyword] = $branches;
-        }
-
-        return $written;
-    }
-
-    /**
-     * The extracted class constraints with each property's "is that class" union branch carrying the
-     * class written out, see `SymfonySchemaDecisions::symfonyRawObjectSchemasOfHeldClasses()`.
-     *
-     * @param array<string, mixed> $constraints
-     * @param array<string, array<string, array<string, mixed>>> $rawObjectSchemas
-     * @return array<string, mixed>
-     */
-    private function symfonyWithRawObjectSchemasAttached(array $constraints, array $rawObjectSchemas): array
-    {
-        if ($rawObjectSchemas === [] || !is_array($constraints['properties'] ?? null)) {
-            return $constraints;
+        $derived = $this->derived(node: $constraints, held: HeldType::decoded(), writtenOut: null, withoutKeyword: 'properties');
+        if (!is_array($constraints['properties'] ?? null)) {
+            return $derived;
         }
         $properties = [];
-        foreach ($constraints['properties'] as $name => $propertyConstraints) {
-            $schemas = $rawObjectSchemas[(string)$name] ?? [];
-            $properties[$name] = is_array($propertyConstraints) && $schemas !== []
-                ? $this->symfonyClassBranchesWithRawObjectSchema(schema: $propertyConstraints, rawObjectSchemas: $schemas)
-                : $propertyConstraints;
+        foreach ($constraints['properties'] as $name => $property) {
+            $name = (string)$name;
+            $properties[$name] = is_array($property)
+                ? $this->derived(
+                    node: $property,
+                    held: $heldTypes[$name] ?? HeldType::built(),
+                    writtenOut: static fn(string $class): ?array => $writtenOut($name, $class),
+                )
+                : $property;
         }
+        $derived['properties'] = $properties;
 
-        return ['properties' => $properties] + $constraints;
+        return $derived;
     }
 
     /**
-     * @param array<mixed> $schema
-     * @param array<string, array<string, mixed>> $rawObjectSchemas
-     * @return array<mixed>
+     * Constraints that only ever meet the decoded value — a recursive fold, a class-level union judged against
+     * the class's payload view — every class branch pointing at its class's fold.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string, mixed>
      */
-    private function symfonyClassBranchesWithRawObjectSchema(array $schema, array $rawObjectSchemas, int $depth = 0): array
+    public function ofDecoded(array $constraints): array
     {
-        if ($depth >= 8) {
-            return $schema;
-        }
-        $branchClass = is_string($schema['x-php-instanceof'] ?? null) ? PhpEmission::shortClassName($schema['x-php-instanceof']) : null;
-        if (is_string($branchClass) && array_key_exists($branchClass, $rawObjectSchemas)) {
-            $schema['x-php-raw-object'] = $rawObjectSchemas[$branchClass];
-        }
-        foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
-            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $index => $branch) {
-                if (is_array($branch)) {
-                    $schema[$keyword][$index] = $this->symfonyClassBranchesWithRawObjectSchema(
-                        schema: $branch,
-                        rawObjectSchemas: $rawObjectSchemas,
-                        depth: $depth + 1,
-                    );
-                }
-            }
-        }
-        // Below a raw value its items and properties are raw too; a hydrated object is still judged by
-        // its class, so the written-out schema only ever meets a decoded array.
-        foreach (['items', 'additionalProperties'] as $keyword) {
-            if (is_array($schema[$keyword] ?? null) && !array_is_list($schema[$keyword])) {
-                $schema[$keyword] = $this->symfonyClassBranchesWithRawObjectSchema(
-                    schema: $schema[$keyword],
-                    rawObjectSchemas: $rawObjectSchemas,
-                    depth: $depth + 1,
-                );
-            }
-        }
-        foreach (is_array($schema['properties'] ?? null) ? $schema['properties'] : [] as $name => $child) {
-            if (is_array($child)) {
-                $schema['properties'][$name] = $this->symfonyClassBranchesWithRawObjectSchema(
-                    schema: $child,
-                    rawObjectSchemas: $rawObjectSchemas,
-                    depth: $depth + 1,
-                );
-            }
-        }
-
-        return $schema;
+        return $this->derived(node: $constraints, held: HeldType::decoded(), writtenOut: null);
     }
 
     /**
-     * The recursive folds the constraints reach, each class branch in them written out for the raw value a
-     * cycle below a raw container meets (`RawReach::RawView`),
-     * and the folds those written-out classes reach in turn.
+     * The recursive folds the constraints reach, each class branch in them pointing at its class's fold — nothing
+     * is built of a fold's value — and the folds those reach in turn.
      *
      * @param array<string, mixed> $validationConstraints
      * @return array<string, array<string, mixed>>
@@ -189,7 +138,7 @@ final class SymfonyRawBranches
         while ($pending !== []) {
             $reached = [];
             foreach ($pending as $className => $fold) {
-                $folds[$className] = $this->attached(constraints: $fold, reach: RawReach::RawView);
+                $folds[$className] = $this->ofDecoded($fold);
                 $reached = [...$reached, ...$this->constraints->recursiveFoldsReachedFrom($folds[$className])];
             }
             $pending = array_diff_key($reached, $folds);
@@ -200,20 +149,73 @@ final class SymfonyRawBranches
     }
 
     /**
-     * A class branch of a fold pointing at that class's own fold for the decoded array: the class read as a
-     * root nothing materializes. Written out in place instead, each class held the next written out, and one
-     * schema came to tens of megabytes; through the folds every class is written once.
+     * The one walk: the node judged for what is held here, then every subschema for what is held there.
      *
-     * @param array<mixed> $branch
+     * @param array<mixed> $node
+     * @param (Closure(string): (array<string, mixed>|null))|null $writtenOut
      * @return array<mixed>
      */
-    private function symfonyClassBranchFolded(array $branch, bool $cyclicOnly = false): array
+    private function derived(array $node, HeldType $held, ?Closure $writtenOut, ?string $withoutKeyword = null): array
+    {
+        $node = $this->classBranchJudged(branch: $node, held: $held, writtenOut: $writtenOut);
+        // The schema a decoded value is judged by meets nothing else, whatever stands around the branch.
+        if (is_array($node['x-php-raw-object'] ?? null)) {
+            $node['x-php-raw-object'] = $this->derived(node: $node['x-php-raw-object'], held: HeldType::decoded(), writtenOut: null);
+        }
+        foreach (self::SUBSCHEMAS as $keyword => $shape) {
+            if ($keyword === $withoutKeyword || !is_array($node[$keyword] ?? null)) {
+                continue;
+            }
+            $heldThere = in_array($keyword, self::IN_PLACE, true) ? $held : $held->part();
+            if ($shape === self::ONE) {
+                // A list here is no schema (`items` of 3.0 as a tuple): nothing to judge.
+                if (!array_is_list($node[$keyword])) {
+                    $node[$keyword] = $this->derived(node: $node[$keyword], held: $heldThere, writtenOut: $writtenOut);
+                }
+
+                continue;
+            }
+            foreach ($node[$keyword] as $key => $subschema) {
+                if (is_array($subschema)) {
+                    $node[$keyword][$key] = $this->derived(node: $subschema, held: $heldThere, writtenOut: $writtenOut);
+                }
+            }
+        }
+
+        return $node;
+    }
+
+    /**
+     * A class branch with the schema its decoded value is judged by, where one may arrive.
+     *
+     * The class written out for the property it stands in wins; a branch pointing somewhere keeps it otherwise,
+     * and any other points at its class's fold — the class read as a root nothing materializes, written once
+     * (`OPENAPI_RECURSIVE_SCHEMAS`) however many branches name it.
+     *
+     * A class that reaches itself points at its fold where values are built as well: the fold is how such a
+     * class is judged at all, never the class written out (5.3.8).
+     *
+     * @param array<mixed> $branch
+     * @param (Closure(string): (array<string, mixed>|null))|null $writtenOut
+     * @return array<mixed>
+     */
+    private function classBranchJudged(array $branch, HeldType $held, ?Closure $writtenOut): array
     {
         $branchClass = is_string($branch['x-php-instanceof'] ?? null) ? PhpEmission::shortClassName($branch['x-php-instanceof']) : null;
-        if ($branchClass === null || array_key_exists('x-php-raw-object', $branch)) {
+        if ($branchClass === null) {
             return $branch;
         }
-        if ($cyclicOnly && !$this->nested->refReachesItself('#/components/schemas/' . $branchClass)) {
+        $decoded = $held->mayBeDecoded();
+        $schema = $decoded && $writtenOut !== null ? $writtenOut($branchClass) : null;
+        if ($schema !== null) {
+            $branch['x-php-raw-object'] = $schema;
+
+            return $branch;
+        }
+        if (array_key_exists('x-php-raw-object', $branch)) {
+            return $branch;
+        }
+        if (!$decoded && !$this->nested->refReachesItself('#/components/schemas/' . $branchClass)) {
             return $branch;
         }
         $marker = $this->constraints->recursiveFoldMarker($branchClass);
@@ -222,47 +224,5 @@ final class SymfonyRawBranches
         }
 
         return $branch;
-    }
-
-    /**
-     * Every class branch of the tree pointing at its class's fold for the decoded array, or only a class that
-     * reaches itself (`$cyclicOnly`, where values are built).
-     *
-     * Where nothing is built — a fold re-entered below a raw container — "is that class" met the decoded array and
-     * refused it: `{"f": [{"z": {"f": [{"y": "s"}]}}]}` was refused for an item whose `z` names the class around
-     * the list (5.3.8). Where values are built, a class that reaches itself is folded, not written out, and below a
-     * raw container its branch met the decoded array as well: `items: {oneOf: [$ref Two, $ref Self]}` refused
-     * `{"x": "one"}`, which only the class matches (5.3.8).
-     *
-     * @param array<mixed> $schema
-     * @return array<mixed>
-     */
-    private function symfonyEveryClassBranchWrittenOut(array $schema, int $depth, bool $cyclicOnly = false): array
-    {
-        if ($depth >= 24) {
-            return $schema;
-        }
-        $schema = $this->symfonyClassBranchFolded($schema, $cyclicOnly);
-        foreach (['oneOf', 'anyOf', 'allOf', 'prefixItems'] as $keyword) {
-            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $index => $branch) {
-                if (is_array($branch)) {
-                    $schema[$keyword][$index] = $this->symfonyEveryClassBranchWrittenOut($branch, $depth + 1, $cyclicOnly);
-                }
-            }
-        }
-        foreach (['not', 'if', 'then', 'else', 'items', 'additionalProperties', 'contains'] as $keyword) {
-            if (is_array($schema[$keyword] ?? null) && !array_is_list($schema[$keyword])) {
-                $schema[$keyword] = $this->symfonyEveryClassBranchWrittenOut($schema[$keyword], $depth + 1, $cyclicOnly);
-            }
-        }
-        foreach (['properties', 'patternProperties', 'dependentSchemas'] as $keyword) {
-            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $name => $child) {
-                if (is_array($child)) {
-                    $schema[$keyword][$name] = $this->symfonyEveryClassBranchWrittenOut($child, $depth + 1, $cyclicOnly);
-                }
-            }
-        }
-
-        return $schema;
     }
 }

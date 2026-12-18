@@ -304,6 +304,23 @@ final class FrameworkCompositionSoakTest extends TestCase
         // A closed item whose class branch has an `anyOf` merged into it: the keys that `anyOf` evaluates were counted
         // from the class's schema alone, and `{"y": -1}` was refused as unevaluated (5.3.10).
         ['{"anyOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"anyOf":[{"required":["b"]},{"properties":{},"additionalProperties":{}}]}]}],"unevaluatedProperties":false}', '{"y":-1}'],
+        // A class that reaches itself as a union branch inside an `allOf` member: the value is the class the `allOf`
+        // builds, "is that class" matched none of those, and symfony refused every payload as matching no `anyOf`
+        // branch (5.3.12) — the finding as shrunk, and as found.
+        ['{"allOf":[{"anyOf":[{"$ref":"#/components/schemas/Pebble"}],"minProperties":1},{"$ref":"#/components/schemas/Four"}],"properties":{"z":{"type":"array"}}}', '{"y":1}'],
+        ['{"allOf":[{"anyOf":[{"oneOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Self"}],"type":"object"},{"$ref":"#/components/schemas/Pebble"}],"minProperties":1},{"$ref":"#/components/schemas/Four"}],"type":["object","null"],"properties":{"z":{"type":"array","items":{"$ref":"#/components/schemas/Self"}}}}', '{"y":1}'],
+        // A class branch below `unevaluatedProperties` / `unevaluatedItems`: no walk that attached the class's schema
+        // for the decoded value followed those keywords, and a map typed `array<string, mixed>` was not read as
+        // holding one — the valid value matched no branch in symfony (5.3.12).
+        ['{"type":"object","unevaluatedProperties":{"oneOf":[{"$ref":"#/components/schemas/Two"},{"type":"string"}]}}', '{"k":{"x":1}}'],
+        ['{"type":"array","unevaluatedItems":{"oneOf":[{"$ref":"#/components/schemas/Hoop"},{"type":"integer"}]}}', '[{"a":1,"z":null}]'],
+        ['{"type":"object","unevaluatedProperties":{"type":"array","unevaluatedItems":{"anyOf":[{"$ref":"#/components/schemas/Self"},{"type":"string"}]}}}', '{"k":[{"f":{"k":["s"]}}]}'],
+        // A closed `oneOf` branch naming a class, the body carrying a key no class declares: symfony and yii3 drop
+        // the key (README.support-matrix), the closed branch matches as well, and both refuse — faithfully. The
+        // soak took yii3's refusal for a finding: the `{}` it built for `a` came back from the built view as `[]`,
+        // which the wire's judge refuses for a class, so what was built looked valid (5.3.12).
+        ['{"allOf":[{"oneOf":[{"properties":{"a":{"$ref":"#/components/schemas/Self"}},"additionalProperties":false},{"properties":{}}]},{"type":"object","properties":{}}]}', '{"a":[],"b":[]}'],
+        ['{"allOf":[{"oneOf":[{"properties":{"a":{"$ref":"#/components/schemas/Self"}},"additionalProperties":false},{"properties":{}}]},{"type":"object","properties":{}}]}', '{"a":{},"b":{}}'],
         // Unrolled, symfony wrote this one out to 79 MB; cycles are folded (5.3.8) — and `testACycleStaysSmall()`.
         [self::CYCLE_UNROLLED_TO_MEGABYTES, '{}'],
     ];

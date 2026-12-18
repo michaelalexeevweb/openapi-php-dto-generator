@@ -46,6 +46,13 @@ final class NestedContainerValidation
      * and GAINING a level in the fifth. One would have cost the recursive forms a level of checking,
      * which is a regression paid for nothing — the chain case this release fixes is about refs that
      * DON'T repeat.
+     *
+     * A CLASS that reaches itself never gets here any more: every mode folds it — written once and pointed
+     * at (yii3 5.3.5, symfony 5.3.8, the Laravel modes 5.3.5, runtime 5.3.12 by `x-php-schema-of`). What is
+     * still unrolled to this bound is a schema no class is written for, which has no fold to point at from
+     * its first level: a list, map or value alias that holds itself (written out in place, then its marker
+     * where the mode keeps a fold), and in runtime a union component or a discriminated base, which carry
+     * no wire schema of their own to name.
      */
     private const int REF_REPEAT_LIMIT = 2;
 
@@ -351,7 +358,15 @@ final class NestedContainerValidation
                 refInlineBudget: $refInlineBudget,
                 seenRefs: $seenRefs,
             );
-            if (!array_key_exists('$ref', $target)) {
+            // A class that reaches itself stays the reference where the mode folds it, and is carried all the
+            // same where nothing materializes: the extraction makes it the fold's marker
+            // (`ConstraintExtractor::unjudgedReference()`), which is re-entered and evaluates the class's keys.
+            // Left out, `Fern: {properties: {next: {$ref: Fern, unevaluatedProperties: false}}}` read in Fern's
+            // fold as the keyword alone, and symfony and yii3 refused every key of `next` (5.3.12).
+            $foldedInPlace = $belowMaterialization
+                && array_key_exists(ConstraintExtractor::UNJUDGED_REFERENCE, $target)
+                && $this->refReachesItself($ref);
+            if (!array_key_exists('$ref', $target) || $foldedInPlace) {
                 $schema['allOf'] = [...(is_array($schema['allOf'] ?? null) ? $schema['allOf'] : []), $target];
             }
         }
@@ -371,122 +386,224 @@ final class NestedContainerValidation
         }
 
         if ($belowMaterialization) {
-            $ref = $schema['$ref'] ?? null;
-            if (is_string($ref) && $refInlineBudget <= 0) {
-                $this->reportInlineCeilingReached($ref);
+            $inlined = $this->referenceInlinedOnPath(
+                schema: $schema,
+                depth: $depth,
+                refInlineBudget: $refInlineBudget,
+                seenRefs: $seenRefs,
+            );
+            if ($inlined['settled']) {
+                return $inlined['schema'];
             }
-
-            if (is_string($ref) && ($this->recursionMarker ?? $this->standingRecursionMarker) !== null && $this->refReachesItself($ref)) {
-                $marked = $this->recursionMarked(ref: $ref, schema: $schema);
-                if ($marked !== null) {
-                    return $marked;
-                }
-            }
-            $inlinedBefore = is_string($ref) && array_key_exists($ref, $this->inlinedSoFar) && $this->refReachesItself($ref);
-            // yii3 re-enters a class that reaches itself through its fold
-            // (`ConstraintExtractor::recursiveReferenceMarker()`, 5.3.5): nothing is unrolled there. Symfony,
-            // since its folds (5.3.8), writes such a class out once on a path and re-enters it from there on:
-            // unrolled to the bound, every branch of every level held the next, and one schema came to tens of
-            // megabytes. Once is what a keyword beside the reference needs — `unevaluatedProperties` reads the
-            // names the class evaluates.
-            $foldsCycles = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true);
-            $withinBounds = !($foldsCycles && is_string($ref) && $this->refReachesItself($ref))
-                && $refInlineBudget > 0
-                && (is_string($ref) ? $seenRefs[$ref] ?? 0 : 0) < self::REF_REPEAT_LIMIT
-                && (!$inlinedBefore || $this->repeatedInlinings < self::REPEATED_INLININGS_PER_EXTRACTION);
-            // A reference a bound stops is left as the reference, and marked so: the extraction then keeps
-            // the type its target declares (`ConstraintExtractor::unjudgedReferenceType()`), not nothing.
-            if (is_string($ref) && !$withinBounds) {
-                $schema[ConstraintExtractor::UNJUDGED_REFERENCE] = true;
-            }
-            if (is_string($ref) && $withinBounds) {
-                $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
-                    ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
-                if ($definition !== null) {
-                    // TWO guards, because there are two ways this runs away, and neither one catches
-                    // the other's shape.
-                    //
-                    // `$seenRefs` stops a CYCLE: a component that refers to itself, however many hops
-                    // around, is unrolled `REF_REPEAT_LIMIT` times and no more. It counts per PATH —
-                    // the array is copied into every branch below, so two siblings never see each
-                    // other's marks — and it is what lets a plain chain be inlined for as long as it
-                    // keeps naming something NEW.
-                    //
-                    // A per-path set was tried in 2.15.5 and exhausted memory, which is why 2.15.6
-                    // fell back to inlining a single level. The reason it failed then is gone now:
-                    // `extractValidationConstraints()` re-enters itself for every `oneOf` branch, for
-                    // `not`, and once more from the scrubber, and back then the inlining ran on every
-                    // entry with a FRESH set, so a self-referential component peeled off one more
-                    // level per pass. Since 2.15.6 it runs once, in the outermost extraction, and
-                    // walks the whole tree itself, so the set is no longer refilled behind its own
-                    // back. Measured on the recursive corpus forms: 12 MB and 0.04s, the same numbers
-                    // a plain hop budget gave.
-                    //
-                    // `$refInlineBudget` stops the other shape — see `REF_INLINE_BUDGET`. Nothing
-                    // repeats on an acyclic branching path, so the set never fires there, and the
-                    // constraints grow exponentially with depth if nothing else says stop.
-                    //
-                    // What this replaced: one hop and no more, which was enough wherever the chain
-                    // MATERIALIZES (`items: {$ref: B}` becomes a DTO and that DTO applies the same
-                    // rule to C) and one hop short wherever it does not. Under a union branch below a
-                    // container nothing materializes, so A -> B -> C -> D was checked at B, at C from
-                    // 2.15.8, and never at D. Now it is checked as deep as the document is named.
-                    $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
-                    if ($inlinedBefore) {
-                        $this->repeatedInlinings++;
-                    }
-                    $this->inlinedSoFar[$ref] = true;
-                    $refInlineBudget--;
-                    $schema = array_diff_key($schema, ['$ref' => true]);
-                    $schema += $definition;
-                    // Symfony checks an inlined member of a discriminated union by the tag, which names
-                    // the member by its class: the branch keeps that name, as the extraction reads it.
-                    if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
-                        $schema['x-php-inlined-member'] = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-                    }
-
-                    // What was just inlined is written in ITS document: a relative `$ref` inside
-                    // `rows.yml#/…/Cell` is relative to `rows.yml`, not to the file that referred to
-                    // it. Walked in the referrer's context, `enums.yml` next to `rows.yml` was looked
-                    // up next to the referrer instead — "Referenced OpenAPI file not found".
-                    $className = $this->nestedRefClassName($ref, $this->run->constraintSourceFile);
-                    $definitionSource = $className === null ? null : $this->shapes->getSchemaSourceFile($className);
-                    if ($definitionSource !== null && $definitionSource !== $this->run->constraintSourceFile) {
-                        $sourceFileBefore = $this->run->constraintSourceFile;
-                        $this->run->constraintSourceFile = $definitionSource;
-                        try {
-                            return $this->inlineNestedContainerValidation(
-                                schema: $schema,
-                                depth: $depth,
-                                belowMaterialization: $belowMaterialization,
-                                refInlineBudget: $refInlineBudget,
-                                seenRefs: $seenRefs,
-                            );
-                        } finally {
-                            $this->run->constraintSourceFile = $sourceFileBefore;
-                        }
-                    }
-                    // A component that is itself the nullable wrapper (`Teala: {allOf: [{$ref: X}], nullable:
-                    // true}`) is inlined as the bare reference it is, as above. (Written in another document,
-                    // the call above read it so already.)
-                    $bared = $this->nullableWrappedReferenceBared($schema);
-                    if ($bared !== null) {
-                        return $this->inlineNestedContainerValidation(
-                            schema: $bared,
-                            depth: $depth,
-                            belowMaterialization: true,
-                            refInlineBudget: $refInlineBudget,
-                            seenRefs: $seenRefs,
-                        );
-                    }
-                }
-            }
+            $schema = $inlined['schema'];
+            $refInlineBudget = $inlined['refInlineBudget'];
+            $seenRefs = $inlined['seenRefs'];
 
             if (is_array($schema['enum'] ?? null) && $schema['enum'] !== []) {
                 $schema['x-php-inline-enum'] = true;
             }
         }
 
+        $schema = $this->containerSubschemasInlined(
+            schema: $schema,
+            depth: $depth,
+            belowMaterialization: $belowMaterialization,
+            refInlineBudget: $refInlineBudget,
+            seenRefs: $seenRefs,
+        );
+        $schema = $this->compositionBranchesInlined(
+            schema: $schema,
+            depth: $depth,
+            belowMaterialization: $belowMaterialization,
+            refInlineBudget: $refInlineBudget,
+            seenRefs: $seenRefs,
+            memberOfAnAllOf: $memberOfAnAllOf,
+        );
+        $schema = $this->applicatorSubschemasInlined(
+            schema: $schema,
+            depth: $depth,
+            refInlineBudget: $refInlineBudget,
+            seenRefs: $seenRefs,
+        );
+        $schema = $this->propertySchemasInlined(
+            schema: $schema,
+            belowMaterialization: $belowMaterialization,
+            refInlineBudget: $refInlineBudget,
+            seenRefs: $seenRefs,
+        );
+
+        return $this->inheritance->scalarAllOfFlattened($schema);
+    }
+
+    /**
+     * The `$ref` of a schema nothing materializes, inlined as far as this path's bounds allow. `settled`
+     * says the schema is this path's whole result — a recursion marker, or what a walk in the target's own
+     * document returned — and nothing more is walked below it here.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, int> $seenRefs
+     * @return array{schema: array<string, mixed>, refInlineBudget: int, seenRefs: array<string, int>, settled: bool}
+     */
+    private function referenceInlinedOnPath(array $schema, int $depth, int $refInlineBudget, array $seenRefs): array
+    {
+        $ref = $schema['$ref'] ?? null;
+        if (is_string($ref) && $refInlineBudget <= 0) {
+            $this->reportInlineCeilingReached($ref);
+        }
+
+        if (is_string($ref) && ($this->recursionMarker ?? $this->standingRecursionMarker) !== null && $this->refReachesItself($ref)) {
+            $marked = $this->recursionMarked(ref: $ref, schema: $schema);
+            if ($marked !== null) {
+                return ['schema' => $marked, 'refInlineBudget' => $refInlineBudget, 'seenRefs' => $seenRefs, 'settled' => true];
+            }
+        }
+        $inlinedBefore = is_string($ref) && array_key_exists($ref, $this->inlinedSoFar) && $this->refReachesItself($ref);
+        // yii3 re-enters a class that reaches itself through its fold
+        // (`ConstraintExtractor::recursiveReferenceMarker()`, 5.3.5): nothing is unrolled there. Symfony,
+        // since its folds (5.3.8), writes such a class out once on a path and re-enters it from there on:
+        // unrolled to the bound, every branch of every level held the next, and one schema came to tens of
+        // megabytes. Once is what a keyword beside the reference needs — `unevaluatedProperties` reads the
+        // names the class evaluates.
+        $foldsCycles = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true);
+        $withinBounds = !($foldsCycles && is_string($ref) && $this->refReachesItself($ref))
+            && $refInlineBudget > 0
+            && (is_string($ref) ? $seenRefs[$ref] ?? 0 : 0) < self::REF_REPEAT_LIMIT
+            && (!$inlinedBefore || $this->repeatedInlinings < self::REPEATED_INLININGS_PER_EXTRACTION);
+        // A reference a bound stops is left as the reference, and marked so: the extraction then keeps
+        // the type its target declares (`ConstraintExtractor::unjudgedReferenceType()`), not nothing.
+        if (is_string($ref) && !$withinBounds) {
+            $schema[ConstraintExtractor::UNJUDGED_REFERENCE] = true;
+        }
+        if (is_string($ref) && $withinBounds) {
+            $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
+                ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
+            if ($definition !== null) {
+                return $this->definitionInlinedOnPath(
+                    schema: $schema,
+                    ref: $ref,
+                    definition: $definition,
+                    depth: $depth,
+                    refInlineBudget: $refInlineBudget,
+                    seenRefs: $seenRefs,
+                    inlinedBefore: $inlinedBefore,
+                );
+            }
+        }
+
+        return ['schema' => $schema, 'refInlineBudget' => $refInlineBudget, 'seenRefs' => $seenRefs, 'settled' => false];
+    }
+
+    /**
+     * A resolved `$ref` replaced by its target's definition, counted against both of the path's bounds.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $definition
+     * @param array<string, int> $seenRefs
+     * @param bool $inlinedBefore whether this extraction already inlined the reference, which reaches itself
+     * @return array{schema: array<string, mixed>, refInlineBudget: int, seenRefs: array<string, int>, settled: bool}
+     */
+    private function definitionInlinedOnPath(
+        array $schema,
+        string $ref,
+        array $definition,
+        int $depth,
+        int $refInlineBudget,
+        array $seenRefs,
+        bool $inlinedBefore,
+    ): array {
+        // TWO guards, because there are two ways this runs away, and neither one catches
+        // the other's shape.
+        //
+        // `$seenRefs` stops a CYCLE: a component that refers to itself, however many hops
+        // around, is unrolled `REF_REPEAT_LIMIT` times and no more. It counts per PATH —
+        // the array is copied into every branch below, so two siblings never see each
+        // other's marks — and it is what lets a plain chain be inlined for as long as it
+        // keeps naming something NEW.
+        //
+        // A per-path set was tried in 2.15.5 and exhausted memory, which is why 2.15.6
+        // fell back to inlining a single level. The reason it failed then is gone now:
+        // `extractValidationConstraints()` re-enters itself for every `oneOf` branch, for
+        // `not`, and once more from the scrubber, and back then the inlining ran on every
+        // entry with a FRESH set, so a self-referential component peeled off one more
+        // level per pass. Since 2.15.6 it runs once, in the outermost extraction, and
+        // walks the whole tree itself, so the set is no longer refilled behind its own
+        // back. Measured on the recursive corpus forms: 12 MB and 0.04s, the same numbers
+        // a plain hop budget gave.
+        //
+        // `$refInlineBudget` stops the other shape — see `REF_INLINE_BUDGET`. Nothing
+        // repeats on an acyclic branching path, so the set never fires there, and the
+        // constraints grow exponentially with depth if nothing else says stop.
+        //
+        // What this replaced: one hop and no more, which was enough wherever the chain
+        // MATERIALIZES (`items: {$ref: B}` becomes a DTO and that DTO applies the same
+        // rule to C) and one hop short wherever it does not. Under a union branch below a
+        // container nothing materializes, so A -> B -> C -> D was checked at B, at C from
+        // 2.15.8, and never at D. Now it is checked as deep as the document is named.
+        $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
+        if ($inlinedBefore) {
+            $this->repeatedInlinings++;
+        }
+        $this->inlinedSoFar[$ref] = true;
+        $refInlineBudget--;
+        $schema = array_diff_key($schema, ['$ref' => true]);
+        $schema += $definition;
+        // Symfony checks an inlined member of a discriminated union by the tag, which names
+        // the member by its class: the branch keeps that name, as the extraction reads it.
+        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
+            $schema['x-php-inlined-member'] = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        }
+
+        // What was just inlined is written in ITS document: a relative `$ref` inside
+        // `rows.yml#/…/Cell` is relative to `rows.yml`, not to the file that referred to
+        // it. Walked in the referrer's context, `enums.yml` next to `rows.yml` was looked
+        // up next to the referrer instead — "Referenced OpenAPI file not found".
+        $className = $this->nestedRefClassName($ref, $this->run->constraintSourceFile);
+        $definitionSource = $className === null ? null : $this->shapes->getSchemaSourceFile($className);
+        if ($definitionSource !== null && $definitionSource !== $this->run->constraintSourceFile) {
+            $sourceFileBefore = $this->run->constraintSourceFile;
+            $this->run->constraintSourceFile = $definitionSource;
+            try {
+                $walked = $this->inlineNestedContainerValidation(
+                    schema: $schema,
+                    depth: $depth,
+                    belowMaterialization: true,
+                    refInlineBudget: $refInlineBudget,
+                    seenRefs: $seenRefs,
+                );
+
+                return ['schema' => $walked, 'refInlineBudget' => $refInlineBudget, 'seenRefs' => $seenRefs, 'settled' => true];
+            } finally {
+                $this->run->constraintSourceFile = $sourceFileBefore;
+            }
+        }
+        // A component that is itself the nullable wrapper (`Teala: {allOf: [{$ref: X}], nullable:
+        // true}`) is inlined as the bare reference it is, as above. (Written in another document,
+        // the call above read it so already.)
+        $bared = $this->nullableWrappedReferenceBared($schema);
+        if ($bared !== null) {
+            $walked = $this->inlineNestedContainerValidation(
+                schema: $bared,
+                depth: $depth,
+                belowMaterialization: true,
+                refInlineBudget: $refInlineBudget,
+                seenRefs: $seenRefs,
+            );
+
+            return ['schema' => $walked, 'refInlineBudget' => $refInlineBudget, 'seenRefs' => $seenRefs, 'settled' => true];
+        }
+
+        return ['schema' => $schema, 'refInlineBudget' => $refInlineBudget, 'seenRefs' => $seenRefs, 'settled' => false];
+    }
+
+    /**
+     * The subschemas one container down — `items`, `additionalProperties` — inlined.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, int> $seenRefs
+     * @return array<string, mixed>
+     */
+    private function containerSubschemasInlined(array $schema, int $depth, bool $belowMaterialization, int $refInlineBudget, array $seenRefs): array
+    {
         foreach (['items', 'additionalProperties'] as $containerKey) {
             if (is_array($schema[$containerKey] ?? null)) {
                 $schema[$containerKey] = $this->inlineNestedContainerValidation(
@@ -501,6 +618,24 @@ final class NestedContainerValidation
             }
         }
 
+        return $schema;
+    }
+
+    /**
+     * The branches of `oneOf`, `anyOf` and `allOf` inlined, wherever no class carries their check.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, int> $seenRefs
+     * @return array<string, mixed>
+     */
+    private function compositionBranchesInlined(
+        array $schema,
+        int $depth,
+        bool $belowMaterialization,
+        int $refInlineBudget,
+        array $seenRefs,
+        bool $memberOfAnAllOf,
+    ): array {
         // A BRANCH of an inline `oneOf`/`anyOf`, once there is a container above it.
         //
         // On a PROPERTY such a union becomes a PHP union type — `Circle|Square` — so the value is a
@@ -563,6 +698,19 @@ final class NestedContainerValidation
             }
         }
 
+        return $schema;
+    }
+
+    /**
+     * The subschemas of the applicators that materialize nothing — one, a map of them, or `prefixItems` —
+     * inlined.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, int> $seenRefs
+     * @return array<string, mixed>
+     */
+    private function applicatorSubschemasInlined(array $schema, int $depth, int $refInlineBudget, array $seenRefs): array
+    {
         // An APPLICATOR whose subschema is a `$ref`, at ANY level.
         //
         // `contains`, `prefixItems` and `unevaluatedItems` each describe a value nothing materializes
@@ -632,6 +780,18 @@ final class NestedContainerValidation
             }
         }
 
+        return $schema;
+    }
+
+    /**
+     * The schemas of `properties` inlined, each as a value of its own.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, int> $seenRefs
+     * @return array<string, mixed>
+     */
+    private function propertySchemasInlined(array $schema, bool $belowMaterialization, int $refInlineBudget, array $seenRefs): array
+    {
         // A PROPERTY restarts the container count — it is a value of its own, and where an item DID
         // become a DTO that class runs this for itself. What it does not restart is
         // `$belowMaterialization`: below the first level of items there is no class to run it. Nor
@@ -651,7 +811,7 @@ final class NestedContainerValidation
             }
         }
 
-        return $this->inheritance->scalarAllOfFlattened($schema);
+        return $schema;
     }
 
     /**

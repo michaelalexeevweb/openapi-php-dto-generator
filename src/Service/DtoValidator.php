@@ -727,8 +727,6 @@ final class DtoValidator implements DtoValidatorInterface
             $value = $this->normalizeTemporalValueForValidation($value, $constraints);
         }
 
-        $errors = [];
-
         // `[]` and `{}`, `[1]` and `{"0": 1}` are one PHP array once decoded, and which one a value
         // was can only be said where the wire shape survived. It does where nothing hydrated the
         // value: a JSON object stays the `stdClass` `json_decode()` made of it, so a non-empty PHP
@@ -761,10 +759,9 @@ final class DtoValidator implements DtoValidatorInterface
         // string, skipped the branch's `pattern`, and matched two branches.
         $scalar = $value instanceof BackedEnum ? $value->value : $value;
 
-        // Computed once: the sections below ask these four times between them.
+        // Computed once: the sections below ask these more than once between them.
         $isNumeric = is_int($scalar) || is_float($scalar);
         $isString = is_string($scalar);
-        $isArray = is_array($value);
 
         // Composition keywords, behind one gate. `$hasComposition` lets a caller that already knows
         // the answer skip seven key probes — `validateArray()` computes it ONCE for an item schema
@@ -784,132 +781,25 @@ final class DtoValidator implements DtoValidatorInterface
         // null past the class and type checks of its own level only.
         $nullAdmitted = $value === null && ($constraints['nullable'] ?? false) === true;
 
-        if ($hasComposition) {
-            // allOf: every branch must pass; errors from all failing branches are collected.
-            if (array_key_exists('allOf', $constraints) && is_array($constraints['allOf'])) {
-                foreach ($constraints['allOf'] as $branch) {
-                    if (!is_array($branch) || ($nullAdmitted && $this->checksOnlyClasses($branch))) {
-                        continue;
-                    }
-                    array_push($errors, ...$this->validateConstraints($subject, $value, $branch, $depth + 1, propertyRulesOwnedByDto: $propertyRulesOwnedByDto));
-                }
-            }
-
-            if (
-                array_key_exists('oneOf', $constraints)
-                && is_array($constraints['oneOf'])
-                && !($nullAdmitted && $this->checksOnlyClasses(['oneOf' => $constraints['oneOf']]))
-            ) {
-                $errors = [...$errors, ...$this->validateUnionBranches(
-                    subject: $subject,
-                    value: $value,
-                    branches: $constraints['oneOf'],
-                    isOneOf: true,
-                    depth: $depth,
-                )];
-            }
-
-            if (
-                array_key_exists('anyOf', $constraints)
-                && is_array($constraints['anyOf'])
-                && !($nullAdmitted && $this->checksOnlyClasses(['anyOf' => $constraints['anyOf']]))
-            ) {
-                $errors = [...$errors, ...$this->validateUnionBranches(
-                    subject: $subject,
-                    value: $value,
-                    branches: $constraints['anyOf'],
-                    isOneOf: false,
-                    depth: $depth,
-                )];
-            }
-
-            // The discriminator picks the variant: a value built as one member while its tag names
-            // another — or names none — matched a branch all the same, and passed.
-            $discriminatorMap = $constraints['x-discriminator-map'] ?? null;
-            $discriminatorProperty = $constraints['x-discriminator-property'] ?? null;
-            if (is_array($discriminatorMap) && is_string($discriminatorProperty) && $value instanceof GeneratedDtoInterface) {
-                array_push($errors, ...$this->validateDiscriminatorChoice(
-                    subject: $subject,
-                    value: $value,
-                    propertyName: $discriminatorProperty,
-                    map: $discriminatorMap,
-                ));
-            }
-
-            // A value of the wrong type is told so once (5.3.7): `?flag=nonsense` for `{type: integer, enum:
-            // [0, 1]}` was "must be one of: 0, 1." AND "must be of type integer." The `type` beside them
-            // refuses the value already, so the verdict is the same without the second sentence.
-            $typeRefuses = $this->typeRefuses(value: $value, constraints: $constraints);
-
-            // enum: compare JSON values without coercing strings or booleans.
-            if (!$typeRefuses && array_key_exists('enum', $constraints) && is_array($constraints['enum'])) {
-                // A backed enum getter returns the enum object; the schema's enum list holds raw
-                // scalars. The fingerprint compares it by ->value.
-                array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::enumErrors($subject, $value, $constraints['enum']), $subject));
-            }
-
-            // const: compare the complete JSON value, including nested containers.
-            if (!$typeRefuses && array_key_exists('const', $constraints)) {
-                array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::constErrors($subject, $value, $constraints['const']), $subject));
-            }
-
-            // not: value must NOT satisfy the given schema.
-            if (array_key_exists('not', $constraints) && is_array($constraints['not'])) {
-                // Asked of the DTO's values too, as `if` is below: with its property rules left to the
-                // DTO, the emptied `not: {properties: …}` matched every object and refused them all.
-                $notErrors = $this->validateConstraints($subject, $value, $constraints['not'], $depth + 1, propertyRulesOwnedByDto: false);
-                // A branch that could not be checked to the end did not "fail to match": fail closed.
-                $errors = [...$errors, ...$this->incompleteVerdict($notErrors)];
-                if ($notErrors === []) {
-                    // `not: {}` is how {@see booleanSchemaAsArray()} spells the schema `false`.
-                    $errors[] = $this->sharedCheckError(DtoSchemaKeywords::notError($subject, $constraints['not']), $subject);
-                }
-            }
-
-            // if/then/else: conditional schema application.
-            if (array_key_exists('if', $constraints) && is_array($constraints['if'])) {
-                // The condition is asked of the DTO's values as well: with its property rules left to
-                // the DTO, `if: {properties: {kind: {const: cat}}}` held for every member, and a
-                // discriminated union's `then` of each member applied to all of them.
-                $ifErrors = $this->validateConstraints($subject, $value, $constraints['if'], $depth + 1, propertyRulesOwnedByDto: false);
-                $incompleteIf = $this->incompleteVerdict($ifErrors);
-                if ($incompleteIf !== []) {
-                    $errors = [...$errors, ...$incompleteIf];
-                } elseif ($ifErrors === []) {
-                    if (array_key_exists('then', $constraints) && is_array($constraints['then'])) {
-                        $errors = [...$errors, ...$this->validateConstraints($subject, $value, $constraints['then'], $depth + 1, propertyRulesOwnedByDto: false)];
-                    }
-                } else {
-                    if (array_key_exists('else', $constraints) && is_array($constraints['else'])) {
-                        $errors = [...$errors, ...$this->validateConstraints($subject, $value, $constraints['else'], $depth + 1, propertyRulesOwnedByDto: false)];
-                    }
-                }
-            }
-        }
+        $errors = $hasComposition
+            ? $this->validateComposition(
+                subject: $subject,
+                value: $value,
+                constraints: $constraints,
+                depth: $depth,
+                nullAdmitted: $nullAdmitted,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+            )
+            : [];
 
         // A `$ref` to a generated class in a WIRE schema (`getOpenApiSchema()`): the raw value is judged
         // by that class's own wire schema, read when the walk gets here — so a recursive schema needs no
         // depth limit, and nothing about how the value will be built takes part.
+        // A null the `nullable` beside the reference admits is not the class's to judge: so a class's own
+        // constraints name a class that reaches itself (5.3.12), where a wire schema spells null as a type.
         $schemaOf = $constraints['x-php-schema-of'] ?? null;
-        if (is_string($schemaOf) && is_callable([$schemaOf, 'getOpenApiSchema'])) {
-            // Judged once per object: a recursive union asks every branch about the same subtree, and each
-            // branch asking again doubled the work at every level — sixteen levels took a second. A decoded
-            // JSON object is a `stdClass`, one identity for as long as the call runs.
-            $verdictKey = is_object($value) ? $schemaOf . '|' . spl_object_id($value) . '|' . $subject : null;
-            if ($verdictKey !== null && array_key_exists($verdictKey, $this->wireVerdicts)) {
-                $errors = [...$errors, ...$this->wireVerdicts[$verdictKey]];
-            } else {
-                $wire = $this->wireSchemaOf($schemaOf);
-                $wireErrors = match (true) {
-                    $wire === false => [$this->violation(ValidationError::FalseSchema, $subject)],
-                    is_array($wire) => $this->validateConstraints($subject, $value, $wire, $depth + 1, propertyRulesOwnedByDto: false),
-                    default => [],
-                };
-                if ($verdictKey !== null) {
-                    $this->wireVerdicts[$verdictKey] = $wireErrors;
-                }
-                $errors = [...$errors, ...$wireErrors];
-            }
+        if (is_string($schemaOf) && !$nullAdmitted && is_callable([$schemaOf, 'getOpenApiSchema'])) {
+            array_push($errors, ...$this->validateAgainstWireSchemaOf($subject, $value, $schemaOf, $depth));
         }
 
         // The union branch a `$ref` to a generated class stands for: the value is that class, which
@@ -927,56 +817,18 @@ final class DtoValidator implements DtoValidatorInterface
         }
 
         // type: value must match the declared OpenAPI type.
-        if (array_key_exists('type', $constraints) && !($value === null && ($constraints['nullable'] ?? false) === true)) {
+        if (array_key_exists('type', $constraints) && !$nullAdmitted) {
             $typeConstraint = $constraints['type'];
-            if (is_string($typeConstraint)) {
-                if (!$this->matchesOpenApiType(value: $value, type: $typeConstraint)) {
-                    // An associative array for `array`, an integer past PHP's range, a number past the
-                    // float range: each named as what it is, not as a bare type failure.
-                    $errors[] = $this->sharedCheckError(DtoSchemaKeywords::typeError($subject, $value, $typeConstraint), $subject);
-                }
-            } elseif (is_array($typeConstraint)) {
-                // OpenAPI 3.1: type: [string, null] — value must match at least one listed type
-                $typeMatched = false;
-                foreach ($typeConstraint as $t) {
-                    if (is_string($t) && $this->matchesOpenApiType(value: $value, type: $t)) {
-                        $typeMatched = true;
-                        break;
-                    }
-                }
-                if (!$typeMatched) {
-                    $errors[] = $this->sharedCheckError(DtoSchemaKeywords::typeError($subject, $value, $typeConstraint), $subject);
-                }
+            // OpenAPI 3.1: type: [string, null] — value must match at least one listed type
+            if (is_string($typeConstraint) ? !$this->matchesOpenApiType(value: $value, type: $typeConstraint) : $this->typeRefuses(value: $value, constraints: $constraints)) {
+                // An associative array for `array`, an integer past PHP's range, a number past the
+                // float range: each named as what it is, not as a bare type failure.
+                $errors[] = $this->sharedCheckError(DtoSchemaKeywords::typeError($subject, $value, $typeConstraint), $subject);
             }
         }
 
         if ($isNumeric) {
-            // One pass over the five bounds: is any there, and are they all canonical already (a generated
-            // DTO's always are)? A raw schema handed to `validate()` is read in the canonical form first —
-            // a bound written as a string, a 3.0 boolean `exclusiveMinimum` — the one spelling the shared
-            // check reads.
-            $hasBound = false;
-            $canonical = true;
-            foreach (self::NUMERIC_BOUND_KEYWORDS as $keyword) {
-                $bound = $constraints[$keyword] ?? null;
-                if ($bound !== null) {
-                    $hasBound = true;
-                    $canonical = $canonical && (is_int($bound) || is_float($bound));
-                }
-            }
-            if ($hasBound) {
-                // Passed WITHOUT a float cast: an integer beyond 2^53 loses its identity as a float, so
-                // `maximum: 9007199254740992` accepted `9007199254740993` — the two are one float.
-                $errors = [...$errors, ...DtoSchemaKeywords::numericErrors(
-                    subject: $subject,
-                    value: $scalar,
-                    schema: $canonical ? $constraints : DtoSchemaKeywords::withCanonicalNumbers($constraints, self::NUMERIC_BOUND_KEYWORDS),
-                )];
-            }
-        }
-
-        if ($isNumeric && is_string($constraints['format'] ?? null)) {
-            $errors = [...$errors, ...DtoSchemaKeywords::validateNumericFormat(subject: $subject, value: $scalar, format: $constraints['format'])];
+            array_push($errors, ...$this->validateNumber($subject, $scalar, $constraints));
         }
 
         if (
@@ -996,11 +848,257 @@ final class DtoValidator implements DtoValidatorInterface
             $errors = [...$errors, ...$this->validateContent(subject: $subject, value: $scalar, constraints: $constraints, depth: $depth)];
         }
 
+        // The array and the object keywords: nothing to ask of a scalar.
+        if (is_array($value) || is_object($value)) {
+            array_push(
+                $errors,
+                ...$this->validateContainerKeywords(
+                    subject: $subject,
+                    value: $value,
+                    constraints: $constraints,
+                    depth: $depth,
+                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                ),
+            );
+        }
+
+        if (
+            array_key_exists('format', $constraints) && $constraints['format'] === 'binary' && !is_string(
+                value: $value,
+            ) && !$value instanceof File
+        ) {
+            $errors[] = $this->violation(ValidationError::Binary, $subject, [$this->typeToOpenApi($value)]);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * The composition keywords, in the order their messages are reported: `allOf`, `oneOf`, `anyOf`, the
+     * discriminator, `enum`, `const`, then `not` and `if`/`then`/`else`.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string>
+     */
+    private function validateComposition(
+        string $subject,
+        mixed $value,
+        array $constraints,
+        int $depth,
+        bool $nullAdmitted,
+        bool $propertyRulesOwnedByDto,
+    ): array {
+        $errors = [];
+
+        // allOf: every branch must pass; errors from all failing branches are collected.
+        if (array_key_exists('allOf', $constraints) && is_array($constraints['allOf'])) {
+            foreach ($constraints['allOf'] as $branch) {
+                if (!is_array($branch) || ($nullAdmitted && $this->checksOnlyClasses($branch))) {
+                    continue;
+                }
+                array_push($errors, ...$this->validateConstraints($subject, $value, $branch, $depth + 1, propertyRulesOwnedByDto: $propertyRulesOwnedByDto));
+            }
+        }
+
+        if (
+            array_key_exists('oneOf', $constraints)
+            && is_array($constraints['oneOf'])
+            && !($nullAdmitted && $this->checksOnlyClasses(['oneOf' => $constraints['oneOf']]))
+        ) {
+            $errors = [...$errors, ...$this->validateUnionBranches(
+                subject: $subject,
+                value: $value,
+                branches: $constraints['oneOf'],
+                isOneOf: true,
+                depth: $depth,
+            )];
+        }
+
+        if (
+            array_key_exists('anyOf', $constraints)
+            && is_array($constraints['anyOf'])
+            && !($nullAdmitted && $this->checksOnlyClasses(['anyOf' => $constraints['anyOf']]))
+        ) {
+            $errors = [...$errors, ...$this->validateUnionBranches(
+                subject: $subject,
+                value: $value,
+                branches: $constraints['anyOf'],
+                isOneOf: false,
+                depth: $depth,
+            )];
+        }
+
+        // The discriminator picks the variant: a value built as one member while its tag names
+        // another — or names none — matched a branch all the same, and passed.
+        $discriminatorMap = $constraints['x-discriminator-map'] ?? null;
+        $discriminatorProperty = $constraints['x-discriminator-property'] ?? null;
+        if (is_array($discriminatorMap) && is_string($discriminatorProperty) && $value instanceof GeneratedDtoInterface) {
+            array_push($errors, ...$this->validateDiscriminatorChoice(
+                subject: $subject,
+                value: $value,
+                propertyName: $discriminatorProperty,
+                map: $discriminatorMap,
+            ));
+        }
+
+        // A value of the wrong type is told so once (5.3.7): `?flag=nonsense` for `{type: integer, enum:
+        // [0, 1]}` was "must be one of: 0, 1." AND "must be of type integer." The `type` beside them
+        // refuses the value already, so the verdict is the same without the second sentence.
+        $typeRefuses = $this->typeRefuses(value: $value, constraints: $constraints);
+
+        // enum: compare JSON values without coercing strings or booleans.
+        if (!$typeRefuses && array_key_exists('enum', $constraints) && is_array($constraints['enum'])) {
+            // A backed enum getter returns the enum object; the schema's enum list holds raw
+            // scalars. The fingerprint compares it by ->value.
+            array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::enumErrors($subject, $value, $constraints['enum']), $subject));
+        }
+
+        // const: compare the complete JSON value, including nested containers.
+        if (!$typeRefuses && array_key_exists('const', $constraints)) {
+            array_push($errors, ...$this->sharedCheckErrors(DtoSchemaKeywords::constErrors($subject, $value, $constraints['const']), $subject));
+        }
+
+        if (array_key_exists('not', $constraints) || array_key_exists('if', $constraints)) {
+            array_push($errors, ...$this->validateConditionals($subject, $value, $constraints, $depth));
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `not` and `if`/`then`/`else`: both ask a subschema whether it holds, and fail closed where it could not
+     * be checked to the end.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string>
+     */
+    private function validateConditionals(string $subject, mixed $value, array $constraints, int $depth): array
+    {
+        $errors = [];
+
+        // not: value must NOT satisfy the given schema.
+        if (array_key_exists('not', $constraints) && is_array($constraints['not'])) {
+            // Asked of the DTO's values too, as `if` is below: with its property rules left to the
+            // DTO, the emptied `not: {properties: …}` matched every object and refused them all.
+            $notErrors = $this->validateConstraints($subject, $value, $constraints['not'], $depth + 1, propertyRulesOwnedByDto: false);
+            // A branch that could not be checked to the end did not "fail to match": fail closed.
+            $errors = [...$errors, ...$this->incompleteVerdict($notErrors)];
+            if ($notErrors === []) {
+                // `not: {}` is how {@see booleanSchemaAsArray()} spells the schema `false`.
+                $errors[] = $this->sharedCheckError(DtoSchemaKeywords::notError($subject, $constraints['not']), $subject);
+            }
+        }
+
+        // if/then/else: conditional schema application.
+        if (array_key_exists('if', $constraints) && is_array($constraints['if'])) {
+            // The condition is asked of the DTO's values as well: with its property rules left to
+            // the DTO, `if: {properties: {kind: {const: cat}}}` held for every member, and a
+            // discriminated union's `then` of each member applied to all of them.
+            $ifErrors = $this->validateConstraints($subject, $value, $constraints['if'], $depth + 1, propertyRulesOwnedByDto: false);
+            $incompleteIf = $this->incompleteVerdict($ifErrors);
+            if ($incompleteIf !== []) {
+                $errors = [...$errors, ...$incompleteIf];
+            } elseif ($ifErrors === []) {
+                if (array_key_exists('then', $constraints) && is_array($constraints['then'])) {
+                    $errors = [...$errors, ...$this->validateConstraints($subject, $value, $constraints['then'], $depth + 1, propertyRulesOwnedByDto: false)];
+                }
+            } else {
+                if (array_key_exists('else', $constraints) && is_array($constraints['else'])) {
+                    $errors = [...$errors, ...$this->validateConstraints($subject, $value, $constraints['else'], $depth + 1, propertyRulesOwnedByDto: false)];
+                }
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * A `$ref` to a generated class in a WIRE schema: the raw value against that class's own wire schema.
+     *
+     * @return array<string>
+     */
+    private function validateAgainstWireSchemaOf(string $subject, mixed $value, string $schemaOf, int $depth): array
+    {
+        // Judged once per object: a recursive union asks every branch about the same subtree, and each
+        // branch asking again doubled the work at every level — sixteen levels took a second. A decoded
+        // JSON object is a `stdClass`, one identity for as long as the call runs.
+        $verdictKey = is_object($value) ? $schemaOf . '|' . spl_object_id($value) . '|' . $subject : null;
+        if ($verdictKey !== null && array_key_exists($verdictKey, $this->wireVerdicts)) {
+            return $this->wireVerdicts[$verdictKey];
+        }
+        $wire = $this->wireSchemaOf($schemaOf);
+        $wireErrors = match (true) {
+            $wire === false => [$this->violation(ValidationError::FalseSchema, $subject)],
+            is_array($wire) => $this->validateConstraints($subject, $value, $wire, $depth + 1, propertyRulesOwnedByDto: false),
+            default => [],
+        };
+        if ($verdictKey !== null) {
+            $this->wireVerdicts[$verdictKey] = $wireErrors;
+        }
+
+        return $wireErrors;
+    }
+
+    /**
+     * The numeric bounds and the numeric `format` of an integer or a float.
+     *
+     * @param array<string, mixed> $constraints
+     * @return array<string>
+     */
+    private function validateNumber(string $subject, int|float $scalar, array $constraints): array
+    {
+        $errors = [];
+        // One pass over the five bounds: is any there, and are they all canonical already (a generated
+        // DTO's always are)? A raw schema handed to `validate()` is read in the canonical form first —
+        // a bound written as a string, a 3.0 boolean `exclusiveMinimum` — the one spelling the shared
+        // check reads.
+        $hasBound = false;
+        $canonical = true;
+        foreach (self::NUMERIC_BOUND_KEYWORDS as $keyword) {
+            $bound = $constraints[$keyword] ?? null;
+            if ($bound !== null) {
+                $hasBound = true;
+                $canonical = $canonical && (is_int($bound) || is_float($bound));
+            }
+        }
+        if ($hasBound) {
+            // Passed WITHOUT a float cast: an integer beyond 2^53 loses its identity as a float, so
+            // `maximum: 9007199254740992` accepted `9007199254740993` — the two are one float.
+            $errors = [...$errors, ...DtoSchemaKeywords::numericErrors(
+                subject: $subject,
+                value: $scalar,
+                schema: $canonical ? $constraints : DtoSchemaKeywords::withCanonicalNumbers($constraints, self::NUMERIC_BOUND_KEYWORDS),
+            )];
+        }
+
+        if (is_string($constraints['format'] ?? null)) {
+            $errors = [...$errors, ...DtoSchemaKeywords::validateNumericFormat(subject: $subject, value: $scalar, format: $constraints['format'])];
+        }
+
+        return $errors;
+    }
+
+    /**
+     * The array keywords of a JSON array and the object keywords of an object, a generated DTO included.
+     *
+     * @param array<array-key, mixed>|object $value
+     * @param array<string, mixed> $constraints
+     * @return array<string>
+     */
+    private function validateContainerKeywords(
+        string $subject,
+        array|object $value,
+        array $constraints,
+        int $depth,
+        bool $propertyRulesOwnedByDto,
+    ): array {
+        $errors = [];
+
         // A JSON ARRAY only: the array keywords say nothing about an object (JSON Schema 2020-12 §10.3.1),
         // and a PHP array with keys other than 0..n-1 is one — `items` read `{"a": "x"}` as a list of one
         // item and refused it, where the emitted interpreter (and the specification) accept it.
         if (
-            $isArray && array_is_list($value) && (array_key_exists('minItems', $constraints)
+            is_array($value) && array_is_list($value) && (array_key_exists('minItems', $constraints)
                 || array_key_exists('maxItems', $constraints)
                 || array_key_exists('uniqueItems', $constraints)
                 || array_key_exists('items', $constraints)
@@ -1023,7 +1121,7 @@ final class DtoValidator implements DtoValidatorInterface
         // something for an array or a generated DTO (`generatedDtoPayload()` returns null for
         // anything else), so a scalar paid ten key lookups and a method call to learn nothing.
         if (
-            (($isArray && (($value === [] && !$this->emptyArrayIsJsonArray) || !array_is_list($value))) || is_object($value))
+            ((is_array($value) && (($value === [] && !$this->emptyArrayIsJsonArray) || !array_is_list($value))) || is_object($value))
                 && (array_key_exists('minProperties', $constraints)
                 || array_key_exists('maxProperties', $constraints)
                 || array_key_exists('properties', $constraints)
@@ -1069,14 +1167,6 @@ final class DtoValidator implements DtoValidatorInterface
                     propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
                 )];
             }
-        }
-
-        if (
-            array_key_exists('format', $constraints) && $constraints['format'] === 'binary' && !is_string(
-                value: $value,
-            ) && !$value instanceof File
-        ) {
-            $errors[] = $this->violation(ValidationError::Binary, $subject, [$this->typeToOpenApi($value)]);
         }
 
         return $errors;
@@ -1994,157 +2084,82 @@ final class DtoValidator implements DtoValidatorInterface
 
         $definedPropertyNames = null;
         if (is_array($constraints['properties'] ?? null)) {
-            $definedPropertyNames = [];
-            foreach ($constraints['properties'] as $propName => $propSchema) {
-                // A name that reads as an integer (`7`) is an int key of the map.
-                $propName = (string)$propName;
-                if (!is_array($propSchema)) {
-                    continue;
-                }
-                $definedPropertyNames[] = $propName;
-                if (!array_key_exists($propName, $value)) {
-                    continue;
-                }
-                array_push(
-                    $errors,
-                    ...$this->validateConstraints(
-                        subject: DtoSchemaKeywords::memberSubject($subject, $propName),
-                        value: $value[$propName],
-                        constraints: $propSchema,
-                        depth: $depth + 1,
-                        propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
-                    ),
-                );
-            }
+            $definedPropertyNames = $this->validateDeclaredProperties(
+                subject: $subject,
+                value: $value,
+                properties: $constraints['properties'],
+                depth: $depth,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                errors: $errors,
+            );
         }
 
         if (is_array($constraints['required'] ?? null)) {
-            foreach ($constraints['required'] as $requiredProp) {
-                if (!is_string($requiredProp)) {
-                    continue;
-                }
-                // A response leaves out what is `writeOnly` (OpenAPI: "SHOULD NOT be sent as part of the
-                // response"), so it is not required there.
-                if ($this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['writeOnly'] ?? false) === true) {
-                    continue;
-                }
-                // The mirror: a request does not send what is `readOnly` (OpenAPI: "SHOULD NOT be sent as part
-                // of the request"), so it is required of a response only.
-                if (!$this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['readOnly'] ?? false) === true) {
-                    continue;
-                }
-                if (!array_key_exists($requiredProp, $value) && !array_key_exists($requiredProp, $undeclaredKeysSent)) {
-                    $errors[] = $this->violation(ValidationError::Required, DtoSchemaKeywords::memberSubject($subject, $requiredProp));
-                }
-            }
+            array_push(
+                $errors,
+                ...$this->requiredErrors(
+                    subject: $subject,
+                    value: $value,
+                    required: $constraints['required'],
+                    constraints: $constraints,
+                    undeclaredKeysSent: $undeclaredKeysSent,
+                ),
+            );
         }
 
         // patternProperties: every key matching a pattern is validated against its schema. The keys
         // that matched are remembered, so `additionalProperties` below does not run every pattern over
         // every key a second time.
         $patternMatchedKeys = [];
-        if (is_array($constraints['patternProperties'] ?? null)) {
-            foreach ($constraints['patternProperties'] as $pattern => $schema) {
-                // A name that reads as an integer (`7`) is an int key of the map.
-                $pattern = (string)$pattern;
-                if (!is_array($schema)) {
-                    continue;
-                }
-                foreach ($value as $key => $itemValue) {
-                    $matches = $this->keyMatchesPattern((string)$key, $pattern);
-                    if ($matches === null) {
-                        // Undecided is not "unmatched": the value would skip the schema the pattern
-                        // guards. Refused here, and no further key is tried — each one could cost
-                        // the same burn.
-                        $errors[] = $this->unfinished(
-                            message: $this->violation(ValidationError::KeyNotChecked, $subject, [(string)$key, self::PATTERN_GAVE_UP, $pattern]),
-                            engineGaveUp: true,
-                        );
-
-                        return $errors;
-                    }
-                    if (!$matches) {
-                        continue;
-                    }
-                    $patternMatchedKeys[(string)$key] = true;
-                    $keyErrors = $this->validateConstraints(
-                        subject: DtoSchemaKeywords::memberSubject($subject, (string)$key),
-                        value: $itemValue,
-                        constraints: $schema,
-                        depth: $depth + 1,
-                        propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
-                    );
-                    array_push($errors, ...$keyErrors);
-                    if ($this->engineGaveUp($keyErrors)) {
-                        return $errors;
-                    }
-                }
-            }
+        if (
+            is_array($constraints['patternProperties'] ?? null)
+            && !$this->validatePatternProperties(
+                subject: $subject,
+                value: $value,
+                patternProperties: $constraints['patternProperties'],
+                depth: $depth,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                errors: $errors,
+                patternMatchedKeys: $patternMatchedKeys,
+            )
+        ) {
+            return $errors;
         }
 
         // propertyNames: every key (as a string) must validate against the schema.
-        if (is_array($constraints['propertyNames'] ?? null)) {
-            foreach (array_keys($value) as $key) {
-                $keyErrors = $this->validateConstraints(
-                    subject: sprintf('%s key "%s"', $subject, (string)$key),
-                    value: (string)$key,
-                    constraints: $constraints['propertyNames'],
-                    depth: $depth + 1,
-                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
-                );
-                array_push($errors, ...$keyErrors);
-                if ($this->engineGaveUp($keyErrors)) {
-                    return $errors;
-                }
-            }
+        if (
+            is_array($constraints['propertyNames'] ?? null)
+            && !$this->validatePropertyNames(
+                subject: $subject,
+                value: $value,
+                propertyNames: $constraints['propertyNames'],
+                depth: $depth,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                errors: $errors,
+            )
+        ) {
+            return $errors;
         }
 
         $additionalProperties = $constraints['additionalProperties'] ?? null;
-        // A key is "additional" only if it is neither a declared property nor matched by
-        // any patternProperties entry (JSON Schema semantics).
-        $isKnownKey = static fn(string $key): bool => array_key_exists($key, $patternMatchedKeys)
-            || ($definedPropertyNames !== null && in_array($key, $definedPropertyNames, true));
-
-        if ($additionalProperties === false) {
-            // No guard on $definedPropertyNames: a schema with only patternProperties (or
-            // a bare additionalProperties:false) must still reject unknown keys.
-            foreach (array_keys($value) as $key) {
-                if (!$isKnownKey((string)$key)) {
-                    $errors[] = $this->violation(ValidationError::AdditionalProperty, $subject, [(string)$key]);
-                }
-            }
-        } elseif (is_array($additionalProperties)) {
-            foreach ($value as $key => $itemValue) {
-                if ($isKnownKey((string)$key)) {
-                    continue;
-                }
-                $keyErrors = $this->validateConstraints(
-                    subject: DtoSchemaKeywords::memberSubject($subject, (string)$key),
-                    value: $itemValue,
-                    constraints: $additionalProperties,
-                    depth: $depth + 1,
-                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
-                );
-                array_push($errors, ...$keyErrors);
-                if ($this->engineGaveUp($keyErrors)) {
-                    return $errors;
-                }
-            }
+        if (
+            ($additionalProperties === false || is_array($additionalProperties))
+            && !$this->validateAdditionalProperties(
+                subject: $subject,
+                value: $value,
+                additionalProperties: $additionalProperties,
+                definedPropertyNames: $definedPropertyNames,
+                patternMatchedKeys: $patternMatchedKeys,
+                depth: $depth,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                errors: $errors,
+            )
+        ) {
+            return $errors;
         }
 
         if (array_key_exists('dependentRequired', $constraints) && is_array($constraints['dependentRequired'])) {
-            foreach ($constraints['dependentRequired'] as $ifProp => $deps) {
-                // A name that reads as an integer (`7`) is an int key of the map.
-                $ifProp = (string)$ifProp;
-                if (!is_array($deps) || (!array_key_exists($ifProp, $value) && !array_key_exists($ifProp, $undeclaredKeysSent))) {
-                    continue;
-                }
-                foreach ($deps as $dep) {
-                    if (is_string($dep) && !array_key_exists($dep, $value) && !array_key_exists($dep, $undeclaredKeysSent)) {
-                        $errors[] = $this->violation(ValidationError::DependentRequired, DtoSchemaKeywords::memberSubject($subject, $dep), [$ifProp]);
-                    }
-                }
-            }
+            array_push($errors, ...$this->dependentRequiredErrors($subject, $value, $constraints['dependentRequired'], $undeclaredKeysSent));
         }
 
         if (array_key_exists('dependentSchemas', $constraints) && is_array($constraints['dependentSchemas'])) {
@@ -2163,32 +2178,306 @@ final class DtoValidator implements DtoValidatorInterface
         // NOR by any in-place applicator (allOf, passing anyOf/oneOf branches, the applicable
         // if/then/else, matching dependentSchemas). `true` places no constraint.
         if (array_key_exists('unevaluatedProperties', $constraints) && $constraints['unevaluatedProperties'] !== true) {
-            $unevaluated = $constraints['unevaluatedProperties'];
-            $evaluatedKeys = $this->collectEvaluatedProperties($value, $constraints, $depth);
+            $this->validateUnevaluatedProperties(
+                subject: $subject,
+                value: $value,
+                constraints: $constraints,
+                depth: $depth,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                errors: $errors,
+            );
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `properties`: every declared member the object holds, against its schema. Returns the declared names,
+     * which `additionalProperties` asks about afterwards.
+     *
+     * @param array<array-key, mixed> $value
+     * @param array<array-key, mixed> $properties
+     * @param array<string> $errors
+     * @return list<string>
+     */
+    private function validateDeclaredProperties(
+        string $subject,
+        array $value,
+        array $properties,
+        int $depth,
+        bool $propertyRulesOwnedByDto,
+        array &$errors,
+    ): array {
+        $definedPropertyNames = [];
+        foreach ($properties as $propName => $propSchema) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $propName = (string)$propName;
+            if (!is_array($propSchema)) {
+                continue;
+            }
+            $definedPropertyNames[] = $propName;
+            if (!array_key_exists($propName, $value)) {
+                continue;
+            }
+            array_push(
+                $errors,
+                ...$this->validateConstraints(
+                    subject: DtoSchemaKeywords::memberSubject($subject, $propName),
+                    value: $value[$propName],
+                    constraints: $propSchema,
+                    depth: $depth + 1,
+                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                ),
+            );
+        }
+
+        return $definedPropertyNames;
+    }
+
+    /**
+     * `required`, read for the direction judged: `writeOnly` is not required of a response, `readOnly` not
+     * of a request.
+     *
+     * @param array<array-key, mixed> $value
+     * @param array<array-key, mixed> $required
+     * @param array<string, mixed> $constraints
+     * @param array<array-key, mixed> $undeclaredKeysSent
+     * @return array<string>
+     */
+    private function requiredErrors(string $subject, array $value, array $required, array $constraints, array $undeclaredKeysSent): array
+    {
+        $errors = [];
+        foreach ($required as $requiredProp) {
+            if (!is_string($requiredProp)) {
+                continue;
+            }
+            // A response leaves out what is `writeOnly` (OpenAPI: "SHOULD NOT be sent as part of the
+            // response"), so it is not required there.
+            if ($this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['writeOnly'] ?? false) === true) {
+                continue;
+            }
+            // The mirror: a request does not send what is `readOnly` (OpenAPI: "SHOULD NOT be sent as part
+            // of the request"), so it is required of a response only.
+            if (!$this->judgesAResponse && (($constraints['properties'][$requiredProp] ?? null)['readOnly'] ?? false) === true) {
+                continue;
+            }
+            if (!array_key_exists($requiredProp, $value) && !array_key_exists($requiredProp, $undeclaredKeysSent)) {
+                $errors[] = $this->violation(ValidationError::Required, DtoSchemaKeywords::memberSubject($subject, $requiredProp));
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * `patternProperties`. False once a pattern or a member's check gave up: nothing further is tried.
+     *
+     * @param array<array-key, mixed> $value
+     * @param array<array-key, mixed> $patternProperties
+     * @param array<string> $errors
+     * @param array<string, true> $patternMatchedKeys the keys a pattern matched, added to as they are found
+     */
+    private function validatePatternProperties(
+        string $subject,
+        array $value,
+        array $patternProperties,
+        int $depth,
+        bool $propertyRulesOwnedByDto,
+        array &$errors,
+        array &$patternMatchedKeys,
+    ): bool {
+        foreach ($patternProperties as $pattern => $schema) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $pattern = (string)$pattern;
+            if (!is_array($schema)) {
+                continue;
+            }
             foreach ($value as $key => $itemValue) {
-                $keyStr = (string)$key;
-                if (array_key_exists($keyStr, $evaluatedKeys)) {
+                $matches = $this->keyMatchesPattern((string)$key, $pattern);
+                if ($matches === null) {
+                    // Undecided is not "unmatched": the value would skip the schema the pattern
+                    // guards. Refused here, and no further key is tried — each one could cost
+                    // the same burn.
+                    $errors[] = $this->unfinished(
+                        message: $this->violation(ValidationError::KeyNotChecked, $subject, [(string)$key, self::PATTERN_GAVE_UP, $pattern]),
+                        engineGaveUp: true,
+                    );
+
+                    return false;
+                }
+                if (!$matches) {
                     continue;
                 }
-                if ($unevaluated === false) {
-                    $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, [$keyStr]);
-                } elseif (is_array($unevaluated) && $unevaluated !== []) {
-                    $keyErrors = $this->validateConstraints(
-                        subject: DtoSchemaKeywords::memberSubject($subject, $keyStr),
-                        value: $itemValue,
-                        constraints: $unevaluated,
-                        depth: $depth + 1,
-                        propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
-                    );
-                    array_push($errors, ...$keyErrors);
-                    if ($this->engineGaveUp($keyErrors)) {
-                        return $errors;
-                    }
+                $patternMatchedKeys[(string)$key] = true;
+                $keyErrors = $this->validateConstraints(
+                    subject: DtoSchemaKeywords::memberSubject($subject, (string)$key),
+                    value: $itemValue,
+                    constraints: $schema,
+                    depth: $depth + 1,
+                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                );
+                array_push($errors, ...$keyErrors);
+                if ($this->engineGaveUp($keyErrors)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * `propertyNames`. False once a key's check gave up.
+     *
+     * @param array<array-key, mixed> $value
+     * @param array<string, mixed> $propertyNames
+     * @param array<string> $errors
+     */
+    private function validatePropertyNames(
+        string $subject,
+        array $value,
+        array $propertyNames,
+        int $depth,
+        bool $propertyRulesOwnedByDto,
+        array &$errors,
+    ): bool {
+        foreach (array_keys($value) as $key) {
+            $keyErrors = $this->validateConstraints(
+                subject: sprintf('%s key "%s"', $subject, (string)$key),
+                value: (string)$key,
+                constraints: $propertyNames,
+                depth: $depth + 1,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+            );
+            array_push($errors, ...$keyErrors);
+            if ($this->engineGaveUp($keyErrors)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * `additionalProperties`, as `false` or as a schema. False once a member's check gave up.
+     *
+     * @param array<array-key, mixed> $value
+     * @param array<string, mixed>|false $additionalProperties
+     * @param list<string>|null $definedPropertyNames
+     * @param array<string, true> $patternMatchedKeys
+     * @param array<string> $errors
+     */
+    private function validateAdditionalProperties(
+        string $subject,
+        array $value,
+        array|false $additionalProperties,
+        ?array $definedPropertyNames,
+        array $patternMatchedKeys,
+        int $depth,
+        bool $propertyRulesOwnedByDto,
+        array &$errors,
+    ): bool {
+        // A key is "additional" only if it is neither a declared property nor matched by
+        // any patternProperties entry (JSON Schema semantics).
+        $isKnownKey = static fn(string $key): bool => array_key_exists($key, $patternMatchedKeys)
+            || ($definedPropertyNames !== null && in_array($key, $definedPropertyNames, true));
+
+        if ($additionalProperties === false) {
+            // No guard on $definedPropertyNames: a schema with only patternProperties (or
+            // a bare additionalProperties:false) must still reject unknown keys.
+            foreach (array_keys($value) as $key) {
+                if (!$isKnownKey((string)$key)) {
+                    $errors[] = $this->violation(ValidationError::AdditionalProperty, $subject, [(string)$key]);
+                }
+            }
+
+            return true;
+        }
+
+        foreach ($value as $key => $itemValue) {
+            if ($isKnownKey((string)$key)) {
+                continue;
+            }
+            $keyErrors = $this->validateConstraints(
+                subject: DtoSchemaKeywords::memberSubject($subject, (string)$key),
+                value: $itemValue,
+                constraints: $additionalProperties,
+                depth: $depth + 1,
+                propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+            );
+            array_push($errors, ...$keyErrors);
+            if ($this->engineGaveUp($keyErrors)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     * @param array<array-key, mixed> $dependentRequired
+     * @param array<array-key, mixed> $undeclaredKeysSent
+     * @return array<string>
+     */
+    private function dependentRequiredErrors(string $subject, array $value, array $dependentRequired, array $undeclaredKeysSent): array
+    {
+        $errors = [];
+        foreach ($dependentRequired as $ifProp => $deps) {
+            // A name that reads as an integer (`7`) is an int key of the map.
+            $ifProp = (string)$ifProp;
+            if (!is_array($deps) || (!array_key_exists($ifProp, $value) && !array_key_exists($ifProp, $undeclaredKeysSent))) {
+                continue;
+            }
+            foreach ($deps as $dep) {
+                if (is_string($dep) && !array_key_exists($dep, $value) && !array_key_exists($dep, $undeclaredKeysSent)) {
+                    $errors[] = $this->violation(ValidationError::DependentRequired, DtoSchemaKeywords::memberSubject($subject, $dep), [$ifProp]);
                 }
             }
         }
 
         return $errors;
+    }
+
+    /**
+     * `unevaluatedProperties`, as `false` or as a schema: asked of the keys nothing else evaluated. Stops at
+     * the first member whose check gave up.
+     *
+     * @param array<array-key, mixed> $value
+     * @param array<string, mixed> $constraints
+     * @param array<string> $errors
+     */
+    private function validateUnevaluatedProperties(
+        string $subject,
+        array $value,
+        array $constraints,
+        int $depth,
+        bool $propertyRulesOwnedByDto,
+        array &$errors,
+    ): void {
+        $unevaluated = $constraints['unevaluatedProperties'] ?? null;
+        $evaluatedKeys = $this->collectEvaluatedProperties($value, $constraints, $depth);
+        foreach ($value as $key => $itemValue) {
+            $keyStr = (string)$key;
+            if (array_key_exists($keyStr, $evaluatedKeys)) {
+                continue;
+            }
+            if ($unevaluated === false) {
+                $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, [$keyStr]);
+            } elseif (is_array($unevaluated) && $unevaluated !== []) {
+                $keyErrors = $this->validateConstraints(
+                    subject: DtoSchemaKeywords::memberSubject($subject, $keyStr),
+                    value: $itemValue,
+                    constraints: $unevaluated,
+                    depth: $depth + 1,
+                    propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
+                );
+                array_push($errors, ...$keyErrors);
+                if ($this->engineGaveUp($keyErrors)) {
+                    return;
+                }
+            }
+        }
     }
 
     /**

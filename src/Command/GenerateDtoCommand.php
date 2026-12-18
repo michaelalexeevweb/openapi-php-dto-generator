@@ -461,16 +461,11 @@ final class GenerateDtoCommand extends Command
         $directory = is_string($directoryOption) ? trim($directoryOption) : '';
         $namespaceOption = $input->getOption('namespace');
         $namespaceOption = is_string($namespaceOption) ? trim($namespaceOption) : '';
-        if ($input->getOption('attributes') !== null) {
-            $io->error('Option --attributes was removed in 3.0: use --mode=<mode>[:<version>] instead (--attributes=symfony is --mode=symfony). See UPGRADE-3.0.md.');
-            return Command::FAILURE;
-        }
-        foreach (['dto-generator-directory' => 'runtime-services-directory', 'dto-generator-namespace' => 'runtime-services-namespace'] as $removed => $renamed) {
-            if ($input->hasParameterOption('--' . $removed)) {
-                $io->error(sprintf('Option --%s was renamed in 3.0: use --%s instead. See UPGRADE-3.0.md.', $removed, $renamed));
+        $removedOption = $this->removedOptionError($input);
+        if ($removedOption !== null) {
+            $io->error($removedOption);
 
-                return Command::FAILURE;
-            }
+            return Command::FAILURE;
         }
         $modeOption = $input->getOption('mode');
         $phpOption = $input->getOption('php');
@@ -486,18 +481,14 @@ final class GenerateDtoCommand extends Command
         $mode = $target->mode;
         $this->useTarget($target);
 
-        if ($file === '') {
-            $io->error('Option --file is required. Example: --file=OpenApiExamples/example-3.0.yaml');
-            return Command::FAILURE;
-        }
+        $missingOption = self::missingOptionError(
+            file: $file,
+            directory: $directory,
+            emptyNamespaceGiven: $input->hasParameterOption('--namespace') && $namespaceOption === '',
+        );
+        if ($missingOption !== null) {
+            $io->error($missingOption);
 
-        if ($directory === '') {
-            $io->error('Option --directory is required. Example: --directory=generated/test');
-            return Command::FAILURE;
-        }
-
-        if ($input->hasParameterOption('--namespace') && $namespaceOption === '') {
-            $io->error('Option --namespace cannot be empty. Example: --namespace=Generated\Test');
             return Command::FAILURE;
         }
 
@@ -508,36 +499,8 @@ final class GenerateDtoCommand extends Command
             return Command::FAILURE;
         }
 
-        $dtoGeneratorDirectoryOption = $input->getOption('runtime-services-directory');
-        $dtoGeneratorDirectory = null;
-        $dtoGeneratorNamespace = null;
-
-        if ($dtoGeneratorDirectoryOption !== false) {
-            $dtoGeneratorDirectory = is_string($dtoGeneratorDirectoryOption)
-                ? $dtoGeneratorDirectoryOption
-                : 'Common';
-            $dtoGeneratorNamespaceOption = $input->getOption('runtime-services-namespace');
-            $dtoGeneratorNamespace = is_string($dtoGeneratorNamespaceOption)
-                ? $dtoGeneratorNamespaceOption
-                : null;
-            if ($dtoGeneratorNamespace !== null && trim($dtoGeneratorNamespace) !== '') {
-                try {
-                    DtoGenerator::assertNamespaceName(namespace: trim($dtoGeneratorNamespace, '\\'), source: '--runtime-services-namespace');
-                } catch (RuntimeException $exception) {
-                    $io->error($exception->getMessage());
-
-                    return Command::FAILURE;
-                }
-            }
-
-            // Keep existing CLI behavior: when custom directory is provided without namespace,
-            // derive namespace from directory path itself.
-            if ($dtoGeneratorNamespace === null && $dtoGeneratorDirectory !== 'Common') {
-                $dtoGeneratorNamespace = DtoGenerator::directoryToNamespace($dtoGeneratorDirectory);
-            }
-        }
-
         try {
+            ['directory' => $dtoGeneratorDirectory, 'namespace' => $dtoGeneratorNamespace] = $this->runtimeServicesOption($input);
             $traitsPlacement = $this->traitsPlacementOption($input);
         } catch (RuntimeException $exception) {
             $io->error($exception->getMessage());
@@ -587,6 +550,113 @@ final class GenerateDtoCommand extends Command
             return Command::FAILURE;
         }
 
+        $warnings = [
+            ...$warnings,
+            ...$this->ignoredOptionWarnings(
+                input: $input,
+                mode: $mode,
+                formRequestOption: $formRequestOption,
+                dtoGeneratorDirectory: $dtoGeneratorDirectory,
+                traitsPlacement: $traitsPlacement,
+            ),
+        ];
+
+        $this->reportWarnings(
+            io: $io,
+            warnings: $warnings,
+            psr7InRuntimeMode: $withPsr7 && $mode === self::ATTRIBUTE_MODE_RUNTIME,
+            servicesCopied: $dtoGeneratorDirectory !== null,
+        );
+        $this->reportGenerated(io: $io, documents: $documents, count: $count, isMask: $this->generator->isMask($file));
+
+        return Command::SUCCESS;
+    }
+
+    /**
+     * The error for an option 3.0 removed or renamed, null when the command line has none.
+     */
+    private function removedOptionError(InputInterface $input): ?string
+    {
+        if ($input->getOption('attributes') !== null) {
+            return 'Option --attributes was removed in 3.0: use --mode=<mode>[:<version>] instead (--attributes=symfony is --mode=symfony). See UPGRADE-3.0.md.';
+        }
+        foreach (['dto-generator-directory' => 'runtime-services-directory', 'dto-generator-namespace' => 'runtime-services-namespace'] as $removed => $renamed) {
+            if ($input->hasParameterOption('--' . $removed)) {
+                return sprintf('Option --%s was renamed in 3.0: use --%s instead. See UPGRADE-3.0.md.', $removed, $renamed);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The error for a required option left out or left empty, null when all are given.
+     */
+    private static function missingOptionError(string $file, string $directory, bool $emptyNamespaceGiven): ?string
+    {
+        if ($file === '') {
+            return 'Option --file is required. Example: --file=OpenApiExamples/example-3.0.yaml';
+        }
+
+        if ($directory === '') {
+            return 'Option --directory is required. Example: --directory=generated/test';
+        }
+
+        if ($emptyNamespaceGiven) {
+            return 'Option --namespace cannot be empty. Example: --namespace=Generated\Test';
+        }
+
+        return null;
+    }
+
+    /**
+     * Where `--runtime-services-directory` copies the runtime services, and under which namespace;
+     * both null without the option.
+     *
+     * @return array{directory: string|null, namespace: string|null}
+     */
+    private function runtimeServicesOption(InputInterface $input): array
+    {
+        $dtoGeneratorDirectoryOption = $input->getOption('runtime-services-directory');
+        $dtoGeneratorDirectory = null;
+        $dtoGeneratorNamespace = null;
+
+        if ($dtoGeneratorDirectoryOption !== false) {
+            $dtoGeneratorDirectory = is_string($dtoGeneratorDirectoryOption)
+                ? $dtoGeneratorDirectoryOption
+                : 'Common';
+            $dtoGeneratorNamespaceOption = $input->getOption('runtime-services-namespace');
+            $dtoGeneratorNamespace = is_string($dtoGeneratorNamespaceOption)
+                ? $dtoGeneratorNamespaceOption
+                : null;
+            if ($dtoGeneratorNamespace !== null && trim($dtoGeneratorNamespace) !== '') {
+                DtoGenerator::assertNamespaceName(namespace: trim($dtoGeneratorNamespace, '\\'), source: '--runtime-services-namespace');
+            }
+
+            // Keep existing CLI behavior: when custom directory is provided without namespace,
+            // derive namespace from directory path itself.
+            if ($dtoGeneratorNamespace === null && $dtoGeneratorDirectory !== 'Common') {
+                $dtoGeneratorNamespace = DtoGenerator::directoryToNamespace($dtoGeneratorDirectory);
+            }
+        }
+
+        return ['directory' => $dtoGeneratorDirectory, 'namespace' => $dtoGeneratorNamespace];
+    }
+
+    /**
+     * The options given that the mode of this run has no use for.
+     *
+     * @param array{directory: string, namespace: string}|null $traitsPlacement
+     * @return list<string>
+     */
+    private function ignoredOptionWarnings(
+        InputInterface $input,
+        string $mode,
+        mixed $formRequestOption,
+        ?string $dtoGeneratorDirectory,
+        ?array $traitsPlacement,
+    ): array {
+        $warnings = [];
         // The copied services are the runtime mode's own deserializer, normalizer and validator;
         // a DTO of any other mode never references them, so copying them there only left
         // dead code in the consumer's tree.
@@ -624,10 +694,18 @@ final class GenerateDtoCommand extends Command
             $warnings[] = 'Option --traits-namespace is ignored without --traits-directory: the traits are written next to the DTOs that use them.';
         }
 
-        if ($withPsr7 && $mode === self::ATTRIBUTE_MODE_RUNTIME && $dtoGeneratorDirectory === null) {
+        return $warnings;
+    }
+
+    /**
+     * @param list<string> $warnings
+     */
+    private function reportWarnings(SymfonyStyle $io, array $warnings, bool $psr7InRuntimeMode, bool $servicesCopied): void
+    {
+        if ($psr7InRuntimeMode && !$servicesCopied) {
             // Nothing is copied without a directory to copy into; the note said "copied" all the same.
             $io->warning('Option --with-psr7 is ignored without --runtime-services-directory: the runtime services are used from vendor/, where DtoDeserializerPsr7 already is.');
-        } elseif ($withPsr7 && $mode === self::ATTRIBUTE_MODE_RUNTIME) {
+        } elseif ($psr7InRuntimeMode) {
             $io->note(
                 message: 'PSR-7 deserializer copied. Install the bridge in your project: '
                 . 'composer require symfony/psr-http-message-bridge',
@@ -637,8 +715,14 @@ final class GenerateDtoCommand extends Command
         foreach (array_unique($warnings) as $warning) {
             $io->warning($warning);
         }
+    }
 
-        if (!$this->generator->isMask($file)) {
+    /**
+     * @param list<array{file: string, directory: string, namespace: string}> $documents
+     */
+    private function reportGenerated(SymfonyStyle $io, array $documents, int $count, bool $isMask): void
+    {
+        if (!$isMask) {
             $io->success(sprintf(
                 'Generated %d DTO class(es) in %s with namespace %s.',
                 $count,
@@ -646,7 +730,7 @@ final class GenerateDtoCommand extends Command
                 $documents[0]['namespace'],
             ));
 
-            return Command::SUCCESS;
+            return;
         }
 
         $io->listing(array_map(
@@ -659,8 +743,6 @@ final class GenerateDtoCommand extends Command
             array: $documents,
         ));
         $io->success(sprintf('Generated %d DTO class(es) from %d document(s).', $count, count($documents)));
-
-        return Command::SUCCESS;
     }
 
     /**

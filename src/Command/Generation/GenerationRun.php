@@ -109,6 +109,17 @@ final class GenerationRun
      */
     public array $relatedByClass = [];
 
+    /**
+     * The classes a reference became together with the `unevaluatedProperties` beside it, on the way
+     * from a component down to each class the generator named itself: class name => (the reference,
+     * see `TypeResolver::sharedObjectReference()` => the class built for it). Such a class holds its
+     * target's schema, and with it the property that holds the reference again: read a second time
+     * below itself, that is the class already built, not one more.
+     *
+     * @var array<string, array<string, string>>
+     */
+    public array $sharedObjectClassesAbove = [];
+
     public ?string $rootSpecFile = null;
 
     public string $baseOutputDirectory = '';
@@ -405,6 +416,17 @@ final class GenerationRun
     {
         if ($this->registryComplete && !array_key_exists($className, $this->dtoSchemas) && !array_key_exists($className, $this->enumSchemas)) {
             throw new LogicException(sprintf('Class %s was registered after every class was analysed: rendering must only read the registry.', $className));
+        }
+    }
+
+    /**
+     * A class the generator names below `$ownerClassName` stands below every class its owner does —
+     * see `$sharedObjectClassesAbove`.
+     */
+    public function placeBelow(string $className, string $ownerClassName): void
+    {
+        if ($className !== $ownerClassName && array_key_exists($ownerClassName, $this->sharedObjectClassesAbove)) {
+            $this->sharedObjectClassesAbove[$className] = $this->sharedObjectClassesAbove[$ownerClassName];
         }
     }
 

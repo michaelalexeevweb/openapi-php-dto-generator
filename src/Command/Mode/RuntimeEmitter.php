@@ -32,6 +32,58 @@ use RuntimeException;
  *
  * @phpstan-import-type SchemaProperty from GenerateDtoCommand
  * @phpstan-import-type SchemaMetadata from GenerateDtoCommand
+ * @phpstan-type RuntimeConstructorParam array{
+ *   type: string,
+ *   name: string,
+ *   defaultValue: string,
+ *   isArray: bool,
+ *   isPromoted: bool,
+ *   docType: ?string,
+ *   description: ?string,
+ *   example: ?string,
+ *   constraintsLine: ?string,
+ *   shouldDocument: bool,
+ *   tracksArgPresence: bool,
+ *   presenceFlagName: string,
+ *   usesUnsetSentinel: bool,
+ *   presenceFromArgsOnly: bool
+ * }
+ * @phpstan-type RuntimeMethodProperty array{
+ *     name: string,
+ *     openApiName: string,
+ *     nameSuffix: string,
+ *     methodName: string,
+ *     returnType: string,
+ *     hasGuard: bool,
+ *     docDescriptionLines: array<int, string>,
+ *     docReturnType: ?string,
+ *     expectedFormat: ?string,
+ *     returnKind: string,
+ *     phpDateFormat: ?string,
+ *     isNullableTemporal: bool,
+ *     temporalArrayNullable: bool,
+ *     requiredLiteral: string,
+ *     location: string,
+ *     locationMethodName: ?string,
+ *     presenceFlagName: string,
+ *     presenceAlwaysTrue: bool,
+ *     isMap: bool,
+ *     arraysAreObjects: bool,
+ *     mayHoldJsonObjectAsList: bool,
+ *     hasArrayAdder: bool,
+ *     arrayAdderMethodName: string,
+ *     arrayAdderItemType: string,
+ *     nullableArray: bool,
+ *     usesUnsetSentinel: bool,
+ *     getterUsesSentinel: bool,
+ *     hasWireFormatter: bool,
+ *     wireMethodName: string,
+ *     wireReturnType: string,
+ *     wireDocReturnType: ?string,
+ *     unsetFallback: string,
+ *     writeOnly: bool,
+ *     isParameter: bool,
+ * }
  *
  * @internal
  */
@@ -63,6 +115,51 @@ final class RuntimeEmitter implements ModeEmitter
         private readonly DtoParts $parts,
         private readonly WireSchema $wire,
     ) {
+        // A class that reaches itself is written once, as its wire schema, and pointed at where a decoded
+        // array is judged by it (5.3.12): unrolled, the levels past the bound were judged by their type alone.
+        $this->nested->standRecursionMarker(fn(string $ref, array $schema): ?array => $this->recursionMarked(ref: $ref, schema: $schema));
+    }
+
+    /**
+     * A schema holding a reference to a class that reaches itself, as the marker of that class's fold beside
+     * the schema's own keywords — in this mode the class's wire schema (`foldsNamedByWireSchema()`). Null for
+     * a reference to anything that carries none: a union component, a discriminated base, an alias.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>|null
+     */
+    private function recursionMarked(string $ref, array $schema): ?array
+    {
+        $className = $this->nested->nestedRefClassName($ref, $this->run->constraintSourceFile);
+        if ($className === null || !$this->wire->isNamedByItsOwnSchema($className)) {
+            return null;
+        }
+        $admitsNull = ($schema['nullable'] ?? false) === true || $this->schemaClassifier->componentAdmitsNull($this->run->dtoSchemas[$className]);
+        $beside = array_diff_key($schema, ['$ref' => true, 'nullable' => true, 'x-opg-nullable' => true]);
+
+        return [...$beside, 'x-openapi-recurse' => $className, ...($admitsNull ? ['nullable' => true] : [])];
+    }
+
+    /**
+     * Constraints with every fold marker (`x-openapi-recurse`) written as the reference the runtime validator
+     * follows: `x-php-schema-of` the class, whose `getOpenApiSchema()` is the fold, stored once.
+     */
+    private function foldsNamedByWireSchema(mixed $constraints): mixed
+    {
+        if (!is_array($constraints)) {
+            return $constraints;
+        }
+        $named = [];
+        foreach ($constraints as $keyword => $value) {
+            if ($keyword === 'x-openapi-recurse' && is_string($value)) {
+                $named['x-php-schema-of'] = $this->wire->qualifiedNameOf($value);
+
+                continue;
+            }
+            $named[$keyword] = $this->foldsNamedByWireSchema($value);
+        }
+
+        return $named;
     }
 
     /** The model's own answer: runtime DTOs read the branch as the model spells it. */
@@ -221,6 +318,245 @@ final class RuntimeEmitter implements ModeEmitter
             ? array_merge($this->types->getParentProperties($extends), $properties)
             : $properties;
 
+        $useStatements = $this->resolveRuntimeUseStatements(
+            namespace: $namespace,
+            className: $className,
+            importScanProperties: $importScanProperties,
+            extends: $extends,
+            unionTypes: $unionTypes,
+            discriminator: $discriminator,
+        );
+
+        if ($unionTypes !== []) {
+            return $this->renderRuntimeUnionInterface(
+                namespace: $namespace,
+                className: $className,
+                unionTypes: $unionTypes,
+                useStatements: $useStatements,
+            );
+        }
+
+        $classHead = $this->resolveRuntimeClassHead(
+            namespace: $namespace,
+            className: $className,
+            extends: $extends,
+            isAbstract: $isAbstract,
+            useStatements: $useStatements,
+        );
+
+        $ownProperties = $this->details->deduplicatePropertiesByLastDefinition($properties);
+        $parentProperties = $extends !== null
+            ? $this->details->deduplicatePropertiesByLastDefinition($this->types->getParentProperties($extends))
+            : [];
+
+        $parentByName = $this->details->indexPropertiesByName($parentProperties);
+        $ownByName = $this->details->indexPropertiesByName($ownProperties);
+
+        $this->assertPropertyOverridesAreCompatible($className, $extends, $parentByName, $ownByName);
+
+        $privateProperties = $this->resolveRuntimePrivateProperties(
+            namespace: $namespace,
+            ownProperties: $ownProperties,
+            parentByName: $parentByName,
+        );
+        $constructorParams = $this->resolveRuntimeConstructorParams(
+            namespace: $namespace,
+            extends: $extends,
+            ownProperties: $ownProperties,
+            parentProperties: $parentProperties,
+            ownByName: $ownByName,
+            parentByName: $parentByName,
+        );
+        $constructorDocParams = array_values(
+            array: array_filter(
+                array: $constructorParams,
+                callback: static fn(array $param): bool => $param['shouldDocument'],
+            ),
+        );
+
+        $methodProperties = $this->resolveRuntimeMethodProperties(
+            namespace: $namespace,
+            ownProperties: $ownProperties,
+            parentByName: $parentByName,
+        );
+
+        $discriminatorData = $discriminator !== null
+            ? $this->resolveDiscriminatorRenderData($discriminator, $namespace)
+            : null;
+
+        $constraintContext = $this->runtimeConstraintContext(
+            className: $className,
+            extends: $extends,
+            ownProperties: $ownProperties,
+            parentByName: $parentByName,
+        );
+        $fastHydrator = $this->resolveFastHydratorPlan($ownProperties, $constructorParams, $extends, $discriminator);
+        $parameterContext = $this->runtimeParameterContext($className, $ownProperties);
+
+        $hydratorRefs = $this->resolveRuntimeHydratorRefs(
+            namespace: $namespace,
+            constructorParams: $constructorParams,
+            hasFastHydrator: $fastHydrator !== null,
+            useStatements: $useStatements,
+        );
+
+        return $this->emission->renderPhpTemplate(templateName: 'dto.php.twig', context: [
+            'namespace' => $namespace,
+            'imports' => $useStatements,
+            'className' => $className,
+            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            ...$this->runtimeSourceContext($className),
+            'unionMembers' => null,
+            // A member of two union interfaces — or of one, below a parent that may be a member of
+            // another — would inherit `OPENAPI_UNION_CONSTRAINTS` twice, a fatal error at load. Its own
+            // declaration overrides both; every interface keeps its own value.
+            'redeclaresUnionConstraints' => count($this->run->unionInterfacesByClass[$className] ?? []) > 1
+                || (($this->run->unionInterfacesByClass[$className] ?? []) !== [] && $extends !== null),
+            'signature' => $classHead['signature'],
+            'implementedInterfaces' => $classHead['implementedInterfaces'],
+            'privateProperties' => $privateProperties,
+            'constructorParams' => $constructorParams,
+            'constructorDocParams' => $constructorDocParams,
+            ...$this->runtimeConstructorBodyNames(
+                extends: $extends,
+                ownProperties: $ownProperties,
+                parentProperties: $parentProperties,
+                parentByName: $parentByName,
+            ),
+            'methodProperties' => $methodProperties,
+            'discriminator' => $discriminatorData,
+            'extends' => $extends,
+            ...$constraintContext,
+            'fastHydrator' => $fastHydrator,
+            ...$this->runtimeWireContext($className, $importScanProperties),
+            ...$hydratorRefs,
+            'jsonExceptionRef' => $classHead['jsonExceptionRef'],
+            ...$this->runtimeBodyNoteContext(
+                methodProperties: $methodProperties,
+                heldPrivately: $classHead['classModifiers'] === 'final ' && $extends === null,
+            ),
+            ...$parameterContext,
+        ]);
+    }
+
+    /**
+     * The properties the class declares itself; an inherited one stays its parent's.
+     *
+     * @param array<int, SchemaProperty> $ownProperties
+     * @param array<string, SchemaProperty> $parentByName
+     * @return list<array<string, mixed>>
+     */
+    private function resolveRuntimePrivateProperties(string $namespace, array $ownProperties, array $parentByName): array
+    {
+        $privateProperties = [];
+        foreach ($ownProperties as $ownProperty) {
+            if (array_key_exists($ownProperty['name'], $parentByName)) {
+                continue;
+            }
+
+            $privateProperties[] = $this->resolvePropertyDeclarationData($ownProperty, $namespace);
+        }
+
+        return $privateProperties;
+    }
+
+    /**
+     * What the constructor body names: the arguments it hands its parent, and the properties it
+     * assigns itself.
+     *
+     * @param array<int, SchemaProperty> $ownProperties
+     * @param array<int, SchemaProperty> $parentProperties
+     * @param array<string, SchemaProperty> $parentByName
+     * @return array{parentArgs: list<string>, assignments: list<string>}
+     */
+    private function runtimeConstructorBodyNames(?string $extends, array $ownProperties, array $parentProperties, array $parentByName): array
+    {
+        $parentArgs = [];
+        if ($extends !== null && $parentProperties !== []) {
+            foreach ($parentProperties as $parentProperty) {
+                $parentArgs[] = $parentProperty['name'];
+            }
+        }
+
+        $assignments = [];
+        foreach ($ownProperties as $ownProperty) {
+            if (array_key_exists($ownProperty['name'], $parentByName)) {
+                continue;
+            }
+            $assignments[] = $ownProperty['name'];
+        }
+
+        return ['parentArgs' => $parentArgs, 'assignments' => $assignments];
+    }
+
+    /**
+     * What the deserializer notes of the body beside the typed fields — see
+     * `DtoServiceSupport::RECEIVED_UNDECLARED_KEYS` and `RECEIVED_JSON_OBJECTS`.
+     *
+     * @param list<RuntimeMethodProperty> $methodProperties
+     * @param bool $heldPrivately whether the class is final and has no parent
+     * @return array{noteVisibility: string, declaresJsonObjectNote: bool, receivedJsonObjectsName: string, receivedUndeclaredKeysName: string}
+     */
+    private function runtimeBodyNoteContext(array $methodProperties, bool $heldPrivately): array
+    {
+        // The note of a JSON object held as a list (`{}` as `[]`) is declared only where a property can hold one.
+        $needsJsonObjectFields = array_filter(
+            array: $methodProperties,
+            callback: static fn(array $property): bool => $property['mayHoldJsonObjectAsList'] && !$property['writeOnly'] && !$property['isParameter'],
+        ) !== [];
+
+        return [
+            // Protected in a hierarchy, so a parent's `toArray()` and the deserializer, which writes
+            // the concrete class, share one slot; private in a final class with no parent.
+            'noteVisibility' => $heldPrivately ? 'private' : 'protected',
+            'declaresJsonObjectNote' => $needsJsonObjectFields,
+            'receivedJsonObjectsName' => DtoServiceSupport::RECEIVED_JSON_OBJECTS,
+            'receivedUndeclaredKeysName' => DtoServiceSupport::RECEIVED_UNDECLARED_KEYS,
+        ];
+    }
+
+    /**
+     * How the class's parameters are read: the three maps `getParameterStyles()` and its two
+     * neighbours return.
+     *
+     * @param array<int, SchemaProperty> $ownProperties
+     * @return array<string, mixed>
+     */
+    private function runtimeParameterContext(string $className, array $ownProperties): array
+    {
+        $parameterStyleAssignments = $this->resolveParameterStyleAssignments($ownProperties);
+        $parameterAllowReservedAssignments = $this->resolveParameterAllowReservedAssignments($ownProperties);
+        $parameterAllowEmptyValueAssignments = $this->resolveParameterAllowEmptyValueAssignments($ownProperties);
+
+        return [
+            // A base keeps the three parameter methods even when its own maps are empty: its children
+            // call `parent::getParameterStyles()`, and a parent that skipped the method turns that
+            // into `Call to undefined method`. Measured the hard way — the corpus's discriminated
+            // unions and one plain `allOf` base both blew up before this flag existed.
+            'isExtendedByAnother' => array_key_exists($className, $this->run->parentClasses),
+            'parameterStyleAssignments' => $parameterStyleAssignments,
+            'parameterAllowReservedAssignments' => $parameterAllowReservedAssignments,
+            'parameterAllowEmptyValueAssignments' => $parameterAllowEmptyValueAssignments,
+        ];
+    }
+
+    /**
+     * The `use` lines a runtime DTO file starts from: the classes its properties, parent, union
+     * members and discriminator name, sorted and without repeats.
+     *
+     * @param array<int, SchemaProperty> $importScanProperties own properties and, for a child, its parent's
+     * @param array<string> $unionTypes
+     * @param array{propertyName: string, mapping: array<array-key, string>}|null $discriminator
+     * @return list<string>
+     */
+    private function resolveRuntimeUseStatements(
+        string $namespace,
+        string $className,
+        array $importScanProperties,
+        ?string $extends,
+        array $unionTypes,
+        ?array $discriminator,
+    ): array {
         $imports = $this->emission->collectGeneratedClassImports(
             namespace: $namespace,
             className: $className,
@@ -247,61 +583,98 @@ final class RuntimeEmitter implements ModeEmitter
         $useStatements = array_values(array_unique($useStatements));
         sort($useStatements);
 
-        if ($unionTypes !== []) {
-            // When this union is itself a branch of another union (a nested union), its interface
-            // must extend the outer union interface so that its members satisfy the outer type too.
-            $interfaceExtends = array_values(array_unique(array_map(
-                callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
-                array: array_filter(
-                    array: $this->run->unionInterfacesByClass[$className] ?? [],
-                    callback: static fn(string $parent): bool => $parent !== $className,
-                ),
-            )));
+        return $useStatements;
+    }
 
-            return $this->emission->renderPhpTemplate(templateName: 'dto.php.twig', context: [
-                'namespace' => $namespace,
-                'imports' => $useStatements,
-                'className' => $className,
-                'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-                'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
-                'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-                'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
-                // A union renders an INTERFACE: no body, so none of these are reached. They are
-                // passed because the template is shared, not because this branch names them.
-                'unsetValueRef' => 'UnsetValue',
-                'closureRef' => 'Closure',
-                'runtimeExceptionRef' => 'RuntimeException',
-                'jsonExceptionRef' => 'JsonException',
-                'unionMembers' => implode(
-                    separator: '|',
-                    array: array_map(
-                        callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
-                        array: $unionTypes,
-                    ),
-                ),
-                'interfaceExtends' => $interfaceExtends,
-                // The union's own wire schema: a body, a list item or a value that IS the union is judged by it.
-                'unionWireSchema' => $this->wire->judgesTheUnion($className)
-                    ? $this->renderPhpLiteral($this->wire->of($className))
-                    : null,
-                'unionConstraints' => $this->runtimeUnionInterfaceConstraints(
-                    namespace: $namespace,
-                    className: $className,
-                    unionTypes: $unionTypes,
-                ),
-                'signature' => null,
-                'implementedInterfaces' => [],
-                'privateProperties' => [],
-                'constructorParams' => [],
-                'parentArgs' => [],
-                'assignments' => [],
-                'methodProperties' => [],
-                'discriminator' => null,
-                'extends' => null,
-                'constraintAssignments' => [],
-            ]);
-        }
+    /**
+     * Where the class comes from in the document — the same four template values for a class and
+     * for a union interface.
+     *
+     * @return array<string, mixed>
+     */
+    private function runtimeSourceContext(string $className): array
+    {
+        return [
+            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
+            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
+            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+        ];
+    }
 
+    /**
+     * A union renders an INTERFACE its members implement, with the union's own wire schema.
+     *
+     * @param array<string> $unionTypes
+     * @param list<string> $useStatements
+     */
+    private function renderRuntimeUnionInterface(string $namespace, string $className, array $unionTypes, array $useStatements): string
+    {
+        // When this union is itself a branch of another union (a nested union), its interface
+        // must extend the outer union interface so that its members satisfy the outer type too.
+        $interfaceExtends = array_values(array_unique(array_map(
+            callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
+            array: array_filter(
+                array: $this->run->unionInterfacesByClass[$className] ?? [],
+                callback: static fn(string $parent): bool => $parent !== $className,
+            ),
+        )));
+
+        return $this->emission->renderPhpTemplate(templateName: 'dto.php.twig', context: [
+            'namespace' => $namespace,
+            'imports' => $useStatements,
+            'className' => $className,
+            ...$this->runtimeSourceContext($className),
+            // A union renders an INTERFACE: no body, so none of these are reached. They are
+            // passed because the template is shared, not because this branch names them.
+            'unsetValueRef' => 'UnsetValue',
+            'closureRef' => 'Closure',
+            'runtimeExceptionRef' => 'RuntimeException',
+            'jsonExceptionRef' => 'JsonException',
+            'unionMembers' => implode(
+                separator: '|',
+                array: array_map(
+                    callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
+                    array: $unionTypes,
+                ),
+            ),
+            'interfaceExtends' => $interfaceExtends,
+            // The union's own wire schema: a body, a list item or a value that IS the union is judged by it.
+            'unionWireSchema' => $this->wire->judgesTheUnion($className)
+                ? $this->renderPhpLiteral($this->wire->of($className))
+                : null,
+            'unionConstraints' => $this->runtimeUnionInterfaceConstraints(
+                namespace: $namespace,
+                className: $className,
+                unionTypes: $unionTypes,
+            ),
+            'signature' => null,
+            'implementedInterfaces' => [],
+            'privateProperties' => [],
+            'constructorParams' => [],
+            'parentArgs' => [],
+            'assignments' => [],
+            'methodProperties' => [],
+            'discriminator' => null,
+            'extends' => null,
+            'constraintAssignments' => [],
+        ]);
+    }
+
+    /**
+     * The class line of a runtime DTO: its modifiers, `extends` and interfaces, and the library
+     * classes the body names whatever its properties are.
+     *
+     * @param array<int, string> $useStatements collects the imports those classes need, sorted
+     * @return array{classModifiers: string, signature: string, implementedInterfaces: array<int, string>, jsonExceptionRef: string}
+     */
+    private function resolveRuntimeClassHead(
+        string $namespace,
+        string $className,
+        ?string $extends,
+        bool $isAbstract,
+        array &$useStatements,
+    ): array {
         $classModifiers = $isAbstract
             ? 'abstract '
             : (array_key_exists($className, $this->run->parentClasses) ? '' : 'final ');
@@ -332,14 +705,22 @@ final class RuntimeEmitter implements ModeEmitter
             $signature .= ' extends ' . $this->emission->formatClassNameForNamespace($extends, $namespace);
         }
 
-        $ownProperties = $this->details->deduplicatePropertiesByLastDefinition($properties);
-        $parentProperties = $extends !== null
-            ? $this->details->deduplicatePropertiesByLastDefinition($this->types->getParentProperties($extends))
-            : [];
+        return [
+            'classModifiers' => $classModifiers,
+            'signature' => $signature,
+            'implementedInterfaces' => $implementedInterfaces,
+            'jsonExceptionRef' => $jsonExceptionRef,
+        ];
+    }
 
-        $parentByName = $this->details->indexPropertiesByName($parentProperties);
-        $ownByName = $this->details->indexPropertiesByName($ownProperties);
-
+    /**
+     * A child may re-declare a parent's property only with a type the parent's admits.
+     *
+     * @param array<string, SchemaProperty> $parentByName
+     * @param array<string, SchemaProperty> $ownByName
+     */
+    private function assertPropertyOverridesAreCompatible(string $className, ?string $extends, array $parentByName, array $ownByName): void
+    {
         foreach ($ownByName as $name => $ownProperty) {
             if (!array_key_exists($name, $parentByName)) {
                 continue;
@@ -358,16 +739,26 @@ final class RuntimeEmitter implements ModeEmitter
                 );
             }
         }
+    }
 
-        $privateProperties = [];
-        foreach ($ownProperties as $ownProperty) {
-            if (array_key_exists($ownProperty['name'], $parentByName)) {
-                continue;
-            }
-
-            $privateProperties[] = $this->resolvePropertyDeclarationData($ownProperty, $namespace);
-        }
-
+    /**
+     * The constructor's parameters in the order it declares them: the parent's (as the child
+     * re-declares them) and then its own, required ones before optional ones.
+     *
+     * @param array<int, SchemaProperty> $ownProperties
+     * @param array<int, SchemaProperty> $parentProperties
+     * @param array<string, SchemaProperty> $ownByName
+     * @param array<string, SchemaProperty> $parentByName
+     * @return list<RuntimeConstructorParam>
+     */
+    private function resolveRuntimeConstructorParams(
+        string $namespace,
+        ?string $extends,
+        array $ownProperties,
+        array $parentProperties,
+        array $ownByName,
+        array $parentByName,
+    ): array {
         $allConstructorParams = [];
 
         if ($extends !== null) {
@@ -401,30 +792,18 @@ final class RuntimeEmitter implements ModeEmitter
             $optionalConstructorParams[] = $constructorParam;
         }
 
-        $constructorParams = [...$requiredConstructorParams, ...$optionalConstructorParams];
-        $constructorDocParams = array_values(
-            array: array_filter(
-                array: $constructorParams,
-                callback: static fn(array $param): bool => $param['shouldDocument'],
-            ),
-        );
+        return [...$requiredConstructorParams, ...$optionalConstructorParams];
+    }
 
-        $parentArgs = [];
-        if ($extends !== null && $parentProperties !== []) {
-            foreach ($parentProperties as $parentProperty) {
-                $parentArgs[] = $parentProperty['name'];
-            }
-        }
-
-        $assignments = [];
-        foreach ($ownProperties as $ownProperty) {
-            if (array_key_exists($ownProperty['name'], $parentByName)) {
-                continue;
-            }
-            $assignments[] = $ownProperty['name'];
-        }
-
-        $allProperties = [];
+    /**
+     * The accessors of the properties the class declares itself; an inherited one keeps its parent's.
+     *
+     * @param array<int, SchemaProperty> $ownProperties
+     * @param array<string, SchemaProperty> $parentByName
+     * @return list<RuntimeMethodProperty>
+     */
+    private function resolveRuntimeMethodProperties(string $namespace, array $ownProperties, array $parentByName): array
+    {
         $methodProperties = [];
         $severalLocationNames = $this->wireNamesInSeveralLocations($ownProperties);
         foreach ($ownProperties as $property) {
@@ -438,27 +817,34 @@ final class RuntimeEmitter implements ModeEmitter
             );
         }
 
-        $discriminatorData = $discriminator !== null
-            ? $this->resolveDiscriminatorRenderData($discriminator, $namespace)
-            : null;
+        return $methodProperties;
+    }
 
-        $constraintAssignments = $this->resolveConstraintAssignments(properties: $ownProperties, parentByName: $parentByName);
-        // Schema-LEVEL keywords, as opposed to the per-property map above. Only the ones the
-        // runtime deserializer can act on are carried, and only when the document sets them.
-        $objectConstraints = $this->resolveObjectConstraints($className, $extends);
-        // `parent::getObjectConstraints()` only where an ancestor declares it: a parent with no
-        // schema-level keyword of its own emits no such method, and the call was a fatal.
+    /**
+     * `parent::getObjectConstraints()` only where an ancestor declares it: a parent with no
+     * schema-level keyword of its own emits no such method, and the call was a fatal.
+     */
+    private function ancestorDeclaresObjectConstraints(?string $extends): bool
+    {
         $parentHasObjectConstraints = false;
         $ancestor = $extends;
         for ($guard = 0; $ancestor !== null && !$parentHasObjectConstraints && $guard < 20; $guard++) {
             $parentHasObjectConstraints = $this->resolveObjectConstraints($ancestor, $this->parts->allOfParentOf($ancestor)) !== [];
             $ancestor = $this->parts->allOfParentOf($ancestor);
         }
-        $fastHydrator = $this->resolveFastHydratorPlan($ownProperties, $constructorParams, $extends, $discriminator);
-        $parameterStyleAssignments = $this->resolveParameterStyleAssignments($ownProperties);
-        $parameterAllowReservedAssignments = $this->resolveParameterAllowReservedAssignments($ownProperties);
-        $parameterAllowEmptyValueAssignments = $this->resolveParameterAllowEmptyValueAssignments($ownProperties);
 
+        return $parentHasObjectConstraints;
+    }
+
+    /**
+     * The library classes the constructor and the generated hydrator name, where the class has them.
+     *
+     * @param list<RuntimeConstructorParam> $constructorParams
+     * @param array<int, string> $useStatements collects the imports those classes need, sorted
+     * @return array{unsetValueRef: string, closureRef: string, runtimeExceptionRef: string}
+     */
+    private function resolveRuntimeHydratorRefs(string $namespace, array $constructorParams, bool $hasFastHydrator, array &$useStatements): array
+    {
         $needsUnsetValueImport = array_filter(
             array: $constructorParams,
             callback: static fn(array $param): bool => $param['usesUnsetSentinel'],
@@ -472,69 +858,73 @@ final class RuntimeEmitter implements ModeEmitter
         // throughout — unless the document owns the name, which libraryClassRef() answers for.
         $closureRef = 'Closure';
         $runtimeExceptionRef = 'RuntimeException';
-        if ($fastHydrator !== null) {
+        if ($hasFastHydrator) {
             $closureRef = $this->emission->libraryClassRef('Closure', $namespace, $useStatements);
             $runtimeExceptionRef = $this->emission->libraryClassRef('RuntimeException', $namespace, $useStatements);
         }
 
-        // The note of a JSON object held as a list (`{}` as `[]`) is declared only where a property can hold one.
-        $needsJsonObjectFields = array_filter(
-            array: $methodProperties,
-            callback: static fn(array $property): bool => $property['mayHoldJsonObjectAsList'] && !$property['writeOnly'] && !$property['isParameter'],
-        ) !== [];
-
-        if ($needsUnsetValueImport || $fastHydrator !== null) {
+        if ($needsUnsetValueImport || $hasFastHydrator) {
             $useStatements = array_values(array_unique($useStatements));
             sort($useStatements);
         }
 
-        return $this->emission->renderPhpTemplate(templateName: 'dto.php.twig', context: [
-            'namespace' => $namespace,
-            'imports' => $useStatements,
-            'className' => $className,
-            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
-            'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
-            'unionMembers' => null,
-            // A member of two union interfaces — or of one, below a parent that may be a member of
-            // another — would inherit `OPENAPI_UNION_CONSTRAINTS` twice, a fatal error at load. Its own
-            // declaration overrides both; every interface keeps its own value.
-            'redeclaresUnionConstraints' => count($this->run->unionInterfacesByClass[$className] ?? []) > 1
-                || (($this->run->unionInterfacesByClass[$className] ?? []) !== [] && $extends !== null),
-            'signature' => $signature,
-            'implementedInterfaces' => $implementedInterfaces,
-            'privateProperties' => $privateProperties,
-            'constructorParams' => $constructorParams,
-            'constructorDocParams' => $constructorDocParams,
-            'parentArgs' => $parentArgs,
-            'assignments' => $assignments,
-            'methodProperties' => $methodProperties,
-            'discriminator' => $discriminatorData,
-            'extends' => $extends,
+        return [
+            'unsetValueRef' => $unsetValueRef,
+            'closureRef' => $closureRef,
+            'runtimeExceptionRef' => $runtimeExceptionRef,
+        ];
+    }
+
+    /**
+     * The constraints the class carries: the per-property map and the schema-level keywords.
+     *
+     * @param array<int, SchemaProperty> $ownProperties
+     * @param array<string, SchemaProperty> $parentByName
+     * @return array<string, mixed>
+     */
+    private function runtimeConstraintContext(string $className, ?string $extends, array $ownProperties, array $parentByName): array
+    {
+        $constraintAssignments = $this->resolveConstraintAssignments(properties: $ownProperties, parentByName: $parentByName);
+        // Schema-LEVEL keywords, as opposed to the per-property map above. Only the ones the
+        // runtime deserializer can act on are carried, and only when the document sets them.
+        $objectConstraints = $this->resolveObjectConstraints($className, $extends);
+        $parentHasObjectConstraints = $this->ancestorDeclaresObjectConstraints($extends);
+
+        return [
             'parentHasObjectConstraints' => $parentHasObjectConstraints,
+            'constraintAssignments' => $constraintAssignments,
             // `additionalProperties: {schema}` and `patternProperties`: the keys they admit are kept and
             // written back. Only the class that states it does; a subclass keeps its parent's through
             // `parent::toArray()`.
             'keepsUndeclared' => is_array($objectConstraints['additionalProperties'] ?? null)
                 || (is_array($objectConstraints['patternProperties'] ?? null) && $objectConstraints['patternProperties'] !== []),
-            'constraintAssignments' => $constraintAssignments,
             'objectConstraints' => array_map(
                 fn(string $name, mixed $value): array => [
                     'name' => $name,
-                    'value' => $this->renderPhpLiteral($value),
+                    'value' => $this->renderPhpLiteral($this->foldsNamedByWireSchema($value)),
                 ],
                 array_keys($objectConstraints),
                 array_values($objectConstraints),
             ),
+        ];
+    }
+
+    /**
+     * How a payload reaches the class: the media types of a request body, and the wire schemas it
+     * is judged by.
+     *
+     * @param array<int, SchemaProperty> $importScanProperties own properties and, for a child, its parent's
+     * @return array<string, mixed>
+     */
+    private function runtimeWireContext(string $className, array $importScanProperties): array
+    {
+        return [
             // Only on the class an operation names as its body: a subclass or a nested component says
             // nothing about how a request carries it, and the deserializer reads the method only where
             // the class declares it itself.
             'requestBodyMediaTypes' => array_key_exists($className, $this->run->requestBodyMediaTypes)
                 ? $this->renderPhpLiteral($this->run->requestBodyMediaTypes[$className])
                 : null,
-            'fastHydrator' => $fastHydrator,
             // The schema the body is judged by before anything is built — see `WireSchema`. A component
             // only: an operation's request class also reads parameters, which this schema does not hold.
             'wireSchema' => $this->wire->judgesTheRuntimeBodyOf($className)
@@ -544,27 +934,7 @@ final class RuntimeEmitter implements ModeEmitter
             'requestWireSchema' => $this->wire->judgesTheRequestOf($className)
                 ? $this->renderPhpLiteral($this->wire->ofRequest(className: $className, phpNames: $this->phpNamesByLocation($importScanProperties)))
                 : null,
-            'unsetValueRef' => $unsetValueRef,
-            'closureRef' => $closureRef,
-            'runtimeExceptionRef' => $runtimeExceptionRef,
-            'jsonExceptionRef' => $jsonExceptionRef,
-            // What the deserializer notes of the body beside the typed fields — see
-            // `DtoServiceSupport::RECEIVED_UNDECLARED_KEYS` and `RECEIVED_JSON_OBJECTS`. Protected
-            // in a hierarchy, so a parent's `toArray()` and the deserializer, which writes the concrete
-            // class, share one slot; private in a final class with no parent.
-            'noteVisibility' => $classModifiers === 'final ' && $extends === null ? 'private' : 'protected',
-            'declaresJsonObjectNote' => $needsJsonObjectFields,
-            'receivedJsonObjectsName' => DtoServiceSupport::RECEIVED_JSON_OBJECTS,
-            'receivedUndeclaredKeysName' => DtoServiceSupport::RECEIVED_UNDECLARED_KEYS,
-            // A base keeps the three parameter methods even when its own maps are empty: its children
-            // call `parent::getParameterStyles()`, and a parent that skipped the method turns that
-            // into `Call to undefined method`. Measured the hard way — the corpus's discriminated
-            // unions and one plain `allOf` base both blew up before this flag existed.
-            'isExtendedByAnother' => array_key_exists($className, $this->run->parentClasses),
-            'parameterStyleAssignments' => $parameterStyleAssignments,
-            'parameterAllowReservedAssignments' => $parameterAllowReservedAssignments,
-            'parameterAllowEmptyValueAssignments' => $parameterAllowEmptyValueAssignments,
-        ]);
+        ];
     }
 
     /**
@@ -697,22 +1067,7 @@ final class RuntimeEmitter implements ModeEmitter
 
     /**
      * @param SchemaProperty $property
-     * @return array{
-     *   type: string,
-     *   name: string,
-     *   defaultValue: string,
-     *   isArray: bool,
-     *   isPromoted: bool,
-     *   docType: ?string,
-     *   description: ?string,
-     *   example: ?string,
-     *   constraintsLine: ?string,
-     *   shouldDocument: bool,
-     *   tracksArgPresence: bool,
-     *   presenceFlagName: string,
-     *   usesUnsetSentinel: bool,
-     *   presenceFromArgsOnly: bool
-     * }
+     * @return RuntimeConstructorParam
      */
     private function resolveConstructorParameterData(array $property, string $namespace, bool $tracksArgPresence): array
     {
@@ -836,42 +1191,7 @@ final class RuntimeEmitter implements ModeEmitter
 
     /**
      * @param SchemaProperty $property
-     * @return array{
-     *     name: string,
-     *     openApiName: string,
-     *     nameSuffix: string,
-     *     methodName: string,
-     *     returnType: string,
-     *     hasGuard: bool,
-     *     docDescriptionLines: array<int, string>,
-     *     docReturnType: ?string,
-     *     expectedFormat: ?string,
-     *     returnKind: string,
-     *     phpDateFormat: ?string,
-     *     isNullableTemporal: bool,
-     *     temporalArrayNullable: bool,
-     *     requiredLiteral: string,
-     *     location: string,
-     *     locationMethodName: ?string,
-     *     presenceFlagName: string,
-     *     presenceAlwaysTrue: bool,
-     *     isMap: bool,
-     *     arraysAreObjects: bool,
-     *     mayHoldJsonObjectAsList: bool,
-     *     hasArrayAdder: bool,
-     *     arrayAdderMethodName: string,
-     *     arrayAdderItemType: string,
-     *     nullableArray: bool,
-     *     usesUnsetSentinel: bool,
-     *     getterUsesSentinel: bool,
-     *     hasWireFormatter: bool,
-     *     wireMethodName: string,
-     *     wireReturnType: string,
-     *     wireDocReturnType: ?string,
-     *     unsetFallback: string,
-     *     writeOnly: bool,
-     *     isParameter: bool,
-     * }
+     * @return RuntimeMethodProperty
      */
     private function resolveMethodPropertyData(array $property, string $namespace, bool $nameInSeveralLocations): array
     {
@@ -893,26 +1213,7 @@ final class RuntimeEmitter implements ModeEmitter
             $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpDocType, $namespace);
         }
 
-        $type = $this->details->composePhpTypeHint($phpType, $property['nullable']);
         $methodName = 'get' . ucfirst($property['name']);
-        $description = $property['description'] ?? null;
-        $example = $property['example'] ?? null;
-        $temporalFormat = $property['temporalFormat'] ?? null;
-
-        $docDescriptionLines = [];
-        if ($description !== null && $description !== '') {
-            $docDescriptionLines[] = $description;
-        }
-        if (is_string($example) && $example !== '') {
-            $docDescriptionLines[] = 'Example: ' . $example;
-        }
-
-        $docReturnType = null;
-        $expectedFormat = null;
-        $returnKind = 'direct';
-        $returnType = $type;
-        $phpDateFormat = null;
-        $isNullableTemporal = false;
         $usesUnsetSentinel = $this->propertyUsesUnsetSentinel($property);
         $needsInRequestGuard = !$property['required']
             && !($property['inPath'] ?? false)
@@ -933,63 +1234,15 @@ final class RuntimeEmitter implements ModeEmitter
         $presenceAlwaysTrue = !$usesUnsetSentinel
             && !($isParameterSource && !$property['required']);
 
-        $itemsTemporalFormat = $property['itemsTemporalFormat'] ?? null;
-        $arrayItemPhpType = $phpType === 'array' ? $this->parts->resolveArrayItemPhpType($property['type']) : '';
-        // An array (or map) of `format: date` items is stored as DateTimeImmutable objects and owes
-        // the reader the same formatted string the scalar getter returns. Without this the items
-        // leave as RFC 3339 date-times and the response contradicts its own schema.
-        $isTemporalArray = $phpType === 'array'
-            && is_string($itemsTemporalFormat)
-            && ltrim($arrayItemPhpType, '?') === 'DateTimeImmutable';
-
-        // A `format: date` / `date-time` value is a DateTimeImmutable wherever it sits — a plain
-        // property, a list or map of them, a union branch — and its getter hands back the object. The
-        // wire form (the string the schema declares) is written by a private formatter `toArray()`
-        // calls; before 3.0 the plain spelling's getter returned that string and a `getXAsDateTime()`
-        // twin returned the object, while a wrapped spelling of the same schema returned the object.
-        $wireReturnType = '';
-        $wireDocReturnType = null;
-        if ($phpType === 'DateTimeImmutable' && $temporalFormat !== null) {
-            $returnKind = 'temporal';
-            $isNullableTemporal = $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull);
-            $returnType = $isNullableTemporal ? '?DateTimeImmutable' : 'DateTimeImmutable';
-            $wireReturnType = $isNullableTemporal ? '?string' : 'string';
-            $expectedFormat = $temporalFormat;
-            $phpDateFormat = $temporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
-        } elseif (
-            in_array('DateTimeImmutable', explode('|', ltrim($phpType, '?')), true)
-            && ($property['unionTemporalFormats'] ?? []) !== []
-        ) {
-            // A `oneOf` / `anyOf` with temporal branches: the getter keeps the object, the wire form is
-            // the branch's string — see `temporalUnionOutput` below. A non-temporal branch beside them
-            // (`[date, integer]`) goes out as it came in.
-            $returnKind = 'temporalUnion';
-        } elseif ($isTemporalArray) {
-            $returnKind = 'temporalArray';
-            $expectedFormat = $itemsTemporalFormat;
-            $phpDateFormat = $itemsTemporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
-            $docReturnType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
-            // The formatter hands back strings, so its docblock says strings.
-            $wireDocReturnType = $this->details->composePhpTypeHint(
-                type: $this->replaceTemporalItemTypeWithString($phpDocType),
-                nullable: $property['nullable'],
-            );
-        } elseif ($phpType !== $phpDocType) {
-            $docReturnType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
-        }
-
-        if ($usesUnsetSentinel && $unsetReadsAsNull) {
-            $returnType = $this->ensureTypeAllowsNull($returnType);
-            if (is_string($docReturnType)) {
-                $docReturnType = $this->ensureTypeAllowsNull($docReturnType);
-            }
-            if (is_string($wireDocReturnType)) {
-                $wireDocReturnType = $this->ensureTypeAllowsNull($wireDocReturnType);
-            }
-        }
-        if ($returnKind === 'temporalArray') {
-            $wireReturnType = $returnType;
-        }
+        $returnData = $this->resolveMethodPropertyReturnData(
+            property: $property,
+            phpType: $phpType,
+            phpDocType: $phpDocType,
+            sentinelReadsAsNull: $usesUnsetSentinel && $unsetReadsAsNull,
+        );
+        $returnKind = $returnData['returnKind'];
+        $returnType = $returnData['returnType'];
+        $docReturnType = $returnData['docReturnType'];
 
         // Array fields are stored in a dedicated `?array` property (the constructor maps the
         // UnsetValue sentinel to null), so their getter must NOT emit the sentinel guard —
@@ -1008,15 +1261,15 @@ final class RuntimeEmitter implements ModeEmitter
             'methodName' => $methodName,
             'returnType' => $returnType,
             'hasGuard' => $needsInRequestGuard,
-            'docDescriptionLines' => $docDescriptionLines,
+            'docDescriptionLines' => $this->methodPropertyDocDescriptionLines($property),
             'docReturnType' => $docReturnType,
-            'expectedFormat' => $expectedFormat,
+            'expectedFormat' => $returnData['expectedFormat'],
             'returnKind' => $returnKind,
             'temporalUnionOutput' => $returnKind === 'temporalUnion'
-                ? $this->temporalUnionOutput(getter: $methodName, formats: $property['unionTemporalFormats'])
+                ? $this->temporalUnionOutput(getter: $methodName, formats: $property['unionTemporalFormats'] ?? [])
                 : null,
-            'phpDateFormat' => $phpDateFormat,
-            'isNullableTemporal' => $isNullableTemporal,
+            'phpDateFormat' => $returnData['phpDateFormat'],
+            'isNullableTemporal' => $returnData['isNullableTemporal'],
             // A temporal ARRAY getter maps over the items, so it needs to know whether the array
             // itself can be null (sentinel or `nullable: true`). A NULL ITEM needs no flag: the
             // mapper tests `instanceof`, which a null fails like any other non-date value.
@@ -1032,6 +1285,172 @@ final class RuntimeEmitter implements ModeEmitter
                 : null,
             'presenceFlagName' => $this->resolvePresenceFlagName($property),
             'presenceAlwaysTrue' => $presenceAlwaysTrue,
+            ...$this->resolveMethodPropertyContainerData($property, $docReturnType),
+            'nullableArray' => $property['nullable'],
+            'usesUnsetSentinel' => $usesUnsetSentinel,
+            'getterUsesSentinel' => $getterUsesSentinel,
+            'hasWireFormatter' => $hasWireFormatter,
+            'wireMethodName' => $wireMethodName,
+            'wireReturnType' => $returnData['wireReturnType'],
+            'wireDocReturnType' => $returnData['wireDocReturnType'],
+            // What the getter answers for `UnsetValue::UNSET`: null, or the schema default.
+            'unsetFallback' => $defaultInsteadOfNull ?? 'null',
+            'readOnly' => $property['readOnly'] ?? false,
+            'writeOnly' => $property['writeOnly'] ?? false,
+            'deprecated' => $property['deprecated'] ?? false,
+            // A property bound to an OpenAPI parameter source (path/query/header/cookie)
+            // is request transport, not response payload — excluded from serialization.
+            'isParameter' => ($property['inPath'] ?? false)
+                || ($property['inQuery'] ?? false)
+                || ($property['inHeader'] ?? false)
+                || ($property['inCookie'] ?? false),
+        ];
+    }
+
+    /**
+     * The getter's docblock text: the description, then the example.
+     *
+     * @param SchemaProperty $property
+     * @return list<string>
+     */
+    private function methodPropertyDocDescriptionLines(array $property): array
+    {
+        $description = $property['description'] ?? null;
+        $example = $property['example'] ?? null;
+
+        $docDescriptionLines = [];
+        if ($description !== null && $description !== '') {
+            $docDescriptionLines[] = $description;
+        }
+        if (is_string($example) && $example !== '') {
+            $docDescriptionLines[] = 'Example: ' . $example;
+        }
+
+        return $docDescriptionLines;
+    }
+
+    /**
+     * What the getter returns and what `toArray()` writes for it: the value as it is held, or — for
+     * a temporal one — the object from the getter and the schema's string from a private formatter.
+     *
+     * @param SchemaProperty $property with `nullable` already cleared where a schema default stands in for null
+     * @param string $phpType the native type, in the class's namespace
+     * @param string $phpDocType the docblock type, in the class's namespace
+     * @param bool $sentinelReadsAsNull whether the getter answers null for `UnsetValue::UNSET`
+     * @return array{
+     *     returnKind: string,
+     *     returnType: string,
+     *     docReturnType: ?string,
+     *     expectedFormat: ?string,
+     *     phpDateFormat: ?string,
+     *     isNullableTemporal: bool,
+     *     wireReturnType: string,
+     *     wireDocReturnType: ?string,
+     * }
+     */
+    private function resolveMethodPropertyReturnData(array $property, string $phpType, string $phpDocType, bool $sentinelReadsAsNull): array
+    {
+        $temporalFormat = $property['temporalFormat'] ?? null;
+
+        $docReturnType = null;
+        $expectedFormat = null;
+        $returnKind = 'direct';
+        $returnType = $this->details->composePhpTypeHint($phpType, $property['nullable']);
+        $phpDateFormat = null;
+        $isNullableTemporal = false;
+
+        $itemsTemporalFormat = $property['itemsTemporalFormat'] ?? null;
+        $arrayItemPhpType = $phpType === 'array' ? $this->parts->resolveArrayItemPhpType($property['type']) : '';
+        // An array (or map) of `format: date` items is stored as DateTimeImmutable objects and owes
+        // the reader the same formatted string the scalar getter returns. Without this the items
+        // leave as RFC 3339 date-times and the response contradicts its own schema.
+        $isTemporalArray = $phpType === 'array'
+            && is_string($itemsTemporalFormat)
+            && ltrim($arrayItemPhpType, '?') === 'DateTimeImmutable';
+
+        // A `format: date` / `date-time` value is a DateTimeImmutable wherever it sits — a plain
+        // property, a list or map of them, a union branch — and its getter hands back the object. The
+        // wire form (the string the schema declares) is written by a private formatter `toArray()`
+        // calls; before 3.0 the plain spelling's getter returned that string and a `getXAsDateTime()`
+        // twin returned the object, while a wrapped spelling of the same schema returned the object.
+        $wireReturnType = '';
+        $wireDocReturnType = null;
+        if ($phpType === 'DateTimeImmutable' && $temporalFormat !== null) {
+            $returnKind = 'temporal';
+            $isNullableTemporal = $property['nullable'] || $sentinelReadsAsNull;
+            $returnType = $isNullableTemporal ? '?DateTimeImmutable' : 'DateTimeImmutable';
+            $wireReturnType = $isNullableTemporal ? '?string' : 'string';
+            $expectedFormat = $temporalFormat;
+            $phpDateFormat = $temporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
+        } elseif (
+            in_array('DateTimeImmutable', explode('|', ltrim($phpType, '?')), true)
+            && ($property['unionTemporalFormats'] ?? []) !== []
+        ) {
+            // A `oneOf` / `anyOf` with temporal branches: the getter keeps the object, the wire form is
+            // the branch's string — see `temporalUnionOutput`. A non-temporal branch beside them
+            // (`[date, integer]`) goes out as it came in.
+            $returnKind = 'temporalUnion';
+        } elseif ($isTemporalArray) {
+            $returnKind = 'temporalArray';
+            $expectedFormat = $itemsTemporalFormat;
+            $phpDateFormat = $itemsTemporalFormat === 'Y-m-d' ? 'Y-m-d' : 'c';
+            $docReturnType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
+            // The formatter hands back strings, so its docblock says strings.
+            $wireDocReturnType = $this->details->composePhpTypeHint(
+                type: $this->replaceTemporalItemTypeWithString($phpDocType),
+                nullable: $property['nullable'],
+            );
+        } elseif ($phpType !== $phpDocType) {
+            $docReturnType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
+        }
+
+        if ($sentinelReadsAsNull) {
+            $returnType = $this->ensureTypeAllowsNull($returnType);
+            if (is_string($docReturnType)) {
+                $docReturnType = $this->ensureTypeAllowsNull($docReturnType);
+            }
+            if (is_string($wireDocReturnType)) {
+                $wireDocReturnType = $this->ensureTypeAllowsNull($wireDocReturnType);
+            }
+        }
+        if ($returnKind === 'temporalArray') {
+            $wireReturnType = $returnType;
+        }
+
+        return [
+            'returnKind' => $returnKind,
+            'returnType' => $returnType,
+            'docReturnType' => $docReturnType,
+            'expectedFormat' => $expectedFormat,
+            'phpDateFormat' => $phpDateFormat,
+            'isNullableTemporal' => $isNullableTemporal,
+            'wireReturnType' => $wireReturnType,
+            'wireDocReturnType' => $wireDocReturnType,
+        ];
+    }
+
+    /**
+     * How a property that holds an array goes out and takes items: as a list, a map or an object,
+     * and through which adder.
+     *
+     * @param SchemaProperty $property
+     * @param ?string $docReturnType the getter's docblock type, where it says more than the native one
+     * @return array{
+     *     isMap: bool,
+     *     itemsAreMaps: bool,
+     *     valuesAreMaps: bool,
+     *     isList: bool,
+     *     arraysAreObjects: bool,
+     *     mayHoldJsonObjectAsList: bool,
+     *     hasArrayAdder: bool,
+     *     arrayAdderMethodName: string,
+     *     arrayAdderItemType: string,
+     *     arrayAdderItemNullable: bool,
+     * }
+     */
+    private function resolveMethodPropertyContainerData(array $property, ?string $docReturnType): array
+    {
+        return [
             // A map (array<string, V>) is keyed: its adder takes ($key, $item) and it serializes
             // as a JSON object. A list adder takes ($item) only.
             'isMap' => $property['isMap'] ?? false,
@@ -1073,24 +1492,6 @@ final class RuntimeEmitter implements ModeEmitter
             'arrayAdderMethodName' => 'addItemTo' . ucfirst($property['name']),
             'arrayAdderItemType' => $this->parts->resolveArrayItemPhpType($property['type']),
             'arrayAdderItemNullable' => str_starts_with($this->parts->resolveArrayItemPhpType($property['type']), '?'),
-            'nullableArray' => $property['nullable'],
-            'usesUnsetSentinel' => $usesUnsetSentinel,
-            'getterUsesSentinel' => $getterUsesSentinel,
-            'hasWireFormatter' => $hasWireFormatter,
-            'wireMethodName' => $wireMethodName,
-            'wireReturnType' => $wireReturnType,
-            'wireDocReturnType' => $wireDocReturnType,
-            // What the getter answers for `UnsetValue::UNSET`: null, or the schema default.
-            'unsetFallback' => $defaultInsteadOfNull ?? 'null',
-            'readOnly' => $property['readOnly'] ?? false,
-            'writeOnly' => $property['writeOnly'] ?? false,
-            'deprecated' => $property['deprecated'] ?? false,
-            // A property bound to an OpenAPI parameter source (path/query/header/cookie)
-            // is request transport, not response payload — excluded from serialization.
-            'isParameter' => ($property['inPath'] ?? false)
-                || ($property['inQuery'] ?? false)
-                || ($property['inHeader'] ?? false)
-                || ($property['inCookie'] ?? false),
         ];
     }
 
@@ -1652,7 +2053,7 @@ final class RuntimeEmitter implements ModeEmitter
 
             $result[] = [
                 'name' => $property['name'],
-                'value' => $this->renderPhpLiteral($constraints),
+                'value' => $this->renderPhpLiteral($this->foldsNamedByWireSchema($constraints)),
             ];
         }
 

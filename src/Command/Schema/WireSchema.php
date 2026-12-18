@@ -992,6 +992,35 @@ final class WireSchema
     }
 
     /**
+     * Whether a reference to `$className` is written as `x-php-schema-of`: a generated class that carries a
+     * wire schema of its own, which the validator reads when it gets there — a schema that reaches itself is
+     * then written once and never unrolled.
+     */
+    public function isNamedByItsOwnSchema(string $className): bool
+    {
+        $definition = $this->run->dtoSchemas[$className] ?? null;
+
+        return is_array($definition)
+            && !$this->registry->isAliasComponent($definition)
+            && !$this->registry->isArrayAliasComponent($definition)
+            && !$this->registry->isScalarAliasSchema($definition)
+            // A union component is written as an interface, which carries no method: inlined. So is a class
+            // that carries no wire schema of its own (`judgesTheBodyOf()`): named, it would check nothing.
+            && !$this->shapes->rendersAsUnion($definition)
+            && $this->judgesTheBodyOf($className)
+            // A discriminated base is written as an abstract class some modes give no schema of its own:
+            // inlined, with the dispatch its tag makes (`withBaseDispatch()`).
+            && !array_key_exists($className, $this->run->discriminatorSchemas)
+            && !is_array($definition['discriminator'] ?? null);
+    }
+
+    /** The class `x-php-schema-of` names: `$className` in the namespace it is written to. */
+    public function qualifiedNameOf(string $className): string
+    {
+        return ltrim(($this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace) . '\\' . $className, '\\');
+    }
+
+    /**
      * What a reference to the generated class `$className` judges — see `target()`.
      *
      * @param list<string> $inlining
@@ -1010,23 +1039,8 @@ final class WireSchema
                 ? true
                 : $this->resolved(node: $definition, sourceFile: $targetSource, inlining: [...$inlining, $className], parentOf: $parentOf);
         }
-        if (
-            is_array($definition)
-            && !$this->registry->isAliasComponent($definition)
-            && !$this->registry->isArrayAliasComponent($definition)
-            && !$this->registry->isScalarAliasSchema($definition)
-            // A union component is written as an interface, which carries no method: inlined. So is a class
-            // that carries no wire schema of its own (`judgesTheBodyOf()`): named, it would check nothing.
-            && !$this->shapes->rendersAsUnion($definition)
-            && $this->judgesTheBodyOf($className)
-            // A discriminated base is written as an abstract class some modes give no schema of its own:
-            // inlined, with the dispatch its tag makes (`withBaseDispatch()`).
-            && !array_key_exists($className, $this->run->discriminatorSchemas)
-            && !is_array($definition['discriminator'] ?? null)
-        ) {
-            $namespace = $this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace;
-
-            $reference = ['x-php-schema-of' => ltrim($namespace . '\\' . $className, '\\')];
+        if (is_array($definition) && $this->isNamedByItsOwnSchema($className)) {
+            $reference = ['x-php-schema-of' => $this->qualifiedNameOf($className)];
 
             if ($this->schemaClassifier->componentAdmitsNull($definition)) {
                 $reference['x-php-admits-null'] = true;

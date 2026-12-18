@@ -1,4 +1,4 @@
-# symfony mode — 105 files, 18152 lines
+# symfony mode — 105 files, 18143 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -16895,10 +16895,7 @@ final class TreeNode
                 'additionalProperties' => [
                     'oneOf' => [
                         [
-                            'x-php-instanceof' => 'GoldenCorpus\\TreeNode',
-                            'x-php-raw-object' => [
-                                'x-openapi-recurse' => 'TreeNode',
-                            ],
+                            'x-openapi-recurse' => 'TreeNode',
                         ],
                         [
                             'type' => 'object',
@@ -16953,10 +16950,7 @@ final class TreeNode
                     'additionalProperties' => [
                         'oneOf' => [
                             [
-                                'x-php-instanceof' => 'GoldenCorpus\\TreeNode',
-                                'x-php-raw-object' => [
-                                    'x-openapi-recurse' => 'TreeNode',
-                                ],
+                                'x-openapi-recurse' => 'TreeNode',
                                 'x-php-around-dto' => true,
                             ],
                             [
@@ -17402,10 +17396,7 @@ final class UnionUnderContainer
                     'additionalProperties' => [
                         'oneOf' => [
                             [
-                                'x-php-instanceof' => 'GoldenCorpus\\TreeNode',
-                                'x-php-raw-object' => [
-                                    'x-openapi-recurse' => 'TreeNode',
-                                ],
+                                'x-openapi-recurse' => 'TreeNode',
                                 'x-php-around-dto' => true,
                             ],
                             [

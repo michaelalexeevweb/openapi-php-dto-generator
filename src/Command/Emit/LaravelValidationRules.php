@@ -1013,23 +1013,114 @@ PHP;
         // Plus the keywords that assert nothing about this value at all — a format no mode checks, an
         // array keyword on a string — which the interpreter would only skip.
         $consumed = [...$ruleConsumed, ...$this->laravelInertKeywords($schema)];
+        $keysUnmaterialized = $this->laravelKeysUnmaterialized($property);
+        $consumed = $this->laravelRuleConsumedOf(
+            consumed: $consumed,
+            schema: $schema,
+            property: $property,
+            keysUnmaterialized: $keysUnmaterialized,
+        );
 
-        // Two different assertions share one keyword name. `$property['required']` is a bool — is the
-        // KEY there — and the rule builder consumes it as `present`/`sometimes`. A `required` LIST on
-        // the schema is "this object must carry these keys", which no rule expresses. Where the object
-        // became a nested DTO its own rules own that; where it stayed a map nothing does, so it has to
-        // reach the interpreter.
-        //
-        // A `mixed` property is the other such place: an untyped schema with `properties` is not
-        // materialized — JSON Schema lets it hold any value — so no nested class and no dotted rule
-        // reaches the keys it describes, and its `required` and `properties` are the interpreter's.
-        //
-        // So is a union of classes (`Cat|Dog`) with `properties` / `required` of its own beside the
-        // `oneOf` / `anyOf`: JSON Schema applies them to the same value, but no member class declares
-        // them and no dotted rule was ever written for them — `{"kind": "dog"}` passed `required:
-        // [value]`, and `maxLength` on a sibling was never checked.
-        $keysUnmaterialized = $property['type'] === 'mixed'
+        // `items` at the top level is covered by the `field.*` rules, but only when the item schema
+        // itself needs nothing more than rules. `additionalProperties` is the MAP spelling of the same
+        // thing and reaches the same `field.*` rules — left out of this test, a map's value schema was
+        // handed to the interpreter whole and every mistake in it was reported twice: once as
+        // `validation.string`, once as `plainMap.k must be of type string`.
+        $containerCoveredByRules = [];
+        foreach (['items', 'additionalProperties'] as $containerKey) {
+            // Depth 1: the ITEM is one container hop from the property, and coverage is judged by
+            // distance from the PROPERTY — that is where the dotted path starts counting.
+            $containerCoveredByRules[$containerKey] = !$keysUnmaterialized
+                && $this->propertyRules->laravelWildcardReaches($schema, $containerKey)
+                && $this->laravelUnconsumedKeywords($schema[$containerKey], 1) === [];
+        }
+
+        $keptProperties = $this->laravelKeptNestedProperties(schema: $schema, keysUnmaterialized: $keysUnmaterialized);
+
+        // Rebuilt rather than unset key by key: the result is what the interpreter must still check,
+        // stated positively.
+        $pruned = [];
+        foreach ($schema as $keyword => $value) {
+            if ($keyword === 'properties') {
+                if ($keptProperties !== []) {
+                    $pruned['properties'] = $keptProperties;
+                }
+                continue;
+            }
+
+            if (($keyword === 'items' || $keyword === 'additionalProperties') && is_array($value)) {
+                if ($containerCoveredByRules[$keyword]) {
+                    // The rules check every item, but `unevaluatedItems` beside them still has to know
+                    // that `items` EVALUATED them: the empty schema says so and checks nothing twice.
+                    if ($keyword === 'items' && $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems')) {
+                        $pruned[$keyword] = [];
+                    }
+                    continue;
+                }
+
+                // Where no `field.*` rule reaches the members, nothing below is covered either.
+                $pruned[$keyword] = $keysUnmaterialized || !$this->propertyRules->laravelWildcardReaches($schema, $keyword)
+                    ? $value
+                    : $this->laravelPruneNestedRuleCoveredKeywords($value, 1);
+                continue;
+            }
+
+            if ($keyword === 'allOf' && is_array($value)) {
+                $branches = $this->laravelPrunedAllOf(schema: $schema, value: $value);
+                if ($branches !== null) {
+                    $pruned[$keyword] = $branches;
+                }
+
+                continue;
+            }
+
+            if (in_array($keyword, $consumed, true)) {
+                continue;
+            }
+
+            $pruned[$keyword] = $value;
+        }
+
+        return $pruned;
+    }
+
+    /**
+     * Whether the keys the schema describes are left without a class or a dotted rule of their own.
+     *
+     * Two different assertions share one keyword name. `$property['required']` is a bool — is the
+     * KEY there — and the rule builder consumes it as `present`/`sometimes`. A `required` LIST on
+     * the schema is "this object must carry these keys", which no rule expresses. Where the object
+     * became a nested DTO its own rules own that; where it stayed a map nothing does, so it has to
+     * reach the interpreter.
+     *
+     * A `mixed` property is the other such place: an untyped schema with `properties` is not
+     * materialized — JSON Schema lets it hold any value — so no nested class and no dotted rule
+     * reaches the keys it describes, and its `required` and `properties` are the interpreter's.
+     *
+     * So is a union of classes (`Cat|Dog`) with `properties` / `required` of its own beside the
+     * `oneOf` / `anyOf`: JSON Schema applies them to the same value, but no member class declares
+     * them and no dotted rule was ever written for them — `{"kind": "dog"}` passed `required:
+     * [value]`, and `maxLength` on a sibling was never checked.
+     *
+     * @param SchemaProperty $property
+     */
+    private function laravelKeysUnmaterialized(array $property): bool
+    {
+        return $property['type'] === 'mixed'
             || ($this->unions->laravelDtoClass($property) === null && str_contains($property['type'], '|') && !str_contains($property['type'], '<'));
+    }
+
+    /**
+     * The consumed keywords as the rules REALLY took them: `required` and `nullable` handed back where
+     * no rule expresses them, `uniqueItems` added where `distinct` stands for it.
+     *
+     * @param array<int, string> $consumed
+     * @param array<string, mixed> $schema
+     * @param SchemaProperty $property
+     * @return array<int, string>
+     */
+    private function laravelRuleConsumedOf(array $consumed, array $schema, array $property, bool $keysUnmaterialized): array
+    {
         // And a `required` list the nested class does not hold: beside `allOf: [$ref: Coral]` the object
         // IS Coral, whose rules never heard of the use site's names, so `{required: [bee], properties:
         // {bee: {minimum: 9}}}` there accepted `{}`.
@@ -1061,25 +1152,21 @@ PHP;
             }
         }
 
-        // `items` at the top level is covered by the `field.*` rules, but only when the item schema
-        // itself needs nothing more than rules. `additionalProperties` is the MAP spelling of the same
-        // thing and reaches the same `field.*` rules — left out of this test, a map's value schema was
-        // handed to the interpreter whole and every mistake in it was reported twice: once as
-        // `validation.string`, once as `plainMap.k must be of type string`.
-        $containerCoveredByRules = [];
-        foreach (['items', 'additionalProperties'] as $containerKey) {
-            // Depth 1: the ITEM is one container hop from the property, and coverage is judged by
-            // distance from the PROPERTY — that is where the dotted path starts counting.
-            $containerCoveredByRules[$containerKey] = !$keysUnmaterialized
-                && $this->propertyRules->laravelWildcardReaches($schema, $containerKey)
-                && $this->laravelUnconsumedKeywords($schema[$containerKey], 1) === [];
-        }
+        return $consumed;
+    }
 
-        // A nested object's properties are covered by the dotted rules. The NAMES still have to survive
-        // when `additionalProperties`/`unevaluatedProperties` is present — those keywords are defined in
-        // terms of which keys `properties` declares — so such an entry keeps its key and loses its
-        // rules, exactly as `DtoValidator::withPropertyRulesOwnedByTheDto()` does for a DTO value
-        // (E2 in `.todo.codegeneration_symfony_vs_runtime`).
+    /**
+     * A nested object's properties are covered by the dotted rules. The NAMES still have to survive
+     * when `additionalProperties`/`unevaluatedProperties` is present — those keywords are defined in
+     * terms of which keys `properties` declares — so such an entry keeps its key and loses its
+     * rules, exactly as `DtoValidator::withPropertyRulesOwnedByTheDto()` does for a DTO value
+     * (E2 in `.todo.codegeneration_symfony_vs_runtime`).
+     *
+     * @param array<string, mixed> $schema
+     * @return array<mixed>
+     */
+    private function laravelKeptNestedProperties(array $schema, bool $keysUnmaterialized): array
+    {
         $keptProperties = [];
         if (is_array($schema['properties'] ?? null)) {
             $namesMatter = $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
@@ -1096,85 +1183,52 @@ PHP;
             }
         }
 
-        // Rebuilt rather than unset key by key: the result is what the interpreter must still check,
-        // stated positively.
-        $pruned = [];
-        foreach ($schema as $keyword => $value) {
-            if ($keyword === 'properties') {
-                if ($keptProperties !== []) {
-                    $pruned['properties'] = $keptProperties;
-                }
-                continue;
-            }
+        return $keptProperties;
+    }
 
-            if (($keyword === 'items' || $keyword === 'additionalProperties') && is_array($value)) {
-                if ($containerCoveredByRules[$keyword]) {
-                    // The rules check every item, but `unevaluatedItems` beside them still has to know
-                    // that `items` EVALUATED them: the empty schema says so and checks nothing twice.
-                    if ($keyword === 'items' && $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems')) {
-                        $pruned[$keyword] = [];
-                    }
-                    continue;
-                }
-
-                // Where no `field.*` rule reaches the members, nothing below is covered either.
-                $pruned[$keyword] = $keysUnmaterialized || !$this->propertyRules->laravelWildcardReaches($schema, $keyword)
-                    ? $value
-                    : $this->laravelPruneNestedRuleCoveredKeywords($value, 1);
-                continue;
-            }
-
-            // An `allOf` BRANCH describes the same value as the property that carries it, so the same
-            // dotted rules cover it and the same pruning applies. Copied whole — which is what happened
-            // until 2.15.11, when the interpreter learnt the keyword — a branch repeated every check
-            // the rules already make: `bag.test` reported `validation.string` AND
-            // `bag.test must be of type string`. What no rule expresses (a `required` list inside the
-            // branch) survives the pruning and is reported once.
-            if ($keyword === 'allOf' && is_array($value)) {
-                // Unfolded scalar branches have independent assertions, without native rules.
-                if ($this->constraintFilter->allOfHasPlainBranches($value)) {
-                    $pruned[$keyword] = $value;
-                    continue;
-                }
-
-                $branches = [];
-                foreach ($value as $branch) {
-                    // `false` is the branch no rule covers: it refuses every value, so the whole `allOf`
-                    // is that one branch. Skipped with `true`, it left a schema that admits nothing
-                    // admitting everything.
-                    if ($branch === false) {
-                        $branches = [false];
-                        break;
-                    }
-                    if (!is_array($branch)) {
-                        continue;
-                    }
-
-                    $prunedBranch = $this->laravelPruneNestedRuleCoveredKeywords(
-                        schema: $branch,
-                        evaluationMatters: $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
-                            || $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems'),
-                    );
-                    if ($prunedBranch !== []) {
-                        $branches[] = $prunedBranch;
-                    }
-                }
-
-                if ($branches !== []) {
-                    $pruned[$keyword] = $branches;
-                }
-
-                continue;
-            }
-
-            if (in_array($keyword, $consumed, true)) {
-                continue;
-            }
-
-            $pruned[$keyword] = $value;
+    /**
+     * An `allOf` BRANCH describes the same value as the property that carries it, so the same
+     * dotted rules cover it and the same pruning applies. Copied whole — which is what happened
+     * until 2.15.11, when the interpreter learnt the keyword — a branch repeated every check
+     * the rules already make: `bag.test` reported `validation.string` AND
+     * `bag.test must be of type string`. What no rule expresses (a `required` list inside the
+     * branch) survives the pruning and is reported once.
+     *
+     * @param array<string, mixed> $schema the schema that carries the `allOf`
+     * @param array<mixed> $value its branches
+     * @return array<mixed>|null null where nothing is left for the interpreter
+     */
+    private function laravelPrunedAllOf(array $schema, array $value): ?array
+    {
+        // Unfolded scalar branches have independent assertions, without native rules.
+        if ($this->constraintFilter->allOfHasPlainBranches($value)) {
+            return $value;
         }
 
-        return $pruned;
+        $branches = [];
+        foreach ($value as $branch) {
+            // `false` is the branch no rule covers: it refuses every value, so the whole `allOf`
+            // is that one branch. Skipped with `true`, it left a schema that admits nothing
+            // admitting everything.
+            if ($branch === false) {
+                $branches = [false];
+                break;
+            }
+            if (!is_array($branch)) {
+                continue;
+            }
+
+            $prunedBranch = $this->laravelPruneNestedRuleCoveredKeywords(
+                schema: $branch,
+                evaluationMatters: $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
+                    || $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems'),
+            );
+            if ($prunedBranch !== []) {
+                $branches[] = $prunedBranch;
+            }
+        }
+
+        return $branches !== [] ? $branches : null;
     }
 
     /**
@@ -1496,87 +1550,40 @@ PHP;
 
         $enumClass = $this->unions->laravelBaseTypeName($property['type']);
         if ($enumClass !== null && !$pruneByOwnRules && $this->unions->laravelIsEnumClass($enumClass)) {
-            // Inside a fold no dotted rule names this field, so its enum class checks nothing before
-            // hydration casts the value: `{"hue": "zzq"}` in a spelled-out union branch was a ValueError.
-            // The members are the check, and null with them where the property admits it.
-            if (array_key_exists('enum', $schema)) {
-                return $schema;
-            }
-            $members = array_values($this->run->enumSchemas[$enumClass]['values']);
-            if ($property['nullable'] && ($property['schemaNullable'] ?? false) === true) {
-                $members[] = null;
-            }
-
-            return [...$schema, 'enum' => $members];
+            return $this->laravelWithFoldedEnumMembers($schema, $property, $enumClass);
         }
 
         if ($target === null || $this->unions->laravelIsEnumClass($target)) {
             return $schema;
         }
 
-        // The cycle. Instead of stopping — which silently dropped every assertion below this point —
-        // leave a marker the emitted interpreter follows into the folded schema, stored once.
-        if (in_array($target, $visitedClasses, true)) {
-            // Emitted unconditionally, including while this very fold is still being computed and its
-            // entry is the placeholder: a marker inside the fold is how depth 2 and beyond are reached.
-            // A fold that turns out empty is dropped from the map afterwards, and the emitted resolver
-            // ignores a marker with nothing behind it.
-            $this->laravelRecordRecursiveFold($target);
-
-            return $nestedClass !== null
-                ? $this->laravelWithNullableNestedMarker(
-                    schema: $schema,
-                    property: $property,
-                    target: $target,
-                    className: $target,
-                    insideRecursiveFold: $insideRecursiveFold,
-                )
-                : [...$schema, $this->propertyRules->laravelContainerValueKey($property) => $this->laravelFoldItemTyped(
-                    item: ['x-openapi-recurse' => $target],
-                    property: $property,
-                    className: $target,
-                    insideRecursiveFold: $insideRecursiveFold,
-                )];
+        $containerKey = $this->propertyRules->laravelContainerValueKey($property);
+        $local = $nestedClass !== null ? $schema : (is_array($schema[$containerKey] ?? null) ? $schema[$containerKey] : []);
+        if (in_array($target, $visitedClasses, true) || ($insideRecursiveFold && $this->laravelFoldStandsFor(target: $target, local: $local))) {
+            return $this->laravelCycleMarker(
+                schema: $schema,
+                property: $property,
+                target: $target,
+                valueIsClass: $nestedClass !== null,
+                insideRecursiveFold: $insideRecursiveFold,
+            );
         }
 
         $shared = $this->laravelSharedFold(
             target: $target,
             visitedClasses: $visitedClasses,
             insideRecursiveFold: $insideRecursiveFold,
-            local: $nestedClass !== null ? $schema : (is_array($schema[$this->propertyRules->laravelContainerValueKey($property)] ?? null) ? $schema[$this->propertyRules->laravelContainerValueKey($property)] : []),
+            local: $local,
         );
         if ($shared !== null) {
-            if ($shared['fold'] === []) {
-                return $schema;
-            }
-            if ($nestedClass !== null) {
-                return $this->laravelWithNullableNestedMarker(
-                    schema: $schema,
-                    property: $property,
-                    target: $shared['key'],
-                    className: $target,
-                    insideRecursiveFold: $insideRecursiveFold,
-                );
-            }
-            $containerKey = $this->propertyRules->laravelContainerValueKey($property);
-            $marked = $this->laravelFoldItemTyped(
-                item: [
-                    ...(is_array($schema[$containerKey] ?? null) ? $schema[$containerKey] : []),
-                    'x-openapi-recurse' => $shared['key'],
-                ],
+            return $this->laravelSharedFoldMarker(
+                schema: $schema,
                 property: $property,
-                className: $target,
+                target: $target,
+                shared: $shared,
+                valueIsClass: $nestedClass !== null,
                 insideRecursiveFold: $insideRecursiveFold,
             );
-            // A null item of `array<?Shape>`: the fold of a discriminated union asserts `type: object`,
-            // which refused the null the items admit. Let through the way `laravelWithNullableNestedMarker()`
-            // lets a property's: `nullable` beside a typed fold, a null branch beside a bare union.
-            if ($this->propertyRules->laravelItemsNullable($property)) {
-                $marked = $this->laravelFoldIsUnion($shared['fold']) ? $this->laravelUnionOrNull($marked) : [...$marked, 'nullable' => true];
-            }
-            $schema[$containerKey] = $marked;
-
-            return $schema;
         }
 
         $nested = $this->laravelInterpreterSchemaForClass($target, [...$visitedClasses, $target], $insideRecursiveFold);
@@ -1584,7 +1591,163 @@ PHP;
             return $schema;
         }
 
-        if ($nestedClass !== null) {
+        return $this->laravelWithNestedFold(
+            schema: $schema,
+            nested: $nested,
+            property: $property,
+            target: $target,
+            valueIsClass: $nestedClass !== null,
+            insideRecursiveFold: $insideRecursiveFold,
+        );
+    }
+
+    /**
+     * Inside a fold no dotted rule names this field, so its enum class checks nothing before hydration
+     * casts the value: `{"hue": "zzq"}` in a spelled-out union branch was a ValueError. The members are
+     * the check, and null with them where the property admits it.
+     *
+     * @param array<string, mixed> $schema
+     * @param SchemaProperty $property
+     * @return array<string, mixed>
+     */
+    private function laravelWithFoldedEnumMembers(array $schema, array $property, string $enumClass): array
+    {
+        if (array_key_exists('enum', $schema)) {
+            return $schema;
+        }
+        $members = array_values($this->run->enumSchemas[$enumClass]['values']);
+        if ($property['nullable'] && ($property['schemaNullable'] ?? false) === true) {
+            $members[] = null;
+        }
+
+        return [...$schema, 'enum' => $members];
+    }
+
+    /**
+     * Whether a class met inside a fold is pointed at there and not written out once more (5.3.12): a class
+     * that reaches itself has a fold of its own, and written out under every class of its cycle, a cycle of
+     * three classes held nine copies. Only beside keywords the marker carries itself — the type and the null
+     * — since a marker's own keywords replace the fold's, where a written-out fold is merged with them.
+     *
+     * @param array<array-key, mixed> $local the keywords the marker would stand beside
+     */
+    private function laravelFoldStandsFor(string $target, array $local): bool
+    {
+        if (!array_key_exists($target, $this->laravelReachableClasses($target))) {
+            return false;
+        }
+        foreach (array_keys($local) as $keyword) {
+            if (!in_array($keyword, ['type', 'nullable'], true) && !str_starts_with((string)$keyword, 'x-')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The cycle. Instead of stopping — which silently dropped every assertion below this point — leaves
+     * a marker the emitted interpreter follows into the folded schema, stored once.
+     *
+     * @param array<string, mixed> $schema
+     * @param SchemaProperty $property
+     * @param bool $valueIsClass the property holds the class itself rather than a list or map of it
+     * @return array<string, mixed>
+     */
+    private function laravelCycleMarker(array $schema, array $property, string $target, bool $valueIsClass, bool $insideRecursiveFold): array
+    {
+        // Emitted unconditionally, including while this very fold is still being computed and its
+        // entry is the placeholder: a marker inside the fold is how depth 2 and beyond are reached.
+        // A fold that turns out empty is dropped from the map afterwards, and the emitted resolver
+        // ignores a marker with nothing behind it.
+        $this->laravelRecordRecursiveFold($target);
+
+        return $valueIsClass
+            ? $this->laravelWithNullableNestedMarker(
+                schema: $schema,
+                property: $property,
+                target: $target,
+                className: $target,
+                insideRecursiveFold: $insideRecursiveFold,
+            )
+            : [...$schema, $this->propertyRules->laravelContainerValueKey($property) => $this->laravelFoldItemTyped(
+                item: ['x-openapi-recurse' => $target],
+                property: $property,
+                className: $target,
+                insideRecursiveFold: $insideRecursiveFold,
+            )];
+    }
+
+    /**
+     * The marker of a fold stored once and shared between its use sites, beside the property's own
+     * keywords.
+     *
+     * @param array<string, mixed> $schema
+     * @param SchemaProperty $property
+     * @param array{key: string, fold: array<string, mixed>} $shared
+     * @param bool $valueIsClass the property holds the class itself rather than a list or map of it
+     * @return array<string, mixed>
+     */
+    private function laravelSharedFoldMarker(
+        array $schema,
+        array $property,
+        string $target,
+        array $shared,
+        bool $valueIsClass,
+        bool $insideRecursiveFold,
+    ): array {
+        if ($shared['fold'] === []) {
+            return $schema;
+        }
+        if ($valueIsClass) {
+            return $this->laravelWithNullableNestedMarker(
+                schema: $schema,
+                property: $property,
+                target: $shared['key'],
+                className: $target,
+                insideRecursiveFold: $insideRecursiveFold,
+            );
+        }
+        $containerKey = $this->propertyRules->laravelContainerValueKey($property);
+        $marked = $this->laravelFoldItemTyped(
+            item: [
+                ...(is_array($schema[$containerKey] ?? null) ? $schema[$containerKey] : []),
+                'x-openapi-recurse' => $shared['key'],
+            ],
+            property: $property,
+            className: $target,
+            insideRecursiveFold: $insideRecursiveFold,
+        );
+        // A null item of `array<?Shape>`: the fold of a discriminated union asserts `type: object`,
+        // which refused the null the items admit. Let through the way `laravelWithNullableNestedMarker()`
+        // lets a property's: `nullable` beside a typed fold, a null branch beside a bare union.
+        if ($this->propertyRules->laravelItemsNullable($property)) {
+            $marked = $this->laravelFoldIsUnion($shared['fold']) ? $this->laravelUnionOrNull($marked) : [...$marked, 'nullable' => true];
+        }
+        $schema[$containerKey] = $marked;
+
+        return $schema;
+    }
+
+    /**
+     * The nested class's own fold merged into the property's schema: beside its keywords for a class
+     * value, under the container key for a list or a map of the class.
+     *
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $nested
+     * @param SchemaProperty $property
+     * @param bool $valueIsClass the property holds the class itself rather than a list or map of it
+     * @return array<string, mixed>
+     */
+    private function laravelWithNestedFold(
+        array $schema,
+        array $nested,
+        array $property,
+        string $target,
+        bool $valueIsClass,
+        bool $insideRecursiveFold,
+    ): array {
+        if ($valueIsClass) {
             $merged = $this->laravelMergedFold(local: $schema, nested: $nested);
             $admitsNull = $this->laravelNestedValueAdmitsNull(
                 property: $property,

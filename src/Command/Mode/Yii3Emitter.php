@@ -392,65 +392,17 @@ final class Yii3Emitter implements ModeEmitter
             );
         }
 
-        // A getter named like a method the class already has is a fatal at load time: a property `data`
-        // gave `getData(): ?string` beside `DataSetInterface::getData()`, and the whole class failed with
-        // "Cannot redeclare". Such a getter takes a `Value` suffix, repeated until the name is free.
-        $takenGetters = ['getData', 'getRules', 'getPropertyValue', 'getValidationResult'];
-        foreach ($parameters as $parameter) {
-            $takenGetters[] = $parameter['getter'];
-        }
+        $renamedGetters = $this->yii3GettersRenamedOffClassMethods(array_column($parameters, 'getter'));
         foreach ($parameters as $index => $parameter) {
-            if (!in_array($parameter['getter'], ['getData', 'getRules', 'getPropertyValue', 'getValidationResult'], true)) {
-                continue;
-            }
-            $getter = $parameter['getter'];
-            while (in_array($getter, $takenGetters, true)) {
-                $getter .= 'Value';
-            }
-            $takenGetters[] = $getter;
-            $parameters[$index]['getter'] = $getter;
+            $parameters[$index]['getter'] = $renamedGetters[$index] ?? $parameter['getter'];
         }
-
-        // `allowScalarKeywords: true`, unlike Symfony mode. That mode passes false because it has a
-        // native `#[Assert\*]` for every scalar keyword; this one does not — `multipleOf`, `const` and
-        // most `format` values have no yiisoft rule at all, and with false they were dropped from the
-        // interpreter too and enforced NOWHERE. Measured: `{"f":7}` against `multipleOf: 3` was
-        // accepted. What the emitted rules DO cover is pruned below instead, so one mistake is still
-        // reported once.
-        $interpreterConstraints = $this->yii3PruneNativelyCovered(
-            constraints: $this->constraintFilter->filterInterpreterConstraints(
-                constraints: $this->shapes->withConstraintSourceOf(
-                    className: $className,
-                    extraction: fn(): array => $this->constraints->extractValidationConstraints(
-                        propertySchema: $this->yii3WithNullableClassItemsSpelledOut(
-                            schema: $this->yii3WithHeldArrayBranchesSpelledOut(
-                                schema: $this->yii3WithMapValuesInlined(
-                                    schema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
-                                ),
-                                className: $className,
-                                properties: $properties,
-                            ),
-                            properties: $properties,
-                        ),
-                    ),
-                ),
-                allowScalarKeywords: true,
-                unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $this->yii3HeldDecodedPropertyNames($properties),
-                aroundNestedDtoProperties: $this->constraintFilter->propertiesBesideTheirReferencedClass(
-                    classSchema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
-                    properties: $properties,
-                    className: $className,
-                ),
-                // The built class's payload view holds only the names it declares; the others are
-                // checked on the raw input by `yii3UndeclaredRequiredRule()`.
-                requiredCheckedOnInput: $this->yii3RequiredCheckedOnInput($properties),
-            ),
-            properties: $properties,
-        );
 
         $interpreter = $this->renderYii3InterpreterBlock(
             constraints: $this->yii3PruneReadOnlyFromRequired(
-                constraints: $this->parts->withUnevaluatedPropertiesEvaluated(constraints: $interpreterConstraints, className: $className),
+                constraints: $this->parts->withUnevaluatedPropertiesEvaluated(
+                    constraints: $this->yii3InterpreterConstraintsOf($className, $properties),
+                    className: $className,
+                ),
                 properties: $properties,
             ),
         );
@@ -468,31 +420,12 @@ final class Yii3Emitter implements ModeEmitter
             entersInterpreter: $interpreter['entered'],
         );
 
-        // Computed BEFORE the imports are written: without this the union interface is emitted and
-        // nothing implements it, so a property typed by the union could never hold a branch.
-        $implements = [];
-        foreach ($this->parts->implementedUnionInterfaces($className, $extends) as $unionInterface) {
-            $this->emission->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
-            $implements[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
-        }
-
-        // The framework's own contracts, and they are what make presence idiomatic: `hasProperty()`
-        // feeds the validator's `$isPropertyMissing` and `getPropertyValue()` answers null for a key
-        // the payload never carried, so the framework's own empty conditions work and no invented
-        // one is needed. `RulesProviderInterface` is REQUIRED alongside it — measured: with a
-        // data set provided, `ObjectDataSet::getRules()` returns early and attribute parsing is
-        // "skipped intentionally", so a class implementing only `DataSetInterface` validates NOTHING
-        // (a missing required property was accepted). `getRules()` re-exposes the attributes, so the
-        // class still reads as attribute-driven.
-        // The data-set methods themselves are the wire-format trait's (`renderYii3WireFormatTrait()`).
-        $useStatements[] = 'Yiisoft\Validator\DataSetInterface';
-        $useStatements[] = 'Yiisoft\Validator\RulesProviderInterface';
-        $implements[] = $this->yii3Lib('DataSetInterface');
-        $implements[] = $this->yii3Lib('RulesProviderInterface');
-        // `json_encode()` of a list holding these wrote the PHP objects — a date as
-        // `{"date": …, "timezone_type": 3}`, an enum as `{}` — where every other mode writes the wire form.
-        $useStatements[] = 'JsonSerializable';
-        $implements[] = $this->yii3Lib('JsonSerializable');
+        $implements = $this->yii3ImplementedInterfaces(
+            namespace: $namespace,
+            className: $className,
+            extends: $extends,
+            useStatements: $useStatements,
+        );
         // `new stdClass()` is the "not passed" marker of a constructor argument that may be null.
         foreach ($parameters as $parameter) {
             if ($parameter['constructorMarkerType'] !== null || $parameter['createMarker']) {
@@ -506,18 +439,7 @@ final class Yii3Emitter implements ModeEmitter
         // for a while, and a `$lines[]` builder hides in a diff what a template shows: both
         // container-plus-type bugs in Laravel mode were found by READING a golden snapshot, and the
         // one that sat in this mode (a dead `#[ToDateTime]` on a container) was not.
-        $temporalParams = [];
-        $shapedParams = [];
-        foreach ($parameters as $parameter) {
-            if ($parameter['temporalFormat'] !== null) {
-                $temporalParams[] = $parameter;
-            }
-            // A property held as a generated class writes `{}` for itself already (`openApiWireValue()`).
-            $heldAsClass = $this->isGeneratedDtoType(ltrim($parameter['propertyType'], '?'));
-            if ($parameter['wireShape'] !== null && !$heldAsClass) {
-                $shapedParams[] = $parameter;
-            }
-        }
+        ['temporalParams' => $temporalParams, 'shapedParams' => $shapedParams] = $this->yii3TemplateParameterGroups($parameters);
 
         $listShapeBlock = $this->yii3ListShapeMethod($parameters, $ruleImports);
 
@@ -549,6 +471,143 @@ final class Yii3Emitter implements ModeEmitter
             'unionMembers' => null,
             'discriminatorProperty' => null,
         ]);
+    }
+
+    /**
+     * The getters whose name a method of the class already has, by position, under the name they take.
+     *
+     * @param array<int, string> $getters
+     * @return array<int, string>
+     */
+    private function yii3GettersRenamedOffClassMethods(array $getters): array
+    {
+        // A getter named like a method the class already has is a fatal at load time: a property `data`
+        // gave `getData(): ?string` beside `DataSetInterface::getData()`, and the whole class failed with
+        // "Cannot redeclare". Such a getter takes a `Value` suffix, repeated until the name is free.
+        $takenGetters = ['getData', 'getRules', 'getPropertyValue', 'getValidationResult'];
+        foreach ($getters as $getter) {
+            $takenGetters[] = $getter;
+        }
+        $renamed = [];
+        foreach ($getters as $index => $getter) {
+            if (!in_array($getter, ['getData', 'getRules', 'getPropertyValue', 'getValidationResult'], true)) {
+                continue;
+            }
+            while (in_array($getter, $takenGetters, true)) {
+                $getter .= 'Value';
+            }
+            $takenGetters[] = $getter;
+            $renamed[$index] = $getter;
+        }
+
+        return $renamed;
+    }
+
+    /**
+     * The constraints the emitted interpreter enforces for a class: what no native rule covers.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, mixed>
+     */
+    private function yii3InterpreterConstraintsOf(string $className, array $properties): array
+    {
+        // `allowScalarKeywords: true`, unlike Symfony mode. That mode passes false because it has a
+        // native `#[Assert\*]` for every scalar keyword; this one does not — `multipleOf`, `const` and
+        // most `format` values have no yiisoft rule at all, and with false they were dropped from the
+        // interpreter too and enforced NOWHERE. Measured: `{"f":7}` against `multipleOf: 3` was
+        // accepted. What the emitted rules DO cover is pruned below instead, so one mistake is still
+        // reported once.
+        return $this->yii3PruneNativelyCovered(
+            constraints: $this->constraintFilter->filterInterpreterConstraints(
+                constraints: $this->shapes->withConstraintSourceOf(
+                    className: $className,
+                    extraction: fn(): array => $this->constraints->extractValidationConstraints(
+                        propertySchema: $this->yii3WithNullableClassItemsSpelledOut(
+                            schema: $this->yii3WithHeldArrayBranchesSpelledOut(
+                                schema: $this->yii3WithMapValuesInlined(
+                                    schema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
+                                ),
+                                className: $className,
+                                properties: $properties,
+                            ),
+                            properties: $properties,
+                        ),
+                    ),
+                ),
+                allowScalarKeywords: true,
+                unmaterializedProperties: $this->parts->mixedPropertyNames($properties) + $this->yii3HeldDecodedPropertyNames($properties),
+                aroundNestedDtoProperties: $this->constraintFilter->propertiesBesideTheirReferencedClass(
+                    classSchema: $this->yii3ClassSchemaWithInlineAllOfMerged($this->run->dtoSchemas[$className] ?? [], $className),
+                    properties: $properties,
+                    className: $className,
+                ),
+                // The built class's payload view holds only the names it declares; the others are
+                // checked on the raw input by `yii3UndeclaredRequiredRule()`.
+                requiredCheckedOnInput: $this->yii3RequiredCheckedOnInput($properties),
+            ),
+            properties: $properties,
+        );
+    }
+
+    /**
+     * The interfaces an input class implements, importing each.
+     *
+     * @param array<int, string> $useStatements
+     * @return array<int, string>
+     */
+    private function yii3ImplementedInterfaces(string $namespace, string $className, ?string $extends, array &$useStatements): array
+    {
+        // Computed BEFORE the imports are written: without this the union interface is emitted and
+        // nothing implements it, so a property typed by the union could never hold a branch.
+        $implements = [];
+        foreach ($this->parts->implementedUnionInterfaces($className, $extends) as $unionInterface) {
+            $this->emission->appendImportForClass($useStatements, $unionInterface, $namespace, $className);
+            $implements[] = $this->emission->formatClassNameForNamespace($unionInterface, $namespace);
+        }
+
+        // The framework's own contracts, and they are what make presence idiomatic: `hasProperty()`
+        // feeds the validator's `$isPropertyMissing` and `getPropertyValue()` answers null for a key
+        // the payload never carried, so the framework's own empty conditions work and no invented
+        // one is needed. `RulesProviderInterface` is REQUIRED alongside it — measured: with a
+        // data set provided, `ObjectDataSet::getRules()` returns early and attribute parsing is
+        // "skipped intentionally", so a class implementing only `DataSetInterface` validates NOTHING
+        // (a missing required property was accepted). `getRules()` re-exposes the attributes, so the
+        // class still reads as attribute-driven.
+        // The data-set methods themselves are the wire-format trait's (`renderYii3WireFormatTrait()`).
+        $useStatements[] = 'Yiisoft\Validator\DataSetInterface';
+        $useStatements[] = 'Yiisoft\Validator\RulesProviderInterface';
+        $implements[] = $this->yii3Lib('DataSetInterface');
+        $implements[] = $this->yii3Lib('RulesProviderInterface');
+        // `json_encode()` of a list holding these wrote the PHP objects — a date as
+        // `{"date": …, "timezone_type": 3}`, an enum as `{}` — where every other mode writes the wire form.
+        $useStatements[] = 'JsonSerializable';
+        $implements[] = $this->yii3Lib('JsonSerializable');
+
+        return $implements;
+    }
+
+    /**
+     * The parameters the template writes a date conversion for, and those it writes an empty object for.
+     *
+     * @param array<int, array{temporalFormat: string|null, propertyType: string, wireShape: string|null}> $parameters
+     * @return array{temporalParams: array<int, array<string, mixed>>, shapedParams: array<int, array<string, mixed>>}
+     */
+    private function yii3TemplateParameterGroups(array $parameters): array
+    {
+        $temporalParams = [];
+        $shapedParams = [];
+        foreach ($parameters as $parameter) {
+            if ($parameter['temporalFormat'] !== null) {
+                $temporalParams[] = $parameter;
+            }
+            // A property held as a generated class writes `{}` for itself already (`openApiWireValue()`).
+            $heldAsClass = $this->isGeneratedDtoType(ltrim($parameter['propertyType'], '?'));
+            if ($parameter['wireShape'] !== null && !$heldAsClass) {
+                $shapedParams[] = $parameter;
+            }
+        }
+
+        return ['temporalParams' => $temporalParams, 'shapedParams' => $shapedParams];
     }
 
     /**
@@ -873,6 +932,88 @@ final class Yii3Emitter implements ModeEmitter
         array &$useStatements,
     ): array {
         $property['type'] = $this->yii3IntegerKeptBesideFloatAndString($property['type']);
+        $attributes = $this->yii3ParameterAttributes($property, $ruleImports, $sourceImports);
+        $types = $this->yii3ParameterTypes(
+            property: $property,
+            namespace: $namespace,
+            attributes: $attributes,
+            sourceImports: $sourceImports,
+            useStatements: $useStatements,
+        );
+        $wireBoolean = $types['wireBoolean'];
+        $propertyType = $types['propertyType'];
+        $accessors = $this->yii3ParameterAccessors(property: $property, namespace: $namespace, types: $types);
+        $getterValue = $accessors['getterValue'];
+
+        $payloadRead = $this->yii3PayloadReadName($property, $wireBoolean, $accessors['itemRead']);
+
+        $createType = $wireBoolean ? ($types['nullable'] ? '?bool' : 'bool') : $accessors['enumPropertyType'];
+        $markers = $this->yii3AbsenceMarkers($property, $createType, $accessors['schemaNullable'], $useStatements);
+
+        // A body integer is also declared `float`, so the native caster keeps a JSON float as it came.
+        // Cast to `int` it was `(int)1e20`, which PHP 8.5 warns about ("not representable as an int"):
+        // an application promoting warnings answered `{"count": 1e20}` with a 500, though the raw
+        // `#[Validate]` had refused it — a failed raw rule does not stop the cast. The validation payload
+        // hands out the int; a float past the range stays a float there, for the interpreter to refuse.
+        // The getter must never throw, and a float out of a method declared `int` is a TypeError, so a
+        // float no int holds reads as `null` where the getter may answer null (or a default follows),
+        // and otherwise saturates to PHP_INT_MAX / PHP_INT_MIN: the type stays `int` for every valid
+        // object, and only a value validation has already refused is ever replaced.
+        $declaredType = $propertyType;
+        $heldIntegerFloat = $this->yii3HeldIntegerFloatType($property, $propertyType);
+        if ($heldIntegerFloat !== null) {
+            $declaredType = $heldIntegerFloat;
+            $getterValue = $this->yii3GetterValueOfHeldIntegerFloat(
+                name: $property['name'],
+                getterType: $accessors['getterType'],
+                getterValue: $getterValue,
+                default: $accessors['default'],
+            );
+            $payloadRead ??= 'int';
+        }
+
+        return [
+            'attributes' => $attributes,
+            'declaration' => 'public readonly ' . $declaredType . ' $' . $property['name'] . ';',
+            'docType' => $accessors['docType'],
+            'tracksPresence' => !$this->unions->propertyIsRequiredOnInput($property),
+            'propertyType' => $propertyType,
+            'name' => $property['name'],
+            'openApiName' => $property['openApiName'],
+            'getter' => 'get' . ucfirst($property['name']),
+            'getterType' => $accessors['getterType'],
+            'payloadRead' => $payloadRead,
+            'getterValue' => $getterValue,
+            'getterDocType' => $accessors['getterDocType'],
+            // What an absent key reads as: the schema `default`, as every other mode gives it.
+            'default' => $accessors['default'],
+            // `create()` takes what the getter hands out, and stores what the property holds.
+            'createType' => $createType,
+            // Set wherever the getter's docblock is: a container, a union, a list of enum members.
+            'createDocType' => $markers['createMarker'] ? ($accessors['createDocType'] ?? $createType) : $accessors['createDocType'],
+            'createValue' => $accessors['createValue'],
+            'createMarker' => $markers['createMarker'],
+            'createMarkerType' => $markers['createMarkerType'],
+            'constructorMarkerType' => $markers['constructorMarkerType'],
+            'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
+            'writeOnly' => ($property['writeOnly'] ?? false) === true || ($property['readOnly'] ?? false) === true,
+            'readOnly' => ($property['readOnly'] ?? false) === true,
+            'emptyNotSent' => ltrim($property['type'], '?') === 'string' && DtoParts::emptyQueryValueIsNotSent($property),
+            'temporalFormat' => $this->yii3TemporalFormat($property, $propertyType),
+            'wireShape' => $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []),
+        ];
+    }
+
+    /**
+     * The source attribute of a parameter, the key it is read from and its validation attributes.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $ruleImports
+     * @param array<int, string> $sourceImports
+     * @return array<int, string>
+     */
+    private function yii3ParameterAttributes(array $property, array &$ruleImports, array &$sourceImports): array
+    {
         $attributes = [];
 
         $source = $this->yii3SourceAttribute($property, $sourceImports);
@@ -906,7 +1047,100 @@ final class Yii3Emitter implements ModeEmitter
             }
             $attributes[] = $attribute;
         }
+        return $attributes;
+    }
 
+    /**
+     * The types one parameter is declared with, importing what they name.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $attributes
+     * @param array<int, string> $sourceImports
+     * @param array<int, string> $useStatements
+     * @return array{type: string, docType: string|null, createDocType: string|null,
+     *     heldEnumType: string|null, wireBoolean: bool, nullable: bool, propertyType: string}
+     */
+    private function yii3ParameterTypes(
+        array $property,
+        string $namespace,
+        array &$attributes,
+        array &$sourceImports,
+        array &$useStatements,
+    ): array {
+        ['type' => $type, 'docType' => $docType, 'createDocType' => $createDocType, 'heldEnumType' => $heldEnumType] = $this->yii3HeldParameterType($property, $namespace);
+        $wireBoolean = $this->yii3IsWireBoolean($property);
+        if ($wireBoolean) {
+            // `array` as well (5.3.6): beside `bool` alone the caster made `?flag[]=false` true.
+            $type = 'bool|string|array';
+        }
+
+        // A union names it too (`DateTimeImmutable|int`); the import used to arrive with the
+        // interpreter's whatever the class needed.
+        if (in_array('DateTimeImmutable', explode('|', ltrim($type, '?')), true) && !in_array('DateTimeImmutable', $useStatements, true)) {
+            $useStatements[] = 'DateTimeImmutable';
+        }
+
+        // A binary property is PSR-7 here, not Symfony's `UploadedFile`: this mode's output may not
+        // depend on symfony/http-foundation, and `input-http` binds uploads with `#[UploadedFiles]`
+        // onto exactly that interface. Emitting the bare name was also a straight bug — with no
+        // import it resolved inside the DTO's own namespace and the file could not even load.
+        if ($type === 'UploadedFile') {
+            $type = $this->yii3Lib('UploadedFileInterface');
+            $useStatements[] = 'Psr\Http\Message\UploadedFileInterface';
+            $sourceImports[] = 'Yiisoft\Input\Http\Attribute\Parameter\UploadedFiles';
+            $attributes[] = '#[' . $this->yii3Lib('UploadedFiles')
+                . '(' . $this->emission->phpStringLiteral($property['openApiName']) . ')]';
+        }
+        $this->yii3ImportGeneratedClassesOf($property, $namespace, $useStatements);
+
+        // `mixed` is refused by the hydrator — measured: a `mixed` property, readonly or not, is left
+        // UNINITIALISED and the value is dropped, while an explicit union of the same members is
+        // filled. A free-form property therefore spells the union out; it also keeps the property
+        // typed, which is what makes `isInitialized()` a presence answer at all.
+        if ($type === 'mixed') {
+            $type = self::YII3_FREE_FORM_UNION;
+        }
+
+        // An OPTIONAL property is nullable in PHP even when the schema forbids null, and the schema
+        // still wins — the interpreter carries `nullable` and rejects a null the document does not
+        // allow. Typing it non-nullable instead looked stricter and was the opposite: the hydrator
+        // could not cast null into `string`, left the property uninitialised, and an explicit null
+        // then read as "absent" and passed silently.
+        //
+        // `?` cannot be combined with a union: `?int|string` is a parse error, which a nullable
+        // oneOf produced. A union takes an explicit `|null` instead.
+        $nullable = $property['nullable'] || !$this->unions->propertyIsRequiredOnInput($property);
+        // A union that already admits null takes nothing: `string|int|null` plus `|null` is
+        // "Duplicate type null is redundant", a fatal at load time — which the free-form union hit
+        // the moment it was introduced.
+        $alreadyNullable = preg_match('/(^|\|)null(\||$)/', $type) === 1;
+        $propertyType = match (true) {
+            !$nullable, $alreadyNullable => $type,
+            str_contains($type, '|') => $type . '|null',
+            default => '?' . $type,
+        };
+        if ($createDocType !== null && $nullable && !str_contains($type, '<') && !str_starts_with($createDocType, '?')) {
+            $createDocType = '?' . $createDocType;
+        }
+        return [
+            'type' => $type,
+            'docType' => $docType,
+            'createDocType' => $createDocType,
+            'heldEnumType' => $heldEnumType,
+            'wireBoolean' => $wireBoolean,
+            'nullable' => $nullable,
+            'propertyType' => $propertyType,
+        ];
+    }
+
+    /**
+     * The PHP type a property is held as, with the docblock types of a container or a union.
+     *
+     * @param SchemaProperty $property
+     * @return array{type: string, docType: string|null, createDocType: string|null, heldEnumType: string|null}
+     */
+    private function yii3HeldParameterType(array $property, string $namespace): array
+    {
         // A generic (`array<Tag>`) is not a PHP type. It declares `array` and keeps the item type in a
         // docblock, exactly as the other attribute modes do — emitting the generic verbatim produced
         // `?array<Tag> $tags`, which does not parse.
@@ -981,30 +1215,18 @@ final class Yii3Emitter implements ModeEmitter
                 $type = $this->yii3WithArrayMember($type);
             }
         }
-        $wireBoolean = $this->yii3IsWireBoolean($property);
-        if ($wireBoolean) {
-            // `array` as well (5.3.6): beside `bool` alone the caster made `?flag[]=false` true.
-            $type = 'bool|string|array';
-        }
 
-        // A union names it too (`DateTimeImmutable|int`); the import used to arrive with the
-        // interpreter's whatever the class needed.
-        if (in_array('DateTimeImmutable', explode('|', ltrim($type, '?')), true) && !in_array('DateTimeImmutable', $useStatements, true)) {
-            $useStatements[] = 'DateTimeImmutable';
-        }
+        return ['type' => $type, 'docType' => $docType, 'createDocType' => $createDocType, 'heldEnumType' => $heldEnumType];
+    }
 
-        // A binary property is PSR-7 here, not Symfony's `UploadedFile`: this mode's output may not
-        // depend on symfony/http-foundation, and `input-http` binds uploads with `#[UploadedFiles]`
-        // onto exactly that interface. Emitting the bare name was also a straight bug — with no
-        // import it resolved inside the DTO's own namespace and the file could not even load.
-        if ($type === 'UploadedFile') {
-            $type = $this->yii3Lib('UploadedFileInterface');
-            $useStatements[] = 'Psr\Http\Message\UploadedFileInterface';
-            $sourceImports[] = 'Yiisoft\Input\Http\Attribute\Parameter\UploadedFiles';
-            $attributes[] = '#[' . $this->yii3Lib('UploadedFiles')
-                . '(' . $this->emission->phpStringLiteral($property['openApiName']) . ')]';
-        }
-
+    /**
+     * Imports the generated classes a property's type names.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $useStatements
+     */
+    private function yii3ImportGeneratedClassesOf(array $property, string $namespace, array &$useStatements): void
+    {
         // A generated class from ANOTHER namespace has to be imported, or the emitted file names a
         // class that does not exist there. Measured on the demo spec: `TestPostRequest` referenced
         // `Test`, which lives in the `Common` namespace, and every hydration failed with
@@ -1024,36 +1246,27 @@ final class Yii3Emitter implements ModeEmitter
         foreach ($this->emission->generatedClassesNamedByType($property['type']) as $nested) {
             $this->emission->appendImportForClass($useStatements, $nested, $namespace, $property['name']);
         }
+    }
 
-        // `mixed` is refused by the hydrator — measured: a `mixed` property, readonly or not, is left
-        // UNINITIALISED and the value is dropped, while an explicit union of the same members is
-        // filled. A free-form property therefore spells the union out; it also keeps the property
-        // typed, which is what makes `isInitialized()` a presence answer at all.
-        if ($type === 'mixed') {
-            $type = self::YII3_FREE_FORM_UNION;
-        }
-
-        // An OPTIONAL property is nullable in PHP even when the schema forbids null, and the schema
-        // still wins — the interpreter carries `nullable` and rejects a null the document does not
-        // allow. Typing it non-nullable instead looked stricter and was the opposite: the hydrator
-        // could not cast null into `string`, left the property uninitialised, and an explicit null
-        // then read as "absent" and passed silently.
-        //
-        // `?` cannot be combined with a union: `?int|string` is a parse error, which a nullable
-        // oneOf produced. A union takes an explicit `|null` instead.
-        $nullable = $property['nullable'] || !$this->unions->propertyIsRequiredOnInput($property);
-        // A union that already admits null takes nothing: `string|int|null` plus `|null` is
-        // "Duplicate type null is redundant", a fatal at load time — which the free-form union hit
-        // the moment it was introduced.
-        $alreadyNullable = preg_match('/(^|\|)null(\||$)/', $type) === 1;
-        $propertyType = match (true) {
-            !$nullable, $alreadyNullable => $type,
-            str_contains($type, '|') => $type . '|null',
-            default => '?' . $type,
-        };
-        if ($createDocType !== null && $nullable && !str_contains($type, '<') && !str_starts_with($createDocType, '?')) {
-            $createDocType = '?' . $createDocType;
-        }
+    /**
+     * What the getter and `create()` of one parameter read, write and are typed as.
+     *
+     * @param SchemaProperty $property
+     * @param array{type: string, docType: string|null, createDocType: string|null,
+     *     heldEnumType: string|null, wireBoolean: bool, nullable: bool, propertyType: string} $types
+     * @return array{docType: string|null, getterValue: string, getterDocType: string|null, getterType: string,
+     *     createValue: string, createDocType: string|null, default: string|null, enumPropertyType: string,
+     *     schemaNullable: bool, itemRead: string|null}
+     */
+    private function yii3ParameterAccessors(array $property, string $namespace, array $types): array
+    {
+        $type = $types['type'];
+        $docType = $types['docType'];
+        $createDocType = $types['createDocType'];
+        $heldEnumType = $types['heldEnumType'];
+        $wireBoolean = $types['wireBoolean'];
+        $nullable = $types['nullable'];
+        $propertyType = $types['propertyType'];
 
         // A DECLARED, uninitialised typed property — no promotion, no constructor, no sentinel of ours.
         //
@@ -1117,42 +1330,92 @@ final class Yii3Emitter implements ModeEmitter
                 $getterValue .= ' ?? ' . $default;
             }
         }
+        $enumAccessors = $this->yii3EnumContainerAccessors(
+            property: $property,
+            namespace: $namespace,
+            propertyType: $propertyType,
+            default: $default,
+            schemaNullable: $schemaNullable,
+        );
+        if ($enumAccessors !== null) {
+            $getterDocType = $enumAccessors['getterDocType'];
+            $createDocType = $getterDocType;
+            $getterValue = $enumAccessors['getterValue'];
+            $createValue = $enumAccessors['createValue'];
+        }
 
+        return [
+            'docType' => $docType,
+            'getterValue' => $getterValue,
+            'getterDocType' => $getterDocType,
+            'getterType' => $getterType,
+            'createValue' => $createValue,
+            'createDocType' => $createDocType,
+            'default' => $default,
+            'enumPropertyType' => $enumPropertyType,
+            'schemaNullable' => $schemaNullable,
+            'itemRead' => $itemCast['read'] ?? null,
+        ];
+    }
+
+    /**
+     * How a list or map of enum members is handed out and taken, or null for any other property.
+     *
+     * @param SchemaProperty $property
+     * @return array{getterDocType: string, getterValue: string, createValue: string}|null
+     */
+    private function yii3EnumContainerAccessors(
+        array $property,
+        string $namespace,
+        string $propertyType,
+        ?string $default,
+        bool $schemaNullable,
+    ): ?array {
         // A list or map of enum members HOLDS the backing values — `#[Collection]` would drop a member
         // the enum lacks before any rule could report it — so the getter is where they become cases,
         // and `create()` takes cases and stores their values. Every other mode hands out cases.
         $enumItem = $this->yii3EnumContainerItem($property['type']);
-        if ($enumItem !== null) {
-            $enumClass = $this->emission->formatPhpTypeForNamespace($enumItem['enum'], $namespace);
-            $backing = $this->run->enumSchemas[$enumItem['enum']]['type'];
-            $getterDocType = $this->emission->formatDocblockTypeForNamespace(ltrim($property['type'], '?'), $namespace);
-            $createDocType = $getterDocType;
-            $getterValue = $enumItem['nullableItem']
-                ? sprintf('array_map(static fn(?%2$s $item): ?%3$s => $item === null ? null : %3$s::from($item), $this->%1$s)', $property['name'], $backing, $enumClass)
-                : sprintf('array_map(static fn(%2$s $item): %3$s => %3$s::from($item), $this->%1$s)', $property['name'], $backing, $enumClass);
-            $createValue = $enumItem['nullableItem']
-                ? sprintf('array_map(static fn(?%2$s $item): ?%3$s => $item?->value, $%1$s)', $property['name'], $enumClass, $backing)
-                : sprintf('array_map(static fn(%2$s $item): %3$s => $item->value, $%1$s)', $property['name'], $enumClass, $backing);
-            // In parentheses: the getter puts this inside a ternary of its own, and PHP refuses to nest
-            // one unparenthesised. `create()` needs no guard — it stores an optional argument only when
-            // it is not null.
-            if (str_starts_with($propertyType, '?')) {
-                $getterValue = sprintf(
-                    '($this->%s === null ? %s : %s)',
-                    $property['name'],
-                    $default !== null && !$schemaNullable ? $default : 'null',
-                    $getterValue,
-                );
-            }
+        if ($enumItem === null) {
+            return null;
+        }
+        $enumClass = $this->emission->formatPhpTypeForNamespace($enumItem['enum'], $namespace);
+        $backing = $this->run->enumSchemas[$enumItem['enum']]['type'];
+        $getterDocType = $this->emission->formatDocblockTypeForNamespace(ltrim($property['type'], '?'), $namespace);
+        $getterValue = $enumItem['nullableItem']
+            ? sprintf('array_map(static fn(?%2$s $item): ?%3$s => $item === null ? null : %3$s::from($item), $this->%1$s)', $property['name'], $backing, $enumClass)
+            : sprintf('array_map(static fn(%2$s $item): %3$s => %3$s::from($item), $this->%1$s)', $property['name'], $backing, $enumClass);
+        $createValue = $enumItem['nullableItem']
+            ? sprintf('array_map(static fn(?%2$s $item): ?%3$s => $item?->value, $%1$s)', $property['name'], $enumClass, $backing)
+            : sprintf('array_map(static fn(%2$s $item): %3$s => $item->value, $%1$s)', $property['name'], $enumClass, $backing);
+        // In parentheses: the getter puts this inside a ternary of its own, and PHP refuses to nest
+        // one unparenthesised. `create()` needs no guard — it stores an optional argument only when
+        // it is not null.
+        if (str_starts_with($propertyType, '?')) {
+            $getterValue = sprintf(
+                '($this->%s === null ? %s : %s)',
+                $property['name'],
+                $default !== null && !$schemaNullable ? $default : 'null',
+                $getterValue,
+            );
         }
 
+        return ['getterDocType' => $getterDocType, 'getterValue' => $getterValue, 'createValue' => $createValue];
+    }
+
+    /**
+     * The name of the way the interpreter reads a property's payload, or null when it reads it as held.
+     *
+     * @param SchemaProperty $property
+     */
+    private function yii3PayloadReadName(array $property, bool $wireBoolean, ?string $itemRead): ?string
+    {
         // The payload the interpreter reads. A map of objects holds decoded arrays after the hydrator but
         // objects after `create()`, and the interpreter skips a generated object — elsewhere it validates
         // itself through a cascade, which a map does not have here. Its wire form is what the hydrated
         // array is too, so both are checked alike. A wire boolean reads as the boolean its string names;
         // anything else stays as it came, for the interpreter to refuse.
         // How it reads is named, not written out: the wire-format trait's `openApiPayloadValue()` does it.
-        $payloadRead = $wireBoolean ? 'bool' : ($itemCast['read'] ?? null);
+        $payloadRead = $wireBoolean ? 'bool' : $itemRead;
         $held = $this->yii3HoldsUnbuiltObjects($property['type'])
             ?? ($this->yii3CountsKeysOfABuiltUnionMember($property) ? 'value' : null);
         if ($held === 'value') {
@@ -1161,12 +1424,23 @@ final class Yii3Emitter implements ModeEmitter
             $payloadRead = 'dataItems';
         }
 
+        return $payloadRead;
+    }
+
+    /**
+     * The "not passed" marker types of `create()` and of the constructor.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $useStatements
+     * @return array{createMarker: bool, createMarkerType: string|null, constructorMarkerType: string|null}
+     */
+    private function yii3AbsenceMarkers(array $property, string $createType, bool $schemaNullable, array &$useStatements): array
+    {
         // An optional property the SCHEMA lets be null has two things to say a `null` default cannot tell
         // apart: `"photo": null` (code written for runtime mode passes `photo: null` meaning exactly that)
         // and no key at all (`create(success: true)` with no `message`, which runtime mode never wrote).
         // Its default is therefore a fresh `stdClass` — a value no such property can hold, and no class of
         // ours: left out, the key stays absent; `null` is written. The docblock keeps the real type.
-        $createType = $wireBoolean ? ($nullable ? '?bool' : 'bool') : $enumPropertyType;
         $createMarker = $schemaNullable && !$this->unions->propertyIsRequiredOnInput($property);
         $createMarkerType = null;
         if ($createMarker) {
@@ -1189,67 +1463,33 @@ final class Yii3Emitter implements ModeEmitter
             }
         }
 
-        // A body integer is also declared `float`, so the native caster keeps a JSON float as it came.
-        // Cast to `int` it was `(int)1e20`, which PHP 8.5 warns about ("not representable as an int"):
-        // an application promoting warnings answered `{"count": 1e20}` with a 500, though the raw
-        // `#[Validate]` had refused it — a failed raw rule does not stop the cast. The validation payload
-        // hands out the int; a float past the range stays a float there, for the interpreter to refuse.
-        // The getter must never throw, and a float out of a method declared `int` is a TypeError, so a
-        // float no int holds reads as `null` where the getter may answer null (or a default follows),
-        // and otherwise saturates to PHP_INT_MAX / PHP_INT_MIN: the type stays `int` for every valid
-        // object, and only a value validation has already refused is ever replaced.
-        $declaredType = $propertyType;
-        $heldIntegerFloat = $this->yii3HeldIntegerFloatType($property, $propertyType);
-        if ($heldIntegerFloat !== null) {
-            $declaredType = $heldIntegerFloat;
-            $getterMembers = explode('|', ltrim($getterType, '?'));
-            $getterAnswersNull = str_starts_with($getterType, '?')
-                || in_array('null', $getterMembers, true)
-                || ($default !== null && str_ends_with($getterValue, ' ?? ' . $default));
-            // The upper bound is exclusive: (float)PHP_INT_MAX is already 2^63.
-            $getterHeldValue = sprintf(
-                '(is_float($this->%1$s) ? ($this->%1$s >= PHP_INT_MIN && $this->%1$s < -(float)PHP_INT_MIN ? (int)$this->%1$s : %2$s) : $this->%1$s)',
-                $property['name'],
-                $getterAnswersNull ? 'null' : sprintf('($this->%s > 0 ? PHP_INT_MAX : PHP_INT_MIN)', $property['name']),
-            );
-            $getterValue = (string)preg_replace(
-                pattern: '/\$this->' . preg_quote($property['name'], '/') . '(?![A-Za-z0-9_])/',
-                replacement: addcslashes($getterHeldValue, '\$'),
-                subject: $getterValue,
-            );
-            $payloadRead ??= 'int';
-        }
-
         return [
-            'attributes' => $attributes,
-            'declaration' => 'public readonly ' . $declaredType . ' $' . $property['name'] . ';',
-            'docType' => $docType,
-            'tracksPresence' => !$this->unions->propertyIsRequiredOnInput($property),
-            'propertyType' => $propertyType,
-            'name' => $property['name'],
-            'openApiName' => $property['openApiName'],
-            'getter' => 'get' . ucfirst($property['name']),
-            'getterType' => $getterType,
-            'payloadRead' => $payloadRead,
-            'getterValue' => $getterValue,
-            'getterDocType' => $getterDocType,
-            // What an absent key reads as: the schema `default`, as every other mode gives it.
-            'default' => $default,
-            // `create()` takes what the getter hands out, and stores what the property holds.
-            'createType' => $createType,
-            // Set wherever the getter's docblock is: a container, a union, a list of enum members.
-            'createDocType' => $createMarker ? ($createDocType ?? $createType) : $createDocType,
-            'createValue' => $createValue,
             'createMarker' => $createMarker,
             'createMarkerType' => $createMarkerType,
             'constructorMarkerType' => $constructorMarkerType,
-            'providedGetter' => 'is' . ucfirst($property['name']) . 'Provided',
-            'writeOnly' => ($property['writeOnly'] ?? false) === true || ($property['readOnly'] ?? false) === true,
-            'readOnly' => ($property['readOnly'] ?? false) === true,
-            'emptyNotSent' => ltrim($property['type'], '?') === 'string' && DtoParts::emptyQueryValueIsNotSent($property),
-            'temporalFormat' => $this->yii3TemporalFormat($property, $propertyType),
-            'wireShape' => $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []),
         ];
+    }
+
+    /**
+     * The getter expression of a body integer held beside `float`: an int, whatever float was sent.
+     */
+    private function yii3GetterValueOfHeldIntegerFloat(string $name, string $getterType, string $getterValue, ?string $default): string
+    {
+        $getterMembers = explode('|', ltrim($getterType, '?'));
+        $getterAnswersNull = str_starts_with($getterType, '?')
+            || in_array('null', $getterMembers, true)
+            || ($default !== null && str_ends_with($getterValue, ' ?? ' . $default));
+        // The upper bound is exclusive: (float)PHP_INT_MAX is already 2^63.
+        $getterHeldValue = sprintf(
+            '(is_float($this->%1$s) ? ($this->%1$s >= PHP_INT_MIN && $this->%1$s < -(float)PHP_INT_MIN ? (int)$this->%1$s : %2$s) : $this->%1$s)',
+            $name,
+            $getterAnswersNull ? 'null' : sprintf('($this->%s > 0 ? PHP_INT_MAX : PHP_INT_MIN)', $name),
+        );
+        return (string)preg_replace(
+            pattern: '/\$this->' . preg_quote($name, '/') . '(?![A-Za-z0-9_])/',
+            replacement: addcslashes($getterHeldValue, '\$'),
+            subject: $getterValue,
+        );
     }
 
     /**
@@ -1439,6 +1679,85 @@ final class Yii3Emitter implements ModeEmitter
         // payloads every other mode accepts. Presence needs no rule here: an absent required key
         // leaves its property uninitialised, and the interpreter reports that once.
 
+        $typeRule = $this->yii3DeclaredTypeRule($property, $constraints);
+        if ($typeRule !== null && $this->yii3TypeRuleApplies($property)) {
+            $attributes[] = $this->yii3Rule($typeRule, [], $ruleImports);
+        }
+
+        // The length, bound, pattern, format and count rules refuse a value of any other type, where the
+        // keyword says nothing about it — `Length` refused `12` beside no `type`. Only what `type` pins
+        // gets a rule; `yii3NativelyCoveredKeywords()` reads the same view, so the rest stays with the
+        // interpreter, which applies each keyword to its own type.
+        $ruleConstraints = $this->parts->withoutKeywordsTheTypeDoesNotPin(schema: $constraints, phpType: $property['type']);
+        // The scalar rules are collected first and rendered below: on a property the hydrator turns into
+        // a generated backed enum they would judge the enum OBJECT, and `GreaterThanOrEqual(0)` or
+        // `Length(min: 1)` refused every case of `{type: integer, minimum: 0, enum: [1, 2]}` — the
+        // valid ones included. There they join the raw `In` check instead, which sees the scalar.
+        $scalarRules = $this->yii3ScalarRules($property, $ruleConstraints);
+
+        $enum = $this->run->enumSchemas[ltrim($property['type'], '?')] ?? null;
+        if ($enum === null) {
+            foreach ($scalarRules as ['rule' => $rule, 'arguments' => $arguments]) {
+                $attributes[] = $this->yii3Rule($rule, $arguments, $ruleImports);
+            }
+        }
+
+        ['conversions' => $conversions, 'readsIntegerAsTimestamp' => $readsIntegerAsTimestamp] = $this->yii3TemporalConversions($property, $constraints, $ruleImports);
+
+        $minItems = $ruleConstraints['minItems'] ?? null;
+        $maxItems = $ruleConstraints['maxItems'] ?? null;
+        if (($minItems !== null || $maxItems !== null) && $this->yii3LimitsAreUsable($minItems, $maxItems)) {
+            $attributes[] = $this->yii3Rule('Count', $this->yii3LimitArguments($minItems, $maxItems), $ruleImports);
+        }
+
+        // NO rule for `uniqueItems`. `#[UniqueIterable]` was emitted here and measured not to reject
+        // duplicates at all — `['a','a']` on a plain `array $f` validated clean, scalars and objects
+        // alike. It goes to the interpreter in full, exactly as in Laravel mode.
+
+        foreach ($this->yii3NestingAttributes($property, $ruleImports) as $attribute) {
+            // `#[Collection]` CONVERTS, so it goes last with the other conversions: ahead of the raw
+            // `#[Validate]` it handed that check the list it had built, and a JSON object's keys were
+            // gone before the check could see them.
+            if (str_starts_with($attribute, '#[' . $this->yii3Lib('Collection'))) {
+                $conversions[] = $attribute;
+
+                continue;
+            }
+            $attributes[] = $attribute;
+        }
+
+        // An absent optional property is null, and every rule above would otherwise fire on it —
+        // measured: `Count`, `Each`, `Nested` and the comparisons all reported errors for a property
+        // the payload simply did not carry. `WhenNull` skips exactly null, unlike `skipOnEmpty: true`,
+        // which would also skip an empty string and silently disable `minLength`.
+        // EVERY property, required ones included. A missing required property is already reported once
+        // by the interpreter as `field "name" is required`; without this the rules fire against it as
+        // well and bury that message — measured, one absent property produced five extra lines
+        // ("Name must be a string.", "… null given.", "The allowed types for age are …"). One mistake,
+        // one message, which is the same rule the other modes follow.
+        $attributes = $this->yii3SkipNullOnEach($attributes, $ruleImports);
+
+        $rawAttributes = $this->yii3RawValueAttributes(
+            property: $property,
+            constraints: $constraints,
+            typeRule: $typeRule,
+            enum: $enum,
+            scalarRules: $scalarRules,
+            readsIntegerAsTimestamp: $readsIntegerAsTimestamp,
+            ruleImports: $ruleImports,
+        );
+
+        return [...$attributes, ...$rawAttributes, ...$conversions];
+    }
+
+    /**
+     * The native type rule of the type the property is declared as, or null when it names none.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $constraints
+     */
+    private function yii3DeclaredTypeRule(array $property, array $constraints): ?string
+    {
         // The PHP type declaration is NOT a type check here: the hydrator's `PhpNativeTypeCaster`
         // COERCES, so `{"f":5}` filled a `string $f` with "5" and the payload was accepted. Measured
         // against the other modes, which all reject it. The type rule is what restores the verdict.
@@ -1461,22 +1780,21 @@ final class Yii3Emitter implements ModeEmitter
             ?? $this->constraintFilter->foldScalarAllOfConstraints($constraints)['type']
             ?? $this->yii3TypeBesideANullMember($constraints)
             ?? $this->yii3TypeOfAnAllOfPartDeclared(constraints: $constraints, phpType: $property['type']);
-        $typeRule = is_string($declaredType)
+
+        return is_string($declaredType)
             ? (self::YII3_TYPE_RULES[$declaredType] ?? null)
             : null;
-        if ($typeRule !== null && $this->yii3TypeRuleApplies($property)) {
-            $attributes[] = $this->yii3Rule($typeRule, [], $ruleImports);
-        }
+    }
 
-        // The length, bound, pattern, format and count rules refuse a value of any other type, where the
-        // keyword says nothing about it — `Length` refused `12` beside no `type`. Only what `type` pins
-        // gets a rule; `yii3NativelyCoveredKeywords()` reads the same view, so the rest stays with the
-        // interpreter, which applies each keyword to its own type.
-        $ruleConstraints = $this->parts->withoutKeywordsTheTypeDoesNotPin(schema: $constraints, phpType: $property['type']);
-        // The scalar rules are collected first and rendered below: on a property the hydrator turns into
-        // a generated backed enum they would judge the enum OBJECT, and `GreaterThanOrEqual(0)` or
-        // `Length(min: 1)` refused every case of `{type: integer, minimum: 0, enum: [1, 2]}` — the
-        // valid ones included. There they join the raw `In` check instead, which sees the scalar.
+    /**
+     * The length, bound, pattern and format rules of a property, not yet rendered.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $ruleConstraints the keywords the property's type pins
+     * @return array<int, array{rule: string, arguments: array<int, string>}>
+     */
+    private function yii3ScalarRules(array $property, array $ruleConstraints): array
+    {
         $scalarRules = [];
         $min = $ruleConstraints['minLength'] ?? null;
         $max = $ruleConstraints['maxLength'] ?? null;
@@ -1511,14 +1829,19 @@ final class Yii3Emitter implements ModeEmitter
         ) {
             $scalarRules[] = ['rule' => self::YII3_FORMAT_RULES[$format], 'arguments' => []];
         }
+        return $scalarRules;
+    }
 
-        $enum = $this->run->enumSchemas[ltrim($property['type'], '?')] ?? null;
-        if ($enum === null) {
-            foreach ($scalarRules as ['rule' => $rule, 'arguments' => $arguments]) {
-                $attributes[] = $this->yii3Rule($rule, $arguments, $ruleImports);
-            }
-        }
-
+    /**
+     * The hydrator attributes that turn the wire string of a temporal property into a date.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $constraints
+     * @param array<int, string> $ruleImports
+     * @return array{conversions: array<int, string>, readsIntegerAsTimestamp: bool}
+     */
+    private function yii3TemporalConversions(array $property, array $constraints, array &$ruleImports): array
+    {
         // Hydrator attributes that CONVERT the value, kept apart and emitted last: the hydrator runs its
         // parameter attributes in order, each seeing what the one before resolved, so a `#[Validate]`
         // after `#[ToDateTime]` judged the date object and not the string — an int had already become
@@ -1600,39 +1923,29 @@ final class Yii3Emitter implements ModeEmitter
                 );
             }
         }
+        return ['conversions' => $conversions, 'readsIntegerAsTimestamp' => $readsIntegerAsTimestamp];
+    }
 
-        $minItems = $ruleConstraints['minItems'] ?? null;
-        $maxItems = $ruleConstraints['maxItems'] ?? null;
-        if (($minItems !== null || $maxItems !== null) && $this->yii3LimitsAreUsable($minItems, $maxItems)) {
-            $attributes[] = $this->yii3Rule('Count', $this->yii3LimitArguments($minItems, $maxItems), $ruleImports);
-        }
-
-        // NO rule for `uniqueItems`. `#[UniqueIterable]` was emitted here and measured not to reject
-        // duplicates at all — `['a','a']` on a plain `array $f` validated clean, scalars and objects
-        // alike. It goes to the interpreter in full, exactly as in Laravel mode.
-
-        foreach ($this->yii3NestingAttributes($property, $ruleImports) as $attribute) {
-            // `#[Collection]` CONVERTS, so it goes last with the other conversions: ahead of the raw
-            // `#[Validate]` it handed that check the list it had built, and a JSON object's keys were
-            // gone before the check could see them.
-            if (str_starts_with($attribute, '#[' . $this->yii3Lib('Collection'))) {
-                $conversions[] = $attribute;
-
-                continue;
-            }
-            $attributes[] = $attribute;
-        }
-
-        // An absent optional property is null, and every rule above would otherwise fire on it —
-        // measured: `Count`, `Each`, `Nested` and the comparisons all reported errors for a property
-        // the payload simply did not carry. `WhenNull` skips exactly null, unlike `skipOnEmpty: true`,
-        // which would also skip an empty string and silently disable `minLength`.
-        // EVERY property, required ones included. A missing required property is already reported once
-        // by the interpreter as `field "name" is required`; without this the rules fire against it as
-        // well and bury that message — measured, one absent property produced five extra lines
-        // ("Name must be a string.", "… null given.", "The allowed types for age are …"). One mistake,
-        // one message, which is the same rule the other modes follow.
-        $attributes = $this->yii3SkipNullOnEach($attributes, $ruleImports);
+    /**
+     * The `#[Validate]` attributes of one property: the checks of the RAW value, before the hydrator's cast.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $constraints
+     * @param array{values: array<int, string|int>}|null $enum the generated enum the property is held as
+     * @param array<int, array{rule: string, arguments: array<int, string>}> $scalarRules
+     * @param array<int, string> $ruleImports
+     * @return array<int, string>
+     */
+    private function yii3RawValueAttributes(
+        array $property,
+        array $constraints,
+        ?string $typeRule,
+        ?array $enum,
+        array $scalarRules,
+        bool $readsIntegerAsTimestamp,
+        array &$ruleImports,
+    ): array {
+        $attributes = [];
 
         // The type rule above checks the property, which the hydrator has already CAST: `"abc"` reached
         // it as 0 and `2.5` as 2, so both validated and were stored. `#[Validate]` is hydrator-validator's
@@ -1648,6 +1961,123 @@ final class Yii3Emitter implements ModeEmitter
         // and the lenient rules took them — the cast then stored true and 5. Strict where the class reads
         // JSON; a parameter, a form or multipart body and the classes they reach arrive as text.
         $readsJson = !$isParameter && $this->yii3ReadsJsonScalars();
+        ['memberRules' => $memberRules, 'skip' => $skip] = $this->yii3RawNullPolicy(
+            property: $property,
+            constraints: $constraints,
+            isParameter: $isParameter,
+            readsJson: $readsJson,
+            readsIntegerAsTimestamp: $readsIntegerAsTimestamp,
+            ruleImports: $ruleImports,
+        );
+        // `allowEmptyValue: false`: `?q=` is a mistake, refused on the raw value as runtime refuses it — a
+        // string and a list (read as `[]`) took it (5.3.3). A missing parameter is skipped.
+        if (($property['inQuery'] ?? false) === true && ($property['allowEmptyValue'] ?? null) === false) {
+            $ruleImports[] = $this->yii3RuleClass('Length');
+            $ruleImports[] = $this->yii3RuleClass('Count');
+            $attributes[] = $this->yii3RawRuleChain(
+                // A non-empty string, or a list (`?ids[]=…`): anything but the empty value.
+                rules: [['rule' => 'AnyRule', 'arguments' => [sprintf('[new %s(min: 1), new %s(min: 0)]', $this->yii3Lib('Length', $this->yii3RuleClass('Length')), $this->yii3Lib('Count', $this->yii3RuleClass('Count')))]]],
+                skip: 'WhenMissing',
+                ruleImports: $ruleImports,
+            );
+        }
+        if ($typeRule !== null && $this->yii3TypeRuleApplies($property) && !($isParameter && $typeRule === 'BooleanValue')) {
+            $typeRules = [['rule' => $typeRule, 'arguments' => $readsJson && $typeRule === 'BooleanValue' ? ['trueValue: true', 'falseValue: false', 'strict: true'] : []]];
+            if ($readsJson && in_array($typeRule, ['Integer', 'Number'], true)) {
+                $ruleImports[] = $this->yii3RuleClass('Callback');
+                array_unshift($typeRules, ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_JSON_NUMBER_METHOD)]]);
+            }
+            if ($typeRule === 'Integer') {
+                $ruleImports[] = $this->yii3RuleClass('Callback');
+                $typeRules[] = ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_INTEGER_RANGE_METHOD)]];
+            }
+            $attributes[] = $this->yii3RawRuleChain(rules: $typeRules, skip: $skip, ruleImports: $ruleImports);
+        }
+
+        if ($memberRules !== null) {
+            $memberNames = implode(' or ', array_unique(array_values($memberRules)));
+            $message = sprintf('%s must be %s.', ucfirst($property['name']), $memberNames);
+            $attributes[] = $this->yii3RawRuleChain(
+                rules: [[
+                    'rule' => 'AnyRule',
+                    'arguments' => [
+                        '[' . implode(', ', array_keys($memberRules)) . ']',
+                        'message: ' . $this->emission->phpStringLiteral($message),
+                    ],
+                ]],
+                skip: $skip,
+                ruleImports: $ruleImports,
+            );
+        }
+
+        $enumAttributes = $this->yii3RawEnumAttributes(
+            property: $property,
+            constraints: $constraints,
+            enum: $enum,
+            scalarRules: $scalarRules,
+            readsJson: $readsJson,
+            skip: $skip,
+            ruleImports: $ruleImports,
+        );
+        foreach ($enumAttributes as $attribute) {
+            $attributes[] = $attribute;
+        }
+
+        // The same loss for a date: `#[ToDateTime]` that parses nothing leaves the property uninitialised,
+        // and `{"begin": "nonsense"}` read as "no filter". The raw string is checked against the formats
+        // the hydrator is told to parse — one rule for `date`, any of them for the others. A STRING
+        // first: the date rules and `ToDateTime` both read an int as a Unix timestamp, so `{"day": 5}`
+        // was stored as 1970-01-01T00:00:05 where the schema asks for a string.
+        if (ltrim($property['type'], '?') === 'DateTimeImmutable') {
+            $attributes[] = $this->yii3RawRuleChain(
+                rules: [
+                    ['rule' => 'StringValue', 'arguments' => []],
+                    $this->yii3TemporalParserRule(
+                        temporalFormats: $this->yii3TemporalFormats($constraints),
+                        propertyName: $property['name'],
+                        ruleImports: $ruleImports,
+                    ),
+                ],
+                skip: $skip,
+                ruleImports: $ruleImports,
+            );
+        }
+
+        $rawRules = $this->yii3RawContainerRules($property, $isParameter, $ruleImports);
+
+        // A `required` name the held class declares no property for — `{$ref: Shape, required: [bee]}` —
+        // is never hydrated, so only the raw value can say whether it was sent: `{"owl": {"ant": false}}`
+        // passed. Kept off a closed class, which can never carry such a key.
+        $presence = $isParameter ? null : $this->yii3UndeclaredRequiredRule(
+            names: $this->yii3UndeclaredRequiredNames(ltrim($property['type'], '?'), $constraints),
+            ruleImports: $ruleImports,
+        );
+        if ($presence !== null) {
+            $rawRules[] = $presence;
+        }
+        if ($rawRules !== []) {
+            $attributes[] = $this->yii3RawRuleChain(rules: $rawRules, skip: $skip, ruleImports: $ruleImports);
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * Whether the raw rules refuse a null or skip it, and the member rules of a union of scalars.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $constraints
+     * @param array<int, string> $ruleImports
+     * @return array{memberRules: array<string, string>|null, skip: string}
+     */
+    private function yii3RawNullPolicy(
+        array $property,
+        array $constraints,
+        bool $isParameter,
+        bool $readsJson,
+        bool $readsIntegerAsTimestamp,
+        array &$ruleImports,
+    ): array {
         // A REQUIRED property the schema does not let be null is declared non-nullable, and the cast
         // turns a null into `''` or 0 before anything else sees it — `{"name": null}` created a record
         // with an empty name, every rule having skipped the null. Here only a MISSING key is skipped
@@ -1690,46 +2120,31 @@ final class Yii3Emitter implements ModeEmitter
             $refusesNull = true;
         }
         $skip = $refusesNull ? 'WhenMissing' : 'WhenNull';
-        // `allowEmptyValue: false`: `?q=` is a mistake, refused on the raw value as runtime refuses it — a
-        // string and a list (read as `[]`) took it (5.3.3). A missing parameter is skipped.
-        if (($property['inQuery'] ?? false) === true && ($property['allowEmptyValue'] ?? null) === false) {
-            $ruleImports[] = $this->yii3RuleClass('Length');
-            $ruleImports[] = $this->yii3RuleClass('Count');
-            $attributes[] = $this->yii3RawRuleChain(
-                // A non-empty string, or a list (`?ids[]=…`): anything but the empty value.
-                rules: [['rule' => 'AnyRule', 'arguments' => [sprintf('[new %s(min: 1), new %s(min: 0)]', $this->yii3Lib('Length', $this->yii3RuleClass('Length')), $this->yii3Lib('Count', $this->yii3RuleClass('Count')))]]],
-                skip: 'WhenMissing',
-                ruleImports: $ruleImports,
-            );
-        }
-        if ($typeRule !== null && $this->yii3TypeRuleApplies($property) && !($isParameter && $typeRule === 'BooleanValue')) {
-            $typeRules = [['rule' => $typeRule, 'arguments' => $readsJson && $typeRule === 'BooleanValue' ? ['trueValue: true', 'falseValue: false', 'strict: true'] : []]];
-            if ($readsJson && in_array($typeRule, ['Integer', 'Number'], true)) {
-                $ruleImports[] = $this->yii3RuleClass('Callback');
-                array_unshift($typeRules, ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_JSON_NUMBER_METHOD)]]);
-            }
-            if ($typeRule === 'Integer') {
-                $ruleImports[] = $this->yii3RuleClass('Callback');
-                $typeRules[] = ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_INTEGER_RANGE_METHOD)]];
-            }
-            $attributes[] = $this->yii3RawRuleChain(rules: $typeRules, skip: $skip, ruleImports: $ruleImports);
-        }
 
-        if ($memberRules !== null) {
-            $memberNames = implode(' or ', array_unique(array_values($memberRules)));
-            $message = sprintf('%s must be %s.', ucfirst($property['name']), $memberNames);
-            $attributes[] = $this->yii3RawRuleChain(
-                rules: [[
-                    'rule' => 'AnyRule',
-                    'arguments' => [
-                        '[' . implode(', ', array_keys($memberRules)) . ']',
-                        'message: ' . $this->emission->phpStringLiteral($message),
-                    ],
-                ]],
-                skip: $skip,
-                ruleImports: $ruleImports,
-            );
-        }
+        return ['memberRules' => $memberRules, 'skip' => $skip];
+    }
+
+    /**
+     * The raw checks against the listed values: of a generated enum, and of an inline numeric `enum`.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $constraints
+     * @param array{values: array<int, string|int>}|null $enum the generated enum the property is held as
+     * @param array<int, array{rule: string, arguments: array<int, string>}> $scalarRules
+     * @param array<int, string> $ruleImports
+     * @return array<int, string>
+     */
+    private function yii3RawEnumAttributes(
+        array $property,
+        array $constraints,
+        ?array $enum,
+        array $scalarRules,
+        bool $readsJson,
+        string $skip,
+        array &$ruleImports,
+    ): array {
+        $attributes = [];
+        $heldClass = ltrim($property['type'], '?');
 
         // `EnumTypeCaster` cannot cast a value outside the list, so the hydrator skips the property and
         // it stays uninitialised — for an OPTIONAL one that reads as "not sent": `?level=nonsense`
@@ -1772,27 +2187,18 @@ final class Yii3Emitter implements ModeEmitter
                 );
             }
         }
+        return $attributes;
+    }
 
-        // The same loss for a date: `#[ToDateTime]` that parses nothing leaves the property uninitialised,
-        // and `{"begin": "nonsense"}` read as "no filter". The raw string is checked against the formats
-        // the hydrator is told to parse — one rule for `date`, any of them for the others. A STRING
-        // first: the date rules and `ToDateTime` both read an int as a Unix timestamp, so `{"day": 5}`
-        // was stored as 1970-01-01T00:00:05 where the schema asks for a string.
-        if ($heldClass === 'DateTimeImmutable') {
-            $attributes[] = $this->yii3RawRuleChain(
-                rules: [
-                    ['rule' => 'StringValue', 'arguments' => []],
-                    $this->yii3TemporalParserRule(
-                        temporalFormats: $this->yii3TemporalFormats($constraints),
-                        propertyName: $property['name'],
-                        ruleImports: $ruleImports,
-                    ),
-                ],
-                skip: $skip,
-                ruleImports: $ruleImports,
-            );
-        }
-
+    /**
+     * The raw rules of a property held as an array: a container, or an object.
+     *
+     * @param SchemaProperty $property
+     * @param array<int, string> $ruleImports
+     * @return array<int, array{rule: string, arguments: array<int, string>}>
+     */
+    private function yii3RawContainerRules(array $property, bool $isParameter, array &$ruleImports): array
+    {
         // And for a container or an object: nothing casts `"not-an-array"` to either, so the property was
         // skipped and an optional one read as "not sent". A body only — a query string spells a one-item
         // list `?ids=1`, which arrives as a string and is still a list to the document.
@@ -1835,22 +2241,7 @@ final class Yii3Emitter implements ModeEmitter
                 $rawRules[] = ['rule' => 'Callback', 'arguments' => [sprintf("callback: [self::class, '%s']", self::YII3_LIST_SHAPE_METHOD)]];
             }
         }
-
-        // A `required` name the held class declares no property for — `{$ref: Shape, required: [bee]}` —
-        // is never hydrated, so only the raw value can say whether it was sent: `{"owl": {"ant": false}}`
-        // passed. Kept off a closed class, which can never carry such a key.
-        $presence = $isParameter ? null : $this->yii3UndeclaredRequiredRule(
-            names: $this->yii3UndeclaredRequiredNames($heldType, $constraints),
-            ruleImports: $ruleImports,
-        );
-        if ($presence !== null) {
-            $rawRules[] = $presence;
-        }
-        if ($rawRules !== []) {
-            $attributes[] = $this->yii3RawRuleChain(rules: $rawRules, skip: $skip, ruleImports: $ruleImports);
-        }
-
-        return [...$attributes, ...$conversions];
+        return $rawRules;
     }
 
     /**

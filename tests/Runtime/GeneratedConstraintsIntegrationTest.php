@@ -5367,26 +5367,25 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         // self-referential component from inlining until memory runs out.
         $this->assertStringContainsString("'required' => ['value']", $source);
         $this->assertStringContainsString("'minLength' => 1", $source);
-        // Counted, not matched: until 2.15.9 this asserted the SUBSTRING below and called it "exactly
-        // one level deep", which the innermost level satisfies at any depth — the assertion passed
-        // whether the component was unrolled once, twice or ten times. What the rule actually says is
-        // `REF_REPEAT_LIMIT`: a `$ref` repeats twice on a path and then stops.
+        // Counted, not matched. Until 5.3.12 the recursive branch was unrolled `REF_REPEAT_LIMIT` times and
+        // stopped at a class branch nothing judged; it is folded now: `Node` is named once, by its wire
+        // schema, and no copy of it is written out.
         $this->assertSame(
-            expected: 2,
+            expected: 0,
             actual: substr_count($source, "'required' => ['title', 'children']"),
-            message: 'the recursive branch is unrolled exactly REF_REPEAT_LIMIT times',
+            message: 'the recursive branch is not unrolled',
         );
-        // The deepest level keeps its union with the bare `$ref` as a class branch. Under the map the
-        // value is never hydrated, so an object there is not judged — as when the union was dropped —
-        // but a scalar no longer passes branches that are both objects.
         $this->assertSame(
             expected: 1,
-            actual: substr_count(
-                haystack: $source,
-                needle: "'properties' => ['title' => ['type' => 'string', 'minLength' => 1], 'children' => ['type' => 'object', 'additionalProperties' => ['oneOf' => [['x-php-instanceof' => 'UnionUnderContainerNs\\Node']",
-            ),
-            message: 'and the deepest unrolled level stops at a class branch, once',
+            actual: substr_count($source, "['oneOf' => [['x-php-schema-of' => 'UnionUnderContainerNs\\Node'], ['type' => 'object', 'additionalProperties' => "),
+            message: 'and names the class it folds to, once',
         );
+
+        // The fold judges every level: unrolled, a branch four levels down was judged by nothing.
+        $nodeConstraints = ('UnionUnderContainerNs\Node')::getConstraints()['children'];
+        $level = static fn(string $title, array $children): array => ['title' => $title, 'children' => $children];
+        $this->assertSame([], (new DtoValidator())->validate('children', ['b' => $level('b', ['c' => $level('c', ['d' => $level('d', [])])])], $nodeConstraints));
+        $this->assertNotSame([], (new DtoValidator())->validate('children', ['b' => $level('b', ['c' => $level('c', ['d' => $level('', [])])])], $nodeConstraints));
 
         $valid = '{"report":{"title":"root","children":{"sub":{"title":"sub","children":{}},"leaves":{"s1":{"value":7}}}}}';
         $dto = (new DtoDeserializer())->deserialize($this->jsonPostRequest($valid), $fqcn);
@@ -5606,8 +5605,9 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
     /**
      * The two ways `$ref` inlining runs away, and the guard that fits each.
      *
-     * A CYCLE — a component that refers to itself — is stopped by a per-path COUNT of what has already
-     * been inlined, and is unrolled twice, the depth a hop budget used to give it. That count was
+     * A CYCLE — a component that refers to itself — is folded since 5.3.12: a class is named by its wire
+     * schema and never inlined. Until then it was stopped by a per-path COUNT of what had already been
+     * inlined, and unrolled twice, the depth a hop budget used to give it. That count was
      * tried as a set in 2.15.5 and exhausted memory, because
      * `extractValidationConstraints()` re-enters itself per union branch and the inlining then ran on
      * every entry with a fresh set, peeling one more level off the recursion each pass. Since 2.15.6
@@ -5676,12 +5676,13 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             );
         }
 
-        // The self-referential one is unrolled twice per path, not to the ceiling.
+        // The self-referential one is not unrolled at all (5.3.12): it is named by its wire schema.
         $this->assertSame(
-            expected: 2,
+            expected: 0,
             actual: substr_count($source, "'minLength' => 42"),
-            message: 'a cycle costs REF_REPEAT_LIMIT hops, not the whole budget',
+            message: 'a cycle costs no hop: the class is folded',
         );
+        $this->assertStringContainsString("['x-php-schema-of' => 'InlineCeilingNs\\Loop']", $source);
     }
 
     /**

@@ -3,6 +3,90 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.12 — 2026-12-18
+
+- symfony: recursive class branch inside allOf
+- runtime: recursion folded, any depth
+- laravel: cycle classes folded once
+- symfony: list alias of itself
+- symfony: class branch below unevaluated*
+- symfony: raw-object checks derived
+- `$ref` beside `unevaluatedProperties`: no endless classes
+- symfony, yii3: recursive class below unevaluatedProperties
+- list or map alias in allOf beside a keyword
+- laravel-data 4.24: union and null-item check kept
+- generator: long methods split
+- runtime services: long methods split
+
+**symfony: recursive class branch inside allOf.** A union inside an `allOf` member whose branch names a class
+that reaches itself — `allOf: [{anyOf: [{$ref: Branch}], minProperties: 1}, {$ref: Leaf}]` — was read as "is that
+class". The value is the class the `allOf` builds, so symfony refused every payload as matching no branch, as a
+property and as a list item (since 5.3.8). The branch now re-enters the class's fold, which judges the built object
+by its payload view; a union component that reaches itself is handled the same way.
+
+**runtime: recursion folded, any depth.** A reference to a class that reaches itself below a list of lists, a
+map of maps, `prefixItems`, a union under a container or `contains` / `not` / `if` was unrolled twice in
+`getConstraints()`, and every level past that was judged by its type alone. It points at the class's own schema
+now (`x-php-schema-of`), so a broken value six levels down is refused like one at the top, and a recursive class's
+constraints shrink to a fraction. Regenerate the DTOs and re-copy the runtime services together: the new
+`DtoValidator` lets `null` past such a check when the reference is nullable.
+
+**laravel: cycle classes folded once.** In a cycle of several classes (`Hoop → Coil → Loop → Hoop`) each class's
+fold wrote the others out in full; it points at their folds now, so the classes of a three-class cycle are written
+three times instead of nine.
+
+**symfony: list alias of itself.** A list that holds itself (`Grid: array of (int | Grid)`) was spelled out twice
+and then checked as a class nothing builds, so a valid list three levels down was refused. The level past the
+spelled-out ones re-enters the alias's fold; runtime checks it by its declared type.
+
+**symfony: class branch below unevaluated\*.** A union naming a class below `unevaluatedProperties` or
+`unevaluatedItems`, where nothing is built, kept a bare "is that class" branch: a `oneOf` refused a valid value,
+and an `anyOf` or a `not` around it never met the class's own checks. The branch carries the class written out
+now, as everywhere else a decoded value meets a class.
+
+**symfony: raw-object checks derived.** Which branches of a composition meet a built DTO and which meet the
+decoded array was decided by four walks over five keyword lists, each grown by a fix. One walk now derives it from
+the PHP type each property is written with, over every keyword that holds a schema. The demo corpus comes out the
+same byte for byte.
+
+**`$ref` beside `unevaluatedProperties`: no endless classes.** A reference with `unevaluatedProperties` beside
+it becomes a class of its own that holds its target's schema — and when the target reaches that reference again
+(`Fern: {properties: {next: {$ref: Fern, unevaluatedProperties: false}}}`), each class built one more (`FernNext`,
+`FernNextNext`, …) until the generator ran out of memory, in every mode, since 2.15.132. Such a reference is one
+class now, directly, through several classes, and below a list, a map, an inline object or a union branch; a
+reference that does not reach itself keeps a class per property. Symfony and yii3 also judged it in the target's
+fold by the keyword alone and refused every key of the value.
+
+**symfony, yii3: recursive class below unevaluatedProperties.** `{allOf: [{$ref: Fern}], unevaluatedProperties:
+false}` where `Fern` reaches itself refused every key of a valid value as unevaluated, from inside the class and
+from outside it. Of the `allOf` only the names it evaluates are kept, but a class that reaches itself stood there as
+the marker of its fold, which names none. The names are read off the fold now, as they are from a class written out.
+
+**List or map alias in allOf beside a keyword.** A component that is a list, a tuple or a map, named by a
+one-member `allOf` with an asserting keyword beside it — `{allOf: [{$ref: Plot}], unevaluatedItems: false}`, likewise
+`unevaluatedProperties`, `contains`, `not`, `if`, `const`, a union — was typed by the component's name. For a list
+that is a class nothing writes: symfony refused every list, laravel and laravel-data crashed, yii3 let a broken bound
+through; for a map it was a class that checked none of the values. Such a wrapper is now read as the bare
+`{$ref: Plot, …}` it equals, so the value is the list or map in every mode and the keyword beside it is checked
+together with the component's own.
+
+**laravel-data 4.24: union and null-item check kept.** spatie/laravel-data 4.24 validates a payload it builds
+from (`from($request)`, `validateAndCreate()`) without calling the class's `validate()`, where the generated check
+of a non-object in a discriminated union position and of a null item in a list or map of classes ran. On 4.24 such a
+payload was accepted, or ended in `CannotCreateData`. The check now also runs in `withValidator()`, which 4.23 and
+4.24 both call, so both versions refuse the same payloads with the same error keys.
+
+**Generator: long methods split.** The methods that grew past a few hundred lines are cut into named steps:
+the walk the validation trait is written from (one method of about 2200 lines, now one region per keyword
+family), the class renderers of every mode, the parameter readers of yii3 and laravel-data, the type
+resolution of a property, the constraint extraction, the inlining of nested containers and the run's last
+phase. Nothing generated changes: the golden corpus is the same byte for byte.
+
+**Runtime services: long methods split.** `DtoDeserializer` (value casting, class metadata, parameter
+decoding) and `DtoValidator` (composition, conditionals, object and array keywords) are cut the same way. No
+public member changed, every message and its order are the same, and the validator runs as fast as before —
+a split that cost speed was left out.
+
 ## 5.3.11 — 2026-12-18
 
 - validation trait split in three
@@ -18,7 +102,8 @@ sort before it, so a directory loaded file by file in name order still loads. Ev
 method is the same text as before, only the file it is in changed. The two new files are written wherever the
 validation trait is — beside the DTOs, or into `--traits-directory` — and a DTO still names only the
 validation trait, so regenerating is all an application does. A schema named like one of the new traits is
-refused, as one named like the validation trait was. `OpenApiWireValidation` stays one file.
+refused, as one named like the validation trait was. `OpenApiWireValidation` stays one file;
+its methods come in a new order (the walk, then the keyword checks, then the format checks), with the same text.
 
 **Generator: interpreter filter split out.** What decides which keywords the interpreter judges moved from
 `SchemaInterpreterRenderer` to its own class, one method per keyword family; the symfony parameter reader and
