@@ -336,9 +336,12 @@ final class SpecDiagnosticsTest extends TestCase
     /**
      * A pattern from a document runs on every request. Nested repetition makes PCRE try every split of
      * the subject: PHP's backtrack limit stops it, but only after a few milliseconds per value — per list
-     * item in a framework that checks every item. Said once per pattern; a plain pattern stays silent.
+     * item in a framework that checks every item. No step limit tells a long valid value of an ordinary
+     * pattern from a short one built against a nested repetition, so the pattern is refused where it is
+     * written (5.3.14): an error, unless `--allow-backtracking-patterns` makes it a warning. A plain
+     * pattern stays silent.
      */
-    public function testAPatternThatBacktracksCatastrophicallyIsWarnedAbout(): void
+    public function testAPatternThatBacktracksCatastrophicallyIsAGenerationError(): void
     {
         $patterns = [
             'nested' => '^(a+)+$',
@@ -354,12 +357,49 @@ final class SpecDiagnosticsTest extends TestCase
             $properties[$name] = ['type' => 'string', 'pattern' => $pattern];
         }
 
+        try {
+            $this->generate(properties: $properties);
+            $this->fail('a backtracking pattern was generated');
+        } catch (RuntimeException $exception) {
+            preg_match_all('~"pattern" at ' . preg_quote(self::AT, '~') . '(\w+)/pattern .*?--allow-backtracking-patterns~', $exception->getMessage(), $refused);
+            $this->assertSame(expected: ['nested', 'alternation', 'requiredTail', 'prefixed'], actual: $refused[1], message: $exception->getMessage());
+        }
+
         $warned = array_map(
             callback: static fn(string $warning): string => (string)preg_replace('~^"pattern" at ' . preg_quote(self::AT, '~') . '(\w+)/pattern .*~s', '$1', $warning),
-            array: $this->generate(properties: $properties),
+            array: $this->generate(properties: $properties, allowBacktrackingPatterns: true),
         );
 
         $this->assertSame(expected: ['nested', 'alternation', 'requiredTail', 'prefixed'], actual: $warned);
+    }
+
+    /**
+     * Object branches no field tells apart: a value several accept may become a branch whose own constraints
+     * it breaks. Warned once per union; `required` on the branches or a `discriminator` silences it.
+     */
+    public function testAUnionOfObjectBranchesNoFieldTellsApartIsWarnedAbout(): void
+    {
+        $short = ['type' => 'object', 'properties' => ['a' => ['type' => 'string', 'maxLength' => 3]]];
+        $count = ['type' => 'object', 'properties' => ['b' => ['type' => 'integer']]];
+        $warnings = $this->generate(
+            properties: [
+                'loose' => ['anyOf' => [$short, $count]],
+                'byRef' => ['oneOf' => [['$ref' => '#/components/schemas/Short'], ['$ref' => '#/components/schemas/Count']]],
+                'required' => ['anyOf' => [$short + ['required' => ['a']], $count + ['required' => ['b']]]],
+                'tagged' => ['oneOf' => [['$ref' => '#/components/schemas/Short'], ['$ref' => '#/components/schemas/Count']], 'discriminator' => ['propertyName' => 'a']],
+                'scalars' => ['anyOf' => [['type' => 'string'], ['type' => 'integer']]],
+            ],
+            extraSchemas: ['Short' => $short, 'Count' => $count],
+        );
+        $apart = array_values(array_filter(
+            array: $warnings,
+            callback: static fn(string $warning): bool => str_contains($warning, 'no field tells apart'),
+        ));
+
+        $this->assertSame(expected: [
+            '"anyOf" at ' . self::AT . 'loose has object branches no field tells apart (0, 1): none lists "required" and there is no "discriminator", so a value several branches accept may be built as a branch whose own constraints it breaks. Give each branch "required" fields of its own, or a "discriminator".',
+            '"oneOf" at ' . self::AT . 'byRef has object branches no field tells apart (Short, Count): none lists "required" and there is no "discriminator", so a value several branches accept may be built as a branch whose own constraints it breaks. Give each branch "required" fields of its own, or a "discriminator".',
+        ], actual: $apart);
     }
 
     /**
@@ -403,9 +443,9 @@ final class SpecDiagnosticsTest extends TestCase
      * @param array<string, mixed> $extraSchemas
      * @return list<string> the warnings of the run that carry a JSON pointer
      */
-    private function generate(array $properties, string $version = '3.1.0', array $paths = [], array $extraSchemas = []): array
+    private function generate(array $properties, string $version = '3.1.0', array $paths = [], array $extraSchemas = [], bool $allowBacktrackingPatterns = false): array
     {
-        $generator = new GenerateDtoCommand();
+        $generator = (new GenerateDtoCommand())->withBacktrackingPatternsAllowed($allowBacktrackingPatterns);
         $generator->generateFromArray(
             openApi: [
                 'openapi' => $version,

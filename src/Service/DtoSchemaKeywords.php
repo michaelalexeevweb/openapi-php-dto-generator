@@ -16,6 +16,7 @@ use function abs;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
+use function array_push;
 use function base64_decode;
 use function base64_encode;
 use function bin2hex;
@@ -73,7 +74,7 @@ use function trim;
  *
  * - static, pure, no state;
  * - a method the trait copies calls only other methods of this class (`self::x()`), PHP's own
- *   functions and classes, and the constant `MAX_VALIDATION_DEPTH`;
+ *   functions and classes, and the constants `MAX_VALIDATION_DEPTH` and `MAX_REPORTED_ERRORS`;
  * - a method whose answer is the host's own (how a date-time property is read, what an object looks
  *   like as a payload) is a HOOK: the runtime body below serves the runtime services, and each trait
  *   brings its own method under the trait's name. Those are listed in `KernelSource::HOST_HOOKS` and
@@ -85,6 +86,12 @@ final class DtoSchemaKeywords
 {
     /** How deep a fingerprint or an embedded document is walked before the check gives up. */
     private const int MAX_VALIDATION_DEPTH = 256;
+
+    /**
+     * How many failures one check collects before it stops walking further members — the limit of a
+     * validation's report (`DtoValidator::MAX_REPORTED_ERRORS`, the trait's `OPENAPI_MAX_VALIDATION_ERRORS`).
+     */
+    private const int MAX_REPORTED_ERRORS = 100;
 
     /** How many `anyOf`/`oneOf`/`allOf` levels the null stance reads through. */
     private const int MAX_NESTED_UNION_DEPTH = 16;
@@ -1266,19 +1273,25 @@ final class DtoSchemaKeywords
 
         $errors = [];
         foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $branch) {
-            $errors = [...$errors, ...self::contentShapeErrors($subject, $value, $branch, $depth + 1)];
+            array_push($errors, ...self::contentShapeErrors($subject, $value, $branch, $depth + 1));
         }
 
         if ($value instanceof stdClass) {
             $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
             $extra = is_array($schema['patternProperties'] ?? null) ? null : ($schema['additionalProperties'] ?? null);
             foreach (get_object_vars($value) as $name => $member) {
-                $errors = [...$errors, ...self::contentShapeErrors(self::memberSubject($subject, $name), $member, $properties[$name] ?? $extra, $depth + 1)];
+                array_push($errors, ...self::contentShapeErrors(self::memberSubject($subject, $name), $member, $properties[$name] ?? $extra, $depth + 1));
+                if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                    return $errors;
+                }
             }
         } elseif (is_array($value)) {
             $prefix = is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [];
             foreach ($value as $index => $member) {
-                $errors = [...$errors, ...self::contentShapeErrors("{$subject}[{$index}]", $member, $prefix[$index] ?? $schema['items'] ?? null, $depth + 1)];
+                array_push($errors, ...self::contentShapeErrors("{$subject}[{$index}]", $member, $prefix[$index] ?? $schema['items'] ?? null, $depth + 1));
+                if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                    return $errors;
+                }
             }
         }
 

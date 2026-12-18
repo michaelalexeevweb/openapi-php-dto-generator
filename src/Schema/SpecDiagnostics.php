@@ -101,22 +101,27 @@ final class SpecDiagnostics
 
     private ?DtoValidator $validator = null;
 
+    /** @var array<array-key, mixed> The document's `components.schemas`, to read a union's `$ref` branches. */
+    private array $componentSchemas = [];
+
     private function __construct(
         private readonly string $file,
+        private readonly bool $allowBacktrackingPatterns,
     ) {
     }
 
     /**
      * The findings for one document, in document order, each once. `$file` prefixes every pointer
      * (`''` for a document handed over as an array); a document without its own `openapi` field is read
-     * as `$assumedVersion` says (the root document's, for a referenced file).
+     * as `$assumedVersion` says (the root document's, for a referenced file). A `pattern` that backtracks
+     * catastrophically is an error unless `$allowBacktrackingPatterns` (`--allow-backtracking-patterns`).
      *
      * @param array<array-key, mixed> $document
      * @return list<array{severity: string, message: string}>
      */
-    public static function of(array $document, string $file = '', ?string $assumedVersion = null): array
+    public static function of(array $document, string $file = '', ?string $assumedVersion = null, bool $allowBacktrackingPatterns = false): array
     {
-        $diagnostics = new self($file);
+        $diagnostics = new self(file: $file, allowBacktrackingPatterns: $allowBacktrackingPatterns);
         $version = $document['openapi'] ?? null;
         $version = is_string($version) ? $version : ($assumedVersion ?? '');
         $diagnostics->openApi30 = str_starts_with($version, '3.0');
@@ -146,6 +151,7 @@ final class SpecDiagnostics
             $this->pathItem(node: $item, pointer: '#/webhooks/' . self::escaped($name));
         }
         $components = is_array($document['components'] ?? null) ? $document['components'] : [];
+        $this->componentSchemas = is_array($components['schemas'] ?? null) ? $components['schemas'] : [];
         $sections = [
             'schemas' => $this->schema(...),
             'parameters' => $this->parameter(...),
@@ -347,6 +353,7 @@ final class SpecDiagnostics
         $this->keywordKinds(schema: $node, pointer: $pointer);
         $this->enumMembers(schema: $node, pointer: $pointer);
         $this->confusablePropertyNames(schema: $node, pointer: $pointer);
+        $this->indistinguishableObjectBranches(schema: $node, pointer: $pointer);
         // A value is judged by the keywords only when they are themselves sound, or the message would
         // be about them; its type is judged always.
         $soundKeywords = $this->errorCount() === $errorsBefore;
@@ -382,6 +389,69 @@ final class SpecDiagnostics
                 }
             }
         }
+    }
+
+    /**
+     * A union of object branches that no field tells apart: none lists `required` and the union has no
+     * `discriminator`, so a value several branches accept is built as one of them by the keys it carries
+     * — possibly a branch whose own constraints the value breaks (`anyOf: [{a: string, maxLength: 3},
+     * {b: integer}]` takes `{"a": "12345"}` through the second branch). The value is judged by the whole
+     * union either way; what is ambiguous is the class it becomes.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    private function indistinguishableObjectBranches(array $schema, string $pointer): void
+    {
+        if (array_key_exists('discriminator', $schema)) {
+            return;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $members = $schema[$keyword] ?? null;
+            if (!is_array($members) || !array_is_list($members)) {
+                continue;
+            }
+            $loose = [];
+            foreach ($members as $index => $member) {
+                $branch = $this->componentBehind($member);
+                if ($branch === null || !is_array($branch['properties'] ?? null) || $branch['properties'] === []) {
+                    continue;
+                }
+                $required = $branch['required'] ?? null;
+                if (is_array($required) && $required !== [] || array_key_exists('allOf', $branch)) {
+                    continue;
+                }
+                $loose[] = is_array($member) && is_string($member['$ref'] ?? null) ? basename($member['$ref']) : (string)$index;
+            }
+            if (count($loose) >= 2) {
+                $this->warn(sprintf(
+                    '"%s" at %s has object branches no field tells apart (%s): none lists "required" and there is no "discriminator", so a value several branches accept may be built as a branch whose own constraints it breaks. Give each branch "required" fields of its own, or a "discriminator".',
+                    $keyword,
+                    $this->at($pointer),
+                    implode(', ', $loose),
+                ));
+            }
+        }
+    }
+
+    /**
+     * The schema a union branch stands for: itself, or the component its `$ref` names, followed a few steps.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function componentBehind(mixed $member): ?array
+    {
+        for ($step = 0; $step < 8 && is_array($member); $step++) {
+            $ref = $member['$ref'] ?? null;
+            if (!is_string($ref)) {
+                return $member;
+            }
+            if (!str_starts_with($ref, '#/components/schemas/')) {
+                return null;
+            }
+            $member = $this->componentSchemas[substr($ref, strlen('#/components/schemas/'))] ?? null;
+        }
+
+        return null;
     }
 
     /**
@@ -656,11 +726,16 @@ final class SpecDiagnostics
             return;
         }
         if (self::backtracksCatastrophically($pattern)) {
-            $this->warn(sprintf(
-                '"%s" at %s is "%s", which backtracks catastrophically on some input (nested repetition such as (a+)+): every request can spend the whole PCRE backtrack limit on it before being refused. Rewrite it without nested repetition.',
+            // ReDoS is answered where the pattern is written, not by a step limit on every request: no limit
+            // tells a long valid value of an ordinary pattern (40 KB of base64) from a 17-character value
+            // built to make a nested repetition try every split (200,000 steps).
+            $report = $this->allowBacktrackingPatterns ? $this->warn(...) : $this->error(...);
+            $report(sprintf(
+                '"%s" at %s is "%s", which backtracks catastrophically on some input (nested repetition such as (a+)+): every request can spend the whole PCRE backtrack limit on it, once per value, before being refused. Rewrite it without nested repetition (an atomic group (?>…) or a possessive quantifier ++ where the pieces cannot overlap)%s.',
                 $keyword,
                 $this->at($pointer),
                 $pattern,
+                $this->allowBacktrackingPatterns ? '' : ', or generate with --allow-backtracking-patterns to accept it',
             ));
         }
     }

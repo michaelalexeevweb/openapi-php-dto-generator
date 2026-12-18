@@ -478,8 +478,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "direction" expects enum');
-        $this->expectExceptionMessage('Allowed: NORTH, SOUTH');
+        $this->expectExceptionMessage('param "direction" must be one of: ');
+        $this->expectExceptionMessage('must be one of: "NORTH", "SOUTH".');
 
         $this->deserializer->deserialize($request, CovUnitEnumDto::class);
     }
@@ -633,8 +633,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('expects enum');
-        $this->expectExceptionMessage('got 99');
+        $this->expectExceptionMessage('must be one of: ');
+        $this->expectExceptionMessage('must be one of: 1, 2.');
 
         $this->deserializer->deserialize($request, CovIntEnumDto::class);
     }
@@ -645,8 +645,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('expects enum');
-        $this->expectExceptionMessage('got true');
+        $this->expectExceptionMessage('must be one of: ');
+        $this->expectExceptionMessage('must be one of: 1, 2.');
 
         $this->deserializer->deserialize($request, CovIntEnumDto::class);
     }
@@ -659,8 +659,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('expects enum');
-        $this->expectExceptionMessage('got object');
+        $this->expectExceptionMessage('must be one of: ');
+        $this->expectExceptionMessage('must be one of: 1, 2.');
 
         $this->deserializer->deserialize($request, CovIntEnumDto::class);
     }
@@ -724,8 +724,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('expects enum');
-        $this->expectExceptionMessage('got null');
+        $this->expectExceptionMessage('must be one of: ');
+        $this->expectExceptionMessage('must be one of: 1, 2.');
 
         $this->deserializer->deserialize($request, CovEnumArrayDto::class);
     }
@@ -889,7 +889,7 @@ final class DtoDeserializerCoverageTest extends TestCase
 
         // JSON is strict: the string "1" does not equal the int-backed value 1.
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('expects enum');
+        $this->expectExceptionMessage('must be one of: ');
         $castToEnum->invoke($this->deserializer, '1', CovIntPriority::class, 'p', 'json');
     }
 

@@ -59,6 +59,17 @@ final class LaravelPropertyRules
      */
     public const int LARAVEL_SHAPE_PATH_DEPTH = 16;
 
+    /**
+     * The most class properties the path walkers (nested rules, `type: object`, scalar, free-form, list
+     * and map paths) may visit below one class. Each walks the class's property tree path by path, a class
+     * two paths reach once per path: classes each naming the next three times made 3^N paths, and twelve
+     * of them held the generator for minutes (5.3.14).
+     */
+    private const int LARAVEL_PATH_TREE_LIMIT = 100_000;
+
+    /** @var array<string, true> classes whose property tree fits {@see LARAVEL_PATH_TREE_LIMIT} */
+    private array $laravelPathTreesFitting = [];
+
     private int $laravelNestedRuleBudget = 0;
 
     private int $laravelNestedRuleDepth = 0;
@@ -1684,6 +1695,89 @@ final class LaravelPropertyRules
         }
 
         return $this->run->laravelNestedPathsCache[$key] = $has;
+    }
+
+    /**
+     * Stops a class whose property tree, path by path, is larger than {@see LARAVEL_PATH_TREE_LIMIT}: the
+     * walkers that inline it into rules and paths would run for hours.
+     */
+    public function assertLaravelPathTreeFits(string $className): void
+    {
+        $budget = self::LARAVEL_PATH_TREE_LIMIT;
+        if (array_key_exists($className, $this->laravelPathTreesFitting)) {
+            return;
+        }
+        if ($this->laravelPathTreeFits(className: $className, visitedClasses: [$className], depth: 0, budget: $budget)) {
+            $this->laravelPathTreesFitting[$className] = true;
+
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'Laravel rules for %s would walk more than %d nested property paths: its nested DTOs reach one another along too many paths to inline. Use --mode=runtime or symfony for this document, or flatten the schema chain.',
+            $className,
+            self::LARAVEL_PATH_TREE_LIMIT,
+        ));
+    }
+
+    /**
+     * @param list<string> $visitedClasses
+     */
+    private function laravelPathTreeFits(string $className, array $visitedClasses, int $depth, int &$budget): bool
+    {
+        $reached = [];
+        foreach ($this->types->getSchemaProperties($className) as $property) {
+            $nestedClass = $this->unions->laravelDtoClass($property);
+            $itemClass = $this->unions->laravelDtoItemClass($property);
+            $reached[] = $nestedClass ?? ($itemClass !== null && !$this->unions->laravelIsEnumClass($itemClass) ? $itemClass : null);
+        }
+        // The class's own map values are walked as its properties are: `additionalProperties` naming the next
+        // class beside a property naming it made 2^N paths no property counted (5.3.14).
+        foreach ($this->laravelMapValueClasses($className) as $mapValueClass) {
+            $reached[] = $mapValueClass;
+        }
+        foreach ($reached as $recurseClass) {
+            if (--$budget < 0) {
+                return false;
+            }
+            if ($recurseClass === null || in_array($recurseClass, $visitedClasses, true) || $depth > self::LARAVEL_SHAPE_PATH_DEPTH) {
+                continue;
+            }
+            if (!$this->laravelPathTreeFits(className: $recurseClass, visitedClasses: [...$visitedClasses, $recurseClass], depth: $depth + 1, budget: $budget)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The classes a class's own `additionalProperties`, `unevaluatedProperties` and `patternProperties` values name.
+     *
+     * @return list<string>
+     */
+    private function laravelMapValueClasses(string $className): array
+    {
+        $schema = $this->run->dtoSchemas[$className] ?? null;
+        if (!is_array($schema)) {
+            return [];
+        }
+        $values = [$schema['additionalProperties'] ?? null, $schema['unevaluatedProperties'] ?? null];
+        if (is_array($schema['patternProperties'] ?? null)) {
+            $values = [...$values, ...array_values($schema['patternProperties'])];
+        }
+        $classes = [];
+        foreach ($values as $value) {
+            $ref = is_array($value) ? $value['$ref'] ?? null : null;
+            if (!is_string($ref) || !str_starts_with($ref, '#/components/schemas/')) {
+                continue;
+            }
+            $class = $this->registry->schemaRefToClassName($ref);
+            if (array_key_exists($class, $this->run->dtoSchemas) && !$this->unions->laravelIsEnumClass($class)) {
+                $classes[] = $class;
+            }
+        }
+
+        return $classes;
     }
 
     /**

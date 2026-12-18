@@ -987,7 +987,8 @@ final class ValidationParityTest extends TestCase
     public function testAnExternalReferenceToNothingStopsGeneration(): void
     {
         $this->siblingDocuments = [
-            'shapes.json' => ['Side' => ['type' => 'integer']],
+            // `$schema` makes it a document a `$ref` may read (5.3.14): bare named schemas alone are not.
+            'shapes.json' => ['$schema' => 'https://json-schema.org/draft/2020-12/schema', 'Side' => ['type' => 'integer']],
             'tiles.json' => [
                 'openapi' => '3.1.0',
                 'info' => ['title' => 'T', 'version' => '1.0.0'],
@@ -5211,7 +5212,7 @@ final class ValidationParityTest extends TestCase
         // the whole test run down instead of failing this case.
         foreach (GenerationMode::cases() as $mode) {
             $target = $this->outputDirectory . '/' . $this->namespaceFor($mode, $key);
-            (new GenerateDtoCommand())->generateFromArray(
+            (new GenerateDtoCommand())->withBacktrackingPatternsAllowed()->generateFromArray(
                 openApi: $spec,
                 outputDirectory: $target,
                 namespace: $this->namespaceFor($mode, $key),

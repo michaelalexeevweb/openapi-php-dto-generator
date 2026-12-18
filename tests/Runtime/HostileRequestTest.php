@@ -341,7 +341,7 @@ final class HostileRequestTest extends TestCase
 
         foreach (['WidgetsPostRequest', 'Gadget'] as $class) {
             $request = Request::create(uri: '/widgets/7?name=ab&shape=round', method: 'POST');
-            $this->assertRefused(request: $request, class: $namespace . '\\' . $class, message: 'Required parameter "name" not found');
+            $this->assertRefused(request: $request, class: $namespace . '\\' . $class, message: 'param "name" is required.');
         }
     }
 
@@ -581,7 +581,7 @@ final class HostileRequestTest extends TestCase
         $namespace = $this->generateBodiesInManySpellings();
 
         $query = Request::create(uri: '/any?name=ab&shape=round', method: 'POST');
-        $this->assertRefused(request: $query, class: $namespace . '\\' . $class, message: 'Required parameter "name" not found');
+        $this->assertRefused(request: $query, class: $namespace . '\\' . $class, message: 'param "name" is required.');
 
         foreach (['application/x-www-form-urlencoded', 'multipart/form-data; boundary=x'] as $contentType) {
             $form = Request::create(
@@ -1176,7 +1176,7 @@ final class HostileRequestTest extends TestCase
 
         $namespace = 'Hostile' . bin2hex(random_bytes(8));
         $output = $this->root . '/' . $namespace;
-        (new GenerateDtoCommand())->generateFromFile(
+        (new GenerateDtoCommand())->withBacktrackingPatternsAllowed()->generateFromFile(
             filePath: $directory . '/main.json',
             outputDirectory: $output,
             namespace: $namespace,
@@ -1198,7 +1198,8 @@ final class HostileRequestTest extends TestCase
     {
         $namespace = 'Hostile' . bin2hex(random_bytes(8));
         $directory = $this->root . '/' . $namespace;
-        (new GenerateDtoCommand())->generateFromArray(
+        // Hostile requests against backtracking patterns are cases here; generation allows them.
+        (new GenerateDtoCommand())->withBacktrackingPatternsAllowed()->generateFromArray(
             openApi: ['openapi' => '3.1.0', 'info' => ['title' => 'Hostile', 'version' => '1.0.0'], ...$openApi],
             outputDirectory: $directory,
             namespace: $namespace,

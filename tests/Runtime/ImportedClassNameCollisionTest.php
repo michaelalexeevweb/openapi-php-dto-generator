@@ -8,6 +8,7 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 /**
  * A component named after a class the emitted file imports — `use stdClass;` beside `class StdClass`,
@@ -25,7 +26,7 @@ use PHPUnit\Framework\TestCase;
  * nothing about the file. Symfony and Laravel were the last to join; their attributes, `Validator`,
  * `FormRequest`, `JsonSerializable` and what the shared interpreter names (`BackedEnum`,
  * `DateTimeInterface`) were all imported plainly. Only the type a `format: date-time` resolves to is
- * still warned about, because no spelling can save it.
+ * still a collision, because no spelling can save it: warned about until 5.3.14, refused since.
  */
 final class ImportedClassNameCollisionTest extends TestCase
 {
@@ -53,19 +54,13 @@ final class ImportedClassNameCollisionTest extends TestCase
     }
 
     #[DataProvider('collidingNames')]
-    public function testAComponentNamedAfterAnImportedClassIsReported(GenerationMode $mode, string $schemaName, string $className): void
+    public function testAComponentNamedAfterAnImportedClassIsRefused(GenerationMode $mode, string $schemaName, string $className): void
     {
-        [$warnings, $lintFailures] = $this->generate(mode: $mode, schemaName: $schemaName);
+        // Refused since 5.3.14: the warning stood over a file that never loaded.
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/is generated as class ' . $className . ', .*Nothing was generated\./');
 
-        $this->assertNotSame([], $lintFailures, 'the shape this pins no longer collides; pick a name that does');
-        $this->assertCount(
-            expectedCount: 1,
-            haystack: array_filter(
-                array: $warnings,
-                callback: static fn(string $warning): bool => str_contains($warning, 'class ' . $className . ','),
-            ),
-            message: implode("\n", [...$warnings, ...$lintFailures]),
-        );
+        $this->generate(mode: $mode, schemaName: $schemaName);
     }
 
     /**

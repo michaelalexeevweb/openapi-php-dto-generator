@@ -103,6 +103,7 @@ final class LaravelDataEmitter implements ModeEmitter
         // Flattened as in laravel mode, and for one more reason: laravel-data reads the CONSTRUCTOR to
         // learn a class's properties, so an inherited property that never reaches this constructor would
         // not be hydrated at all.
+        $this->propertyRules->assertLaravelPathTreeFits($className);
         $rendered = $this->interpreter->recordingTraitUses(fn(): string => $this->renderLaravelDataDtoClass(
             namespace: $namespace,
             className: $className,
@@ -1000,7 +1001,10 @@ final class LaravelDataEmitter implements ModeEmitter
         );
         $dataBase = $this->emission->libraryClassRef('Spatie\LaravelData\Data', $namespace, $useStatements);
 
+        // No parameter may be called `$this`: the members name such a property `$this2`
+        // (`PropertyDetails::generatedMemberNames()`), and so does the base they pass it up to.
         $property = $this->shapes->normalizePropertyName($propertyName);
+        $property = strtolower($property) === 'this' ? $property . '2' : $property;
         $attributes = $this->laravelDataMorphDiscriminatorAttributes(
             propertyName: $propertyName,
             property: $property,

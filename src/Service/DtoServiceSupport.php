@@ -30,43 +30,53 @@ final class DtoServiceSupport
      */
     public static function violationReadOff(string $message, ?string $subject = null): Violation
     {
-        foreach (self::templatesLongestFirst() as $error) {
-            // With the subject known, it is matched as written: a value the sentence quotes is never taken
-            // for a part of it.
-            if ($subject !== null) {
-                if (!str_starts_with($error->template(), '%s')) {
-                    continue;
+        // With the subject known, it is matched as written: a value the sentence quotes is never taken
+        // for a part of it. What follows it is then read by the template's own pattern.
+        if ($subject !== null && str_starts_with($message, $subject)) {
+            $afterSubject = substr($message, strlen($subject));
+            foreach (self::readOffPatterns() as $reading) {
+                if ($reading['afterSubject'] !== null && preg_match($reading['afterSubject'], $afterSubject, $match) === 1) {
+                    return new Violation(error: $reading['error'], subject: $subject, params: array_values(array_slice($match, 1)));
                 }
-                $pattern = '/^' . preg_quote($subject, '/') . str_replace('%s', '(.+?)', preg_quote(substr($error->template(), 2), '/')) . '$/s';
-                if (preg_match($pattern, $message, $match) === 1) {
-                    return new Violation(error: $error, subject: $subject, params: array_values(array_slice($match, 1)));
-                }
-                continue;
             }
-            $pattern = '/^' . str_replace('%s', '(.+?)', preg_quote($error->template(), '/')) . '$/s';
-            if (preg_match($pattern, $message, $match) === 1) {
-                return new Violation(error: $error, subject: $match[1], params: array_values(array_slice($match, 2)));
+        }
+        foreach (self::readOffPatterns() as $reading) {
+            if (preg_match($reading['whole'], $message, $match) === 1) {
+                return new Violation(error: $reading['error'], subject: $match[1], params: array_values(array_slice($match, 2)));
             }
         }
 
-        return $subject !== null ? self::violationReadOff($message) : new Violation(error: ValidationError::NotAllowed, subject: $message);
+        return new Violation(error: ValidationError::NotAllowed, subject: $message);
     }
 
     /**
-     * Every code, its template longest first: sorted once per process — sorted on every read-off, it made
-     * each refused query value cost a third of a millisecond.
+     * Every code with the patterns that read its sentence back — the whole sentence, and what follows a
+     * known subject (null for a template that does not open with it) — its template longest first. Built
+     * once per process: built on every read-off, each refused value compiled a pattern per template,
+     * and a list of wrong members cost a quarter of a millisecond apiece (5.3.14).
      *
-     * @return list<ValidationError>
+     * @return list<array{error: ValidationError, whole: non-empty-string, afterSubject: non-empty-string|null}>
      */
-    private static function templatesLongestFirst(): array
+    private static function readOffPatterns(): array
     {
-        static $sorted = null;
-        if ($sorted === null) {
+        static $patterns = null;
+        if ($patterns === null) {
             $sorted = ValidationError::cases();
             usort($sorted, static fn(ValidationError $a, ValidationError $b): int => strlen($b->template()) <=> strlen($a->template()));
+            $patterns = [];
+            foreach ($sorted as $error) {
+                $template = $error->template();
+                $patterns[] = [
+                    'error' => $error,
+                    'whole' => '/^' . str_replace('%s', '(.+?)', preg_quote($template, '/')) . '$/s',
+                    'afterSubject' => str_starts_with($template, '%s')
+                        ? '/^' . str_replace('%s', '(.+?)', preg_quote(substr($template, 2), '/')) . '$/s'
+                        : null,
+                ];
+            }
         }
 
-        return $sorted;
+        return $patterns;
     }
 
     /**

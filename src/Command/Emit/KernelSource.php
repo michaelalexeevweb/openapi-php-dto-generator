@@ -109,7 +109,10 @@ final class KernelSource
     ];
 
     /** @var array<string, string> */
-    private const array TRAIT_CONSTANTS = ['MAX_VALIDATION_DEPTH' => 'OPENAPI_MAX_VALIDATION_DEPTH'];
+    private const array TRAIT_CONSTANTS = [
+        'MAX_VALIDATION_DEPTH' => 'OPENAPI_MAX_VALIDATION_DEPTH',
+        'MAX_REPORTED_ERRORS' => 'OPENAPI_MAX_VALIDATION_ERRORS',
+    ];
 
     /**
      * Copied method text by kernel method name, so a run renders each method once.

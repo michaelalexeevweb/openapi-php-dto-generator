@@ -3,6 +3,183 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.14 — 2026-12-19
+
+- security: parameter name out of comments
+- generator version in file header
+- security: body property from query or form judged
+- security: request attribute judged as the property
+- security: route value cannot retag a body
+- union branches no field tells apart warned
+- security: request without a JSON body judged
+- runtime: no enum class name to the client
+- security: refusal lists 100 failures at most
+- security: nested object checked once
+- security: deep nesting refused once
+- yii3: object data built once per validation
+- security: backtracking pattern stops generation
+- security: reserved keywords behind any pointer
+- security: `$ref` reads only documents
+- security: composition diamonds refused
+- security: hostile names refused cleanly
+
+**Security — body property from query or form judged.** Runtime mode reads a body property the JSON body leaves
+out from the query string, an upload or a form field (the documented order path → body → query → files → form).
+For a class whose body the document declares as JSON beside a form or multipart media type, such a value was
+built without its schema being asked: `maxLength`, `pattern`, `minimum` / `maximum`, `format`, `maxItems`, an
+item's and a nested object's limits and `additionalProperties: false` were all skipped for `?slug=…` beside
+`{"title": "t"}`, under `application/json` and `application/merge-patch+json` alike. The same held for a class
+composed with `allOf` that no operation declares media types for. Every value is now judged by the property's
+schema whatever source carried it, in the validator's words: a value from the query, the form or an attribute as
+text, and the JSON body beside it as JSON, as it is judged with no other source — read as text, the JSON string
+`"12345"` passed `type: [string, integer], maxLength: 3` as the integer 12345, and `"999"` was refused by
+`maximum: 5` as a number. The request is judged in one reading, each value as it was sent, so a schema over
+the body as a whole — a root `anyOf`, `oneOf`, `not`, `if`/`then`/`else` — sees the JSON values as JSON too:
+read as text, `{"either": "12345"}` beside `?slug=ab` passed an `if` of `maxLength: 3` as a number and skipped
+the `else` that requires `note`, and `{"either": "12"}` matched both branches of `oneOf: [{integer}, {string}]`
+and was refused. A validator of your own given to the deserializer keeps the reading by property. A JSON body value refused for its type beside a query value now reads as alone
+(`param "qty" must be of type integer.`, where it read `expects int, got string`). A valid value is read as
+before; a class declared as JSON only still reads nothing from the query or the form. Re-copy the runtime services
+(`--runtime-services-directory`) where they are vendored — the generated DTOs do not change.
+
+**Security — request attribute judged as the property.** A request attribute — a path placeholder, a Laravel
+route parameter — named like a body property outranks the body, for every class, the JSON-only ones included, and
+its value was built unchecked: `/widgets/{slug}` filled a `slug` limited to five characters with any text. The
+attribute still wins, and is now judged as the property it fills; the body it stands in for is judged whole as
+well. One reading changes with it: a `required` property carried by an attribute alone is accepted, as the source
+order always said — it was refused as missing before.
+
+**Security — route value cannot retag a body.** A discriminated class (`Vehicle`, mapping `car` to `Car` and `bike`
+to `Bike`) picked its subclass from the body's tag, and a request attribute named like the tag then filled the
+property: `/vehicles/car` beside `{"kind": "bike", "doors": 99}` built a `Bike` holding `kind: car`, the `Car`
+field `doors` dropped unjudged. The tag is now read where the tag property is filled from — the attribute, then
+the body, then the query, the form or an upload — so the subclass built is the one the object's tag names, and it
+is judged as such (`param "doors" must be less than or equal to 5.`); the body is still judged whole as the subclass
+its own tag names. A tag carried by the query alone, for a class that reads the query, builds the subclass it
+names too — it built the base before.
+
+**Security — request without a JSON body judged.** A request with no `Content-Type` and no body, an empty form
+post, or an empty optional query value (`?qty=`) beside a JSON body of a class no operation declares media types
+for was built by the straight-line hydrator, which asks nothing of the schema: `minProperties`, an `anyOf` of
+`required` names and — in the `?qty=` case — every limit of the body's own values were skipped, and an empty
+object came out. Such a request is judged by the class's schema like any other. Its wording follows: a missing
+required property reads `param "name" is required.`, as under `application/json`, where it read
+`Required parameter "name" not found in request.`
+
+**runtime: no enum class name to the client.** A value refused while an enum is built was answered
+`param "role" expects enum App\Dto\WidgetRole, got "admin". Allowed: guest, member.` — the PHP class is the
+server's vocabulary (5.3.7). It reads as the validator writes it: `param "role" must be one of: "guest",
+"member".` The same for a null or a scalar where a nested object is expected: `expects object, got null`,
+`Cannot deserialize nested DTO from non-array value`. A hand-written DTO without a wire schema sees the new
+wording for every enum refusal.
+
+**Security — a small body could exhaust memory (yii3) or seconds of CPU (symfony, yii3).** A class that reaches
+itself (`child: $ref Node`) was walked again from every object of a nested chain, and yii3 rebuilt each object's
+data once per ancestor: a 4 KB body nested 505 deep took 1.2 s and 412 MB in yii3 and answered with 250 errors in
+a megabyte of response. Each object checks itself now, an object's data is built once per validation, and a body
+nested past the limit is refused with one failure (`payload exceeds maximum validation depth.`), in 40 ms. An error
+below nested self-referencing objects is reported once, by the object it belongs to, no longer once per ancestor.
+yii3 DTOs gain a private `$openApiValidationMemo` and an override of `processValidationResult()` that calls the
+parent. Regenerate the DTOs.
+
+**Security — refusal lists 100 failures at most.** Every wrong member of a list or a map was reported,
+each with its message, path and violation, and the lists were copied as they grew: 100,000 strings where integers
+were asked for took 33–81 s to refuse. A validation now reports a hundred failures at most and stops walking a
+container once it holds that many; the same body is refused in 0.01–0.2 s, and 2,000 items built to make a
+backtracking `pattern` fail stop at the hundredth (0.03–0.08 s instead of 0.7–1.5 s). Below a hundred nothing
+changes — every failure, in the order it had. A client that gets exactly a hundred may have more to fix. In yii3
+a list of generated classes counts the failures of the library's own rules too: its items are validated through
+`validateOpenApiNestedItem()` in place of a bare `Nested`, and a result keeps its first hundred — 20,000 items each
+too long for a `maxLength: 1` answered with 20,000 failures in a megabyte, now with a hundred in 5 KB (yii3 still
+builds and validates every item it holds: 20,000 take about a second, valid or not — `maxItems` bounds that). In
+symfony the cap does not reach the serializer, which keeps an error per member it cannot build, nor Symfony's own
+constraints on the items it built (`#[Assert\Length]` of each item of a list of classes): wire the listener of
+[README.symfony.md](README.symfony.md#judging-the-body-as-the-client-sent-it) where a body can be large — it
+refuses such a body from its text first.
+Runtime mode: re-copy the runtime services; other modes: regenerate.
+
+**Security — backtracking pattern stops generation.** A `pattern` with nested repetition (`^([a-z]+ ?)+$`) needs
+about 200,000 regex steps to refuse a 17-character value, and PHP's backtrack limit lets each value spend a million:
+2,000 such keys under `patternProperties`, which fail without producing an error, took 0.7–1.4 s. Generation warned
+about such patterns; it now stops on them, naming each, unless `--allow-backtracking-patterns`
+(`withBacktrackingPatternsAllowed()`) keeps them with the warning. The answer is at generation, not a step limit per
+request: no limit tells a long valid value of an ordinary pattern (40 KB of base64) from a short hostile one. A
+document with such a pattern needs the pattern rewritten (an atomic group or a possessive quantifier) or the option.
+
+**Security — reserved keywords behind any pointer.** The keywords the generator writes for its own readings
+(`x-php-schema-of`, `x-php-dto`, `x-php-instanceof`, `x-discriminator-map`, `x-openapi-recurse`, …) were taken
+out of a document only where a schema stands; a `$ref` into a place the strip does not look — under an extension
+(`#/x-defs/Widget`), into a `default` or an `example`, the same in another file — lifted its target into a class
+as written. In runtime mode a `x-php-schema-of: 'App\Facade'` there made the deserializer and the validator call
+`App\Facade::getOpenApiSchema()`, which any class with `__callStatic()` answers: a static call into a class of
+the document's choosing. Every schema a pointer lifts is stripped now, with the same warning. The runtime services
+also ask only a class that declares `getOpenApiSchema()` — a wire schema naming any other is a `LogicException`,
+never a call. Regenerate, and re-copy the runtime services where they are vendored.
+
+**Security — `$ref` reads only documents.** A `$ref` read any `.yaml`, `.yml` or `.json` file in the spec's tree
+and copied what it pointed at into the generated classes: `config/secrets.yaml#/parameters` put a framework's
+passwords into a schema's `default` and `enum`. A referenced file is read only when it is an OpenAPI or JSON Schema
+document, and what its root claims is checked: `openapi` / `swagger` hold a version, `$schema` names a JSON Schema
+or OpenAPI dialect (`json-schema.org`, `spec.openapis.org`), `components` holds component sections, `paths` and
+`webhooks` hold path items, `$defs` / `definitions` hold schemas. One root keyword was enough before, so deployment
+parameters, a `composer.json` or a tool's settings with a `$schema` of their own, a pipeline's root `definitions`, a
+chart's `values.yaml` with root `components` and a data export with root `items` were read and printed. A file
+admitted by its shape alone — a schema whole, bare named schemas (`shapes.yaml#/Side`), or groups of them — must be
+schema keywords at every level (or `x-…`), and a schema that describes nothing but its `type` carries no `default`,
+`example(s)` or `const`: typed settings (`database: {type: string, default: 'mysql://…'}`, a Terraform
+`variables.tf.json`) are exactly such values. Beside a structure — `properties`, `items`, a composition, a `$ref`, an
+`enum` — they are annotations and still read (`Pet.yaml` with its `example`, a colour `enum` with its `default`). Any other file stops generation and nothing of
+it is printed. A schema file now refused reads again with `$schema: https://json-schema.org/draft/2020-12/schema` at
+its root, or with its schemas under `$defs`.
+
+**Security — composition diamonds refused.** Components that each name the next twice — `S0: allOf [S1, S1]`,
+`S1: allOf [S2, S2]`, …, and the same with `oneOf`, `anyOf`, `not` or `if`/`then`/`else` — were read 2^N times:
+thirty such lines (1.8 KB) held the generator for hours or ran it out of memory. A component whose compositions
+read more than 20 000 schemas stops generation at once, naming it; the largest component of the demo corpus reads
+65. A reference counts as what it reaches in any spelling — the file's own name before it (`spec.yaml#/…`,
+`./spec.yaml#/…`), another file, a pointer deeper into a component — and a component inlined into the checks under
+`patternProperties`, `propertyNames`, `dependentSchemas`, `contains`, `prefixItems` or `unevaluatedItems` counts
+where it is inlined, with the maps and lists below it: twelve file-spelled levels took 4–14 s, sixteen levels of
+`patternProperties` 23 s and 17 MB. The run as a whole is held to 40 000 (twenty per schema node its documents are
+written in, when that is more; the demo corpus reads 601): forty one-line components over one diamond took 32 s.
+Below the limits the slowest of these shapes generates in about 4 s, its output under about 20 MB. Below that, a
+class an `allOf` reaches twice is read once. In laravel and laravel-data, which inline a class's property tree into
+its rules path by path, a class whose tree has more than 100 000 property paths is refused too (three properties
+naming the next class, ten deep; a class's own `additionalProperties` or `patternProperties` value counts as a path
+too — one beside a property, both naming the next class, wrote 88 MB in 25 s thirty deep); runtime, symfony and yii3
+name such a class once and still generate it. Generated code does not change.
+
+**Security — hostile names refused cleanly.** A `!!binary` name or value, or a byte string given to
+`generateFromArray()`, ended the run in an uncaught `JsonException`; a NUL byte in a `$ref` in a `ValueError`. Both
+are an `[ERROR]` naming the place now. A schema named `DateTimeImmutable` or `UploadedFile` (every mode) or
+`UnsetValue` (runtime) was a warning over files that never loaded or typed a property with the library's class: it
+stops generation now — rename it, or give it a namespace of its own with `--ref-namespace`. A discriminator called
+`this` of a laravel-data morph base was emitted as the parameter `$this`; it is `$this2`, as on its members.
+
+**Union branches no field tells apart warned.** A `oneOf` or `anyOf` of object branches where none lists `required`
+and the union has no `discriminator` cannot say which branch a value is: `anyOf: [{a: string, maxLength: 3},
+{b: integer}]` accepts `{"a": "12345"}` through its second branch, and runtime mode builds the first — it declares
+`a` — holding a value that class's own schema refuses. The value is judged by the whole union either way; what is
+ambiguous is the class it becomes. Choosing the branch that accepts would lose the keys it does not declare, so
+generation now warns about such a union instead, naming its branches: give each branch `required` fields of its
+own, or a `discriminator`.
+
+**Security — parameter name out of comments.** A query parameter's name was printed into a `//` comment of the
+generated code (symfony, laravel, laravel-data), and nothing folded a line break out of it: a document naming a
+parameter `"page\n\\touch('…');\n//"` closed the comment and its next line ran as code — in laravel on every
+request to the route, in symfony whenever the DTO was built. The comments say `?<name>=` now, with no value of the
+document in them, and a test refuses any template that prints into a line comment. Regenerate after upgrading;
+the DTOs change only in those comments.
+
+**Generator version in file header.** Every generated file — class, enum, union interface, trait, FormRequest,
+in every mode — names the generator that wrote it, on the line below "Do not edit this file manually.":
+` * Generated by michaelalexeevweb/openapi-php-dto-generator 5.3.14.` The version is the one Composer installed
+(`dev-master@2af8bfc` for a branch required as a dependency, `unknown` when Composer cannot say), so a build can
+refuse code an older generator wrote: [README.cli.md](README.cli.md#generator-version-in-the-header) has the
+`grep -L` check. It is on by default, so the first regeneration after the upgrade adds one line to every file;
+`--no-generator-version` (`withGeneratorVersion(false)` from PHP) leaves it out. The runtime services
+`--runtime-services-directory` copies are source files of the package, not generated code, and carry no such line.
+
 ## 5.3.12 — 2026-12-18
 
 - symfony: recursive class branch inside allOf

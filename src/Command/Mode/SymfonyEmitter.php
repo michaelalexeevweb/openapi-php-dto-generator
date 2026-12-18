@@ -1206,11 +1206,33 @@ final class SymfonyEmitter implements ModeEmitter
      * Judges this DTO's payload view against `$schema` and reports every message as a violation, at the
      * field the message names.
      *
+     * One validation reports `OPENAPI_MAX_VALIDATION_ERRORS` violations at most: a list that holds as many is
+     * refused already, and neither this object nor one nested in it adds to it. An object nested
+     * `OPENAPI_MAX_VALIDATION_DEPTH` levels deep is not walked: the first one met there says so, once, and the
+     * objects nested in it say nothing more.
+     *
      * @param array<string, mixed> $schema
      */
     private function reportOpenApiViolations(\Symfony\Component\Validator\Context\ExecutionContextInterface $context, array $schema): void
     {
-        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
+        $remaining = self::OPENAPI_MAX_VALIDATION_ERRORS - count($context->getViolations());
+        if ($remaining <= 0) {
+            return;
+        }
+        $ownPath = $context->getPropertyPath();
+        if ($ownPath !== '' && substr_count($ownPath, '.') + substr_count($ownPath, '[') + 1 >= self::OPENAPI_MAX_VALIDATION_DEPTH) {
+            $failure = self::openApiViolation('payload exceeds maximum validation depth.');
+            foreach ($context->getViolations() as $reported) {
+                $above = $reported->getPropertyPath();
+                if ($reported->getCode() === $failure['code'] && str_starts_with($ownPath, $above) && in_array($ownPath[strlen($above)] ?? '', ['', '.', '['], true)) {
+                    return;
+                }
+            }
+            $context->buildViolation($failure['message'])->setCode($failure['code'])->addViolation();
+
+            return;
+        }
+        foreach (array_slice($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0), 0, $remaining) as $error) {
             $failure = self::openApiViolation($error);
             // The code is the failure's (`type`, `required`, …), for an application that maps its own words.
             $violation = $context->buildViolation($failure['message'])->setCode($failure['code']);

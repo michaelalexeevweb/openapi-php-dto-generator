@@ -31,6 +31,14 @@ final class TypeResolver
     /** @var array<string, true> classes whose `allOf` properties are being collected, see `allOfBranchProperties()` */
     private array $allOfPropertiesInProgress = [];
 
+    /**
+     * The properties of a class once the registry is complete, by class and the state the reading depends
+     * on — see `getSchemaProperties()`.
+     *
+     * @var array<string, array<int, SchemaProperty>>
+     */
+    private array $schemaPropertiesRead = [];
+
     /** @var array<string, true> array aliases whose type is being resolved, see `resolveArrayAliasRefType()` */
     private array $arrayAliasesInProgress = [];
 
@@ -137,6 +145,9 @@ final class TypeResolver
      */
     public function analyzeSchema(string $className, array $schemaDefinition): array
     {
+        if (!$this->run->registryComplete) {
+            $this->schemaPropertiesRead = [];
+        }
         if (array_key_exists('allOf', $schemaDefinition) && is_array($schemaDefinition['allOf'])) {
             return $this->analyzeAllOfSchema(className: $className, schemaDefinition: $schemaDefinition, allOf: $schemaDefinition['allOf']);
         }
@@ -2073,6 +2084,33 @@ final class TypeResolver
      * @return array<int, SchemaProperty>
      */
     public function getSchemaProperties(string $className, array $visiting = []): array
+    {
+        // Read once per class (5.3.14): a class is read again for every `allOf` that reaches it, so
+        // `S0: allOf [S1, S1]`, `S1: allOf [S2, S2]`, … read the last class 2^N times — 30 such lines held
+        // the generator for hours. The reading depends on the class, the source file its constraints are
+        // read against and the readings in progress around it; a cycle is still reported, never kept.
+        // While classes are analysed the registry still grows, so a reading is kept for the analysis of
+        // one class only (`analyzeSchema()` forgets them); once it is complete, for the run.
+        $allOfInProgress = array_keys($this->allOfPropertiesInProgress);
+        $aliasesInProgress = array_keys($this->arrayAliasesInProgress);
+        sort($allOfInProgress);
+        sort($aliasesInProgress);
+        $key = implode("\0", [$this->run->registryComplete ? 'complete' : 'analysis', $className, $this->run->constraintSourceFile ?? '', implode(',', $allOfInProgress), implode(',', $aliasesInProgress)]);
+        if (array_key_exists($className, $visiting)) {
+            return $this->schemaPropertiesUnread(className: $className, visiting: $visiting);
+        }
+        if (!array_key_exists($key, $this->schemaPropertiesRead)) {
+            $this->schemaPropertiesRead[$key] = $this->schemaPropertiesUnread(className: $className, visiting: $visiting);
+        }
+
+        return $this->schemaPropertiesRead[$key];
+    }
+
+    /**
+     * @param array<string, true> $visiting
+     * @return array<int, SchemaProperty>
+     */
+    private function schemaPropertiesUnread(string $className, array $visiting): array
     {
         $schemaDefinition = $this->run->dtoSchemas[$className] ?? null;
         if ($schemaDefinition === null) {

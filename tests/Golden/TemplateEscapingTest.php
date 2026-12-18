@@ -156,6 +156,23 @@ final class TemplateEscapingTest extends TestCase
     }
 
     /**
+     * A `//` comment ends at the line break, and nothing folds the break out of a value printed there: a
+     * parameter named `page\n\touch(…);\n//` closed the comment and ran its line on every request (5.3.14). A
+     * line comment in a template says what it says in plain words, with no value of the document in it.
+     */
+    public function testNoOutputLandsInALineComment(): void
+    {
+        $inLineComments = [];
+        foreach ($this->outputs() as $output) {
+            if ($output['context'] === self::CONTEXT_LINE_COMMENT) {
+                $inLineComments[] = $output['where'] . ' {{ ' . $output['expression'] . ' }}';
+            }
+        }
+
+        $this->assertSame(expected: [], actual: $inLineComments);
+    }
+
+    /**
      * In a double-quoted string or a heredoc PHP interpolates `$name` and `{$expr}`, so no escape for
      * single quotes makes a value safe there. No template writes one around an output; this keeps it so.
      */

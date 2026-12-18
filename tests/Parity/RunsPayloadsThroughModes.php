@@ -488,7 +488,9 @@ trait RunsPayloadsThroughModes
             require_once dirname(__DIR__) . '/Laravel/Stub/form-request.php';
         }
         // The recipe that judges a body as sent is part of what symfony and yii3 are compared on.
-        $generator = (new GenerateDtoCommand())->withWireValidation();
+        // The cases judge how each mode answers a document's pattern, backtracking ones included; a
+        // backtracking pattern stops generation by default (SpecDiagnosticsTest), so they are allowed here.
+        $generator = (new GenerateDtoCommand())->withWireValidation()->withBacktrackingPatternsAllowed();
         if ($profileTarget !== null) {
             $generator->useTarget($profileTarget);
         }

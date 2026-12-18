@@ -461,6 +461,8 @@ final class DtoGenerator
                 unsetValueImportFqcn: $contractNamespace . '\UnsetValue',
                 classExists: $config->classExists,
                 messageTemplates: $config->messageTemplates,
+                generatorVersion: $config->generatorVersion,
+                allowBacktrackingPatterns: $config->allowBacktrackingPatterns,
             ),
             capabilities: $capabilities,
             deferOutputPublication: true,
@@ -1080,7 +1082,7 @@ final class DtoGenerator
         // makes the document-wide decision below reliable.
         $this->modeEmitter->beginRendering();
 
-        $this->warnAboutClassNamesTheEmittedCodeAlsoUses();
+        $this->refuseClassNamesTheEmittedCodeAlsoUses();
 
         // Render everything into memory BEFORE touching the output directory. A document can only
         // be proven fully renderable once every synthesised schema is registered, and that happens
@@ -1124,7 +1126,7 @@ final class DtoGenerator
             $this->run->warn($warning);
         }
 
-        $this->publishGeneratedFiles($pendingFiles, [$this->run->baseOutputDirectory]);
+        $this->publishGeneratedFiles($this->withGeneratorVersion($pendingFiles), [$this->run->baseOutputDirectory]);
         if ($this->deferOutputPublication) {
             $this->run->staleOutputFiles = [...$this->run->staleOutputFiles, ...$retired];
         } else {
@@ -1520,6 +1522,24 @@ final class DtoGenerator
     }
 
     /**
+     * Every generated file — class, enum, interface, trait, FormRequest — with the generator's version in
+     * its header, unless `--no-generator-version` asked for none. One place for all of them, after the last
+     * one is rendered: a file kind added later carries the line without knowing of it.
+     *
+     * @param array<string, string> $files
+     * @return array<string, string>
+     */
+    private function withGeneratorVersion(array $files): array
+    {
+        $version = $this->config->generatorVersion;
+        if ($version === null) {
+            return $files;
+        }
+
+        return array_map($version->stamp(...), $files);
+    }
+
+    /**
      * @param array<string, string> $files
      * @param list<string> $ownedDirectories
      */
@@ -1635,11 +1655,11 @@ final class DtoGenerator
      *
      * Only the first two are fixable from the import list, and laravel-data mode does exactly that
      * (`libraryClassRef()`). The third is not: it would take a type representation that keeps a
-     * class's namespace all the way through, which this generator does not have. So the collision is
-     * named at BUILD time instead of surfacing as a fatal or a wrong type at request time — the same
-     * bargain as `warnAboutUnhydratableUnionProperties()`.
+     * class's namespace all the way through, which this generator does not have. So the collision
+     * stops generation at BUILD time (a warning until 5.3.14, over files that never loaded) instead of
+     * surfacing as a fatal or a wrong type at request time.
      */
-    private function warnAboutClassNamesTheEmittedCodeAlsoUses(): void
+    private function refuseClassNamesTheEmittedCodeAlsoUses(): void
     {
         // Looked up case-insensitively, as PHP resolves class names: the schema `stdClass` is generated
         // as class `StdClass`, which a case-sensitive lookup never matched against `use stdClass;`.
@@ -1651,22 +1671,22 @@ final class DtoGenerator
                 continue;
             }
 
-            $warning = sprintf(
+            // Refused since 5.3.14, warned before: no spelling saves such a file — the class that declares
+            // the name beside its import never loads, and a property typed by it is the library's class.
+            throw new RuntimeException(sprintf(
                 'Schema "%s" is generated as class %s, which is also %s in %s mode. The emitted code '
                     . 'cannot tell the two apart — rename the schema, or move it to a namespace of its '
-                    . 'own with --ref-namespace.',
+                    . 'own with --ref-namespace. Nothing was generated.',
                 $generatedClass,
                 $generatedClass,
                 $usedFor,
                 $this->config->mode,
-            );
-
-            $this->run->warnOnce($warning);
+            ));
         }
     }
 
     /**
-     * The short names {@see warnAboutClassNamesTheEmittedCodeAlsoUses()} knows in advance, with what the
+     * The short names {@see refuseClassNamesTheEmittedCodeAlsoUses()} knows in advance, with what the
      * emitted code uses each for. What a mode's file imports beyond these is found in the rendered files
      * themselves, by {@see warnAboutImportsShadowingGeneratedClasses()}.
      *

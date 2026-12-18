@@ -1191,7 +1191,8 @@ final class InterpreterMessageParityTest extends TestCase
             mkdir($target, 0o755, true);
         }
 
-        (new GenerateDtoCommand())->generateFromArray($spec, $target, $namespace, $mode);
+        // Some cases make the regex engine give up on purpose; a backtracking pattern stops generation by default.
+        (new GenerateDtoCommand())->withBacktrackingPatternsAllowed()->generateFromArray($spec, $target, $namespace, $mode);
         foreach (glob($target . '/*.php') ?: [] as $file) {
             require_once $file;
         }

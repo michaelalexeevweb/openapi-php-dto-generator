@@ -320,7 +320,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
         }
         $names = [];
         $referenced = $schema['x-php-schema-of'] ?? null;
-        if (is_string($referenced) && !array_key_exists($referenced, $visitedClasses) && is_callable([$referenced, 'getOpenApiSchema'])) {
+        if (is_string($referenced) && !array_key_exists($referenced, $visitedClasses) && method_exists($referenced, 'getOpenApiSchema') && is_callable([$referenced, 'getOpenApiSchema'])) {
             $visitedClasses[$referenced] = true;
             /** @var array<string, mixed>|bool $referencedSchema */
             $referencedSchema = [$referenced, 'getOpenApiSchema']();

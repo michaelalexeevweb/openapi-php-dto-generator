@@ -1,11 +1,100 @@
     /**
+     * The wire form this object gave the validator, kept only while a validation is running over it.
+     *
+     * The validator asks every object it enters for its whole data (`getData()`), and each object's data
+     * holds the data of all nested in it: asked afresh at every level, a chain of nested objects built
+     * the same arrays once per ancestor — quadratic in the nesting (5.3.14). The object the validation
+     * starts at opens a window (`getRules()` is where the validator begins), every object below it
+     * answers once within that window, and each forgets its answer when its own validation ends
+     * (`processValidationResult()`), the window closing with the object that opened it. Outside a
+     * validation nothing is kept: `getData()` reads the object as it is, every time.
+     *
+     * @var \ArrayObject<string, mixed>|null `window`, whether this object opened it (`owner`), and `data`
+     */
+    #[\Yiisoft\Hydrator\Attribute\SkipHydration]
+    private ?\ArrayObject $openApiValidationMemo = null;
+
+    /**
      * Rules come from the class's attributes; this only re-exposes them. A class that provides a
      * data set has its own attribute parsing skipped by the validator, so without this method
      * NOTHING would be validated — not even a missing required property.
      */
     public function getRules(): iterable
     {
+        if ($this->openApiOpenMemo() === null) {
+            $this->openApiValidationMemo = new \ArrayObject(['window' => new \ArrayObject([true]), 'owner' => true]);
+        }
+
         return {{ 'new \\Yiisoft\\Validator\\Helper\\ObjectParser($this)'|chainable_new }}->getRules();
+    }
+
+    /**
+     * The validation of this object is over: its kept wire form goes, and with it the window if this
+     * object opened it. The result is kept as `AbstractInput` keeps it, its first hundred failures: the
+     * hydrator's own checks of a list of objects report for every item, past the cap the validation keeps
+     * (`validateOpenApiNestedItem()`) — 20,000 items each with an enum value it refused answered with
+     * 20,000 failures (5.3.14).
+     */
+    public function processValidationResult(\Yiisoft\Validator\Result $result): void
+    {
+        $memo = $this->openApiValidationMemo;
+        if ($memo !== null && $memo['owner'] === true && $memo['window'] instanceof \ArrayObject) {
+            $memo['window']->exchangeArray([]);
+        }
+        $this->openApiValidationMemo = null;
+        parent::processValidationResult(self::openApiFirstFailures($result, 100));
+    }
+
+    /**
+     * `$result` with its first `$count` failures only, each as it was recorded; `$result` itself where it
+     * holds no more.
+     */
+    private static function openApiFirstFailures(\Yiisoft\Validator\Result $result, int $count): \Yiisoft\Validator\Result
+    {
+        $errors = $result->getErrors();
+        if (count($errors) <= $count) {
+            return $result;
+        }
+        $first = new \Yiisoft\Validator\Result();
+        foreach (array_slice($errors, 0, max(0, $count)) as $error) {
+            match ($error->getMessageProcessing()) {
+                \Yiisoft\Validator\Error::MESSAGE_NONE => $first->addErrorWithoutPostProcessing($error->getMessage(), $error->getParameters(), $error->getValuePath()),
+                \Yiisoft\Validator\Error::MESSAGE_FORMAT => $first->addErrorWithFormatOnly($error->getMessage(), $error->getParameters(), $error->getValuePath()),
+                default => $first->addError($error->getMessage(), $error->getParameters(), $error->getValuePath()),
+            };
+        }
+
+        return $first;
+    }
+
+    /**
+     * The kept wire form while the window it was kept in is open, null otherwise.
+     *
+     * @return \ArrayObject<string, mixed>|null
+     */
+    private function openApiOpenMemo(): ?\ArrayObject
+    {
+        $memo = $this->openApiValidationMemo;
+
+        return $memo !== null && $memo['window'] instanceof \ArrayObject && count($memo['window']) > 0 ? $memo : null;
+    }
+
+    /**
+     * `getData()` for the object this one is nested in, inside the window of a running validation.
+     * Machinery of the generated validation, not an API to call.
+     *
+     * @internal
+     *
+     * @param \ArrayObject<int, bool> $window
+     * @return array<string, mixed>|null
+     */
+    public function openApiWireDataWithin(\ArrayObject $window): ?array
+    {
+        if ($this->openApiOpenMemo() === null) {
+            $this->openApiValidationMemo = new \ArrayObject(['window' => $window, 'owner' => false]);
+        }
+
+        return $this->getData();
     }
 
     /**
@@ -96,12 +185,31 @@
      */
     public function getData(): ?array
     {
+        $memo = $this->openApiOpenMemo();
+        if ($memo === null) {
+            return $this->openApiWireData(null);
+        }
+        if (!$memo->offsetExists('data')) {
+            $memo['data'] = $this->openApiWireData($memo['window']);
+        }
+
+        return $memo['data'];
+    }
+
+    /**
+     * {@see getData()}, built: within `$window` each nested object answers once ({@see openApiWireDataWithin()}).
+     *
+     * @param \ArrayObject<int, bool>|null $window
+     * @return array<string, mixed>
+     */
+    private function openApiWireData(?\ArrayObject $window): array
+    {
         $wire = [];
         foreach ($this->toOpenApiValidationPayload() as $name => $value) {
             if (in_array((string)$name, self::OPENAPI_WRITE_ONLY, true)) {
                 continue;
             }
-            $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null);
+            $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null, $window);
             $shape = self::OPENAPI_WIRE_SHAPES[$name] ?? null;
             $wire[$name] = $shape === null ? $value : self::openApiEmptyObjects($value, $shape);
         }
@@ -130,6 +238,7 @@
     public function withProvided(string $property): self
     {
         $copy = clone $this;
+        $copy->openApiValidationMemo = null;
         $name = self::OPENAPI_PROPERTY_NAMES[$property] ?? $property;
         if (in_array($name, self::OPENAPI_PROPERTY_NAMES, true) && !$copy->hasProperty($property)) {
             $copy->{$name} = null;
@@ -183,7 +292,7 @@
      * One value in wire form. Recurses, because a nested DTO and a list of them are values
      * too — without it `getData()` handed back objects where every other mode gives arrays.
      */
-    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null): mixed
+    private static function openApiWireValue(mixed $value, ?string $temporalFormat = null, ?\ArrayObject $window = null): mixed
     {
         if ($value instanceof \BackedEnum) {
             return $value->value;
@@ -208,12 +317,14 @@
             // A `type: object` with nothing to write is `{}`, and PHP spells that the same
             // as an empty LIST — so the empty case is cast here, the one place that still
             // knows the value came from an object schema.
-            $data = $value->getData();
+            $data = $window !== null && method_exists($value, 'openApiWireDataWithin')
+                ? $value->openApiWireDataWithin($window)
+                : $value->getData();
             return $data === [] ? (object)$data : $data;
         }
         if (is_array($value)) {
             return array_map(
-                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat),
+                static fn(mixed $item): mixed => self::openApiWireValue($item, $temporalFormat, $window),
                 $value,
             );
         }

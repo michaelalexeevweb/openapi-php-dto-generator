@@ -221,8 +221,8 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
         }
 {% endfor %}
 {% for param in optionalQueryBools %}
-        // `?{{ queryBoolTextNames[param.name] }}=` is the parameter not sent: the serializer hands it over as `''`,
-        // or as `[]` where the type admits a list. A URL's own list is never empty (`?{{ queryBoolTextNames[param.name] }}[]=` is `['']`).
+        // `?<name>=` is the parameter not sent: the serializer hands it over as `''`,
+        // or as `[]` where the type admits a list. A URL's own list is never empty (`?<name>[]=` is `['']`).
         if (${{ param.name }} !== null && ${{ param.name }} !== '' && ${{ param.name }} !== []) {
             if (!is_string(${{ param.name }}) || self::readOpenApiQueryBool(${{ param.name }}) === null) {
                 $this->{{ unreadQueryValues }}['{{ queryBoolTextNames[param.name]|php_string }}'] = ${{ param.name }};
@@ -258,7 +258,7 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
     public function {{ param.setter }}({{ param.inputType }} ${{ param.name }}): void
     {
 {% if param.emptyQueryIsAbsent %}
-        // `?{{ param.name }}=`, an empty value, is a parameter not sent.
+        // `?<name>=`, an empty value, is a parameter not sent.
         if (${{ param.name }} === null{% if param.declaredType|trim('?', 'left') == 'string' %} || ${{ param.name }} === ''{% endif %}) {
             return;
         }

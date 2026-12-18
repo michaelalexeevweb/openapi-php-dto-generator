@@ -560,7 +560,19 @@ stay within 128 KB.
 - A JSON body is read under `application/json` and any structured-suffix type built on it —
   `application/merge-patch+json`, `application/hal+json`, `application/vnd.acme.v1+json`.
 - An uploaded file beats a query string of the same name; everywhere else the source order is
-  path → body → query → files → form.
+  path → body → query → files → form. Whatever source fills a body property, the property's schema judges
+  the value: a request attribute (a path placeholder, a route parameter) named like a body property
+  replaces the body's value and is checked as that property, and a query value or a form field read
+  beside a JSON body is checked as the body's own would be — its text read as the scalar the schema asks
+  for, while the JSON body's own values stay JSON to the same schema, a root `oneOf`, `anyOf`, `not` or
+  `if`/`then`/`else` included. Before 5.3.14 such a value was built unchecked for a class declared as
+  JSON beside a form media type, and a request attribute for every class. A class whose body the
+  document declares as JSON only reads the JSON body and request attributes, never the query, the form
+  fields or uploads.
+- A discriminator's tag is read where the tag property is filled from, in the same order: a request
+  attribute `kind=car` beside the body `{"kind": "bike", …}` builds and judges a `Car`, the tag the
+  object holds, and the body is still judged whole as the `Bike` its own tag names. Before 5.3.14 the
+  subclass was picked off the body and a `Bike` was built holding `car`.
 - `toJson()` leaves forward slashes alone, so a URL reads `https://example.com/a` in the encoded
   string. `json_encode()` escapes them by default; this package does not, here or anywhere else it
   writes JSON. `DtoNormalizer::toJson()` since 2.15.17, the DTO's own `toJson()` and `__toString()`

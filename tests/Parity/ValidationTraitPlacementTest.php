@@ -79,7 +79,7 @@ final class ValidationTraitPlacementTest extends TestCase
         // A trait method may not be named like anything a DTO declares: every one carries `OpenApi`,
         // apart from the framework hooks a DTO implements through it.
         preg_match_all('/^    (?:public |private |protected )(?:static )?function (\w+)\(/m', $byMainFirst, $methods);
-        $hooks = ['getRules', 'hasProperty', 'getPropertyValue', 'getData', 'jsonSerialize', 'withProvided', 'withoutProperty', 'toJson', 'toResponse'];
+        $hooks = ['getRules', 'hasProperty', 'getPropertyValue', 'getData', 'jsonSerialize', 'withProvided', 'withoutProperty', 'toJson', 'toResponse', 'processValidationResult'];
         foreach (array_diff($methods[1], $hooks) as $method) {
             $this->assertStringContainsStringIgnoringCase('openapi', $method);
         }

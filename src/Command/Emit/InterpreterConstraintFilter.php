@@ -48,6 +48,9 @@ final class InterpreterConstraintFilter
      */
     public const string AROUND_NESTED_DTO_MARKER = 'x-php-around-dto';
 
+    /** What a property's use-site schema holds when it is nothing but the reference to its built class. */
+    private const array KEYWORDS_OF_A_BARE_CLASS_REFERENCE = ['type', 'nullable', 'x-openapi-recurse'];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -951,14 +954,18 @@ final class InterpreterConstraintFilter
      * `AROUND_NESTED_DTO_MARKER`): a branch that reaches into a nested class — `oneOf: [{properties:
      * {walrus: {properties: {crane: {minimum: 5}}}}}]`, `walrus` a built Fox — is the use site's too, and
      * Fox's own check knows nothing of `crane`'s bound there. A use-site schema holding nothing but its
-     * `type` says nothing the built object can fail, so it stays as it was.
+     * `type` says nothing the built object can fail, so it stays as it was — and so does one that is
+     * nothing but the reference itself, folded (`x-openapi-recurse`, a class reaching itself): the built
+     * object is that class and checks itself. Marked, every object of a `{child: $ref Probe}` chain
+     * walked the whole chain below it again — quadratic in the nesting, and each error once per
+     * ancestor (5.3.14).
      *
      * @param array<mixed> $schema
      * @return array<mixed>
      */
     private function markedAroundANestedDto(array $schema, int $depth = 0, bool $evenTypeAlone = false): array
     {
-        if ($schema === [] || $depth >= 64 || ($depth === 0 && !$evenTypeAlone && array_diff(array_keys($schema), ['type', 'nullable']) === [])) {
+        if ($schema === [] || $depth >= 64 || ($depth === 0 && !$evenTypeAlone && array_diff(array_keys($schema), self::KEYWORDS_OF_A_BARE_CLASS_REFERENCE) === [])) {
             return $schema;
         }
         $marked = [];

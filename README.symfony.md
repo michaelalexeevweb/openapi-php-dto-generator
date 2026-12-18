@@ -171,8 +171,9 @@ own callback and are reached via the `#[Assert\Valid]` cascade.
 | a scalar list item or map value: `type` and every keyword beside it | the callback, so an item of the wrong type is one message — `?ids[]=x` is not also asked about `minimum` |
 | scalar keywords inside callback subschemas (`type`, `enum`, `minLength`/`maxLength`, `pattern`, `minimum`/`maximum`, `exclusiveMinimum`/`exclusiveMaximum`, `multipleOf`, `minItems`/`maxItems`, `uniqueItems`, `minProperties`/`maxProperties`, `format`) | enforced recursively in `not`/`if`/`then`/`else`/`contains`/`items`/`propertyNames`/`patternProperties`/`dependentSchemas` |
 
-Callback code is emitted only for keywords that actually occur in the schema, and recursion is capped
-at `OPENAPI_MAX_VALIDATION_DEPTH = 256`. A class whose schema the PHP types already describe
+Callback code is emitted only for keywords that actually occur in the schema, recursion is capped
+at `OPENAPI_MAX_VALIDATION_DEPTH = 256` — an object nested that deep is refused with one violation — and
+the callbacks of one validation add `OPENAPI_MAX_VALIDATION_ERRORS = 100` violations at most. A class whose schema the PHP types already describe
 completely — what is left is only `nullable` or an untyped `items` — gets no callback at all.
 
 ## Serialization groups (`readOnly` / `writeOnly`)
@@ -439,6 +440,20 @@ member of a union that is one) has the method; a nested class, a response, a for
 class carry `OPENAPI_WIRE_SCHEMA` alone or nothing, and a list body or a union body is not covered —
 the listener skips a parameter whose type has no `validateOpenApiBody()`. What the recipe cannot change is how the serializer then
 BUILDS an accepted body: `42.0` for an integer is still refused there, as the row above says.
+
+The serializer's own denormalization messages, collected with `collect_denormalization_errors`, can name
+the PHP classes behind a field — `The data must belong to a backed enumeration of type App\Dto\Kind` —
+which are the server's vocabulary, not the client's. A body the listener refused never reaches them, and
+its failures are the validator's words, which name the field and the allowed values only.
+
+**Wire the listener where a body can be large.** Without it, `#[MapRequestPayload]` hands the body to the
+serializer first, and with `collect_denormalization_errors` (which it sets) the serializer keeps one exception,
+with its trace, per member it could not build: 4,000 `{}` items missing a constructor argument took 346 MB, and
+20,000 exhausted 1 GB, before a constraint ran. That is the serializer's own cost, not the generated code's; the
+listener refuses the same body from its text in a few milliseconds, with a hundred failures at most. Give a
+list of objects a `maxItems` in the document too: the listener then refuses a longer list by its count, and
+without the listener `#[Assert\Count]` runs only after the serializer has built every item — the cap of a hundred
+failures reaches neither the serializer's own errors nor the constraints Symfony runs on each item it built.
 
 The listener judges the body as text and needs nothing of the serializer; the constraints that run after it
 judge the DTO the serializer built, and need its [wiring](#serializer-wiring-the-generated-dtos-rely-on) —

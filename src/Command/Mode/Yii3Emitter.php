@@ -185,6 +185,13 @@ final class Yii3Emitter implements ModeEmitter
     private const string YII3_OBJECT_ITEM_METHOD = 'validateOpenApiObjectItem';
 
     /**
+     * The public static check the `Each` of a list of generated classes runs on every built item: the
+     * item's own validation, as `Nested` runs it, while the validation's failures are below the cap — see
+     * `yii3NestedItemMethodBody()`.
+     */
+    private const string YII3_NESTED_ITEM_METHOD = 'validateOpenApiNestedItem';
+
+    /**
      * The public static check the raw `Integer` of an integer property runs next: that the digits fit
      * an int — see `yii3IntegerRangeMethodBody()`.
      */
@@ -696,6 +703,51 @@ final class Yii3Emitter implements ModeEmitter
                     }
 
                     return \$result;
+                }
+            PHP;
+    }
+
+    /**
+     * The item check of a list of generated classes: `Nested` validates the built item — its attributes, its
+     * interpreter — while the failures the validation reported are fewer than a hundred, the cap the
+     * interpreter keeps (`OPENAPI_MAX_VALIDATION_ERRORS`, counted in the context's `openApiValidationTally`).
+     * The interpreter counted only its own: 20,000 items each refused by their own `Length` reported 20,000
+     * failures in a megabyte, in 1.8 s (5.3.14). The item's failures the interpreter did not count are
+     * counted here, and those past the cap dropped.
+     */
+    private function yii3NestedItemMethodBody(): string
+    {
+        $method = self::YII3_NESTED_ITEM_METHOD;
+        $result = $this->yii3Lib('Result');
+        $nested = $this->yii3Lib('Nested', $this->yii3RuleClass('Nested'));
+        $nestedHandler = $this->yii3Lib('NestedHandler', $this->yii3RuleClass('NestedHandler'));
+
+        return <<<PHP
+                /**
+                 * An item of a list of generated classes, validated as `Nested` validates it, until the validation
+                 * has reported a hundred failures: the input is refused already, and the rest add nothing.
+                 */
+                public static function {$method}(mixed \$value, {$this->yii3Lib('Callback')} \$rule, {$this->yii3Lib('ValidationContext')} \$context): {$result}
+                {
+                    \$cap = 100;
+                    \$tally = \$context->getParameter('openApiValidationTally');
+                    if (!\$tally instanceof \\ArrayObject) {
+                        \$tally = new \\ArrayObject();
+                        \$context->setParameter('openApiValidationTally', \$tally);
+                    }
+                    \$before = count(\$tally);
+                    if (\$before >= \$cap) {
+                        return new {$result}();
+                    }
+                    \$handler = new {$nestedHandler}();
+                    \$itemResult = \$handler->validate(\$value, new {$nested}(), \$context);
+                    \$failures = count(\$itemResult->getErrors());
+                    // The item's interpreter counted its own failures already; its rules did not.
+                    for (\$uncounted = \$failures - (count(\$tally) - \$before); \$uncounted > 0; \$uncounted--) {
+                        \$tally->append(true);
+                    }
+
+                    return self::openApiFirstFailures(\$itemResult, \$cap - \$before);
                 }
             PHP;
     }
@@ -2963,8 +3015,6 @@ final class Yii3Emitter implements ModeEmitter
 
         $itemType = $this->yii3ArrayItemType($property);
         if ($itemType !== null && $this->isGeneratedDtoType($itemType) && !$this->yii3IsUnionInterface($itemType)) {
-            $this->yii3Rule('Nested', [], $ruleImports);
-
             // `#[Collection]` is a HYDRATOR attribute, not a rule, and without it the elements arrive
             // as plain arrays and the constructor is never satisfied: "cannot be instantiated because
             // it has 2 required parameters in constructor, but passed only 1". The docblock item type
@@ -2973,11 +3023,25 @@ final class Yii3Emitter implements ModeEmitter
 
             return [
                 '#[' . $this->yii3Lib('Collection') . '(' . PhpEmission::shortClassName($itemType) . '::class)]',
-                $this->yii3Rule('Each', ['new Nested()'], $ruleImports),
+                $this->yii3Rule('Each', [$this->yii3NestedItemRule($ruleImports)], $ruleImports),
             ];
         }
 
         return [];
+    }
+
+    /**
+     * The rule the `Each` of a list of generated classes runs on an item: `Nested`, through the check that
+     * stops it once the validation reported its hundred failures ({@see yii3NestedItemMethodBody()}).
+     *
+     * @param array<int, string> $ruleImports
+     */
+    private function yii3NestedItemRule(array &$ruleImports): string
+    {
+        $fqcn = $this->yii3RuleClass('Callback');
+        $ruleImports[] = $fqcn;
+
+        return sprintf("new %s(callback: [self::class, '%s'])", $this->yii3Lib('Callback', $fqcn), self::YII3_NESTED_ITEM_METHOD);
     }
 
     /**
@@ -3242,22 +3306,51 @@ final class Yii3Emitter implements ModeEmitter
         $reporter = <<<'PHP'
     /**
      * Entered once per object by the class-level #[Callback]: `$value` IS this DTO.
+     *
+     * The validation's own context carries two things from object to object. How many generated objects
+     * this one is nested in: set here, read by each object validated below, and taken back by the
+     * context when this object is done — an object nested `OPENAPI_MAX_VALIDATION_DEPTH` deep is not
+     * walked, the first one there says so, once, and those nested in it say nothing more. And how many
+     * failures the objects of this validation have reported between them: past
+     * `OPENAPI_MAX_VALIDATION_ERRORS` the input is refused already, and no object adds to the list.
+     * The object a validation was started with (the context's data set is the object itself, not a
+     * wrapper around a nested one) begins both anew, whatever a context used before still holds.
      */
     private function validateOpenApiConstraints(mixed $value, \Yiisoft\Validator\Rule\Callback $rule, \Yiisoft\Validator\ValidationContext $context): \Yiisoft\Validator\Result
     {
-        return $this->openApiValidationResult(self::OPENAPI_VALIDATION_CONSTRAINTS);
+        $startsHere = $context->getDataSet() === $this;
+        $nesting = $startsHere ? 0 : $context->getParameter('openApiValidationNesting');
+        $nesting = is_int($nesting) ? $nesting : 0;
+        $context->setParameter('openApiValidationNesting', $nesting + 1);
+        $tally = $startsHere ? null : $context->getParameter('openApiValidationTally');
+        if (!$tally instanceof \ArrayObject) {
+            $tally = new \ArrayObject();
+            $context->setParameter('openApiValidationTally', $tally);
+        }
+        $remaining = self::OPENAPI_MAX_VALIDATION_ERRORS - count($tally);
+        if ($remaining <= 0 || $nesting > self::OPENAPI_MAX_VALIDATION_DEPTH) {
+            return new \Yiisoft\Validator\Result();
+        }
+        $errors = $nesting === self::OPENAPI_MAX_VALIDATION_DEPTH
+            ? ['payload exceeds maximum validation depth.']
+            : array_slice($this->validateOpenApiNode($this->toOpenApiValidationPayload(), self::OPENAPI_VALIDATION_CONSTRAINTS, 'payload', 0), 0, $remaining);
+        foreach ($errors as $error) {
+            $tally->append(true);
+        }
+
+        return $this->openApiValidationResult($errors);
     }
 
     /**
-     * Judges this DTO's payload view against `$schema`; the paths are set by the interpreter rather
-     * than by a property label.
+     * The interpreter's messages as a result; the paths are set by the interpreter rather than by a
+     * property label.
      *
-     * @param array<string, mixed> $schema
+     * @param array<int, string> $errors
      */
-    private function openApiValidationResult(array $schema): \Yiisoft\Validator\Result
+    private function openApiValidationResult(array $errors): \Yiisoft\Validator\Result
     {
         $result = new \Yiisoft\Validator\Result();
-        foreach ($this->validateOpenApiNode($this->toOpenApiValidationPayload(), $schema, 'payload', 0) as $error) {
+        foreach ($errors as $error) {
             $path = self::openApiViolationPath($error);
             // `ids[0].name` is the keys `ids`, 0, `name` — the value path `Each` writes for an item.
             // The sentence is final text: it quotes the schema (`must equal {"a":1}`, a `^a{2}$`) and
@@ -3413,6 +3506,7 @@ PHP;
                 . "\n\n" . implode(separator: "\n\n", array: [
                     $this->yii3ListShapeMethodBody(),
                     $this->yii3ObjectItemMethodBody(),
+                    $this->yii3NestedItemMethodBody(),
                     $this->yii3JsonNumberMethodBody(),
                     $this->yii3IntegerRangeMethodBody(),
                     $this->yii3ParameterListMethodBody(),

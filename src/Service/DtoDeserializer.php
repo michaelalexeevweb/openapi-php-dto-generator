@@ -145,6 +145,13 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private const int MAX_UNION_BRANCH_DEPTH = 16;
 
     /**
+     * How many failures one refusal lists — the validator's own limit (`DtoValidator::MAX_REPORTED_ERRORS`),
+     * kept here for what this class collects itself: a list stops casting its members once it holds this
+     * many failures, and a refusal is cut to it. The request is refused either way (5.3.14).
+     */
+    private const int MAX_REPORTED_ERRORS = 100;
+
+    /**
      * The type names of a docblock that are no class: a union of item types naming one of them is not a
      * union of classes ({@see itemTypeFromDocComment()}).
      */
@@ -404,19 +411,28 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $bodyData = self::$dtoMetaCache[$dtoClass]['readsBody'] ? $this->getBodyData($request) : [];
             // Only a JSON body: a form or multipart body arrives as strings the building walk reads by
             // each field's encoding, which the wire schema does not describe.
-            $this->judgedByWireSchema = $this->isJsonMediaType((string)$request->headers->get('Content-Type', ''))
-                && $this->judgeByWireSchema(dtoClass: $dtoClass, bodyData: $bodyData, otherSources: [...$request->query->all(), ...$request->request->all()]);
+            // A concrete base is judged as the subtype its tag names, and built as it: none of the
+            // subtype's fields the judge accepted is dropped — and it is the subtype's properties another
+            // source may fill.
+            $builtClass = $this->subtypeTheTagNames(
+                dtoClass: $dtoClass,
+                bodyData: $bodyData,
+                otherSources: $this->valuesBesideTheBody(request: $request, dtoClass: $dtoClass),
+            );
+            $otherSources = $this->valuesBesideTheBody(request: $request, dtoClass: $builtClass);
+            $judgesTheJsonBody = $this->isJsonMediaType((string)$request->headers->get('Content-Type', ''));
+            $this->judgedByWireSchema = $judgesTheJsonBody
+                && $this->judgeByWireSchema(dtoClass: $dtoClass, bodyData: $bodyData, otherSources: $otherSources);
             /** @var T $dto */
             $dto = $this->deserializeInternal(
-                // A concrete base is judged as the subtype its tag names, and built as it: none of the
-                // subtype's fields the judge accepted is dropped.
-                dtoClass: $this->subtypeTheTagNames(dtoClass: $dtoClass, bodyData: $bodyData),
+                dtoClass: $builtClass,
                 bodyData: $bodyData,
                 queryData: $request->query->all(),
                 rawQueryProvider: $rawQueryProvider,
                 formData: $request->request->all(),
                 request: $request,
                 bodySource: 'json',
+                bodyIsJson: $judgesTheJsonBody,
             );
         } finally {
             $this->jsonShapesKnown = $outerShapesKnown;
@@ -432,18 +448,33 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * the class a property typed with the base is built as too. A tag that names no subclass leaves the
      * class as it is.
      *
+     * The tag is read where the tag property itself is filled from — a request attribute first, then the
+     * body, then the query, the form or an upload ({@see valuesBesideTheBody()}) — so the subclass it picks
+     * is the one whose tag the built object holds. Read off the body alone, the route `/vehicles/{kind}` with
+     * `kind=car` beside the body `{"kind": "bike"}` built a `Bike` holding `car`, its `Car` fields dropped
+     * unjudged; it builds the `Car` the attribute names, judged as one, and the body is still judged whole as
+     * the `Bike` it names.
+     *
      * @param class-string $dtoClass
      * @param array<string, mixed> $bodyData
+     * @param array{attributes: array<array-key, mixed>, fallbacks: array<array-key, mixed>} $otherSources
      * @return class-string
      */
-    private function subtypeTheTagNames(string $dtoClass, array $bodyData): string
+    private function subtypeTheTagNames(string $dtoClass, array $bodyData, array $otherSources): string
     {
         if (!is_callable([$dtoClass, 'getDiscriminatorPropertyName']) || !is_callable([$dtoClass, 'getDiscriminatorMapping'])) {
             return $dtoClass;
         }
         $tag = $dtoClass::getDiscriminatorPropertyName();
         $mapping = $dtoClass::getDiscriminatorMapping();
-        $value = is_string($tag) ? ($bodyData[$tag] ?? null) : null;
+        $value = null;
+        if (is_string($tag)) {
+            $value = match (true) {
+                array_key_exists($tag, $otherSources['attributes']) => $otherSources['attributes'][$tag],
+                array_key_exists($tag, $bodyData) => $bodyData[$tag],
+                default => $otherSources['fallbacks'][$tag] ?? null,
+            };
+        }
         $subtype = is_array($mapping) && (is_string($value) || is_int($value)) ? ($mapping[(string)$value] ?? null) : null;
 
         if (!is_string($subtype) || !class_exists($subtype) || !is_subclass_of($subtype, $dtoClass)) {
@@ -478,16 +509,51 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
-     * Judges the body by the class's wire schema (`getOpenApiSchema()`) before anything is built, and
-     * refuses it there. True when the class has one and the body passed: the building that follows only
-     * holds the value. False for a class without one, which is judged as it is built, as before.
+     * What the request carries for the class's properties outside its body, by the property's wire name: a
+     * request attribute (a path placeholder, a route parameter) under `attributes` — it outranks the body —
+     * and a query value, a form field or an uploaded file under `fallbacks`, read where the body leaves the
+     * property out. A class whose body is JSON only reads none of the latter three.
      *
-     * A property the JSON body leaves out may still be read from the query string or the form fields — the
-     * source precedence a class without `getRequestBodyMediaTypes()` keeps — and the wire schema describes
-     * the JSON body alone: such a request is judged as it is built, as before.
+     * @param class-string $dtoClass
+     * @return array{attributes: array<array-key, mixed>, fallbacks: array<array-key, mixed>}
+     */
+    private function valuesBesideTheBody(Request $request, string $dtoClass): array
+    {
+        $classMeta = self::$dtoMetaCache[$dtoClass] ??= $this->buildDtoMeta(
+            reflection: self::$reflectionCache[$dtoClass] ??= new ReflectionClass($dtoClass),
+            dtoClass: $dtoClass,
+        );
+        $names = $classMeta['requestFieldNames'];
+
+        return [
+            'attributes' => array_intersect_key($request->attributes->all(), $names),
+            'fallbacks' => $classMeta['jsonOnlyBody']
+                ? []
+                : array_intersect_key($request->query->all() + $request->request->all() + $request->files->all(), $names),
+        ];
+    }
+
+    /**
+     * Judges the body by the class's wire schema (`getOpenApiSchema()`) before anything is built, and
+     * refuses it there. True when the class has one, the body passed and every property is read from it: the
+     * building that follows only holds the value. False for a class without one, which is judged as it is
+     * built, as before.
+     *
+     * A property may be read from another source — a request attribute first, the query string, an upload
+     * or a form field where the JSON body leaves it out — and the wire schema describes the JSON body alone.
+     * Whatever a property is filled from is judged by the same schema, so such a request is judged again
+     * as it is built, over the values each source gave ({@see refuseUnlessWireSchemaAccepts()}): alone,
+     * where a source supplies a property the body lacks — the body by itself may then miss a `required`
+     * name — and after the body's own verdict, where an attribute stands in for a key the body carries.
+     * There the body's own values are still read as JSON, the others as text ({@see judgeRequestByWireSchema()}).
+     * 5.3.12 and before did so only for a class without `getRequestBodyMediaTypes()` and only for the
+     * query and the form: a class declaring JSON beside a form media type built a query or form value
+     * unjudged, and every class a request attribute.
      *
      * @param array<string, mixed> $bodyData
-     * @param array<array-key, mixed> $otherSources the query and form values of the request
+     * @param array{attributes?: array<array-key, mixed>, fallbacks?: array<array-key, mixed>} $otherSources
+     *        the values the request carries for the class's properties outside the body —
+     *        {@see valuesBesideTheBody()}
      */
     private function judgeByWireSchema(string $dtoClass, array $bodyData, array $otherSources = []): bool
     {
@@ -496,12 +562,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
         /** @var array<string, mixed>|bool $wire */
         $wire = $dtoClass::getOpenApiSchema();
-        if ($otherSources !== [] && is_array($wire) && is_array($wire['properties'] ?? null) && !is_callable([$dtoClass, 'getRequestBodyMediaTypes'])) {
-            foreach (array_keys($wire['properties']) as $name) {
-                if (!array_key_exists($name, $bodyData) && array_key_exists($name, $otherSources)) {
-                    return false;
-                }
-            }
+        $attributes = $otherSources['attributes'] ?? [];
+        // A property another source fills where the body leaves it out: the body alone may miss a `required`
+        // name, an `anyOf` of them, `minProperties`, a discriminator's tag — it is judged with every source.
+        if (array_diff_key($attributes + ($otherSources['fallbacks'] ?? []), $bodyData) !== []) {
+            return false;
         }
         // The body as the object it was sent as: keyed by names, an empty one `{}`.
         $body = (object)$bodyData;
@@ -529,7 +594,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
             ));
         }
 
-        return true;
+        // An attribute stands in for a key of the body just accepted: the values are judged once more, as built.
+        return $attributes === [];
     }
 
     /**
@@ -593,18 +659,22 @@ final class DtoDeserializer implements DtoDeserializerInterface
      */
     private static function refusal(array $refusals): ValidationFailedException
     {
+        // Keyed by the sentence: searched as a list, every refusal was compared with all before it.
         $lines = [];
         $violations = [];
         foreach ($refusals as $refusal) {
             $line = DtoServiceSupport::finalizeMessage($refusal['message'], 'param "');
-            if ($line === '' || in_array($line, $lines, true)) {
+            if ($line === '' || array_key_exists($line, $lines)) {
                 continue;
             }
-            $lines[] = $line;
+            $lines[$line] = true;
             $violations[] = $refusal['violation'];
+            if (count($violations) >= self::MAX_REPORTED_ERRORS) {
+                break;
+            }
         }
 
-        return new ValidationFailedException(message: implode("\n", $lines), violations: $violations);
+        return new ValidationFailedException(message: implode("\n", array_map(strval(...), array_keys($lines))), violations: $violations);
     }
 
     /**
@@ -872,8 +942,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
                         $errors[] = sprintf('element %d: %s', $index, $message);
                     }
                     // The stop {@see castArrayItems()} makes, for the same reason: the body is refused
-                    // either way, and each further element would burn the backtrack limit again.
-                    if ($this->engineGaveUpCount > $gaveUpBefore) {
+                    // either way, and each further element would burn the backtrack limit again — or
+                    // add a failure to a report that is full.
+                    if ($this->engineGaveUpCount > $gaveUpBefore || count($errors) >= self::MAX_REPORTED_ERRORS) {
                         break;
                     }
                 }
@@ -1715,6 +1786,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * @param class-string $dtoClass
      * @param string $bodySource what a `$bodyData` value is cast as: `json` for a body, `form` for
      *        the fields of a nested object that came from a string source — see `deserializeFromArray()`
+     * @param bool $bodyIsJson whether `$bodyData` is a request's JSON body — see `judgeRequestByWireSchema()`
      */
     private function deserializeInternal(
         string $dtoClass,
@@ -1724,6 +1796,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         array $formData,
         ?Request $request,
         string $bodySource,
+        bool $bodyIsJson = false,
     ): object {
         // Use cached ReflectionClass – avoids repeated object instantiation.
         $reflection = self::$reflectionCache[$dtoClass] ??= new ReflectionClass($dtoClass);
@@ -1785,7 +1858,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
         // closed-object check and seeded with whatever it found: an undeclared key is a property of
         // the PAYLOAD, not of any one value, so neither route should have to rediscover it.
         // The generated hydrator casts as JSON, so it is for a JSON body only.
-        if ($plainBodyOnly && $bodySource === 'json' && $queryData === [] && $formData === []) {
+        // A request its wire schema has not judged yet is judged below, over the decoded values: the hydrator
+        // builds without asking, and an empty optional query value (`?qty=`), dropped above, left the query
+        // empty for a body nothing had judged.
+        $verdictStillDue = $request !== null && !$this->judgedByWireSchema && is_callable([$dtoClass, 'getOpenApiSchema']);
+        if ($plainBodyOnly && $bodySource === 'json' && $queryData === [] && $formData === [] && !$verdictStillDue) {
             $fast = $this->resolveFastHydrator($reflection, $classMeta, $request, $bodyData);
             if ($fast !== null) {
                 try {
@@ -1856,6 +1933,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 queryData: $queryData,
                 formData: $formData,
                 request: $request,
+                bodyIsJson: $bodyIsJson,
             );
             // Building only holds the values now, as for a body the wire schema accepted.
             $this->judgedByWireSchema = true;
@@ -1965,7 +2043,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         if ($errors !== []) {
             throw $this->withUnreadableBodyHint(
-                exception: new RuntimeException(implode("\n", array_unique(array_filter(DtoServiceSupport::finalizeMessages($errors, 'param "'))))),
+                exception: new RuntimeException(implode("\n", array_slice(
+                    array: array_unique(array_filter(DtoServiceSupport::finalizeMessages($errors, 'param "'))),
+                    offset: 0,
+                    length: self::MAX_REPORTED_ERRORS,
+                ))),
                 request: $request,
                 bodyData: $bodyData,
                 queryData: $queryData,
@@ -2001,6 +2083,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * @param array<string, mixed> $bodyData
      * @param array<string, mixed> $queryData
      * @param array<string, mixed> $formData
+     * @param bool $bodyIsJson whether `$bodyData` is a request's JSON body
      */
     private function refuseUnlessWireSchemaAccepts(
         string $dtoClass,
@@ -2012,6 +2095,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         array $queryData,
         array $formData,
         ?Request $request,
+        bool $bodyIsJson,
     ): void {
         $wireErrors = $this->judgeRequestByWireSchema(
             dtoClass: $dtoClass,
@@ -2021,6 +2105,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
             // The body's own keys, those the class declares none for among them: `additionalProperties`,
             // `maxProperties` and the like judge them too. A query key is no part of the body.
             bodyFields: $bodyData !== [] ? $bodyData : $formData,
+            bodyIsJson: $bodyIsJson,
         );
         if ($wireErrors !== [] || $errors !== []) {
             // Refused before anything is built — by the schema, or by a value its style could not
@@ -2164,10 +2249,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
      * @param list<array{rawValue: mixed, rawWasProvided: bool, rawSource: string, castSource: string}|null> $decodedParams
      * @param array<array-key, mixed> $bodyFields the body as sent (JSON or form fields): a key no parameter reads is
      *                                            judged as the body carried it, for a body-only class
+     * @param bool $bodyIsJson whether the body is JSON: what is said below a value it holds — or any value
+     *        decoded as JSON — is the verdict of the JSON reading, the one a body without another source gets
+     *        ({@see judgeByWireSchema()}). Read as text, the JSON string `"12345"` was the integer to `type:
+     *        [string, integer], maxLength: 3`, and `"999"` the number 999 to `maximum: 5`.
      * @return list<array{message: string, violation: Violation}> the refusals, in the validator's words; none
      *         when the request passed
      */
-    private function judgeRequestByWireSchema(string $dtoClass, array $params, array $decodedParams, bool $keyedByPhpName, array $bodyFields = []): array
+    private function judgeRequestByWireSchema(string $dtoClass, array $params, array $decodedParams, bool $keyedByPhpName, array $bodyFields = [], bool $bodyIsJson = false): array
     {
         /** @var array<string, mixed>|bool $wire */
         $wire = $keyedByPhpName ? $dtoClass::getOpenApiRequestSchema() : $dtoClass::getOpenApiSchema();
@@ -2178,6 +2267,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $values = new stdClass();
         $wireNames = [];
         $undecoded = [];
+        // The wire names whose values are JSON, judged as such, and the keys of those read as text.
+        $jsonKeys = [];
+        $textKeys = [];
         foreach ($params as $index => $paramMeta) {
             $name = (string)$paramMeta['requestFieldName'];
             $decoded = $decodedParams[$index] ?? null;
@@ -2189,6 +2281,11 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $wireNames[$key] = $name;
             if ($decoded['rawWasProvided'] && $paramMeta['readOnly'] !== true) {
                 $values->{$key} = self::asJsonShape($decoded['rawValue']);
+                if ($bodyIsJson && $decoded['castSource'] === 'json') {
+                    $jsonKeys[$name] = true;
+                } else {
+                    $textKeys[] = $key;
+                }
             }
         }
         if (!$keyedByPhpName) {
@@ -2196,6 +2293,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 $field = (string)$field;
                 if (!array_key_exists($field, $wireNames)) {
                     $values->{$field} = self::asJsonShape($value);
+                    if ($bodyIsJson) {
+                        $jsonKeys[$field] = true;
+                    }
                 }
             }
         }
@@ -2205,22 +2305,21 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return [['message' => (string)$violation, 'violation' => $violation]];
         }
 
-        $this->requestValidator ??= $this->constraintValidator->readingScalarsFromStrings();
-        $verdict = $this->requestValidator->validateReportingViolations(subject: 'body', value: $values, constraints: $wire);
-        if ($verdict['engineGaveUp']) {
-            $this->engineGaveUpCount++;
+        $rename = fn(string $subject): string => $keyedByPhpName
+            ? (string)preg_replace_callback(
+                pattern: '/^body\.([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)/',
+                callback: static fn(array $match): string => 'param ' . DtoServiceSupport::quotedName($wireNames[$match[1]] ?? $match[1]),
+                subject: $subject,
+            )
+            : $this->namedAsAField(error: $subject);
+        $mixedReading = $jsonKeys === [] ? null : $this->mixedReading(textKeys: $textKeys);
+        if ($mixedReading !== null) {
+            // One reading, each value as it was sent: a refusal of the body as a whole — a root `anyOf`, `oneOf`,
+            // `not`, `if`/`then`/`else` over a JSON value and a text one — belongs to neither source alone.
+            $refusals = $this->refusalsOf(validator: $mixedReading, values: $values, wire: $wire, rename: $rename);
+        } else {
+            $refusals = $this->refusalsReadTwice(values: $values, wire: $wire, rename: $rename, jsonKeys: $jsonKeys);
         }
-        $refusals = self::renamedRefusals(
-            messages: $verdict['errors'],
-            violations: $verdict['violations'],
-            rename: fn(string $subject): string => $keyedByPhpName
-                ? (string)preg_replace_callback(
-                    pattern: '/^body\.([A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)/',
-                    callback: static fn(array $match): string => 'param ' . DtoServiceSupport::quotedName($wireNames[$match[1]] ?? $match[1]),
-                    subject: $subject,
-                )
-                : $this->namedAsAField(error: $subject),
-        );
 
         return array_values(array_filter(
             array: $refusals,
@@ -2234,6 +2333,100 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 return true;
             },
         ));
+    }
+
+    /**
+     * The validator's wire reading with the values below `$textKeys` alone read as text — what the default
+     * validator offers beyond {@see DtoValidatorInterface} (`readingScalarsFromStringsBelow()`). Null for a
+     * validator of the caller's own that does not: its request is read twice, by property
+     * ({@see refusalsReadTwice()}).
+     *
+     * @param list<string> $textKeys
+     */
+    private function mixedReading(array $textKeys): ?DtoValidatorInterface
+    {
+        $this->wireValidator ??= $this->constraintValidator->judgingTheWire();
+        if (!method_exists($this->wireValidator, 'readingScalarsFromStringsBelow')) {
+            return null;
+        }
+        $reading = $this->wireValidator->readingScalarsFromStringsBelow('body', $textKeys);
+
+        return $reading instanceof DtoValidatorInterface ? $reading : null;
+    }
+
+    /**
+     * The refusals of a request whose values are read as text — every one, or, by a validator of the caller's
+     * own that cannot read some values as text and others as JSON in one pass, all but the JSON body's: a
+     * refusal said below one of `$jsonKeys` is then taken from a second, JSON reading.
+     *
+     * @param array<string, mixed> $wire
+     * @param Closure(string): string $rename
+     * @param array<array-key, mixed> $jsonKeys keyed by wire name
+     * @return list<array{message: string, violation: Violation}>
+     */
+    private function refusalsReadTwice(stdClass $values, array $wire, Closure $rename, array $jsonKeys): array
+    {
+        $this->requestValidator ??= $this->constraintValidator->readingScalarsFromStrings();
+        // Every source as text first: a JSON key's verdict is then taken from the JSON reading below.
+        $refusals = self::refusalsBelow(
+            refusals: $this->refusalsOf(validator: $this->requestValidator, values: $values, wire: $wire, rename: $rename),
+            names: $jsonKeys,
+            below: false,
+        );
+        if ($jsonKeys !== []) {
+            $this->wireValidator ??= $this->constraintValidator->judgingTheWire();
+            $refusals = [
+                ...self::refusalsBelow(
+                    refusals: $this->refusalsOf(validator: $this->wireValidator, values: $values, wire: $wire, rename: $rename),
+                    names: $jsonKeys,
+                    below: true,
+                ),
+                ...$refusals,
+            ];
+        }
+
+        return $refusals;
+    }
+
+    /**
+     * The refusals one reading of `$values` gets from `$wire`, their subjects renamed by `$rename`.
+     *
+     * @param array<string, mixed> $wire
+     * @param Closure(string): string $rename
+     * @return list<array{message: string, violation: Violation}>
+     */
+    private function refusalsOf(DtoValidatorInterface $validator, stdClass $values, array $wire, Closure $rename): array
+    {
+        $verdict = $validator->validateReportingViolations(subject: 'body', value: $values, constraints: $wire);
+        if ($verdict['engineGaveUp']) {
+            $this->engineGaveUpCount++;
+        }
+
+        return self::renamedRefusals(messages: $verdict['errors'], violations: $verdict['violations'], rename: $rename);
+    }
+
+    /**
+     * The refusals said below one of `$names` (`param "name"…`) when `$below`, the others when not.
+     *
+     * @param list<array{message: string, violation: Violation}> $refusals
+     * @param array<array-key, mixed> $names keyed by wire name
+     * @return list<array{message: string, violation: Violation}>
+     */
+    private static function refusalsBelow(array $refusals, array $names, bool $below): array
+    {
+        if ($names === []) {
+            return $below ? [] : $refusals;
+        }
+        $kept = [];
+        foreach ($refusals as $refusal) {
+            $subject = $refusal['violation']->subject;
+            $member = str_starts_with($subject, 'param ') ? DtoServiceSupport::firstMemberOf(substr($subject, strlen('param '))) : null;
+            if (($member !== null && array_key_exists($member['name'], $names)) === $below) {
+                $kept[] = $refusal;
+            }
+        }
+
+        return $kept;
     }
 
     /**
@@ -4812,7 +5005,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 return;
             }
             throw new RuntimeException(DtoServiceSupport::finalizeMessage(
-                message: "param \"{$paramPath}\" expects {$typeName}, got null",
+                message: sprintf('param "%s" expects %s, got null', $paramPath, self::typeAsTheClientReadsIt($typeName)),
                 subject: 'param "',
             ));
         }
@@ -4820,8 +5013,25 @@ final class DtoDeserializer implements DtoDeserializerInterface
             return;
         }
         throw new RuntimeException(
-            message: "Cannot cast null to non-nullable type {$typeName}.",
+            message: sprintf('Cannot cast null to non-nullable type %s.', self::typeAsTheClientReadsIt($typeName)),
         );
+    }
+
+    /**
+     * A type as a refusal names it: a PHP type or a class PHP ships (`int`, `DateTimeImmutable`) by its name,
+     * a class of the application by what the client sends for it — `enum`, `object` — and never by its name,
+     * which is the server's vocabulary (5.3.7).
+     */
+    private static function typeAsTheClientReadsIt(string $typeName): string
+    {
+        if (enum_exists($typeName)) {
+            return 'enum';
+        }
+        if (!class_exists($typeName) && !interface_exists($typeName)) {
+            return $typeName;
+        }
+
+        return (new ReflectionClass($typeName))->isInternal() ? $typeName : 'object';
     }
 
     /**
@@ -5150,7 +5360,8 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
         throw new RuntimeException(
             message: $this->finalizeParamMessage(
-                message: "param \"{$paramPath}\": Cannot deserialize nested DTO {$typeName} from non-array value",
+                // No class name: it is the server's vocabulary (5.3.7).
+                message: "param \"{$paramPath}\": Cannot deserialize nested DTO from non-array value",
             ),
         );
     }
@@ -5200,8 +5411,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 // would burn the whole backtrack limit again — once per member, ~2 ms each, seconds for
                 // a list of a few thousand. A list nested in this member stopped the same way, and the
                 // count it raised is seen here as well, so the stop holds at any depth. An ordinary
-                // mismatch is a verdict, not this, and every member that has one is still reported.
-                if ($this->engineGaveUpCount > $gaveUpBefore) {
+                // mismatch is a verdict, not this, and every member that has one is still reported —
+                // up to as many as a refusal lists (`MAX_REPORTED_ERRORS`).
+                if ($this->engineGaveUpCount > $gaveUpBefore || count($errors) >= self::MAX_REPORTED_ERRORS) {
                     break;
                 }
             }
@@ -6179,7 +6391,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                 if ($source !== 'json' && is_scalar($value) && (string)$case->value === (string)$value) {
                     return $case;
                 }
-                $allowed[] = (string)$case->value;
+                $allowed[] = $case->value;
             } else {
                 // Pure UnitEnum: match by name only
                 if ($case->name === $value) {
@@ -6189,12 +6401,20 @@ final class DtoDeserializer implements DtoDeserializerInterface
             }
         }
 
+        // The validator's own sentence, its values as JSON spells them — and no enum class: the class is the
+        // server's vocabulary (5.3.7). 5.3.12 and before answered `expects enum App\Dto\Role, got "admin"`.
+        $allowedStr = implode(', ', array_map(
+            callback: static function (int|string $allowedValue): string {
+                $json = json_encode($allowedValue);
+
+                return $json === false ? (string)$allowedValue : $json;
+            },
+            array: $allowed,
+        ));
         if ($paramPath !== null) {
-            $allowedStr = implode(', ', $allowed);
-            $actualValue = $this->formatValueForError($value);
             throw new RuntimeException(
                 message: DtoServiceSupport::finalizeMessage(
-                    message: "param \"{$paramPath}\" expects enum {$enumClass}, got {$actualValue}. Allowed: {$allowedStr}",
+                    message: sprintf(ValidationError::NotInEnum->template(), "param \"{$paramPath}\"", $allowedStr),
                     subject: 'param "',
                 ),
             );
@@ -6202,7 +6422,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         $actualValue = $this->formatValueForError($value);
         throw new RuntimeException(
-            message: "Invalid enum value {$actualValue} for {$enumClass}.",
+            message: "Invalid enum value {$actualValue}: must be one of: {$allowedStr}.",
         );
     }
 

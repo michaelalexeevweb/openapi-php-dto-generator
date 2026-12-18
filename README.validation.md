@@ -70,10 +70,24 @@ A few behaviours worth knowing when validating against the schema:
   letters. The author almost certainly meant the PHP reading (`\h` = horizontal whitespace), so that is
   what is checked — and generation warns, because a JavaScript validator would refuse or read the same
   pattern differently. `\d`, `\w`, `\b` and `\v`, which BOTH define, are given their ECMA-262 meaning.
-- **A `pattern` with nested repetition (`(a+)+`) is warned about.** It runs on every request, and on
-  some input PCRE tries every split: PHP's `pcre.backtrack_limit` stops it and the value is refused, but
-  only after a few milliseconds — per list item where a framework checks every item. Generation tries
-  each pattern on short hostile strings and names the ones that blow up.
+- **A `pattern` with nested repetition (`(a+)+`) stops generation.** It runs on every request, and on some
+  input PCRE tries every split: `^([a-z]+ ?)+$` takes ~200,000 steps to refuse a 17-character value, and PHP's
+  `pcre.backtrack_limit` (1,000,000) lets each value spend that. Generation tries each pattern on short hostile
+  strings and refuses the ones that blow up, naming them. Rewrite such a pattern without nested repetition —
+  an atomic group `(?>…)` or a possessive quantifier `++` where the pieces cannot overlap — or generate with
+  `--allow-backtracking-patterns` to keep it with a warning. The check is at generation, not a step limit on
+  each request: no limit tells a long valid value of an ordinary pattern (40 KB of base64 under
+  `^(?:[A-Za-z0-9+/]{4})*…$` needs ~10,000 steps) from a short value built against a nested repetition. As
+  everywhere, a `maxLength` beside a `pattern` bounds what one value can cost.
+- **A refusal lists a hundred failures at most.** A list of a hundred thousand wrong members is refused
+  for the first hundred: a container stops walking its members once it holds that many failures, and in
+  symfony and yii3 the objects of one validation share the limit. Below it every failure is reported, in
+  the order it always was; a client that gets exactly a hundred may have more to fix. The limit is a
+  constant (`DtoValidator::MAX_REPORTED_ERRORS`, `OPENAPI_MAX_VALIDATION_ERRORS` in the generated traits),
+  not an option.
+- **Nesting is refused past a depth, with one failure.** A class that reaches itself (`child: $ref Node`)
+  is followed 128 objects deep in runtime and the Laravel modes and 256 in symfony and yii3; a body
+  nested further is refused once, where the limit is met, not once per level.
 - **`multipleOf` is decimal.** `0.3` is a multiple of `0.1` and `1e-12` is not: both numbers are read
   at their shortest decimal spelling and divided exactly. A float computed in PHP (`3 * 1e-8`, one ulp
   off) still passes when its ratio is a whole, non-zero number within `1e-9`.

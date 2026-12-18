@@ -1303,7 +1303,7 @@ final class PropertyDetails
     /**
      * The names the emitted class takes for itself beside the document's properties: `$this`, which
      * no parameter may be called; runtime's bag of undeclared keys, its notes of the body it was sent
-     * and its `<property>Provided` flags; Laravel's presence bookkeeping;
+     * and its `<property>Provided` flags; Laravel's presence bookkeeping; yii3's kept wire form;
      * Symfony's `<property>Provided` flag for each property. A document property spelled like one of them generated a class PHP refused
      * to compile — "Cannot redeclare", "Cannot use $this as parameter".
      *
@@ -1321,6 +1321,10 @@ final class PropertyDetails
         if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL) {
             $reserved['providedopenapikeys'] = true;
             $reserved['omitsunsetnulls'] = true;
+        }
+        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+            // The wire form kept for the length of one validation (the wire-format trait's own property).
+            $reserved['openapivalidationmemo'] = true;
         }
         foreach ($propertyNames as $propertyName) {
             foreach ($this->memberNamesOfProperty($propertyName) as $memberName) {

@@ -923,18 +923,23 @@ final class GenerateDtoCommandTest extends TestCase
      * The generator carries a PHP type as a short name, so `UploadedFile` — what `format: binary`
      * resolves to — and a component schema of that name become the same string, and the emitted file
      * either refuses to load (`use X;` beside `class X`) or types the property with the library's class
-     * and takes a TypeError for the payload. Neither is visible from the document, so the collision is
-     * reported instead of discovered at request time.
+     * and takes a TypeError for the payload. Neither is visible from the document, so the collision
+     * stops generation (5.3.14; a warning before, over files that never loaded) instead of being
+     * discovered at request time.
      *
      * Mode-specific on purpose: `UnsetValue` means nothing in Laravel mode, and laravel-data resolves
      * its OWN imports against the document (`libraryClassRef()`), so `Data` is safe there.
      */
     #[DataProvider('collidingSchemaNameProvider')]
-    public function testASchemaNamedLikeAClassTheEmittedCodeUsesIsReported(
+    public function testASchemaNamedLikeAClassTheEmittedCodeUsesIsRefused(
         string $schemaName,
         string $mode,
-        bool $expectedWarning,
+        bool $expectedRefusal,
     ): void {
+        if ($expectedRefusal) {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessageMatches('/Schema "' . $schemaName . '" is generated as class ' . $schemaName . ', .* in ' . $mode . ' mode\..*Nothing was generated\./');
+        }
         $this->generator->generateFromArray(
             openApi: [
                 'openapi' => '3.1.0',
@@ -962,15 +967,7 @@ final class GenerateDtoCommandTest extends TestCase
             callback: static fn(string $warning): bool => str_contains($warning, 'is generated as class'),
         ));
 
-        if (!$expectedWarning) {
-            $this->assertSame([], $collisions);
-
-            return;
-        }
-
-        $this->assertCount(1, $collisions);
-        $this->assertStringContainsString($schemaName, $collisions[0]);
-        $this->assertStringContainsString($mode . ' mode', $collisions[0]);
+        $this->assertSame([], $collisions);
     }
 
     /**

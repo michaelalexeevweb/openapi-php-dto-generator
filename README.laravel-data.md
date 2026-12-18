@@ -580,7 +580,9 @@ All measured and pinned; the full table with reasons is in
   body — a form post, a query string, `validateAndCreate($array)` — the lenient rules stay: those values
   arrive as strings. The rules stay `numeric` / `boolean` on Laravel 12.21 too, not `:strict`: which wire
   reaches a class is a question of the request, and a class another document `--ref`s, written by both
-  runs, may arrive as JSON in one document and as a form in the other;
+  runs, may arrive as JSON in one document and as a form in the other. Laravel decodes a JSON body to
+  its own depth limit (512) and reads a deeper one as empty — framework behaviour: such a body arrives
+  as `{}` and is judged as the empty object, a `required` property refused as missing;
 - refuses a `null` item in a nullable list of DTOs: `#[DataCollectionOf]` builds a class out of every
   element and has no null case. A list whose item is a reference or null — `{$ref: Tag, nullable: true}` in
   3.0, `anyOf: [{$ref: Tag}, {type: 'null'}]` in 3.1 — is held as the decoded arrays instead, checked by

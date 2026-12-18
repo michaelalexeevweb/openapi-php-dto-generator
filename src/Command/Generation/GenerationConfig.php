@@ -33,6 +33,10 @@ final readonly class GenerationConfig
      * @param Closure(string): bool $classExists whether a class or interface is loadable where the output runs
      * @param ValidationMessageTemplatesInterface|null $messageTemplates `--messages-class`: the words the framework
      *                                                                  modes' validation trait reports failures with
+     * @param GeneratorVersion|null $generatorVersion the version every generated file's header names; null with
+     *                                                `--no-generator-version`: no such line
+     * @param bool $allowBacktrackingPatterns `--allow-backtracking-patterns`: a `pattern` with nested repetition
+     *                                        is a warning, not an error
      */
     public function __construct(
         public string $mode,
@@ -48,6 +52,8 @@ final readonly class GenerationConfig
         public string $unsetValueImportFqcn,
         public Closure $classExists,
         public ?ValidationMessageTemplatesInterface $messageTemplates = null,
+        public ?GeneratorVersion $generatorVersion = null,
+        public bool $allowBacktrackingPatterns = false,
     ) {
     }
 }

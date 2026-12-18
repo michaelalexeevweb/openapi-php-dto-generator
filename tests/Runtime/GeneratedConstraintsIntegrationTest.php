@@ -1042,7 +1042,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             );
             self::fail('a body that was never decoded must not deserialize');
         } catch (RuntimeException $e) {
-            self::assertStringContainsString('Required parameter "name" not found', $e->getMessage());
+            self::assertStringContainsString('param "name" is required.', $e->getMessage());
             self::assertStringContainsString('The request body was not read', $e->getMessage());
             self::assertStringContainsString('text/plain', $e->getMessage());
         }
@@ -1053,7 +1053,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             $deserializer->deserialize(Request::create('/', 'POST'), $fqcn);
             self::fail('a missing required field must still be refused');
         } catch (RuntimeException $e) {
-            self::assertStringContainsString('Required parameter "name" not found', $e->getMessage());
+            self::assertStringContainsString('param "name" is required.', $e->getMessage());
             self::assertStringNotContainsString('The request body was not read', $e->getMessage());
         }
 
@@ -3906,7 +3906,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
             $this->fail('Expected an enum error for the unknown value.');
         } catch (RuntimeException $e) {
             $this->assertStringContainsString('Element 1', $e->getMessage());
-            $this->assertStringContainsString('Allowed: early, late', $e->getMessage());
+            $this->assertStringContainsString('must be one of: "early", "late".', $e->getMessage());
         }
     }
 
@@ -4239,7 +4239,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         $this->assertSame($enumClass::EARLY, $deserializer->deserializeValue('early', $enumClass));
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Allowed: early, late');
+        $this->expectExceptionMessage('must be one of: "early", "late".');
         $deserializer->deserializeValue('WRONG', $enumClass);
     }
 

@@ -88,6 +88,19 @@ final class SchemaInterpreterRenderer
     ];
 
     /**
+     * The emitted limit on the failures of one walk, the trait's `DtoValidator::MAX_REPORTED_ERRORS`: the
+     * validation trait and the wire validation trait each declare it (5.3.14).
+     */
+    private const string MAX_VALIDATION_ERRORS_CONSTANT = <<<'PHP'
+    /**
+     * How many failures one walk reports: a container stops walking its members once it holds this many,
+     * and the list is cut to it — the payload is refused either way, and a hundred thousand wrong members
+     * would each pay a message and a path. Below it nothing changes: every failure, in the order it had.
+     */
+    private const int OPENAPI_MAX_VALIDATION_ERRORS = 100;
+PHP;
+
+    /**
      * The numeric formats, checked by their own emitted bounds block rather than by a `match` arm in
      * `isValidOpenApiStringFormat()`.
      *
@@ -386,6 +399,7 @@ PHP;
             purpose: $purpose,
             body: '    use ' . $families['keywords'] . ";\n    use " . $families['formats'] . ";\n\n"
                 . "    private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;\n\n"
+                . self::MAX_VALIDATION_ERRORS_CONSTANT . "\n\n"
                 . ($reporter === '' ? '' : $reporter . "\n\n") . $branches['walk'] . "\n\n"
                 . (new MessageCatalog($this->config->messageTemplates))->traitSection() . "\n\n" . <<<'PHP'
     /**
@@ -548,6 +562,8 @@ PHP,
         }
         $entry = <<<'PHP'
     private const int OPENAPI_MAX_VALIDATION_DEPTH = 256;
+
+PHP . "\n" . self::MAX_VALIDATION_ERRORS_CONSTANT . "\n" . <<<'PHP'
 
     /** Whether the JSON objects of the body being judged are `\stdClass`. Set by `validate()`. */
     private static bool $openApiJsonShapesKnown = false;
@@ -1244,7 +1260,7 @@ PHP;
             }
             self::openApiListsAreArrays(true);
             try {
-                return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : $errors;
+                return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth) === [] ? [] : array_slice($errors, 0, self::OPENAPI_MAX_VALIDATION_ERRORS);
             } finally {
                 self::openApiListsAreArrays(false);
             }
@@ -1254,7 +1270,7 @@ PHP;
 PHP
             : <<<'PHP'
         try {
-            return $this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth);
+            return array_slice($this->validateOpenApiNodeUnchecked($value, $schema, $path, $depth), 0, self::OPENAPI_MAX_VALIDATION_ERRORS);
         } catch (\OverflowException $error) {
             return [$error->getMessage()];
         }
@@ -1649,7 +1665,7 @@ PHP
             . <<<'PHP'
 
                         } else {
-                            $branchErrors = [...$branchErrors, ...$errorsForBranch];
+                            array_push($branchErrors, ...$errorsForBranch);
                         }
                     }
 PHP;
@@ -1684,7 +1700,7 @@ PHP;
                     continue;
                 }
 
-                \$branchErrors = [...\$branchErrors, ...\$errorsForBranch];
+                array_push(\$branchErrors, ...\$errorsForBranch);
             }{$temporalMatchFold}{$nullableFold}
 
             if (\$matchingBranches > 1) {
@@ -1958,10 +1974,13 @@ PHP;
 {$trackDefined}                if (!array_key_exists(\$propertyName, \$structuredValue)) {
                     continue;
                 }
-{$skipNestedDtoProperty}                \$errors = [
-                    ...\$errors,
-                    ...\$this->validateOpenApiNode(\$structuredValue[\$propertyName], \$propertySchema, \$this->openApiChildPath(\$path, \$propertyName), \$depth + 1),
-                ];
+{$skipNestedDtoProperty}                \$memberErrors = \$this->validateOpenApiNode(\$structuredValue[\$propertyName], \$propertySchema, \$this->openApiChildPath(\$path, \$propertyName), \$depth + 1);
+                if (\$memberErrors !== []) {
+                    array_push(\$errors, ...\$memberErrors);
+                    if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                        return \$errors;
+                    }
+                }
             }
         }
 PHP;
@@ -2002,10 +2021,13 @@ PHP;
                     if (\$matched !== 1) {
                         continue;
                     }
-{$trackPatternMatched}                    \$errors = [
-                        ...\$errors,
-                        ...\$this->validateOpenApiNode(\$propertyValue, \$propertySchema, \$this->openApiChildPath(\$path, \$propertyName), \$depth + 1),
-                    ];
+{$trackPatternMatched}                    \$memberErrors = \$this->validateOpenApiNode(\$propertyValue, \$propertySchema, \$this->openApiChildPath(\$path, \$propertyName), \$depth + 1);
+                    if (\$memberErrors !== []) {
+                        array_push(\$errors, ...\$memberErrors);
+                        if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                            return \$errors;
+                        }
+                    }
                 }
             }
         }
@@ -2015,10 +2037,13 @@ PHP;
         if (is_array($schema['propertyNames'] ?? null) && is_array($structuredValue)) {
             foreach (array_keys($structuredValue) as $propertyName) {
                 $propertyName = (string)$propertyName;
-                $errors = [
-                    ...$errors,
-                    ...$this->validateOpenApiNode($propertyName, $schema['propertyNames'], sprintf('%s key "%s"', $path, $propertyName), $depth + 1),
-                ];
+                $memberErrors = $this->validateOpenApiNode($propertyName, $schema['propertyNames'], sprintf('%s key "%s"', $path, $propertyName), $depth + 1);
+                if ($memberErrors !== []) {
+                    array_push($errors, ...$memberErrors);
+                    if (count($errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                        return $errors;
+                    }
+                }
             }
         }
 PHP;
@@ -2046,7 +2071,7 @@ PHP;
                 if (!is_array($depSchema) || !array_key_exists($propertyName, $structuredValue)) {
                     continue;
                 }
-                $errors = [...$errors, ...$this->validateOpenApiNode($value, $depSchema, $path, $depth + 1)];
+                array_push($errors, ...$this->validateOpenApiNode($value, $depSchema, $path, $depth + 1));
             }
         }
 PHP;
@@ -2124,10 +2149,13 @@ PHP;
                 if (!is_array(\$itemSchema) || !array_key_exists(\$index, \$value)) {
                     continue;
                 }
-{$trackPrefixIndex}{$skipNestedDtoPrefixItem}                \$errors = [
-                    ...\$errors,
-                    ...\$this->validateOpenApiNode(\$value[\$index], \$itemSchema, \$path . '[' . \$index . ']', \$depth + 1),
-                ];
+{$trackPrefixIndex}{$skipNestedDtoPrefixItem}                \$memberErrors = \$this->validateOpenApiNode(\$value[\$index], \$itemSchema, \$path . '[' . \$index . ']', \$depth + 1);
+                if (\$memberErrors !== []) {
+                    array_push(\$errors, ...\$memberErrors);
+                    if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                        return \$errors;
+                    }
+                }
             }
         }
 PHP;
@@ -2149,16 +2177,22 @@ PHP;
         if (\$listValue && (\$schema['items'] ?? null) === false) {
             foreach (array_keys(\$value) as \$index) {
 {$skipPrefixItems}                \$errors[] = sprintf('%s[%s] is not allowed by the schema', \$path, \$index);
+                if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                    return \$errors;
+                }
             }
         }
 PHP;
         $sections[] = <<<PHP
         if (\$listValue && is_array(\$schema['items'] ?? null)) {
             foreach (\$value as \$index => \$itemValue) {
-{$skipPrefixItems}{$trackItemIndex}{$skipNestedDtoItem}                \$errors = [
-                    ...\$errors,
-                    ...\$this->validateOpenApiNode(\$itemValue, \$schema['items'], \$path . '[' . \$index . ']', \$depth + 1),
-                ];
+{$skipPrefixItems}{$trackItemIndex}{$skipNestedDtoItem}                \$memberErrors = \$this->validateOpenApiNode(\$itemValue, \$schema['items'], \$path . '[' . \$index . ']', \$depth + 1);
+                if (\$memberErrors !== []) {
+                    array_push(\$errors, ...\$memberErrors);
+                    if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                        return \$errors;
+                    }
+                }
             }
         }
 PHP;
@@ -2206,7 +2240,7 @@ PHP;
                     continue;
                 }
 
-                $errors = [...$errors, ...$this->validateOpenApiNode($value, $branch, $path, $depth + 1)];
+                array_push($errors, ...$this->validateOpenApiNode($value, $branch, $path, $depth + 1));
             }
         }
 PHP;
@@ -2258,7 +2292,7 @@ PHP;
                             $anyOfMatched = true;
                             break;
                         }
-                        $anyOfErrors = [...$anyOfErrors, ...$errorsForBranch];
+                        array_push($anyOfErrors, ...$errorsForBranch);
                     }
                     continue;
                 }
@@ -2294,7 +2328,7 @@ PHP;
                     break;
                 }
 
-                \$anyOfErrors = [...\$anyOfErrors, ...\$errorsForBranch];
+                array_push(\$anyOfErrors, ...\$errorsForBranch);
             }
 
             if (!\$anyOfMatched) {
@@ -2343,6 +2377,9 @@ PHP;
 
                 if ($unevaluatedItemsSchema === false) {
                     $errors[] = sprintf(ValidationError::UnevaluatedItem->template(), $path, $index);
+                    if (count($errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                        return $errors;
+                    }
 
                     continue;
                 }
@@ -2351,10 +2388,13 @@ PHP;
                     continue;
                 }
 
-%s                $errors = [
-                    ...$errors,
-                    ...$this->validateOpenApiNode($itemValue, $unevaluatedItemsSchema, $path . '[' . $index . ']', $depth + 1),
-                ];
+%s                $memberErrors = $this->validateOpenApiNode($itemValue, $unevaluatedItemsSchema, $path . '[' . $index . ']', $depth + 1);
+                if ($memberErrors !== []) {
+                    array_push($errors, ...$memberErrors);
+                    if (count($errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                        return $errors;
+                    }
+                }
             }
         }
 PHP,
@@ -2402,12 +2442,18 @@ PHP;
                     \$propertyName = (string)\$propertyName;
                     if (\$extraPropertySchema === false) {
                         \$errors[] = sprintf(ValidationError::AdditionalProperty->template(), \$path, \$propertyName);
+                        if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                            return \$errors;
+                        }
                         continue;
                     }
-{$skipNestedDtoExtra}                    \$errors = [
-                        ...\$errors,
-                        ...\$this->validateOpenApiNode(\$propertyValue, \$extraPropertySchema, \$this->openApiChildPath(\$path, \$propertyName), \$depth + 1),
-                    ];
+{$skipNestedDtoExtra}                    \$memberErrors = \$this->validateOpenApiNode(\$propertyValue, \$extraPropertySchema, \$this->openApiChildPath(\$path, \$propertyName), \$depth + 1);
+                    if (\$memberErrors !== []) {
+                        array_push(\$errors, ...\$memberErrors);
+                        if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                            return \$errors;
+                        }
+                    }
                     \$evaluatedProperties[\$propertyName] = true;
                 }
             }
@@ -2425,6 +2471,9 @@ PHP;
                     $propertyName = (string)$propertyName;
                     if ($extraPropertySchema !== false) {
                         $errors[] = sprintf(ValidationError::UnevaluatedProperty->template(), $path, $propertyName);
+                        if (count($errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                            return $errors;
+                        }
                     }
                 }
             } elseif (is_array($unevaluatedProperties)) {
@@ -2433,10 +2482,13 @@ PHP;
                         continue;
                     }
                     $propertyName = (string)$propertyName;
-%s                    $errors = [
-                        ...$errors,
-                        ...$this->validateOpenApiNode($propertyValue, $unevaluatedProperties, $this->openApiChildPath($path, $propertyName), $depth + 1),
-                    ];
+%s                    $memberErrors = $this->validateOpenApiNode($propertyValue, $unevaluatedProperties, $this->openApiChildPath($path, $propertyName), $depth + 1);
+                    if ($memberErrors !== []) {
+                        array_push($errors, ...$memberErrors);
+                        if (count($errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {
+                            return $errors;
+                        }
+                    }
                 }
             }
 PHP,
@@ -3186,7 +3238,8 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
             : '';
         $applicators = $options->needsNestedDtoApplicators
             ? sprintf(
-                "%s    \$errors = [...\$errors, ...\$this->validateOpenApiApplicatorsAroundDto(%s, %s, %s, \$depth + 1)];\n",
+                "%1\$s    array_push(\$errors, ...\$this->validateOpenApiApplicatorsAroundDto(%2\$s, %3\$s, %4\$s, \$depth + 1));\n"
+                    . "%1\$s    if (count(\$errors) >= self::OPENAPI_MAX_VALIDATION_ERRORS) {\n%1\$s        return \$errors;\n%1\$s    }\n",
                 $indent,
                 $accessor,
                 $schemaAccessor,

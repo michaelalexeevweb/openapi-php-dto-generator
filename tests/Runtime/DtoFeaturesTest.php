@@ -404,7 +404,7 @@ final class DtoFeaturesTest extends TestCase
         $request = new Request(['modes' => ['unknown']], [], [], [], [], []);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "modes.0" expects enum');
+        $this->expectExceptionMessage('param "modes.0" must be one of: ');
 
         $this->deserializer->deserialize($request, QueryEnumArrayDto::class);
     }
@@ -414,7 +414,7 @@ final class DtoFeaturesTest extends TestCase
         $request = new Request(['levels' => ['unknown']], [], [], [], [], []);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "levels.0" expects enum');
+        $this->expectExceptionMessage('param "levels.0" must be one of: ');
 
         $this->deserializer->deserialize($request, QueryOptionalEnumArrayDto::class);
     }

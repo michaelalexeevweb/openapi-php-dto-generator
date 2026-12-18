@@ -1,6 +1,6 @@
 {% for read in parameterReads %}
 {% if read.kind == 'absentWhenEmpty' %}
-        // `?{{ read.wireName }}=`, an empty value, is a parameter not sent.
+        // `?<name>=`, an empty value, is a parameter not sent.
         if (({{ '$' ~ parameterVariable }}['{{ read.wireName|php_string }}'] ?? null) === '') {
             ${{ parameterVariable }} = array_diff_key(${{ parameterVariable }}, ['{{ read.wireName|php_string }}' => true]);
         }

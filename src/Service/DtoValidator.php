@@ -50,6 +50,7 @@ use function is_string;
 use function is_subclass_of;
 use function ltrim;
 use function mb_strlen;
+use function method_exists;
 use function preg_last_error;
 use function preg_match;
 use function restore_error_handler;
@@ -57,12 +58,22 @@ use function set_error_handler;
 use function sprintf;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strrpos;
 use function substr;
 
 final class DtoValidator implements DtoValidatorInterface
 {
     private const int MAX_VALIDATION_DEPTH = 256;
+
+    /**
+     * How many failures one validation reports. A container stops walking its members once it holds
+     * this many, and the list a validation returns is cut to it: the value is refused either way, and
+     * a request of a hundred thousand wrong members would otherwise pay a message, a path and a
+     * violation for each — seconds of work bought with a megabyte (5.3.14). Below it nothing changes:
+     * every failure is reported, in the order it always was.
+     */
+    private const int MAX_REPORTED_ERRORS = 100;
 
     /**
      * How a check that `preg_match()` could not finish reads: the subject exhausted the backtrack limit,
@@ -115,6 +126,16 @@ final class DtoValidator implements DtoValidatorInterface
     private array $violationsByMessage = [];
 
     /**
+     * The subject of each sentence a shared check (`DtoSchemaKeywords`) wrote in the running validation,
+     * by sentence — see {@see sharedCheckError()}. Its violation is read off only for a sentence that is
+     * reported in the end; read off where it was written, every wrong member of a list cost a regex per
+     * message template. Saved and restored around every call, as `$violationsByMessage` is.
+     *
+     * @var array<string, string>
+     */
+    private array $sharedCheckSubjects = [];
+
+    /**
      * @param ValidationMessageTemplatesInterface|null $templates the words failures are reported with; the
      *     default ones (`ValidationError::template()`) without it
      */
@@ -143,6 +164,14 @@ final class DtoValidator implements DtoValidatorInterface
      * Whether a string is read as the scalar the schema asks for — see {@see readingScalarsFromStrings()}.
      */
     private bool $scalarsFromStrings = false;
+
+    /**
+     * The subjects whose values alone are read as text, all others as JSON — see
+     * {@see readingScalarsFromStringsBelow()}. Null: every string is, where {@see $scalarsFromStrings} says so.
+     *
+     * @var list<string>|null
+     */
+    private ?array $textSubjects = null;
 
     /**
      * The non-empty list a union with an `array` member is judging, while its other branches run — see
@@ -225,6 +254,45 @@ final class DtoValidator implements DtoValidatorInterface
         $reading->scalarsFromStrings = true;
 
         return $reading;
+    }
+
+    /**
+     * {@see readingScalarsFromStrings()} for the values at and below the named members of `$subject` only,
+     * every other string read as JSON sent it — a JSON body judged beside values from the query, the form or
+     * a request attribute, by a schema over all of them: a root `anyOf`, `oneOf`, `not` or `if`/`then`/`else`
+     * judges each value as it was sent. Read as text, the body's `"12345"` was the integer 12345 to a branch's
+     * `type: [string, integer], maxLength: 3` beside `?slug=ok`.
+     *
+     * @internal for {@see DtoDeserializer}, which looks for it by name: not part of {@see DtoValidatorInterface},
+     *           and a validator of the caller's own need not have it
+     * @param list<string|int> $members
+     */
+    public function readingScalarsFromStringsBelow(string $subject, array $members): self
+    {
+        $reading = $this->readingScalarsFromStrings();
+        $reading->textSubjects = array_map(
+            callback: static fn(string|int $member): string => DtoSchemaKeywords::memberSubject($subject, $member),
+            array: $members,
+        );
+
+        return $reading;
+    }
+
+    /**
+     * Whether a string at `$subject` is read as text — see {@see readingScalarsFromStringsBelow()}.
+     */
+    private function readsAsText(string $subject): bool
+    {
+        if ($this->textSubjects === null) {
+            return true;
+        }
+        foreach ($this->textSubjects as $textSubject) {
+            if ($subject === $textSubject || str_starts_with($subject, $textSubject . '.') || str_starts_with($subject, $textSubject . '[')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -394,12 +462,18 @@ final class DtoValidator implements DtoValidatorInterface
         $outerChecks = $this->unfinishedChecks;
         $outerVerdicts = $this->wireVerdicts;
         $outerViolations = $this->violationsByMessage;
+        $outerSubjects = $this->sharedCheckSubjects;
         $this->unfinishedChecks = [];
         $this->wireVerdicts = [];
         $this->violationsByMessage = [];
+        $this->sharedCheckSubjects = [];
         try {
             $errors = array_values($this->validateConstraints($subject, $value, $constraints, 0));
+            // The engine's verdict is asked of everything found, the report cut afterwards.
             $engineGaveUp = $this->engineGaveUp($errors);
+            if (count($errors) > self::MAX_REPORTED_ERRORS) {
+                $errors = array_slice($errors, 0, self::MAX_REPORTED_ERRORS);
+            }
             $violations = [];
             foreach ($errors as $error) {
                 $violations[] = $this->recordedViolation($error) ?? DtoServiceSupport::violationReadOff($error);
@@ -408,6 +482,7 @@ final class DtoValidator implements DtoValidatorInterface
             $this->unfinishedChecks = $outerChecks;
             $this->wireVerdicts = $outerVerdicts;
             $this->violationsByMessage = $outerViolations;
+            $this->sharedCheckSubjects = $outerSubjects;
         }
         // In the application's words where it gave its own.
         $messages = $this->templates === null
@@ -434,14 +509,35 @@ final class DtoValidator implements DtoValidatorInterface
     {
         $violation = new Violation(error: $error, subject: $subject, params: array_map(strval(...), $params));
         $message = (string)$violation;
-        $this->violationsByMessage[$message] ??= $violation;
+        // A sentence a shared check wrote first stays the one read off it, as it was recorded then.
+        if (!array_key_exists($message, $this->sharedCheckSubjects)) {
+            $this->violationsByMessage[$message] ??= $violation;
+        }
 
         return $message;
     }
 
     private function recordedViolation(string $message): ?Violation
     {
-        return $this->violationsByMessage[$message] ?? null;
+        $recorded = $this->violationsByMessage[$message] ?? null;
+        if ($recorded !== null || !array_key_exists($message, $this->sharedCheckSubjects)) {
+            return $recorded;
+        }
+
+        return $this->violationsByMessage[$message] = DtoServiceSupport::violationReadOff($message, $this->sharedCheckSubjects[$message]);
+    }
+
+    /**
+     * Whether a container stops walking its members here: the regex engine gave up on the member just
+     * checked — each further one would burn the whole limit again — or the container holds as many
+     * failures as a validation reports ({@see MAX_REPORTED_ERRORS}).
+     *
+     * @param array<string> $errors the container's failures so far, the member's among them
+     * @param array<string> $memberErrors
+     */
+    private function stopsTheWalk(array $errors, array $memberErrors): bool
+    {
+        return count($errors) >= self::MAX_REPORTED_ERRORS || $this->engineGaveUp($memberErrors);
     }
 
     /**
@@ -463,8 +559,11 @@ final class DtoValidator implements DtoValidatorInterface
 
     private function sharedCheckError(string $message, string $subject): string
     {
-        $violation = $this->violationsByMessage[$message] ??= DtoServiceSupport::violationReadOff($message, $subject);
-        if ($violation->error === ValidationError::EqualityLimit) {
+        if (!array_key_exists($message, $this->violationsByMessage)) {
+            $this->sharedCheckSubjects[$message] ??= $subject;
+        }
+        // The one sentence that is no verdict, compared as written: no read-off to learn it.
+        if ($message === sprintf(ValidationError::EqualityLimit->template(), $subject)) {
             $this->unfinished($message);
         }
 
@@ -710,7 +809,7 @@ final class DtoValidator implements DtoValidatorInterface
         }
         $constraints = self::expandBooleanSubschemas($constraints);
 
-        if ($this->scalarsFromStrings && is_string($value)) {
+        if ($this->scalarsFromStrings && is_string($value) && $this->readsAsText($subject)) {
             return $this->validateTextScalar(
                 subject: $subject,
                 value: $value,
@@ -2316,9 +2415,12 @@ final class DtoValidator implements DtoValidatorInterface
                     depth: $depth + 1,
                     propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
                 );
-                array_push($errors, ...$keyErrors);
-                if ($this->engineGaveUp($keyErrors)) {
-                    return false;
+                // A member that passed adds nothing and stops nothing: the common case pays one comparison.
+                if ($keyErrors !== []) {
+                    array_push($errors, ...$keyErrors);
+                    if ($this->stopsTheWalk(errors: $errors, memberErrors: $keyErrors)) {
+                        return false;
+                    }
                 }
             }
         }
@@ -2349,9 +2451,12 @@ final class DtoValidator implements DtoValidatorInterface
                 depth: $depth + 1,
                 propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
             );
-            array_push($errors, ...$keyErrors);
-            if ($this->engineGaveUp($keyErrors)) {
-                return false;
+            // A member that passed adds nothing and stops nothing: the common case pays one comparison.
+            if ($keyErrors !== []) {
+                array_push($errors, ...$keyErrors);
+                if ($this->stopsTheWalk(errors: $errors, memberErrors: $keyErrors)) {
+                    return false;
+                }
             }
         }
 
@@ -2388,6 +2493,9 @@ final class DtoValidator implements DtoValidatorInterface
             foreach (array_keys($value) as $key) {
                 if (!$isKnownKey((string)$key)) {
                     $errors[] = $this->violation(ValidationError::AdditionalProperty, $subject, [(string)$key]);
+                    if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                        return false;
+                    }
                 }
             }
 
@@ -2405,9 +2513,12 @@ final class DtoValidator implements DtoValidatorInterface
                 depth: $depth + 1,
                 propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
             );
-            array_push($errors, ...$keyErrors);
-            if ($this->engineGaveUp($keyErrors)) {
-                return false;
+            // A member that passed adds nothing and stops nothing: the common case pays one comparison.
+            if ($keyErrors !== []) {
+                array_push($errors, ...$keyErrors);
+                if ($this->stopsTheWalk(errors: $errors, memberErrors: $keyErrors)) {
+                    return false;
+                }
             }
         }
 
@@ -2464,6 +2575,9 @@ final class DtoValidator implements DtoValidatorInterface
             }
             if ($unevaluated === false) {
                 $errors[] = $this->violation(ValidationError::UnevaluatedProperty, $subject, [$keyStr]);
+                if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                    return;
+                }
             } elseif (is_array($unevaluated) && $unevaluated !== []) {
                 $keyErrors = $this->validateConstraints(
                     subject: DtoSchemaKeywords::memberSubject($subject, $keyStr),
@@ -2472,9 +2586,12 @@ final class DtoValidator implements DtoValidatorInterface
                     depth: $depth + 1,
                     propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
                 );
-                array_push($errors, ...$keyErrors);
-                if ($this->engineGaveUp($keyErrors)) {
-                    return;
+                // A member that passed adds nothing and stops nothing: the common case pays one comparison.
+                if ($keyErrors !== []) {
+                    array_push($errors, ...$keyErrors);
+                    if ($this->stopsTheWalk(errors: $errors, memberErrors: $keyErrors)) {
+                        return;
+                    }
                 }
             }
         }
@@ -2566,9 +2683,12 @@ final class DtoValidator implements DtoValidatorInterface
                     hasComposition: $itemsHaveComposition,
                     propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
                 );
-                array_push($errors, ...$itemErrors);
-                if ($this->engineGaveUp($itemErrors)) {
-                    return $errors;
+                // A member that passed adds nothing and stops nothing: the common case pays one comparison.
+                if ($itemErrors !== []) {
+                    array_push($errors, ...$itemErrors);
+                    if ($this->stopsTheWalk(errors: $errors, memberErrors: $itemErrors)) {
+                        return $errors;
+                    }
                 }
             }
         }
@@ -2654,6 +2774,9 @@ final class DtoValidator implements DtoValidatorInterface
                 }
                 if ($unevaluated === false) {
                     $errors[] = $this->violation(ValidationError::UnevaluatedItem, $subject, [(string)$index]);
+                    if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                        return $errors;
+                    }
                 } elseif (is_array($unevaluated) && $unevaluated !== []) {
                     $itemErrors = $this->validateConstraints(
                         subject: sprintf('%s.%s', $subject, (string)$index),
@@ -2662,9 +2785,12 @@ final class DtoValidator implements DtoValidatorInterface
                         depth: $depth + 1,
                         propertyRulesOwnedByDto: $propertyRulesOwnedByDto,
                     );
-                    array_push($errors, ...$itemErrors);
-                    if ($this->engineGaveUp($itemErrors)) {
-                        return $errors;
+                    // A member that passed adds nothing and stops nothing: the common case pays one comparison.
+                    if ($itemErrors !== []) {
+                        array_push($errors, ...$itemErrors);
+                        if ($this->stopsTheWalk(errors: $errors, memberErrors: $itemErrors)) {
+                            return $errors;
+                        }
                     }
                 }
             }
@@ -2679,6 +2805,11 @@ final class DtoValidator implements DtoValidatorInterface
     private function wireSchemaOf(string $className): array|bool
     {
         if (!array_key_exists($className, $this->wireSchemaCache)) {
+            // Only a class that declares the method is asked (5.3.14): `is_callable()` is true of any class
+            // with `__callStatic()` — a facade, a model — and the name came from a generated schema.
+            if (!method_exists($className, 'getOpenApiSchema')) {
+                throw new LogicException(sprintf('A wire schema names %s, which declares no getOpenApiSchema(): regenerate the classes.', $className));
+            }
             /** @var array<string, mixed>|bool $wire */
             $wire = $className::getOpenApiSchema();
             $this->wireSchemaCache[$className] = $wire;
@@ -2707,7 +2838,7 @@ final class DtoValidator implements DtoValidatorInterface
             $root = match (true) {
                 interface_exists($owner) && defined($owner . '::OPENAPI_UNION_WIRE_SCHEMA') => constant($owner . '::OPENAPI_UNION_WIRE_SCHEMA'),
                 is_callable([$owner, 'getOpenApiSchema']) => $this->wireSchemaOf($owner),
-                is_callable([$owner, 'getOpenApiRequestSchema']) => call_user_func([$owner, 'getOpenApiRequestSchema']),
+                method_exists($owner, 'getOpenApiRequestSchema') && is_callable([$owner, 'getOpenApiRequestSchema']) => call_user_func([$owner, 'getOpenApiRequestSchema']),
                 default => [],
             };
             $this->wireDefinitionsCache[$owner] = is_array($root) && is_array($root['$defs'] ?? null) ? $root['$defs'] : [];

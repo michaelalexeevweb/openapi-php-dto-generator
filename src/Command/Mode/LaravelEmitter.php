@@ -94,6 +94,7 @@ final class LaravelEmitter implements ModeEmitter
         // Laravel DTOs are flattened for the same reason Symfony ones are: the payload is validated as
         // one flat rule set and hydrated by a single factory, so a partially initialised parent would
         // have nothing to hydrate it.
+        $this->propertyRules->assertLaravelPathTreeFits($className);
         $rendered = $this->interpreter->recordingTraitUses(fn(): string => $this->renderLaravelDtoClass(
             namespace: $namespace,
             className: $className,

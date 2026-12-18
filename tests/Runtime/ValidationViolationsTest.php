@@ -11,6 +11,7 @@ use OpenapiPhpDtoGenerator\Contract\ValidationFailedException;
 use OpenapiPhpDtoGenerator\Contract\ValidationMessageTemplatesInterface;
 use OpenapiPhpDtoGenerator\Contract\Violation;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -56,6 +57,68 @@ final class ValidationViolationsTest extends TestCase
         // One violation per message, in the same order, each the message in the default words.
         $this->assertCount(count($verdict['errors']), $verdict['violations']);
         $this->assertSame('body.a must be of type integer', (string)$verdict['violations'][0]);
+    }
+
+    /**
+     * A validation reports a hundred failures at most (5.3.14): a container stops walking its members once
+     * it holds that many, and each reported failure still has its violation — read off the sentence at the
+     * end, not once per wrong member.
+     */
+    public function testAValidationReportsAHundredFailuresAtMost(): void
+    {
+        $schema = ['type' => 'object', 'properties' => [
+            'list' => ['type' => 'array', 'items' => ['type' => 'integer']],
+            'map' => ['type' => 'object', 'additionalProperties' => false],
+            'tail' => ['type' => 'array', 'prefixItems' => [['type' => 'string']], 'unevaluatedItems' => false],
+        ]];
+        $validator = new DtoValidator();
+
+        $verdict = $validator->validateReportingViolations('body', (object)['list' => array_fill(0, 50_000, 'x')], $schema);
+        $this->assertCount(100, $verdict['errors']);
+        $this->assertCount(100, $verdict['violations']);
+        $this->assertSame('body.list.0 must be of type integer.', $verdict['errors'][0]);
+        $this->assertSame('body.list.99 must be of type integer.', $verdict['errors'][99]);
+        $this->assertSame(
+            expected: ['type', 'body.list.99', ['integer']],
+            actual: [$verdict['violations'][99]->error->value, $verdict['violations'][99]->subject, $verdict['violations'][99]->params],
+        );
+
+        $keys = array_map(static fn(int $index): string => 'k' . $index, range(1, 500));
+        $closed = $validator->validateReportingViolations('body', (object)['map' => (object)array_fill_keys($keys, 1)], $schema);
+        $this->assertCount(100, $closed['errors']);
+        $this->assertSame('additional_property', $closed['violations'][99]->error->value);
+
+        $tuple = $validator->validateReportingViolations('body', (object)['tail' => ['a', ...array_fill(0, 500, 1)]], $schema);
+        $this->assertCount(100, $tuple['errors']);
+        $this->assertSame('unevaluated_item', $tuple['violations'][0]->error->value);
+
+        // Below the limit: every failure, each once, in the order of the members.
+        $few = $validator->validate('body', (object)['list' => [1, 'x', 2, 'y', null]], $schema);
+        $this->assertSame(
+            ['body.list.1 must be of type integer.', 'body.list.3 must be of type integer.', 'body.list.4 must be of type integer.'],
+            $few,
+        );
+    }
+
+    /**
+     * A sentence a shared check wrote is read back with the patterns built once per process: the same
+     * violation whether the subject is known or not, and a value that quotes a template is not taken for one.
+     */
+    public function testASharedChecksSentenceIsReadBackWithItsSubject(): void
+    {
+        $subject = 'param "note must be of type x"';
+        $violation = DtoServiceSupport::violationReadOff($subject . ' must be of type integer', $subject);
+        $this->assertSame(['type', $subject, ['integer']], [$violation->error->value, $violation->subject, $violation->params]);
+
+        $unknown = DtoServiceSupport::violationReadOff('body.n must be greater than or equal to 5');
+        $this->assertSame(['minimum', 'body.n', ['5']], [$unknown->error->value, $unknown->subject, $unknown->params]);
+
+        // A subject the sentence does not open with is read as if none were given.
+        $elsewhere = DtoServiceSupport::violationReadOff('body.n must be greater than or equal to 5', 'param "q"');
+        $this->assertSame(['minimum', 'body.n', ['5']], [$elsewhere->error->value, $elsewhere->subject, $elsewhere->params]);
+
+        $unread = DtoServiceSupport::violationReadOff('no template says this');
+        $this->assertSame(['not_allowed', 'no template says this'], [$unread->error->value, $unread->subject]);
     }
 
     public function testTheApplicationsTemplatesSayTheSameFailuresInItsWords(): void

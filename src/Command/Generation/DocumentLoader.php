@@ -107,6 +107,17 @@ final class DocumentLoader
      */
     private array $within = [];
 
+    /** What the run's compositions read, every file together — see `assertCompositionsFitBudget()`. */
+    private ?CompositionSize $compositionSizes = null;
+
+    /**
+     * The documents whose compositions are being counted right now, by file (`''` for an array), as rewritten:
+     * a reference into one of them reads it as it is generated, not as it was parsed.
+     *
+     * @var array<string, array<array-key, mixed>>
+     */
+    private array $countedDocuments = [];
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -126,6 +137,7 @@ final class DocumentLoader
      */
     public function preparedDocument(array $document, ?string $sourceFile = null): array
     {
+        $this->assertValidUtf8(node: $document, pointer: '#', sourceFile: $sourceFile);
         $this->diagnose(document: $document, sourceFile: $sourceFile);
         [$document, $reserved] = ReservedExtensions::stripped($document);
         foreach ($reserved as $keyword => $pointer) {
@@ -139,6 +151,36 @@ final class DocumentLoader
         $canonical = $this->normalizedDocument(document: $this->hoistComponentSubschemas($this->foldJsonSchemaDefs($document)), sourceFile: $sourceFile);
 
         return $this->hoistInlineDiscriminatedUnions($this->flattenNullableDiscriminatedUnions($canonical));
+    }
+
+    /**
+     * Every name and string of a document is UTF-8 (5.3.14): the generated code is written through
+     * `json_encode()` and `var_export()`, and a `!!binary` value in a name, or a byte string handed to
+     * `generateFromArray()`, ended the run in an uncaught `JsonException`.
+     */
+    private function assertValidUtf8(mixed $node, string $pointer, ?string $sourceFile): void
+    {
+        if (is_string($node) && !mb_check_encoding($node, 'UTF-8')) {
+            throw new RuntimeException(sprintf(
+                '%s%s: the value is not valid UTF-8 text (a `!!binary` value?). Nothing was generated.',
+                $sourceFile === null ? '' : basename($sourceFile),
+                $pointer,
+            ));
+        }
+        if (!is_array($node)) {
+            return;
+        }
+        foreach ($node as $key => $value) {
+            $here = $pointer . '/' . str_replace(['~', '/'], ['~0', '~1'], mb_scrub((string)$key, 'UTF-8'));
+            if (is_string($key) && !mb_check_encoding($key, 'UTF-8')) {
+                throw new RuntimeException(sprintf(
+                    '%s%s: the name is not valid UTF-8 text (a `!!binary` value?). Nothing was generated.',
+                    $sourceFile === null ? '' : basename($sourceFile),
+                    $here,
+                ));
+            }
+            $this->assertValidUtf8(node: $value, pointer: $here, sourceFile: $sourceFile);
+        }
     }
 
     /**
@@ -173,7 +215,13 @@ final class DocumentLoader
     private function diagnose(array $document, ?string $sourceFile): void
     {
         $errors = [];
-        foreach (SpecDiagnostics::of(document: $document, file: $sourceFile ?? '', assumedVersion: $this->run->rootOpenApiVersion) as $finding) {
+        $findings = SpecDiagnostics::of(
+            document: $document,
+            file: $sourceFile ?? '',
+            assumedVersion: $this->run->rootOpenApiVersion,
+            allowBacktrackingPatterns: $this->config->allowBacktrackingPatterns,
+        );
+        foreach ($findings as $finding) {
             if ($finding['severity'] === SpecDiagnostics::ERROR) {
                 $errors[] = $finding['message'];
 
@@ -742,7 +790,7 @@ final class DocumentLoader
                 }
                 $name = $this->hoistedSchemaName(pointer: $pointer, segments: $segments, takenClassNames: $takenClassNames);
                 $takenClassNames[strtolower(SchemaNames::schemaClassName($name))] = true;
-                $copies[$pointer] = $node;
+                $copies[$pointer] = $this->withoutReservedKeywords(schema: $node, ref: $pointer);
                 $hoisted[$pointer] = $name;
             }
             $renames = array_filter($hoisted, is_string(...));
@@ -988,6 +1036,7 @@ final class DocumentLoader
         if (!is_array($data)) {
             throw new RuntimeException(sprintf('OpenAPI root must be an object/array in %s.', $filePath));
         }
+        $this->assertReadsAsDocument(data: $data, filePath: $filePath);
         // Its anchor and `$id` references resolve against the file itself, as its pointers do.
         $data = (new SchemaResourceResolver())->resolve(document: $data, documentBase: $this->fileUri($filePath));
         // Fold this external document's own `$defs` into its components.schemas (and rewrite
@@ -1012,6 +1061,27 @@ final class DocumentLoader
         $this->run->externalDocuments[$filePath] = $data;
 
         return $this->run->externalDocSchemas[$filePath] = $this->extractSchemas($data);
+    }
+
+    /**
+     * A referenced file is read only when it is a document a `$ref` may name (5.3.14): an OpenAPI
+     * document, a JSON Schema document, or a file of schemas — {@see ReadableDocument}. The extension was the
+     * only gate, so `config/secrets.yaml#/parameters` beside the spec copied a framework's parameters —
+     * passwords, DSNs — into the generated classes as a schema's `default` and `enum`. What a refused file
+     * holds is never printed.
+     *
+     * @param array<array-key, mixed> $data
+     */
+    private function assertReadsAsDocument(array $data, string $filePath): void
+    {
+        if (ReadableDocument::admits($data)) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'Referenced file %s is neither an OpenAPI document nor a JSON Schema: its root names no `openapi` / `swagger` version, no JSON Schema or OpenAPI `$schema`, no `components`, `paths`, `$defs` or `definitions` of the kind, and it is no file of schemas (every key a schema keyword, no `default`, `example` or `const` on a schema of a `type` alone). A `$ref` may read only such files; add `$schema: https://json-schema.org/draft/2020-12/schema` (or put its schemas under `$defs`) if it is one.',
+            $filePath,
+        ));
     }
 
     /**
@@ -1050,9 +1120,122 @@ final class DocumentLoader
             $components['schemas'] = $schemas;
             $rewritten['components'] = $components;
         }
+        $this->assertCompositionsFitBudget(document: $rewritten, sourceFile: $sourceFile);
 
         /** @var array<string, mixed> $rewritten */
         return $rewritten;
+    }
+
+    /**
+     * Stops a document whose compositions read more schema than {@see CompositionSize::BUDGET} allows — a
+     * diamond of `allOf` / `oneOf` / `if` members, each naming the next twice, that 30 lines deep held the
+     * generator for hours (5.3.14).
+     *
+     * @param array<array-key, mixed> $document
+     */
+    private function assertCompositionsFitBudget(array $document, ?string $sourceFile): void
+    {
+        $schemas = $document['components']['schemas'] ?? null;
+        if (!is_array($schemas)) {
+            return;
+        }
+        $file = $this->countedFileKey($sourceFile);
+        $this->compositionSizes ??= new CompositionSize($this->compositionTarget(...));
+        $outerDocument = $this->countedDocuments[$file] ?? null;
+        $this->countedDocuments[$file] = $document;
+        try {
+            $over = $this->compositionSizes->overBudget(file: $file, schemas: $schemas);
+        } finally {
+            $this->countedDocuments = $outerDocument === null
+                ? array_diff_key($this->countedDocuments, [$file => true])
+                : [...$this->countedDocuments, $file => $outerDocument];
+        }
+        if ($over === null) {
+            return;
+        }
+        $place = ($sourceFile === null ? '' : basename($sourceFile)) . '#/components/schemas/' . strtr($over['component'], ['~' => '~0', '/' => '~1']);
+
+        throw new RuntimeException($over['documentWide']
+            ? sprintf(
+                'The components of this document read more than %d schemas through their compositions (`allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, `patternProperties`, `propertyNames`, …) together, every file it reads included; %s took it past. Nothing was generated.',
+                CompositionSize::DOCUMENT_BUDGET,
+                $place,
+            )
+            : sprintf(
+                '%s reads more than %d schemas through its compositions (`allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, `patternProperties`, `propertyNames`, …) — components that each name the next more than once? Nothing was generated.',
+                $place,
+                CompositionSize::BUDGET,
+            ));
+    }
+
+    /**
+     * The name a counted file goes by: the canonical path a `$ref` into it resolves to, `''` for an array.
+     */
+    private function countedFileKey(?string $sourceFile): string
+    {
+        if ($sourceFile === null) {
+            return '';
+        }
+        $real = realpath($sourceFile);
+
+        return $real === false ? $sourceFile : $this->canonicalSourceFile($real);
+    }
+
+    /**
+     * Where a `$ref` read in `$file` leads, for {@see CompositionSize}: in this file or another, a component or
+     * any place a JSON pointer names. A reference the generator would refuse (a file outside the tree, not
+     * there, no document) is left to the generator, which says so where it reads it; null as well for an
+     * anchor or a remote URI, which `SchemaResourceResolver` has resolved already.
+     *
+     * @return array{key: string, file: string, node: mixed, namesClass: bool}|null
+     */
+    private function compositionTarget(string $ref, string $file): ?array
+    {
+        $ref = $this->stripDocumentSelfPrefix($ref);
+        $hash = strpos($ref, '#');
+        $filePart = $hash === false ? $ref : substr($ref, 0, $hash);
+        $pointer = $hash === false ? '' : substr($ref, $hash + 1);
+        if (($pointer !== '' && !str_starts_with($pointer, '/')) || preg_match('#^[A-Za-z][A-Za-z0-9+.-]*:#', $filePart) === 1) {
+            return null;
+        }
+        if ($filePart !== '') {
+            try {
+                $resolved = $this->resolveExternalSchemaPointer(ref: $filePart . '#/components/schemas/', currentSourceFile: $file === '' ? null : $file);
+            } catch (RuntimeException) {
+                return null;
+            }
+            if ($resolved === null) {
+                return null;
+            }
+            $file = $resolved[0];
+        }
+        $document = $this->countedDocuments[$file] ?? $this->run->externalDocuments[$file] ?? null;
+        if ($document === null && $file !== '') {
+            $this->externalSchemasOf($file);
+            $document = $this->run->externalDocuments[$file] ?? null;
+        }
+        $segments = $pointer === '' ? [] : array_map(
+            static fn(string $segment): string => str_replace(['~1', '~0'], ['/', '~'], rawurldecode($segment)),
+            array_slice(explode('/', $pointer), 1),
+        );
+        $node = $document;
+        foreach ($segments as $segment) {
+            if (!is_array($node) || !array_key_exists($segment, $node)) {
+                return null;
+            }
+            $node = $node[$segment];
+        }
+        // A whole file, a component, an entry of a root `$defs` is generated as a class of its own.
+        $namesClass = $segments === []
+            || (count($segments) === 3 && $segments[0] === 'components' && $segments[1] === 'schemas')
+            || (count($segments) === 2 && in_array($segments[0], ['$defs', 'definitions'], true));
+
+        return [
+            'key' => $file . '#/' . implode('/', array_map(static fn(string $segment): string => strtr($segment, ['~' => '~0', '/' => '~1']), $segments)),
+            'file' => $file,
+            'node' => $node,
+            'namesClass' => $namesClass,
+        ];
     }
 
     /**
@@ -1217,9 +1400,10 @@ final class DocumentLoader
             throw new RuntimeException(sprintf('Referenced file must be a .yaml, .yml or .json document: %s', $reportedRef));
         }
 
-        $absoluteFile = realpath(dirname($currentSourceFile) . DIRECTORY_SEPARATOR . $filePart);
+        // A NUL byte names no file, and `realpath()` throws a ValueError at it.
+        $absoluteFile = str_contains($filePart, "\0") ? false : realpath(dirname($currentSourceFile) . DIRECTORY_SEPARATOR . $filePart);
         if ($absoluteFile === false) {
-            throw new RuntimeException(sprintf('Referenced OpenAPI file not found: %s', $reportedRef));
+            throw new RuntimeException(sprintf('Referenced OpenAPI file not found: %s', str_replace("\0", '\0', $reportedRef)));
         }
         $this->assertReferenceReadable(ref: $reportedRef, realFile: $absoluteFile);
 
@@ -1506,6 +1690,7 @@ final class DocumentLoader
                     $schema[$keyword] = $value;
                 }
             }
+            $schema = $this->withoutReservedKeywords(schema: $schema, ref: $ref);
         } else {
             $schema = $this->schemaAtPointer(document: $document, pointer: $pointer, ref: $ref);
         }
@@ -1653,7 +1838,31 @@ final class DocumentLoader
             throw new RuntimeException(sprintf('Unresolvable reference "%s": the pointer leads to no schema.', $ref));
         }
 
-        return $node;
+        return $this->withoutReservedKeywords(schema: $node, ref: $ref);
+    }
+
+    /**
+     * A pointed schema without the keywords the generator reserves (5.3.14). The document was stripped
+     * where schemas stand, but a pointer may lead where the strip does not look — under an extension
+     * (`#/x-defs/Widget`), into data (`default`, `example`) — and its target is lifted into a class as it
+     * is: a `x-php-schema-of` there named the class the runtime services asked for its schema.
+     *
+     * @param array<array-key, mixed> $schema
+     * @return array<array-key, mixed>
+     */
+    private function withoutReservedKeywords(array $schema, string $ref): array
+    {
+        [$stripped, $reserved] = ReservedExtensions::stripped($schema);
+        foreach ($reserved as $keyword => $pointer) {
+            $this->specWarnings[sprintf(
+                '%s%s: `%s` is a keyword the generator reserves for its own readings; the document\'s was ignored (every place it stands).',
+                $ref,
+                substr($pointer, 1),
+                $keyword,
+            )] = true;
+        }
+
+        return $stripped;
     }
 
     /**
@@ -1964,7 +2173,7 @@ final class DocumentLoader
         if (!in_array(strtolower(pathinfo($effectivePart, PATHINFO_EXTENSION)), ['yaml', 'yml', 'json'], true)) {
             return null;
         }
-        $absoluteFile = realpath(dirname($currentSourceFile) . DIRECTORY_SEPARATOR . $filePart);
+        $absoluteFile = str_contains($filePart, "\0") ? false : realpath(dirname($currentSourceFile) . DIRECTORY_SEPARATOR . $filePart);
         if ($absoluteFile === false) {
             return null;
         }

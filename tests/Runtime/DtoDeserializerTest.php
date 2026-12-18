@@ -776,7 +776,7 @@ final class DtoDeserializerTest extends TestCase
         $request->headers->set('Content-Type', 'application/json');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('param "animalType" expects enum');
+        $this->expectExceptionMessage('param "animalType" must be one of: ');
 
         $this->deserializer->deserialize($request, EnumOnlyAnimalDto::class);
     }
