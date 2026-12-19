@@ -19,9 +19,10 @@ A few behaviours worth knowing when validating against the schema:
   timezone (`date_default_timezone_get()`), so send an offset where the instant matters: a local time
   that zone skips is moved forward by the gap, as PHP moves it — `2026-03-29T02:30:00` under
   Europe/Belgrade is read as `03:30:00+02:00`, and it is not refused. Refused
-  everywhere: an offset out of range (`+25:00`, `+02:60`) or without its colon (`+0200`), a calendar
-  overflow (`2026-02-30`), a fraction without an offset, and anything else PHP's parser would merely
-  guess at (`now`, `yesterday`). In runtime mode one reader (`DtoServiceSupport::parseDateTime()`) answers for
+  everywhere: a calendar overflow (`2026-02-30`), a fraction without an offset, and anything else PHP's
+  parser would merely guess at (`now`, `yesterday`). An offset out of range (`+25:00`, `+02:60`) or
+  without its colon (`+0200`) is refused in every mode but symfony, whose own `DateTime` constraint
+  accepts it; `--wire-validation` refuses it there too (README.support-matrix). In runtime mode one reader (`DtoServiceSupport::parseDateTime()`) answers for
   every position — a typed `DateTimeImmutable` property, a list item, a union branch, a value held as
   decoded data and `DtoValidator` — so a value is never accepted in one place and refused in another
   (`DateTimeAgreementTest`). 3.0 keeps this reading; the per-mode details (lowercase `t`, Symfony's
