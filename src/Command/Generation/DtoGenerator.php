@@ -340,6 +340,8 @@ final class DtoGenerator
         ?array $traitsPlacement,
     ): array {
         $files = [];
+        /** @var array<string, string> $classFiles lower-cased fully qualified class name => the file declaring it */
+        $classFiles = [];
         $ownedDirectories = [];
         $staleFiles = [];
         $warnings = [];
@@ -382,6 +384,21 @@ final class DtoGenerator
                     }
                     $files[$path] = $content;
                 }
+                foreach ($generated['classes'] as $path => $fqcn) {
+                    // PHP names a class case-insensitively: `Review\Widget` and `review\widget` are one.
+                    $declaredBy = $classFiles[strtolower($fqcn)] ?? $path;
+                    if ($declaredBy !== $path) {
+                        throw new RuntimeException(sprintf(
+                            '%s is declared by both %s and %s — the documents write one namespace into different '
+                            . 'directories, and PHP loads only one class of a name. Give each document a namespace '
+                            . 'of its own: put the placeholder of --directory into --namespace too (e.g. {1}).',
+                            $fqcn,
+                            $declaredBy,
+                            $path,
+                        ));
+                    }
+                    $classFiles[strtolower($fqcn)] = $path;
+                }
                 $ownedDirectories = [...$ownedDirectories, ...$generated['ownedDirectories']];
                 $staleFiles = [...$staleFiles, ...$generated['staleFiles']];
                 $warnings = [...$warnings, ...$generated['warnings']];
@@ -414,7 +431,7 @@ final class DtoGenerator
      *
      * @param array{file: string, directory: string, namespace: string} $document
      * @param array{directory: string, namespace: string}|null $traitsPlacement
-     * @return array{files: array<string, string>, ownedDirectories: list<string>, staleFiles: list<string>, warnings: list<string>, count: int, readFiles: list<string>}
+     * @return array{files: array<string, string>, classes: array<string, string>, ownedDirectories: list<string>, staleFiles: list<string>, warnings: list<string>, count: int, readFiles: list<string>}
      */
     private static function generateDocument(
         GenerationConfig $config,
@@ -474,7 +491,10 @@ final class DtoGenerator
             namespace: $document['namespace'],
         );
         $generatedFiles = count($generator->run->pendingOutputFiles);
-        $generator->run->pendingOutputFiles = $filter->filter($generator->run->pendingOutputFiles);
+        $generator->run->pendingOutputFiles = $filter->filter(
+            files: $generator->run->pendingOutputFiles,
+            companions: $generator->run->companionClasses,
+        );
         $count -= $generatedFiles - count($generator->run->pendingOutputFiles);
 
         if ($dtoGeneratorDirectory !== null && $runtime) {
@@ -489,13 +509,14 @@ final class DtoGenerator
 
         return [
             'files' => $generator->run->pendingOutputFiles,
+            'classes' => array_intersect_key($generator->run->declaredClassFiles, $generator->run->pendingOutputFiles),
             'ownedDirectories' => $generator->run->ownedOutputDirectories,
             'staleFiles' => $generator->run->staleOutputFiles,
             'warnings' => $generator->run->warnings(),
             'count' => $count,
-            // Every document a `$ref` led to, so an output directory holding one is refused like
-            // one holding the root document.
-            'readFiles' => array_keys($generator->run->externalDocSchemas),
+            // The root and every document a `$ref` led to, so an output directory holding one is
+            // refused — the same list the PHP API's immediate publication checks.
+            'readFiles' => $generator->run->inputDocuments(),
         ];
     }
 
@@ -761,92 +782,52 @@ final class DtoGenerator
         $dtoGeneratorDirectory ??= 'Common';
         $commonDir = self::dtoGeneratorDirectoryPath(outputDirectory: $outputDirectory, dtoGeneratorDirectory: $dtoGeneratorDirectory);
 
-        $pendingFiles = [];
-
-        $filesToCopy = [
-            'Contract/GeneratedDtoInterface.php',
-            'Contract/UnsetValue.php',
-            'Contract/DtoNormalizerInterface.php',
-            'Contract/DtoValidatorInterface.php',
-            'Contract/DtoDeserializerInterface.php',
-            'Contract/ValidationError.php',
-            'Contract/Violation.php',
-            'Contract/ValidationFailedException.php',
-            'Contract/ValidationMessageTemplatesInterface.php',
-            'Service/DtoNormalizer.php',
-            'Service/DtoValidator.php',
-            'Service/DtoDeserializer.php',
-            'Service/DtoServiceSupport.php',
-            'Service/DtoSchemaKeywords.php',
-        ];
-
-        // PSR-7 deserializer is optional: only vendored when explicitly requested, so the
-        // default copy stays free of the symfony/psr-http-message-bridge dependency.
-        if ($withPsr7) {
-            $filesToCopy[] = 'Service/DtoDeserializerPsr7.php';
-        }
-
-        $sourceBase = dirname(__DIR__, 2);
         $targetNamespace = self::resolveDtoGeneratorTargetNamespace(
             namespace: $namespace,
             dtoGeneratorDirectory: $dtoGeneratorDirectory,
             dtoGeneratorNamespace: $dtoGeneratorNamespace,
         );
-
-        foreach ($filesToCopy as $relativePath) {
-            $sourcePath = realpath($sourceBase . '/' . $relativePath);
-            if ($sourcePath === false) {
-                throw new RuntimeException(sprintf('Runtime service source not found: %s', $relativePath));
-            }
-
-            $content = file_get_contents($sourcePath);
-            if ($content === false) {
-                throw new RuntimeException(sprintf('Cannot read runtime service: %s', $sourcePath));
-            }
-
-            // Move all files to a single Common namespace, removing Contract/Service separation
-            $content = preg_replace_callback(
-                pattern: '/namespace OpenapiPhpDtoGenerator\\\(Contract|Service);/',
-                callback: static fn(): string => 'namespace ' . $targetNamespace . ';',
-                subject: $content,
-            ) ?? $content;
-
-            $content = preg_replace_callback(
-                pattern: '/use OpenapiPhpDtoGenerator\\\(Contract|Service)\\\/',
-                callback: static fn(): string => 'use ' . $targetNamespace . '\\',
-                subject: $content,
-            ) ?? $content;
-
-            // Remove self-namespace imports (same namespace as target)
-            $content = preg_replace(
-                pattern: '/^use ' . preg_quote($targetNamespace, '/') . '\\\[^;]+;\n/m',
-                replacement: '',
-                subject: $content,
-            ) ?? $content;
-
-            $fileName = basename($relativePath);
+        $copies = new RuntimeServiceCopies();
+        $pendingFiles = [];
+        foreach ($copies->render(targetNamespace: $targetNamespace, withPsr7: $withPsr7) as $fileName => $content) {
             $pendingFiles[$commonDir . '/' . $fileName] = $content;
+            $this->run->declaredClassFiles[$commonDir . '/' . $fileName] = $targetNamespace . '\\' . basename($fileName, '.php');
         }
         // The default `<output>/Common` is the generator's own and is regenerated whole. A directory
         // the user names is shared, not owned: it may hold the consumer's own classes, or be the
         // project itself (`--runtime-services-directory=.`), so each service file replaces only itself,
-        // and a service a later run no longer copies stays behind.
+        // and only a copy this package wrote — anything else there is refused before a byte is written.
+        $owned = $dtoGeneratorDirectory === 'Common';
+        if (!$owned) {
+            $this->assertServiceFilesReplaceable(files: $pendingFiles, copies: $copies, targetNamespace: $targetNamespace);
+        }
         $this->publishGeneratedFiles(
             files: $pendingFiles,
-            ownedDirectories: $dtoGeneratorDirectory === 'Common' ? [$commonDir] : [],
+            ownedDirectories: $owned ? [$commonDir] : [],
         );
 
-        // …but a service file this version no longer copies, found there as this generator's own copy
-        // for that namespace, is removed: left behind it named classes that are gone.
+        // …and a service file this version no longer copies goes only when it is provably this package's
+        // copy for that namespace: left behind, it names classes that are gone. A file that only looks like
+        // one — same namespace, same class — stays, and the run names it.
         $retired = self::RETIRED_SERVICE_FILES;
         if (!$withPsr7) {
-            $retired[] = 'DtoDeserializerPsr7.php';
+            $retired[] = basename(RuntimeServiceCopies::PSR7_FILE);
         }
         $stale = [];
-        foreach ($retired as $fileName) {
+        foreach ($owned ? [] : $retired as $fileName) {
             $path = $commonDir . '/' . $fileName;
-            if (!array_key_exists($path, $pendingFiles) && $this->isVendoredServiceCopy(path: $path, targetNamespace: $targetNamespace)) {
+            if (array_key_exists($path, $pendingFiles) || !is_file($path)) {
+                continue;
+            }
+            if ($copies->isPackageCopy(path: $path, targetNamespace: $targetNamespace)) {
                 $stale[] = $path;
+            } elseif ($this->isVendoredServiceCopy(path: $path, targetNamespace: $targetNamespace)) {
+                $this->run->warn(sprintf(
+                    '%s stays: this run copies no %s, and the file cannot be proven a copy this package wrote. '
+                    . 'Delete it if an earlier version copied it and nothing of yours uses it.',
+                    $path,
+                    basename($fileName, '.php'),
+                ));
             }
         }
         if ($this->deferOutputPublication) {
@@ -859,15 +840,15 @@ final class DtoGenerator
 
     /**
      * Wire validation files this generator wrote and this run does not: removed with the run's output where a
-     * trait of the run goes (and in `--traits-directory`), as code nothing calls if left behind.
+     * trait of the run goes, as code nothing calls if left behind.
      *
      * - `OpenApiWireValidator`, the class the wire validation of symfony and yii3 was up to 5.1;
      * - `OpenApiWireValidation`, the trait, in symfony and yii3 generated without `--wire-validation` (5.3): no
-     *   DTO of such a run uses it. With the option it stays even where this run writes none — another
-     *   document's DTOs in the same `--traits-directory` may use it.
+     *   DTO of such a run uses it.
      *
      * Only a copy of the generator's own, in the namespace of the directory, goes; anything else of that name
-     * is the consumer's and stays.
+     * is the consumer's and stays. In `--traits-directory` nothing goes: the directory is shared, and the
+     * DTOs of another run there may use the file — it stays, and the run names it.
      *
      * @param array<string, array<string, string>> $traitPlacements trait name => namespace => directory
      * @return list<string>
@@ -887,8 +868,9 @@ final class DtoGenerator
                 $directories[$directory] = $namespace;
             }
         }
-        if ($this->config->traitsPlacement !== null) {
-            $directories[$this->config->traitsPlacement['directory']] = $this->config->traitsPlacement['namespace'];
+        $traitsDirectory = $this->config->traitsPlacement['directory'] ?? null;
+        if ($traitsDirectory !== null) {
+            $directories[$traitsDirectory] = $this->config->traitsPlacement['namespace'] ?? '';
         }
         $stale = [];
         foreach ($directories as $directory => $namespace) {
@@ -896,12 +878,23 @@ final class DtoGenerator
                 $path = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $name . '.php';
                 $content = is_file($path) ? file_get_contents($path) : false;
                 if (
-                    is_string($content)
-                    && str_contains($content, 'auto-generated from an OpenAPI schema')
-                    && $this->isVendoredServiceCopy(path: $path, targetNamespace: trim($namespace, '\\'))
+                    !is_string($content)
+                    || !str_contains($content, 'auto-generated from an OpenAPI schema')
+                    || !$this->isVendoredServiceCopy(path: $path, targetNamespace: trim($namespace, '\\'))
                 ) {
-                    $stale[$path] = true;
+                    continue;
                 }
+                // `--traits-directory` is shared: the DTOs of another run — another document, another output
+                // directory — may use the file, and nothing here can tell. It stays, named.
+                if ($directory === $traitsDirectory) {
+                    $this->run->warn(sprintf(
+                        '%s stays in --traits-directory: no DTO of this run uses it, but the DTOs of another run '
+                        . 'that shares the directory may. Delete it once none does.',
+                        $path,
+                    ));
+                    continue;
+                }
+                $stale[$path] = true;
             }
         }
 
@@ -909,22 +902,47 @@ final class DtoGenerator
     }
 
     /**
-     * Whether the file is a runtime service this generator vendored into `$targetNamespace`: it sits in
-     * that namespace and declares the class its file is named after. Anything else in the directory is
-     * the consumer's.
+     * Whether the file sits in `$targetNamespace` and declares the class its file is named after — what a
+     * copy of this generator's looks like, not proof that it is one.
      */
     private function isVendoredServiceCopy(string $path, string $targetNamespace): bool
     {
-        if (!is_file($path)) {
-            return false;
-        }
-        $content = file_get_contents($path);
-        if ($content === false || !str_contains($content, 'namespace ' . $targetNamespace . ';')) {
-            return false;
-        }
-        $declaration = '/^(?:final |abstract )?(?:class|interface|enum|trait) ' . preg_quote(basename($path, '.php'), '/') . '\b/m';
+        $content = is_file($path) ? file_get_contents($path) : false;
 
-        return preg_match($declaration, $content) === 1;
+        return is_string($content) && RuntimeServiceCopies::declaresIn(content: $content, className: basename($path, '.php'), namespace: $targetNamespace);
+    }
+
+    /**
+     * A named `--runtime-services-directory` is shared with the application: a file there of a service's
+     * name is replaced only when it is that service's copy this package wrote (or already the bytes it
+     * writes). Anything else — a class of the application's own — refuses the run, before a byte is written.
+     *
+     * @param array<string, string> $files path => the copy this run writes there
+     */
+    private function assertServiceFilesReplaceable(array $files, RuntimeServiceCopies $copies, string $targetNamespace): void
+    {
+        $foreign = [];
+        foreach ($files as $path => $content) {
+            if (!file_exists($path) && !is_link($path)) {
+                continue;
+            }
+            if (is_file($path) && (file_get_contents($path) === $content || $copies->isPackageCopy(path: $path, targetNamespace: $targetNamespace))) {
+                continue;
+            }
+            $foreign[] = $path;
+        }
+        if ($foreign === []) {
+            return;
+        }
+        throw new RuntimeException(sprintf(
+            'Refusing to replace %s in the runtime services directory: %s not a copy of this package\'s runtime '
+            . 'services for namespace %s. Move %s, or give the services a directory or namespace of their own '
+            . '(--runtime-services-directory, --runtime-services-namespace).',
+            implode(', ', $foreign),
+            count($foreign) === 1 ? 'it is' : 'they are',
+            $targetNamespace,
+            count($foreign) === 1 ? 'it' : 'them',
+        ));
     }
 
     /**
@@ -1243,6 +1261,7 @@ final class DtoGenerator
             // point for an INCOMING payload, so the application type-hints it and gets a validated,
             // typed object without writing anything.
             foreach ($this->modeEmitter->companions($namespace, $className) as $companionName => $companionCode) {
+                $this->run->companionClasses[ltrim(trim($namespace, '\\') . '\\' . $companionName, '\\')] = ltrim(trim($namespace, '\\') . '\\' . $className, '\\');
                 $this->queueGeneratedClass(
                     namespace: $namespace,
                     className: $companionName,
@@ -1372,6 +1391,7 @@ final class DtoGenerator
         }
         $classes[$fqcn] = true;
         $files[$filePath] = $content;
+        $this->run->declaredClassFiles[$filePath] = ltrim(trim($namespace, '\\') . '\\' . $className, '\\');
     }
 
     /**
@@ -1557,6 +1577,7 @@ final class DtoGenerator
             (new GeneratedFilePublisher())->publish(
                 files: $files,
                 ownedDirectories: $ownedDirectories,
+                inputFiles: $this->run->inputDocuments(),
                 checksParse: self::parsesTheOutput($this->capabilities),
             );
             return;

@@ -6,6 +6,9 @@ on:
       - master
       - main
   pull_request:
+  # Weekly, so an advisory published between releases is seen without a push.
+  schedule:
+    - cron: '17 5 * * 1'
 
 # The jobs only read the repository. Least privilege for the token, whatever the org default.
 permissions:
@@ -31,6 +34,9 @@ jobs:
       - name: Validate composer.json
         run: composer validate --strict --no-check-lock
 
+      - name: Audit the committed lock
+        run: composer audit --locked --no-interaction
+
       - name: Install dependencies
         run: composer update --prefer-dist --no-progress
 
@@ -47,6 +53,8 @@ jobs:
         run: composer cs-fixer
 
   tests:
+    # The weekly run is for the dependency audit in `lint` only.
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.env.os }}
     strategy:
       fail-fast: false

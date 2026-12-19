@@ -80,8 +80,15 @@ changes who reports it, not whether it is caught.
 
 A `format: date-time` with no offset (`2026-01-02T10:00:00`, one of the four shared patterns) is accepted
 and read in the server's timezone in all five: `GeneratedDtoInterface::DATE_TIME_FORMATS` is the set they
-agree on, and RFC 3339 requires an offset, so the instant depends on `date_default_timezone_get()`. Send an
-offset (`Z` or `+02:00`) where the instant matters.
+agree on, and RFC 3339 requires an offset, so the instant depends on `date_default_timezone_get()`. A
+local time that zone skips is moved forward by the gap, not refused (`2026-03-29T02:30:00` under
+Europe/Belgrade is `03:30:00+02:00`). Send an offset (`Z` or `+02:00`) where the instant matters.
+
+A fraction of any length is accepted in all five and held to the microsecond, cut rather than rounded
+(`.1234567Z` is `.123456`); yii3's hydrator reads up to nine digits (README.yii3). A `format: date` is
+judged the same in every process zone. The day built is midnight in the process zone; on a day that zone
+skipped as a whole (`2011-12-30` in Pacific/Apia) runtime and laravel build midnight UTC, the day sent,
+while symfony, laravel-data and yii3's own readers roll it into the next day ([README.validation](README.validation.md)).
 
 `minProperties` / `maxProperties`, `patternProperties` and `propertyNames` count and name every key of a map.
 On a schema that becomes a CLASS, symfony and yii3 see only the keys the class declares — see the divergences.

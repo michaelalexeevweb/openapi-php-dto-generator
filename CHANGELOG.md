@@ -3,6 +3,115 @@
 This file starts at 2.9.0. Notes for every earlier tag are the
 [GitHub releases](https://github.com/michaelalexeevweb/openapi-php-dto-generator/releases).
 
+## 5.3.15 — 2026-12-19
+
+- generator: input document never overwritten
+- runtime: foreign service file kept
+- shared trait directory never pruned
+- FormRequest-named schema selectable
+- mask run: one class, one file
+- runtime: PSR-7 stream body read
+- runtime: stream read error refused
+- runtime: json-seq record bounds checked
+- runtime: collection report capped at 100
+- runtime: long stream records scanned once
+- date: calendar day zone-independent
+- date-time: fraction of any length
+- docs: offset-less time in a gap
+- dev dependencies updated, lock audited
+
+**Generator — input document never overwritten.** The PHP API (`generateFromFile()`) published its output
+without the list of documents it had read, so an output directory holding the document — the root or a file a
+`$ref` led to — was regenerated whole: the YAML was deleted and the call returned the class count. The CLI
+already refused it. Both now take the list from one place (the run's root and every document a `$ref` loaded)
+and refuse such a directory before anything is written.
+
+**Runtime — foreign service file kept.** A named `--runtime-services-directory` is shared with the application,
+yet a hand-written `DtoValidator.php` there was replaced by the package's copy, and without `--with-psr7` a
+`DtoDeserializerPsr7.php` of the same namespace was deleted — both with exit code 0. A copy now carries a marker
+line; a file of a service's name is replaced or removed only when it is the package's copy — marked, or, for an
+earlier release's copy without the marker, most of its text the package's. Any other file there stops the run
+before a byte is written; one the run would only remove stays, and the run names it.
+
+**Shared trait directory never pruned.** Two runs sharing `--traits-directory` — one with `--wire-validation`, one
+without — removed each other's `OpenApiWireValidation`, and the first run's DTOs failed with "Trait not found".
+Nothing is removed from `--traits-directory` now (symfony and yii3): a trait or the 5.1 `OpenApiWireValidator`
+class the run does not use stays, and the run names it with a warning.
+
+**FormRequest-named schema selectable.** `--only` / `--exclude` took any class whose name ends in `FormRequest`
+for laravel's companion of the DTO without that suffix: a schema `WidgetFormRequest` beside `Widget` could not
+be selected in any mode, and `--only=Widget` kept both. The filter now asks the mode which classes it wrote
+beside a DTO; only laravel's real FormRequest goes with its DTO.
+
+**Mask run: one class, one file.** With a `--file` mask, `--directory=generated/{1}` and one explicit
+`--namespace`, two documents that each define `Widget` wrote two `Review\Widget` classes and exited 0. A run now
+refuses one fully qualified class (case ignored) declared by two different files, naming both and suggesting
+the placeholder in `--namespace`; the same file at one path — a shared `--ref` document — is still one class.
+
+**Runtime — PSR-7 stream body read.** `deserializeStreamPsr7()` handed the body to the Symfony bridge in its
+streamed mode, which takes the body's PHP resource with `detach()`. PSR-7 lets a body with no resource behind it
+return null there — Guzzle's `PumpStream`, a body generated on the fly — and the request then read an empty
+`php://input`: a body of two JSON lines came back as no lines and no error. The body is now read block by block
+with `read()` until `eof()`, never whole and never detached; an empty body still yields nothing, and a `read()`
+that throws stops the read with a RuntimeException. Uploads and form fields are not carried over: a stream body
+is not a form. Re-copy the runtime services (`--with-psr7`).
+
+**Runtime — stream read error refused.** `deserializeStream()` took a failed read for the end of the body: the
+values before it were handed over, the partial line in hand was yielded as one more value and the loop ended
+normally, so a broken upload could pass for a whole one. Only a confirmed end of file ends the read now; a read
+that fails, times out or returns nothing before the end throws, and the partial piece is never a value. Re-copy
+the runtime services.
+
+**Runtime — json-seq record bounds checked.** An `application/json-seq` body (RFC 7464) accepted a value before
+its first record separator, and a last record that is a bare number, `true`, `false` or `null` without the
+whitespace after it — the one sign that `12` is not `123` cut short. Both stop the read now, named by the record
+(`Record 1 does not start with a record separator (0x1E).`, `Record 4 may be cut short: …`), as an invalid
+record always did. Multi-line records, repeated separators and whitespace before the first separator are read as
+before. Re-copy the runtime services.
+
+**Runtime — collection report capped at 100.** `deserializeCollection()` added an element's failures as one
+group and checked the limit after it: 34 elements of three failures each listed 102, past the hundred the
+documentation promises. Only the room left is filled now, and the message is cut to a hundred when it is made,
+so no grouping can list more; a list nested in a body and a union body are cut the same way. Re-copy the runtime
+services.
+
+**Runtime — long stream records scanned once.** The search for the next delimiter restarted at the start of the
+record in hand after each 64 KiB read, so a record many blocks long was scanned again and again — quadratic in
+its length (66 ms for a 16 MiB line, 29 ms now). The search resumes where the last one ended. Re-copy the runtime
+services.
+
+**date: calendar day zone-independent.** A `format: date` was judged by reading it as midnight in the process
+zone. `2011-12-30`, a day Pacific/Apia skipped as a whole when it moved across the date line, rolled into the
+31st there and was refused under that zone alone — by runtime's validator and deserializer, by the copy of the
+check every framework trait carries (`isValidOpenApiDateFormat()`, the interpreter and `validateOpenApiBody()`),
+and by laravel's and laravel-data's `date_format:Y-m-d` rule. A calendar day has no zone: it is now read in UTC,
+which skips no day, and laravel / laravel-data emit a closure rule in place of `date_format:Y-m-d` (still
+reported as `validation.date_format`). The object built is midnight in the process zone, as before; runtime
+(`DtoServiceSupport::parseDate()`) and laravel (`openApiDate()` in the wire-format trait) build a day that zone
+has no midnight for at midnight UTC, so `format('Y-m-d')` gives back the day sent. symfony, laravel-data and
+yii3 hand the string to their framework's reader, which rolls such a day into the next: documented in
+README.validation (`CalendarDateZoneTest`, `CalendarDateAndFractionParityTest`).
+
+**date-time: fraction of any length.** RFC 3339 §5.6 sets no limit on the fractional second, but PHP's `u`
+reads six digits, so `2026-02-10T12:00:00.1234567Z` — .NET writes seven, Go and Java nine — was refused in
+every mode. Runtime's reader, the interpreter's `isValidOpenApiDateTimeFormat()` and laravel's date-time rule
+now cut the fraction to six digits before parsing; the `DateTimeImmutable` holds the microsecond, cut rather
+than rounded (`.9999999` stays in its second), as PHP's own parser, symfony's and laravel-data's casts already
+read it. yii3's `#[ToDateTime]` and `DateTime` rule hand the string to `createFromFormat()` as it came: three
+more patterns (`.u?p`, `.u??p`, `.u???p`) read seven to nine digits, and a tenth is refused there (README.yii3).
+
+**docs: offset-less time in a gap.** A date-time without an offset, a lenient reading beyond RFC 3339, is read
+in the process zone, and a local time that zone skips is moved forward by the gap rather than refused:
+`2026-03-29T02:30:00` under Europe/Belgrade is `03:30:00+02:00`. Unchanged; README.validation and
+README.support-matrix now say so and recommend sending an offset, and `CalendarDateZoneTest` pins it.
+
+**Dev dependencies updated, lock audited.** The package's own `composer.lock` — used by its CI and development,
+not shipped to applications, which resolve their own — held symfony/http-foundation and symfony/mime 7.4.24 with
+published advisories; it is updated (Symfony components 7.4.27). CI now audits the committed lock before resolving
+the matrix's versions, and audits weekly (the test matrix is skipped then), so an advisory published between
+releases is seen without a push. An
+application should audit its own lock: `composer audit`.
+
 ## 5.3.14 — 2026-12-19
 
 - security: parameter name out of comments

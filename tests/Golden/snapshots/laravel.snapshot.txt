@@ -1,4 +1,4 @@
-# laravel mode — 134 files, 29409 lines
+# laravel mode — 134 files, 29449 lines
 # spec: OpenApiExamples/example-3.0.yaml, namespace: GoldenCorpus
 #
 # Animal.php
@@ -7440,7 +7440,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
+use Closure;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
 
@@ -7448,6 +7450,8 @@ use function array_keys;
 use function array_unique;
 use function array_values;
 use function in_array;
+use function is_string;
+use function preg_match;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -7505,7 +7509,7 @@ final class ApiTestSerializationGetQueryParamsFilter implements JsonSerializable
     public static function rules(): array
     {
         return [
-            'since' => self::withOpenApiBlankStrings(['sometimes', 'date_format:Y-m-d']),
+            'since' => self::withOpenApiBlankStrings(['sometimes', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }]),
         ];
     }
 
@@ -7524,7 +7528,7 @@ final class ApiTestSerializationGetQueryParamsFilter implements JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.since' => self::withOpenApiBlankStrings(['date_format:Y-m-d']),
+                $prefix . '.since' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }]),
             ],
             'objectPaths' => [
             ],
@@ -7559,7 +7563,7 @@ final class ApiTestSerializationGetQueryParamsFilter implements JsonSerializable
     public static function fromValidated(array $data): self
     {
         $dto = new self(
-            since: ($data['since'] ?? null) === null ? null : new DateTimeImmutable($data['since']),
+            since: ($data['since'] ?? null) === null ? null : self::openApiDate($data['since']),
         );
         $dto->providedOpenApiKeys = array_keys($data);
 
@@ -12636,6 +12640,7 @@ namespace GoldenCorpus;
 
 use Closure;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Validation\Validator;
 use InvalidArgumentException;
 use JsonSerializable;
@@ -12653,6 +12658,7 @@ use function is_object;
 use function is_string;
 use function json_decode;
 use function preg_match;
+use function preg_replace;
 use function sprintf;
 
 /**
@@ -12986,11 +12992,11 @@ final class Containers implements JsonSerializable
             [
                 'rules' => [
                     $prefix . '.dates' => self::withOpenApiBlankStrings(['list']),
-                    $prefix . '.dates.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
+                    $prefix . '.dates.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }]),
                     $prefix . '.datesByDay' => self::withOpenApiBlankStrings(['array']),
-                    $prefix . '.datesByDay.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
+                    $prefix . '.datesByDay.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }]),
                     $prefix . '.timestamps' => self::withOpenApiBlankStrings(['list']),
-                    $prefix . '.timestamps.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
+                    $prefix . '.timestamps.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value); foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
                     $prefix . '.shapes' => self::withOpenApiBlankStrings(['list']),
                     $prefix . '.shapes.*' => self::withOpenApiBlankStrings(['array']),
                     $prefix . '.tagsByKey' => self::withOpenApiBlankStrings(['array']),
@@ -13064,9 +13070,9 @@ final class Containers implements JsonSerializable
     public static function fromValidated(array $data): self
     {
         $dto = new self(
-            dates: array_map(static fn(string $item): DateTimeImmutable => new DateTimeImmutable($item), ($data['dates'] ?? [])),
+            dates: array_map(static fn(string $item): DateTimeImmutable => self::openApiDate($item), ($data['dates'] ?? [])),
             shapes: array_map(static fn(array $item): Shape => match ($item['kind'] ?? null) { 'circle' => Circle::fromValidated($item), 'square' => Square::fromValidated($item), default => throw new InvalidArgumentException(sprintf('Unknown kind "%s".', (string)($item['kind'] ?? ''))) }, ($data['shapes'] ?? [])),
-            datesByDay: ($data['datesByDay'] ?? null) === null ? null : array_map(static fn(string $item): DateTimeImmutable => new DateTimeImmutable($item), $data['datesByDay']),
+            datesByDay: ($data['datesByDay'] ?? null) === null ? null : array_map(static fn(string $item): DateTimeImmutable => self::openApiDate($item), $data['datesByDay']),
             timestamps: ($data['timestamps'] ?? null) === null ? null : array_map(static fn(string $item): DateTimeImmutable => new DateTimeImmutable($item), $data['timestamps']),
             tagsByKey: ($data['tagsByKey'] ?? null) === null ? null : array_map(static fn(array $item): Tag => Tag::fromValidated($item), $data['tagsByKey']),
         );
@@ -15439,6 +15445,7 @@ use function is_object;
 use function is_string;
 use function json_decode;
 use function preg_match;
+use function preg_replace;
 use function preg_split;
 use function str_replace;
 
@@ -15746,8 +15753,8 @@ final class Keepsake implements JsonSerializable
         // Nothing below this class: the classes above it (`$visited`) cannot meet it again here.
         return [
             'rules' => [
-                $prefix . '.stamp' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
-                $prefix . '.maybeStamp' => self::withOpenApiBlankStrings(['nullable', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
+                $prefix . '.stamp' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value); foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
+                $prefix . '.maybeStamp' => self::withOpenApiBlankStrings(['nullable', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value); foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
                 $prefix . '.bagsOrCounts' => self::withOpenApiBlankStrings(['list']),
                 $prefix . '.maybeLoose' => self::withOpenApiBlankStrings(['nullable']),
                 $prefix . '.freeBag' => self::withOpenApiBlankStrings(['array']),
@@ -18035,6 +18042,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
+use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Validation\Validator;
 use InvalidArgumentException;
 use JsonSerializable;
@@ -18046,7 +18056,9 @@ use function array_values;
 use function in_array;
 use function is_array;
 use function is_object;
+use function is_string;
 use function json_decode;
+use function preg_match;
 use function sprintf;
 
 /**
@@ -18615,7 +18627,7 @@ final class NestedContainers implements JsonSerializable
                 $prefix . '.mapsByKey.*.*' => self::withOpenApiBlankStrings(['integer']),
                 $prefix . '.dateRows' => self::withOpenApiBlankStrings(['list']),
                 $prefix . '.dateRows.*' => self::withOpenApiBlankStrings(['list']),
-                $prefix . '.dateRows.*.*' => self::withOpenApiBlankStrings(['string', 'date_format:Y-m-d']),
+                $prefix . '.dateRows.*.*' => self::withOpenApiBlankStrings(['string', static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }]),
                 $prefix . '.numRows' => self::withOpenApiBlankStrings(['list']),
                 $prefix . '.numRows.*' => self::withOpenApiBlankStrings(['list']),
                 $prefix . '.numRows.*.*' => self::withOpenApiBlankStrings(['numeric']),
@@ -19740,6 +19752,7 @@ declare(strict_types=1);
 namespace GoldenCorpus;
 
 use DateTimeImmutable;
+use DateTimeZone;
 
 use function base64_decode;
 use function base64_encode;
@@ -20067,12 +20080,17 @@ trait OpenApiLaravelFormatChecks
         return $valid && preg_match('//u', $value) === 1;
     }
 
+    /**
+     * A calendar day, which has no zone: read in UTC, which skips no day. Read in the process zone it
+     * depended on where the server ran — `2011-12-30` does not exist in Pacific/Apia (the island moved
+     * across the date line), so it rolled into the 31st and was refused there alone.
+     */
     private static function isValidOpenApiDateFormat(string $value): bool
     {
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
             return false;
         }
-        $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
 
         return $date !== false && $date->format('Y-m-d') === $value;
     }
@@ -20088,7 +20106,9 @@ trait OpenApiLaravelFormatChecks
         }
         // The four shapes every mode agrees on, and a WARNING check per shape. `createFromFormat()`
         // alone is not a validator: it overflows silently, so `2026-13-45T99:99:99+00:00` parsed
-        // clean and a payload the schema forbids was accepted.
+        // clean and a payload the schema forbids was accepted. RFC 3339 sets no limit on the fraction
+        // and PHP's `u` reads six digits: a longer one is cut to six first, as the reader cuts it.
+        $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value);
         foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) {
             if (DateTimeImmutable::createFromFormat($format, $value) === false) {
                 continue;
@@ -22697,6 +22717,8 @@ namespace GoldenCorpus;
 
 use BackedEnum;
 use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Validation\Validator;
@@ -22942,6 +22964,18 @@ trait OpenApiLaravelWireFormat
     private static function openApiBoolValue(mixed $value): mixed
     {
         return in_array($value, [0, 1, '0', '1'], true) ? (bool)(int)$value : $value;
+    }
+
+    /**
+     * A `format: date` the rules accepted, as the day it names: midnight in the process zone — or, on a
+     * day that zone skipped as a whole (`2011-12-30` in Pacific/Apia), midnight UTC, the only midnight
+     * that day has. A calendar day has no zone, and `format('Y-m-d')` gives back the day that was sent.
+     */
+    private static function openApiDate(string $value): DateTimeImmutable
+    {
+        $local = new DateTimeImmutable($value);
+
+        return $local->format('Y-m-d') === $value ? $local : new DateTimeImmutable($value, new DateTimeZone('UTC'));
     }
 
     /**
@@ -23202,6 +23236,7 @@ use function is_object;
 use function is_string;
 use function json_decode;
 use function preg_match;
+use function preg_replace;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -23344,7 +23379,7 @@ final class ReadOnlyFields implements JsonSerializable
             'rules' => [
                 $prefix . '.serverId' => self::withOpenApiBlankStrings(['integer']),
                 $prefix . '.title' => self::withOpenApiBlankStrings(['string']),
-                $prefix . '.writtenAt' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
+                $prefix . '.writtenAt' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value); foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
                 $prefix . '.secret' => self::withOpenApiBlankStrings(['string']),
             ],
             'objectPaths' => [
@@ -28669,6 +28704,7 @@ use function is_object;
 use function is_string;
 use function json_decode;
 use function preg_match;
+use function preg_replace;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -28988,7 +29024,7 @@ final class User implements JsonSerializable
                 $prefix . '.id' => self::withOpenApiBlankStrings(['integer']),
                 $prefix . '.name' => self::withOpenApiBlankStrings(['string']),
                 $prefix . '.pet' => self::withOpenApiBlankStrings(['nullable']),
-                $prefix . '.createdAt' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
+                $prefix . '.createdAt' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}((\.\d+)?(Z|z|[+-]([01]\d|2[0-3]):[0-5]\d))?| \d{2}:\d{2}:\d{2})$/D', $value) === 1) { $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value); foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (DateTimeImmutable::createFromFormat($format, $value) !== false && DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }]),
             ],
             'objectPaths' => [
                 $prefix . '.pet',
@@ -29106,7 +29142,9 @@ declare(strict_types=1);
 
 namespace GoldenCorpus;
 
+use Closure;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Validation\Validator;
 use JsonSerializable;
 
@@ -29116,7 +29154,9 @@ use function array_replace;
 use function in_array;
 use function is_array;
 use function is_object;
+use function is_string;
 use function json_decode;
+use function preg_match;
 
 /**
  * NOTE: This DTO is auto-generated from an OpenAPI schema.
@@ -29297,7 +29337,7 @@ final class User2 implements JsonSerializable
                     $prefix . '.id' => self::withOpenApiBlankStrings(['integer']),
                     $prefix . '.name' => self::withOpenApiBlankStrings(['string']),
                     $prefix . '.pet' => self::withOpenApiBlankStrings(['nullable', 'array']),
-                    $prefix . '.createdAt' => self::withOpenApiBlankStrings(['date_format:Y-m-d']),
+                    $prefix . '.createdAt' => self::withOpenApiBlankStrings([static function (string $attribute, mixed $value, Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }]),
                 ],
                 'objectPaths' => [
                     $prefix . '.pet',
@@ -29368,7 +29408,7 @@ final class User2 implements JsonSerializable
             id: self::openApiIntValue($data['id']),
             name: $data['name'],
             pet: ($data['pet'] ?? null) === null ? null : User2Pet::fromValidated($data['pet']),
-            createdAt: new DateTimeImmutable($data['createdAt']),
+            createdAt: self::openApiDate($data['createdAt']),
         );
 
         return $dto;

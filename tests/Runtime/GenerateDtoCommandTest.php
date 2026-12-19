@@ -1060,10 +1060,16 @@ final class GenerateDtoCommandTest extends TestCase
             ],
         ], flags: JSON_THROW_ON_ERROR);
 
-        $specFile = $this->outputDirectory . '/openapi.json';
+        // Beside the output, not in it: the output directory is regenerated whole, and one holding the
+        // document is refused.
+        $specFile = sys_get_temp_dir() . '/openapi-' . bin2hex(random_bytes(4)) . '.json';
         file_put_contents($specFile, $json);
 
-        $this->generator->generateFromFile($specFile, $this->outputDirectory, 'JsonSpecNamespace');
+        try {
+            $this->generator->generateFromFile($specFile, $this->outputDirectory, 'JsonSpecNamespace');
+        } finally {
+            unlink($specFile);
+        }
 
         $widget = $this->outputDirectory . '/Widget.php';
         $this->assertFileExists($widget);

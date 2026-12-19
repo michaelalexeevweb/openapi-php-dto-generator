@@ -22,6 +22,9 @@ interface GeneratedDtoInterface extends JsonSerializable
      * validator (format check) so the two never drift out of sync. Includes the RFC 3339
      * `T` separator with offset/`Z`, fractional seconds, and the space-separated variant.
      *
+     * PHP's `u` reads six fraction digits at most; a longer fraction (RFC 3339 sets no limit) is cut
+     * to six before these are tried, not rounded (`DtoServiceSupport::parseDateTime()`).
+     *
      * @var list<string>
      */
     public const array DATE_TIME_FORMATS = [

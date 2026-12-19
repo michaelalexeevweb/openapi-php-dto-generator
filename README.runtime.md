@@ -203,7 +203,12 @@ whole. Each value is cast and validated as one element of `deserializeCollection
 by its line number (blank lines skipped, still counted) or, for `application/json-seq` (RFC 7464), its
 record number. A value that is not JSON or does not fit stops the read — `Line 12: param "12".step is
 required.` — after the values before it have been handed over, so wrap the loop in a transaction where
-they must not count on their own. The parameters beside it are read with `deserialize()` into their own
+they must not count on their own. The same holds for a body that breaks off: only a confirmed end of the
+stream ends the read, and a read that fails, times out or returns nothing before the end throws
+(`The stream body could not be read: …`) — the partial line in hand is never a value. A JSON text
+sequence is checked at its record boundaries as RFC 7464 asks: text before the first separator, and a
+record that is a bare number, `true`, `false` or `null` without whitespace after it (`12` may be `123`
+cut short), stop the read by their record number. The parameters beside it are read with `deserialize()` into their own
 class, which leaves the body alone.
 
 A list body whose items are written in place (`schema: {type: array, items: {type: object, …}}`) gets its
@@ -450,7 +455,8 @@ $dto = $deserializer->deserializePsr7($request, UserPostRequest::class);
 // Top-level JSON array body (bulk endpoints):
 $items = $deserializer->deserializeCollectionPsr7($request, Item::class);
 
-// A stream of JSON values, read from the PSR-7 body stream one value at a time:
+// A stream of JSON values, read from the PSR-7 body with read() until eof(), one value at a time —
+// a body with no PHP resource behind it (a PumpStream) included; the body is never detached:
 foreach ($deserializer->deserializeStreamPsr7($request, TranscriptLine::class) as $line) {
 }
 

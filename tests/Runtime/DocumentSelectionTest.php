@@ -264,16 +264,6 @@ final class DocumentSelectionTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{GenerationMode}>
-     */
-    public static function modes(): iterable
-    {
-        foreach (GenerationMode::cases() as $mode) {
-            yield $mode->value => [$mode];
-        }
-    }
-
-    /**
      * Excluding a class something kept still needs is refused — a DTO pointing at a class that is not
      * there fatals at its first use — and so is a mask that matches nothing.
      */
@@ -325,6 +315,78 @@ final class DocumentSelectionTest extends TestCase
         $this->generatedFiles([]);
 
         $this->assertNotContains('Unrelated.php', $this->generatedFiles(['--only' => ['Holder']]));
+    }
+
+    /**
+     * A schema of the document whose name ends in `FormRequest` is a class of its own, in every mode:
+     * `--only` and `--exclude` name it like any other, and it does not follow `Widget` around.
+     */
+    #[DataProvider('modes')]
+    public function testASchemaNamedLikeAFormRequestIsAClassOfItsOwn(GenerationMode $mode): void
+    {
+        $this->writeFormRequestNamesDocument();
+        $withoutTraits = static fn(array $files): array => array_values(array_filter(
+            array: $files,
+            callback: static fn(string $file): bool => !str_starts_with($file, 'OpenApi'),
+        ));
+
+        $this->assertSame(['WidgetFormRequest.php'], $withoutTraits($this->generatedFiles(['--mode' => $mode->value, '--only' => ['WidgetFormRequest']])));
+        $this->assertSame(['Widget.php'], $withoutTraits($this->generatedFiles(['--mode' => $mode->value, '--only' => ['Widget']])));
+        $this->assertNotContains('WidgetFormRequest.php', $this->generatedFiles(['--mode' => $mode->value, '--exclude' => ['WidgetFormRequest']]));
+        $this->assertContains('WidgetFormRequest.php', $this->generatedFiles(['--mode' => $mode->value, '--exclude' => ['Widget']]));
+    }
+
+    /**
+     * @return iterable<string, array{GenerationMode}>
+     */
+    public static function modes(): iterable
+    {
+        foreach (GenerationMode::cases() as $mode) {
+            yield $mode->value => [$mode];
+        }
+    }
+
+    /** Laravel's own FormRequest still goes with its DTO, matched by the DTO's name. */
+    public function testLaravelsFormRequestGoesWithItsDto(): void
+    {
+        $this->writeFormRequestNamesDocument();
+
+        $kept = $this->generatedFiles(['--mode' => 'laravel', '--only' => ['Gadget']]);
+        $this->assertSame(
+            expected: ['Gadget.php', 'GadgetFormRequest.php'],
+            // The traits go wherever a kept DTO uses them; they are no class of the document.
+            actual: array_values(array_filter(array: $kept, callback: static fn(string $file): bool => !str_starts_with($file, 'OpenApi'))),
+        );
+        $excluded = $this->generatedFiles(['--mode' => 'laravel', '--exclude' => ['Gadget']]);
+        $this->assertNotContains('Gadget.php', $excluded);
+        $this->assertNotContains('GadgetFormRequest.php', $excluded);
+        $this->assertContains('WidgetFormRequest.php', $excluded);
+    }
+
+    /**
+     * Two documents of one mask, one explicit namespace, a directory each: both declare `Review\Widget`, and
+     * PHP loads one class of a name. Refused before anything is written, naming both files; with `{1}` in
+     * the namespace too, the same documents generate.
+     */
+    public function testOneClassDeclaredByTwoDocumentsIsRefused(): void
+    {
+        $this->writeServiceDocument('specs/alpha.json', 'Widget', 'color');
+        $this->writeServiceDocument('specs/beta.json', 'Widget', 'count');
+
+        $refused = $this->generate(['--file' => 'specs/*.json', '--directory' => 'generated/{1}', '--namespace' => 'Review']);
+
+        $this->assertSame(1, $refused->getStatusCode());
+        // The console wraps a long path inside a word at its width (80 columns without a terminal): compared
+        // without whitespace.
+        $display = (string)preg_replace('/\s+/', '', str_replace(' ! ', ' ', $refused->getDisplay()));
+        $this->assertStringContainsString('Review\Widgetisdeclaredbyboth', $display);
+        $this->assertStringContainsString('generated/Alpha/Widget.php', $display);
+        $this->assertStringContainsString('generated/Beta/Widget.php', $display);
+        $this->assertStringContainsString('{1}', $display);
+        $this->assertDirectoryDoesNotExist('generated');
+
+        $tester = $this->generate(['--file' => 'specs/*.json', '--directory' => 'generated/{1}', '--namespace' => 'Review\{1}']);
+        $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
     }
 
     /**
@@ -393,6 +455,26 @@ final class DocumentSelectionTest extends TestCase
                 ]],
             ], flags: JSON_THROW_ON_ERROR));
         }
+    }
+
+    /**
+     * `Widget` and `WidgetFormRequest`, two schemas of their own, and `Gadget`, the body of an operation —
+     * the one laravel writes a FormRequest for.
+     */
+    private function writeFormRequestNamesDocument(): void
+    {
+        file_put_contents(filename: 'spec.json', data: json_encode(value: [
+            'openapi' => '3.1.0',
+            'paths' => ['/api/test/gadgets' => ['post' => [
+                'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Gadget']]]],
+                'responses' => ['204' => ['description' => 'none']],
+            ]]],
+            'components' => ['schemas' => [
+                'Widget' => ['type' => 'object', 'properties' => ['color' => ['type' => 'string']]],
+                'WidgetFormRequest' => ['type' => 'object', 'properties' => ['count' => ['type' => 'integer']]],
+                'Gadget' => ['type' => 'object', 'properties' => ['shape' => ['type' => 'string']]],
+            ]],
+        ], flags: JSON_THROW_ON_ERROR));
     }
 
     private function writeSelectionDocument(): void

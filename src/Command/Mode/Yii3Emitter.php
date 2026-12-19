@@ -124,12 +124,25 @@ final class Yii3Emitter implements ModeEmitter
      * every other mode accepts — and, just as importantly, still refuses what they refuse: a loose
      * `"yesterday"` matches none of them and is rejected.
      *
+     * Three more read a fraction of seven to nine digits (.NET writes seven, Go and Java nine): PHP's `u`
+     * reads six at most, and each `?` takes one more digit, which is dropped — cut, not rounded, as every
+     * other mode cuts it. The other modes cut any length before parsing; the attribute hands the string
+     * to `createFromFormat()` as it came, so a tenth digit is refused here (README.yii3).
+     *
      * @var array<string, array<int, string>>
      */
     private const array YII3_TEMPORAL_WIRE_FORMATS = [
         'date' => ['Y-m-d'],
         'time' => ['H:i:sP', 'H:i:s'],
-        'date-time' => ['Y-m-d\TH:i:sP', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'],
+        'date-time' => [
+            'Y-m-d\TH:i:sP',
+            'Y-m-d\TH:i:s.up',
+            'Y-m-d H:i:s',
+            'Y-m-d\TH:i:s',
+            'Y-m-d\TH:i:s.u?p',
+            'Y-m-d\TH:i:s.u??p',
+            'Y-m-d\TH:i:s.u???p',
+        ],
     ];
 
     /** The digits a `format: date` is written in: `createFromFormat('Y-m-d')` also takes `2020-1-2`. */

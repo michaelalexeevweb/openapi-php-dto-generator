@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Service;
 
 use DateTimeImmutable;
+use DateTimeZone;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use OpenapiPhpDtoGenerator\Contract\Violation;
@@ -355,6 +356,10 @@ final class DtoServiceSupport
      * taken, though RFC 3339 requires the offset. A lowercase `t` / `z` is taken (RFC 3339
      * §5.6). Refused: an offset out of range (`+25:00`, `+02:60` — PHP would read them as days), an
      * offset without its colon, a calendar overflow (Feb 30), and anything else PHP would merely parse.
+     *
+     * A fraction of any length is taken (RFC 3339 §5.6 sets no limit) and cut, not rounded, to the six
+     * digits PHP keeps: `.1234567Z` is `.123456Z`, as PHP's own parser reads it. PHP's `u` reads six
+     * digits at most, so a seventh one — .NET writes seven, Go and Java nine — was refused.
      */
     public static function parseDateTime(string $value): ?DateTimeImmutable
     {
@@ -366,7 +371,7 @@ final class DtoServiceSupport
             return null;
         }
         // The formats spell `T` and `Z` upper case; the shape above leaves no other letter.
-        $normalized = strtoupper($value);
+        $normalized = (string)preg_replace('/(\.\d{6})\d+/', '$1', strtoupper($value));
         foreach (GeneratedDtoInterface::DATE_TIME_FORMATS as $format) {
             $parsed = DateTimeImmutable::createFromFormat($format, $normalized);
             // An overflow (Feb 30 rolled into March) is reported only as a warning.
@@ -378,6 +383,28 @@ final class DtoServiceSupport
         }
 
         return null;
+    }
+
+    /**
+     * A `format: date` string as the day it names, or null when it is not one. The check is the
+     * zone-free one of `DtoSchemaKeywords::isValidDateFormat()`; the object is midnight in the process
+     * zone, as it always was — except on a day that zone skipped as a whole (`2011-12-30` in
+     * Pacific/Apia, which moved across the date line), which has no midnight there: that day is built at
+     * midnight UTC, so `format('Y-m-d')` still gives back the day that was sent.
+     */
+    public static function parseDate(string $value): ?DateTimeImmutable
+    {
+        if (!DtoSchemaKeywords::isValidDateFormat($value)) {
+            return null;
+        }
+        $local = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        if ($local instanceof DateTimeImmutable && $local->format('Y-m-d') === $value) {
+            return $local;
+        }
+
+        $utc = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
+
+        return $utc instanceof DateTimeImmutable ? $utc : null;
     }
 
     /**

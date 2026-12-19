@@ -6,6 +6,7 @@ namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
@@ -66,7 +67,13 @@ final class OutputDirectorySafetyTest extends TestCase
     {
         mkdir($this->project . '/shared');
         file_put_contents($this->project . '/shared/ColorHelper.php', '<?php final class ColorHelper {}');
-        file_put_contents($this->project . '/shared/DtoNormalizer.php', '<?php // stale copy');
+        // The copy an earlier release wrote: the package's source in the target namespace, without the marker.
+        $earlierCopy = str_replace(
+            search: 'namespace OpenapiPhpDtoGenerator\Service;',
+            replace: 'namespace Zoo\Shared;',
+            subject: (string)file_get_contents(dirname(__DIR__, 2) . '/src/Service/DtoNormalizer.php'),
+        );
+        file_put_contents($this->project . '/shared/DtoNormalizer.php', $earlierCopy);
 
         $tester = new CommandTester(new GenerateDtoCommand());
         $exitCode = $tester->execute([
@@ -80,6 +87,7 @@ final class OutputDirectorySafetyTest extends TestCase
         $this->assertSame(0, $exitCode, $tester->getDisplay());
         $this->assertSame('<?php final class ColorHelper {}', file_get_contents($this->project . '/shared/ColorHelper.php'));
         $this->assertStringContainsString('namespace Zoo\Shared;', (string)file_get_contents($this->project . '/shared/DtoNormalizer.php'));
+        $this->assertStringContainsString('copy of a runtime service', (string)file_get_contents($this->project . '/shared/DtoNormalizer.php'));
         $this->assertFileExists($this->project . '/shared/DtoValidator.php');
     }
 
@@ -194,6 +202,80 @@ final class OutputDirectorySafetyTest extends TestCase
         }
         $this->assertSame(1, $exitCode, $tester->getDisplay());
         $this->assertStringContainsString('contains the input document', $this->display($tester));
+    }
+
+    /**
+     * The PHP API publishes at once, the CLI after every document: both refuse an output directory that
+     * holds the document being read — the root, or one a `$ref` led to — before anything is written. The
+     * API once deleted the YAML it was handed and returned the class count.
+     */
+    public function testThePhpApiRefusesAnOutputDirectoryHoldingTheDocument(): void
+    {
+        mkdir($this->project . '/docs');
+        $document = (string)file_get_contents($this->project . '/spec.json');
+        file_put_contents($this->project . '/docs/spec.json', $document);
+        file_put_contents($this->project . '/docs/Earlier.php', '<?php final class Earlier {}');
+
+        try {
+            (new GenerateDtoCommand())->generateFromFile($this->project . '/docs/spec.json', $this->project . '/docs', 'Zoo\Gen');
+            $this->fail('generating into the document\'s directory is refused');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('contains the input document', $exception->getMessage());
+        }
+
+        $this->assertSame($document, file_get_contents($this->project . '/docs/spec.json'));
+        $this->assertSame('<?php final class Earlier {}', file_get_contents($this->project . '/docs/Earlier.php'));
+        $this->assertFileDoesNotExist($this->project . '/docs/Widget.php');
+    }
+
+    /**
+     * The same for a document a `$ref` of the root leads to, through the CLI and through the API alike: the
+     * list of the documents read is the run's, whichever way it publishes.
+     */
+    public function testBothWaysRefuseAnOutputDirectoryHoldingAReferencedDocument(): void
+    {
+        mkdir($this->project . '/gen');
+        $shapes = (string)json_encode([
+            'openapi' => '3.0.0',
+            'info' => ['title' => 'Shapes', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => ['Shape' => ['type' => 'object', 'properties' => ['side' => ['type' => 'number']]]]],
+        ]);
+        file_put_contents($this->project . '/gen/shapes.json', $shapes);
+        file_put_contents($this->project . '/gen/Earlier.php', '<?php final class Earlier {}');
+        file_put_contents(filename: $this->project . '/main.json', data: (string)json_encode([
+            'openapi' => '3.0.0',
+            'info' => ['title' => 'Zoo', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => ['schemas' => [
+                'Gadget' => ['type' => 'object', 'properties' => ['shape' => ['$ref' => 'gen/shapes.json#/components/schemas/Shape']]],
+            ]],
+        ]));
+
+        $tester = new CommandTester(new GenerateDtoCommand());
+        $this->assertSame(1, $tester->execute(['--file' => 'main.json', '--directory' => 'gen', '--namespace' => 'Zoo\Gen']));
+        $this->assertStringContainsString('contains the input document', $this->display($tester));
+
+        try {
+            (new GenerateDtoCommand())->generateFromFile($this->project . '/main.json', $this->project . '/gen', 'Zoo\Gen');
+            $this->fail('generating into the referenced document\'s directory is refused');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('shapes.json', $exception->getMessage());
+        }
+
+        $this->assertSame($shapes, file_get_contents($this->project . '/gen/shapes.json'));
+        $this->assertSame('<?php final class Earlier {}', file_get_contents($this->project . '/gen/Earlier.php'));
+        $this->assertFileDoesNotExist($this->project . '/gen/Gadget.php');
+    }
+
+    /** The PHP API still generates into a directory of its own, and over its own earlier output. */
+    public function testThePhpApiStillGeneratesIntoADirectoryOfItsOwn(): void
+    {
+        $command = new GenerateDtoCommand();
+        $this->assertSame(1, $command->generateFromFile($this->project . '/spec.json', $this->project . '/gen', 'Zoo\Gen'));
+        $this->assertSame(1, $command->generateFromFile($this->project . '/spec.json', $this->project . '/gen', 'Zoo\Gen'));
+        $this->assertFileExists($this->project . '/gen/Widget.php');
+        $this->assertProjectIntact();
     }
 
     public function testOwnOutputDirectoryIsStillRegeneratedWhole(): void

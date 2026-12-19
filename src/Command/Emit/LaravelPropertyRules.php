@@ -793,14 +793,32 @@ final class LaravelPropertyRules
      * formatted `+25:00` back unchanged and needed a `not_regex` beside it; the shape refuses that offset.
      * The error stays `validation.date_format` with the format its message used to name, and like every
      * rule `laravelFormatRule()` returns it refuses a non-string.
+     *
+     * A fraction past the six digits PHP's `u` reads is cut to six before the patterns are tried, as the
+     * interpreter and the hydrator's `new DateTimeImmutable()` cut it: RFC 3339 sets no limit, and
+     * `.1234567Z` was refused.
      */
     private function laravelDateTimeRule(): string
     {
         $rule = <<<'PHP'
-            static function (string $attribute, mixed $value, \Closure $fail): void { if (is_string($value) && preg_match(%s, $value) === 1) { foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (\DateTimeImmutable::createFromFormat($format, $value) !== false && \DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }
+            static function (string $attribute, mixed $value, \Closure $fail): void { if (is_string($value) && preg_match(%s, $value) === 1) { $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value); foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) { if (\DateTimeImmutable::createFromFormat($format, $value) !== false && \DateTimeImmutable::getLastErrors() === false) { return; } } } $fail('validation.date_format')->translate(['format' => 'Y-m-d\TH:i:sP']); }
             PHP;
 
         return sprintf($rule, $this->emission->phpStringLiteral(SchemaInterpreterRenderer::RFC3339_DATE_TIME_PATTERN));
+    }
+
+    /**
+     * The rule of a `format: date` string: its digits, then the day read in UTC, as
+     * `DtoSchemaKeywords::isValidDateFormat()` reads it. Not `date_format:Y-m-d`: Laravel parses that
+     * in the process zone, and a day the zone skipped as a whole (`2011-12-30` in Pacific/Apia) rolled
+     * into the next and was refused there alone. A calendar day has no zone. The error stays
+     * `validation.date_format`, and like every rule `laravelFormatRule()` returns it refuses a non-string.
+     */
+    private function laravelDateRule(): string
+    {
+        return <<<'PHP'
+            static function (string $attribute, mixed $value, \Closure $fail): void { if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) { $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, new \DateTimeZone('UTC')); if ($date !== false && $date->format('Y-m-d') === $value) { return; } } $fail('validation.date_format')->translate(['format' => 'Y-m-d']); }
+            PHP;
     }
 
     /**
@@ -816,7 +834,7 @@ final class LaravelPropertyRules
             // `url`, which reads as `uri` in every mode (5.3.5).
             'ipv4' => "'ipv4'",
             'ipv6' => "'ipv6'",
-            'date' => "'date_format:Y-m-d'",
+            'date' => $this->laravelDateRule(),
             'date-time', 'datetime' => $this->laravelDateTimeRule(),
             default => null,
         };

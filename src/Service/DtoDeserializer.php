@@ -678,6 +678,22 @@ final class DtoDeserializer implements DtoDeserializerInterface
     }
 
     /**
+     * The message of a refusal made of plain sentences: each finalized, once, at most
+     * {@see MAX_REPORTED_ERRORS} of them — the cut made last, so no way of collecting them can
+     * list more.
+     *
+     * @param array<string> $messages
+     */
+    private static function reportedMessages(array $messages): string
+    {
+        return implode("\n", array_slice(
+            array: array_values(array_unique(array_filter(DtoServiceSupport::finalizeMessages($messages, 'param "')))),
+            offset: 0,
+            length: self::MAX_REPORTED_ERRORS,
+        ));
+    }
+
+    /**
      * A class the document accepts as a JSON body only refuses a request that carries a body in any
      * other media type. `deserializeInternal()` already reads such a class from the JSON body alone, so
      * a form post found its required fields missing — but a class whose fields are ALL optional came
@@ -768,7 +784,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         } catch (ValidationFailedException $refused) {
             throw $refused;
         } catch (RuntimeException $e) {
-            throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages(explode("\n", $e->getMessage()), 'param "'))), previous: $e);
+            throw new RuntimeException(self::reportedMessages(explode("\n", $e->getMessage())), previous: $e);
         } finally {
             $this->jsonShapesKnown = $outerShapesKnown;
         }
@@ -938,7 +954,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
                         ),
                     );
                 } catch (RuntimeException $e) {
+                    // Only as many of the element's failures as the report has room for: added as a
+                    // group, 34 elements of three failures each listed 102.
                     foreach (explode("\n", $e->getMessage()) as $message) {
+                        if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                            break;
+                        }
                         $errors[] = sprintf('element %d: %s', $index, $message);
                     }
                     // The stop {@see castArrayItems()} makes, for the same reason: the body is refused
@@ -954,7 +975,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
         }
 
         if ($errors !== []) {
-            throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "'))));
+            throw new RuntimeException(self::reportedMessages($errors));
         }
 
         return $result;
@@ -1001,12 +1022,23 @@ final class DtoDeserializer implements DtoDeserializerInterface
         $itemConstraints = $this->unionInterfaceConstraintsOf($itemType);
         $position = 0;
         $checked = false;
+        $beforeFirstSeparator = $sequence;
         foreach (self::splitStream($request->getContent(true), $sequence ? "\x1E" : "\n") as $piece) {
             // A sequence counts its records, and the text before its first separator is none;
             // JSON lines count every line, blank ones too, so the number is the line in the file.
             $text = trim($piece);
             if (!$sequence) {
                 $position++;
+            }
+            if ($beforeFirstSeparator) {
+                $beforeFirstSeparator = false;
+                // RFC 7464 §2.1: every record opens with a separator. A value before the first one is
+                // the tail of a record whose start is missing, not a record of its own.
+                if ($text !== '') {
+                    throw new RuntimeException('Record 1 does not start with a record separator (0x1E).');
+                }
+
+                continue;
             }
             if ($text === '') {
                 continue;
@@ -1025,6 +1057,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
             $decoded = json_decode($text, false);
             if (json_last_error() !== JSON_ERROR_NONE) {
                 throw new RuntimeException(sprintf('%s %d is not valid JSON: %s.', $label, $position, json_last_error_msg()));
+            }
+            // RFC 7464 §2.4: a top-level number, true, false or null is whole only when whitespace
+            // follows it — `12` cut from `123` still decodes. An object, an array or a string cut
+            // short does not decode, so it was refused above.
+            if ($sequence && (is_int($decoded) || is_float($decoded) || is_bool($decoded) || $decoded === null) && !in_array(substr($piece, -1), [' ', "\t", "\n", "\r"], true)) {
+                throw new RuntimeException(sprintf('Record %d may be cut short: a number, true, false or null must be followed by whitespace.', $position));
             }
 
             // Decoded here, so an empty array in it is `[]` — see `$jsonShapesKnown`.
@@ -1053,7 +1091,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     $errors[] = sprintf('%s %d: %s', strtolower($label), $position, $message);
                 }
 
-                throw new RuntimeException(implode("\n", array_unique(DtoServiceSupport::finalizeMessages($errors, 'param "'))), previous: $e);
+                throw new RuntimeException(self::reportedMessages($errors), previous: $e);
             } finally {
                 $this->jsonShapesKnown = $outerShapesKnown;
             }
@@ -1064,7 +1102,12 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
     /**
      * The pieces of a stream between one delimiter and the next, read a block at a time: never more
-     * than a block and the piece in hand are held.
+     * than a block and the piece in hand are held. The search for the next delimiter resumes where
+     * the last one ended, so a piece many blocks long is scanned once, not once per block.
+     *
+     * Only a confirmed end of file ends the read: a read that fails, a read that times out and a
+     * read that returns nothing before the end all throw, so a body cut short is never taken for a
+     * whole one and its last, partial piece is never handed over as a value.
      *
      * @param resource $stream
      * @return Generator<int, string, mixed, void>
@@ -1072,18 +1115,31 @@ final class DtoDeserializer implements DtoDeserializerInterface
     private static function splitStream($stream, string $delimiter): Generator
     {
         $buffer = '';
-        while (!feof($stream)) {
+        while (true) {
             $block = fread($stream, 65536);
-            if ($block === false || $block === '') {
-                break;
+            if ($block === false) {
+                throw new RuntimeException('The stream body could not be read: a read failed before its end.');
             }
+            if ($block === '') {
+                if (feof($stream)) {
+                    break;
+                }
+                throw new RuntimeException(stream_get_meta_data($stream)['timed_out']
+                    ? 'The stream body could not be read: a read timed out before its end.'
+                    : 'The stream body could not be read: a read returned nothing before its end.');
+            }
+            // The buffer held no delimiter before this block: the search starts at the block.
+            $searchFrom = strlen($buffer);
             $buffer .= $block;
             $offset = 0;
-            while (($at = strpos($buffer, $delimiter, $offset)) !== false) {
+            while (($at = strpos($buffer, $delimiter, $searchFrom)) !== false) {
                 yield substr($buffer, $offset, $at - $offset);
                 $offset = $at + 1;
+                $searchFrom = $offset;
             }
-            $buffer = substr($buffer, $offset);
+            if ($offset > 0) {
+                $buffer = substr($buffer, $offset);
+            }
         }
         if ($buffer !== '') {
             yield $buffer;
@@ -2043,11 +2099,7 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         if ($errors !== []) {
             throw $this->withUnreadableBodyHint(
-                exception: new RuntimeException(implode("\n", array_slice(
-                    array: array_unique(array_filter(DtoServiceSupport::finalizeMessages($errors, 'param "'))),
-                    offset: 0,
-                    length: self::MAX_REPORTED_ERRORS,
-                ))),
+                exception: new RuntimeException(self::reportedMessages($errors)),
                 request: $request,
                 bodyData: $bodyData,
                 queryData: $queryData,
@@ -5406,7 +5458,14 @@ final class DtoDeserializer implements DtoDeserializerInterface
                     itemConstraints: $itemConstraints,
                 );
             } catch (RuntimeException $e) {
-                $errors[] = $e->getMessage();
+                // Line by line, and only as many as the report has room for: a member's failures
+                // added as one group took the list past the limit.
+                foreach (explode("\n", $e->getMessage()) as $message) {
+                    if (count($errors) >= self::MAX_REPORTED_ERRORS) {
+                        break;
+                    }
+                    $errors[] = $message;
+                }
                 // A member the regex engine gave up on settles the request, and every member after it
                 // would burn the whole backtrack limit again — once per member, ~2 ms each, seconds for
                 // a list of a few thousand. A list nested in this member stopped the same way, and the
@@ -5763,8 +5822,9 @@ final class DtoDeserializer implements DtoDeserializerInterface
 
         // date format: only Y-m-d
         if ($temporalFormat === 'Y-m-d') {
-            $dt = DateTimeImmutable::createFromFormat('Y-m-d|', $value);
-            if ($dt === false || $dt->format('Y-m-d') !== $value) {
+            // One reader with the validator, zone-free (`DtoServiceSupport::parseDate()`).
+            $dt = DtoServiceSupport::parseDate($value);
+            if ($dt === null) {
                 throw new RuntimeException(
                     message: $this->finalizeParamMessage(
                         message: "param \"{$paramPath}\" expects a date in Y-m-d format (e.g. 2026-03-10), got \"{$value}\"",

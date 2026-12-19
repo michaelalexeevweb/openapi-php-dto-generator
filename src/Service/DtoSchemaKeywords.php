@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Service;
 use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use LogicException;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Contract\ValidationError;
@@ -204,12 +205,17 @@ final class DtoSchemaKeywords
         return $valid && preg_match('//u', $value) === 1;
     }
 
+    /**
+     * A calendar day, which has no zone: read in UTC, which skips no day. Read in the process zone it
+     * depended on where the server ran — `2011-12-30` does not exist in Pacific/Apia (the island moved
+     * across the date line), so it rolled into the 31st and was refused there alone.
+     */
     public static function isValidDateFormat(string $value): bool
     {
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
             return false;
         }
-        $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
 
         return $date !== false && $date->format('Y-m-d') === $value;
     }

@@ -95,6 +95,9 @@ final class DateTimeAgreementTest extends TestCase
             '2024-01-02T10:00:00.123+02:00',
             '2024-01-02 10:00:00',
             '2024-01-02T10:00:00',
+            // RFC 3339 §5.6 sets no limit on the fraction; PHP keeps six digits (5.3.15).
+            '2024-01-02T10:00:00.1234567Z',
+            '2024-01-02T10:00:00.123456789+02:00',
         ] as $accepted) {
             yield 'accepts ' . $accepted => [$accepted, true];
         }
@@ -107,6 +110,8 @@ final class DateTimeAgreementTest extends TestCase
             '2024-02-30T10:00:00Z',
             '2024-01-02T10:00:00+0200',
             '2024-01-02T10:00:00.5',
+            '2024-01-02T10:00:00.Z',
+            '2024-01-02T10:00:00.1234567+25:00',
         ] as $refused) {
             yield 'refuses ' . $refused => [$refused, false];
         }

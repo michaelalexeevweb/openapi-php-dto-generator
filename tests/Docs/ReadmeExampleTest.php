@@ -137,14 +137,20 @@ final class ReadmeExampleTest extends TestCase
         $spec = "openapi: 3.1.0\ninfo: { title: T, version: 1.0.0 }\n"
             . substr($readme, $bodyStart, $closed - $bodyStart);
 
-        $specFile = $this->outputDirectory . '/readme-spec.yaml';
+        // Beside the output, not in it: the output directory is regenerated whole, and one holding the
+        // document is refused.
+        $specFile = sys_get_temp_dir() . '/readme-spec-' . bin2hex(random_bytes(4)) . '.yaml';
         file_put_contents($specFile, $spec);
 
-        (new GenerateDtoCommand())->generateFromFile(
-            filePath: $specFile,
-            outputDirectory: $this->outputDirectory,
-            namespace: 'ReadmeExample',
-        );
+        try {
+            (new GenerateDtoCommand())->generateFromFile(
+                filePath: $specFile,
+                outputDirectory: $this->outputDirectory,
+                namespace: 'ReadmeExample',
+            );
+        } finally {
+            unlink($specFile);
+        }
 
         $class = $this->outputDirectory . '/UserPostRequest.php';
         $this->assertFileExists($class, 'the README spec still declares UserPostRequest');

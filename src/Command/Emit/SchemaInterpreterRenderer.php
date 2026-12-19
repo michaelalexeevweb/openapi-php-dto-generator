@@ -3315,7 +3315,8 @@ PHP, preg_replace('/^(?=.)/m', '    ', $patternArm) ?? $patternArm);
         // This mode's serializer reads a date-time property with PHP's free-form parser, and RFC 3339
         // allows `t` and `z` in lower case: a value the interpreter meets as a string is held to the
         // shared patterns only, in either case, as loosely as the property beside it.
-        $value = strtoupper($value);
+        // A fraction past the six digits PHP's `u` reads is cut, as the parser cuts it.
+        $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', strtoupper($value));
         foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) {
             if (\DateTimeImmutable::createFromFormat($format, $value) === false) {
                 continue;
@@ -3352,7 +3353,9 @@ PHP . $this->emission->phpStringLiteral(self::RFC3339_DATE_TIME_PATTERN) . <<<'P
         }
         // The four shapes every mode agrees on, and a WARNING check per shape. `createFromFormat()`
         // alone is not a validator: it overflows silently, so `2026-13-45T99:99:99+00:00` parsed
-        // clean and a payload the schema forbids was accepted.
+        // clean and a payload the schema forbids was accepted. RFC 3339 sets no limit on the fraction
+        // and PHP's `u` reads six digits: a longer one is cut to six first, as the reader cuts it.
+        $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value);
         foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) {
             if (\DateTimeImmutable::createFromFormat($format, $value) === false) {
                 continue;

@@ -1,4 +1,4 @@
-# symfony mode — 40 files, 7043 lines
+# symfony mode — 40 files, 7050 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -3218,6 +3218,7 @@ declare(strict_types=1);
 namespace GoldenCorpus;
 
 use DateTimeImmutable;
+use DateTimeZone;
 
 use function base64_decode;
 use function base64_encode;
@@ -3546,12 +3547,17 @@ trait OpenApiSymfonyFormatChecks
         return $valid && preg_match('//u', $value) === 1;
     }
 
+    /**
+     * A calendar day, which has no zone: read in UTC, which skips no day. Read in the process zone it
+     * depended on where the server ran — `2011-12-30` does not exist in Pacific/Apia (the island moved
+     * across the date line), so it rolled into the 31st and was refused there alone.
+     */
     private function isValidOpenApiDateFormat(string $value): bool
     {
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
             return false;
         }
-        $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
 
         return $date !== false && $date->format('Y-m-d') === $value;
     }
@@ -3561,7 +3567,8 @@ trait OpenApiSymfonyFormatChecks
         // This mode's serializer reads a date-time property with PHP's free-form parser, and RFC 3339
         // allows `t` and `z` in lower case: a value the interpreter meets as a string is held to the
         // shared patterns only, in either case, as loosely as the property beside it.
-        $value = strtoupper($value);
+        // A fraction past the six digits PHP's `u` reads is cut, as the parser cuts it.
+        $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', strtoupper($value));
         foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) {
             if (DateTimeImmutable::createFromFormat($format, $value) === false) {
                 continue;

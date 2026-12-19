@@ -257,9 +257,11 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
     /**
      * A named `--runtime-services-directory` is shared with the consumer, so each service replaces only
-     * itself — but a service an earlier version copied and this one no longer does is removed, when the
-     * file there is that copy: same namespace, the class its file is named after. Left behind, it named
-     * classes that are gone. The consumer's own files, and a same-named file of another namespace, stay.
+     * itself — and a service this run does not copy goes only when the file there is provably this
+     * package's copy for that namespace: the copy of an earlier release of `DtoDeserializerPsr7` (copied by
+     * a run with `--with-psr7`) goes. A file that only looks like one — the namespace and the class, nothing
+     * of the package's text — stays and is named, as do the files of a service no version copies any more,
+     * which there is nothing to compare with. The consumer's own files, and another namespace's, stay.
      */
     public function testANamedServicesDirectoryLosesTheServicesThisVersionNoLongerCopies(): void
     {
@@ -283,11 +285,16 @@ final class GenerateDtoCommandCoverageTest extends TestCase
         $vendored = static fn(string $kind, string $name): string => "<?php\n\nnamespace Cli\\PerchCommon;\n\n" . $kind . ' ' . $name . "\n{\n}\n";
         file_put_contents($common . '/EmptyJsonObjectFields.php', $vendored('final class', 'EmptyJsonObjectFields'));
         file_put_contents($common . '/JsonShapeAwareValidatorInterface.php', $vendored('interface', 'JsonShapeAwareValidatorInterface'));
-        file_put_contents($common . '/DtoDeserializerPsr7.php', $vendored('final class', 'DtoDeserializerPsr7'));
+        file_put_contents($common . '/DtoDeserializerPsr7.php', str_replace(
+            search: 'namespace OpenapiPhpDtoGenerator\Service;',
+            replace: 'namespace Cli\PerchCommon;',
+            subject: (string)file_get_contents(dirname(__DIR__, 2) . '/src/Service/DtoDeserializerPsr7.php'),
+        ));
         file_put_contents($common . '/Tool.php', $vendored('final class', 'Tool'));
         $foreign = $this->outputDirectory . '/cli-retired-foreign';
 
-        $exitCode = $this->buildTester()->execute([
+        $tester = $this->buildTester();
+        $exitCode = $tester->execute([
             '--file' => $spec,
             '--directory' => $this->outputDirectory . '/cli-retired',
             '--namespace' => 'Cli\Perches',
@@ -298,9 +305,12 @@ final class GenerateDtoCommandCoverageTest extends TestCase
 
         $listed = scandir($common);
         $this->assertIsArray($listed);
-        $this->assertNotContains('EmptyJsonObjectFields.php', $listed);
-        $this->assertNotContains('JsonShapeAwareValidatorInterface.php', $listed);
         $this->assertNotContains('DtoDeserializerPsr7.php', $listed, 'copied by a run with --with-psr7, not by this one');
+        $this->assertSame($vendored('final class', 'EmptyJsonObjectFields'), file_get_contents($common . '/EmptyJsonObjectFields.php'));
+        $this->assertSame($vendored('interface', 'JsonShapeAwareValidatorInterface'), file_get_contents($common . '/JsonShapeAwareValidatorInterface.php'));
+        // The console wraps a long path inside a word at its width: compared without whitespace.
+        $display = (string)preg_replace('/\s+/', '', $tester->getDisplay());
+        $this->assertStringContainsString('EmptyJsonObjectFields.phpstays', $display);
         $this->assertContains('Tool.php', $listed);
         $this->assertContains('DtoValidator.php', $listed);
 

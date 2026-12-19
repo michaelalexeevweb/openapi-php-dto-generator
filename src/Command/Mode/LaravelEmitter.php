@@ -51,7 +51,7 @@ use RuntimeException;
 final class LaravelEmitter implements ModeEmitter
 {
     /** The wire-format trait's helpers a class may call; one called means the class `use`s the trait. */
-    private const array LARAVEL_WIRE_FORMAT_TRAIT_HELPERS = ['openApiIntIfIntegral', 'openApiIntValue', 'openApiFloatValue', 'openApiBoolValue', 'openApiJsonObjects', 'openApiJsonValue'];
+    private const array LARAVEL_WIRE_FORMAT_TRAIT_HELPERS = ['openApiIntIfIntegral', 'openApiIntValue', 'openApiFloatValue', 'openApiBoolValue', 'openApiDate', 'openApiJsonObjects', 'openApiJsonValue'];
 
     /**
      * Whether a rendered class carries the interpreter, so its FormRequest knows whether there is a
@@ -1350,6 +1350,8 @@ final class LaravelEmitter implements ModeEmitter
         $nestedDtoContainer = $this->laravelNestedDtoContainerExpression($property['type'], $containerRaw, $property['openApiName']);
 
         return match (true) {
+            // A calendar day is the day sent in any process zone (`openApiDate()`).
+            $param['isTemporal'] === true && ($property['temporalFormat'] ?? null) === 'Y-m-d' => sprintf('self::openApiDate(%s)', $raw),
             $param['isTemporal'] === true => sprintf('new DateTimeImmutable(%s)', $raw),
             // A `oneOf` of a `format: date` and a `format: date-time` string has no single format to
             // read back, but its type is still a date — and `validated()` hands over the string. The
@@ -1373,11 +1375,13 @@ final class LaravelEmitter implements ModeEmitter
             // A null item the document allows is handed over as null: a closure typed `string $item`
             // threw a TypeError on it, a 500 after the validator had accepted the payload.
             $param['isTemporalItems'] === true && $itemsNullable => sprintf(
-                'array_map(static fn(?string $item): ?DateTimeImmutable => $item === null ? null : new DateTimeImmutable($item), %s)',
+                'array_map(static fn(?string $item): ?DateTimeImmutable => $item === null ? null : %s, %s)',
+                $this->laravelTemporalItem($property),
                 $containerRaw,
             ),
             $param['isTemporalItems'] === true => sprintf(
-                'array_map(static fn(string $item): DateTimeImmutable => new DateTimeImmutable($item), %s)',
+                'array_map(static fn(string $item): DateTimeImmutable => %s, %s)',
+                $this->laravelTemporalItem($property),
                 $containerRaw,
             ),
             $enumClass !== null => sprintf('%s::from(%s)', PhpEmission::shortClassName($enumClass), $raw),
@@ -2436,6 +2440,17 @@ final class LaravelEmitter implements ModeEmitter
         }
 
         return false;
+    }
+
+    /**
+     * How one item of a temporal container is built: a calendar day as the day sent in any process zone
+     * (`openApiDate()`), a date-time by PHP's parser.
+     *
+     * @param SchemaProperty $property
+     */
+    private function laravelTemporalItem(array $property): string
+    {
+        return ($property['itemsTemporalFormat'] ?? null) === 'Y-m-d' ? 'self::openApiDate($item)' : 'new DateTimeImmutable($item)';
     }
 
     /**

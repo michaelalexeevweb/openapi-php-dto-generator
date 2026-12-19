@@ -140,6 +140,38 @@ final class GenerationRun
     public array $staleOutputFiles = [];
 
     /**
+     * The class every queued file declares: output path => fully qualified name. Two documents of one run
+     * that declare one class in two files are refused before anything is written.
+     *
+     * @var array<string, string>
+     */
+    public array $declaredClassFiles = [];
+
+    /**
+     * The classes a mode writes beside a DTO (Laravel's FormRequest): companion => owner, both fully
+     * qualified. `--only`/`--exclude` match a companion by its owner's name, and only these.
+     *
+     * @var array<string, string>
+     */
+    public array $companionClasses = [];
+
+    /**
+     * Every document the run read — the root and each file a `$ref` led to. No output directory the run
+     * replaces may hold one, whichever way the output is published.
+     *
+     * @return list<string>
+     */
+    public function inputDocuments(): array
+    {
+        $documents = array_map(strval(...), array_keys($this->externalDocSchemas));
+        if ($this->rootSpecFile !== null && $this->rootSpecFile !== '') {
+            array_unshift($documents, $this->rootSpecFile);
+        }
+
+        return array_values(array_unique($documents));
+    }
+
+    /**
      * The classes a property hands its validation to, see `laravelComposedTargets()`; null until asked,
      * reset with every generation.
      *

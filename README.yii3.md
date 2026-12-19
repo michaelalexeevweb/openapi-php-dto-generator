@@ -102,7 +102,13 @@ public readonly DateTimeImmutable $at;
 
 Measured: the hydrator tries each in turn and the first that parses wins. The four are exactly
 `GeneratedDtoInterface::DATE_TIME_FORMATS`, so this mode accepts what every other mode accepts — and
-still refuses what they refuse, since a loose `"yesterday"` matches none of them. One rigid pattern was
+still refuses what they refuse, since a loose `"yesterday"` matches none of them.
+
+Three more follow them (5.3.15): `php:Y-m-d\TH:i:s.u?p`, `.u??p` and `.u???p` read a fraction of seven,
+eight and nine digits — what .NET, Go and Java write. PHP's `u` reads six digits, and each `?` takes one
+more, which is dropped: cut, not rounded, as every other mode cuts it. The other modes cut a fraction of
+any length before they parse; the attribute hands the string to `createFromFormat()` as it came, so a
+tenth digit is refused here. One rigid pattern was
 a real bug: `2026-03-10T12:00:00.123456+03:00` failed to parse, the property was skipped, and the
 request came back as `field "at" is required.` for a value the client had sent.
 

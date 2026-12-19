@@ -14,8 +14,9 @@ use RuntimeException;
  * Masks are `fnmatch()` patterns matched against the generated class's short name, ignoring case.
  * `--only` picks the classes a run starts from and keeps everything they reach: a property's class,
  * an item class, a union interface, a parent. `--exclude` drops what it names, and a kept class that
- * still needs a dropped one is an error, not a broken file. A Laravel `<Dto>FormRequest` belongs to
- * its DTO: it is matched by the DTO's name and goes wherever the DTO goes.
+ * still needs a dropped one is an error, not a broken file. A Laravel `<Dto>FormRequest` the mode wrote
+ * belongs to its DTO: it is matched by the DTO's name and goes wherever the DTO goes. That is the mode's
+ * word, never the name's — a schema of the document called `WidgetFormRequest` is a class of its own.
  *
  * What a class needs is read from the emitted code itself — every class name its tokens, strings and
  * docblock tags spell — because that is the only list that cannot miss a reference an emitter adds
@@ -23,8 +24,6 @@ use RuntimeException;
  */
 final class GeneratedClassFilter
 {
-    private const string COMPANION_SUFFIX = 'FormRequest';
-
     /**
      * The tags whose first word is a type. The rest — `@see`, `@deprecated` — carry text, and the text
      * of a generated docblock is the document's own description.
@@ -51,9 +50,11 @@ final class GeneratedClassFilter
 
     /**
      * @param array<string, string> $files absolute path => contents
+     * @param array<string, string> $companions the classes the mode wrote beside a DTO (Laravel's
+     *        FormRequest), companion => owner, fully qualified: matched by the owner's name
      * @return array<string, string> the files to keep
      */
-    public function filter(array $files): array
+    public function filter(array $files, array $companions = []): array
     {
         if (!$this->isActive()) {
             return $files;
@@ -87,7 +88,8 @@ final class GeneratedClassFilter
         $excluded = [];
         $roots = [];
         foreach ($classes as $fqcn => $class) {
-            $name = $this->matchName(fqcn: $fqcn, shortName: $class['shortName'], classes: $classes);
+            $owner = $companions[$fqcn] ?? null;
+            $name = $owner !== null && array_key_exists($owner, $classes) ? $classes[$owner]['shortName'] : $class['shortName'];
             if ($this->matchesAny(option: '--exclude', masks: $this->exclude, name: $name)) {
                 $excluded[$fqcn] = true;
                 continue;
@@ -163,21 +165,6 @@ final class GeneratedClassFilter
         }
 
         return $matched;
-    }
-
-    /**
-     * @param array<string, array{path: string, shortName: string}> $classes
-     */
-    private function matchName(string $fqcn, string $shortName, array $classes): string
-    {
-        if (!str_ends_with($shortName, self::COMPANION_SUFFIX)) {
-            return $shortName;
-        }
-        $owner = substr($fqcn, 0, -strlen(self::COMPANION_SUFFIX));
-
-        return array_key_exists($owner, $classes)
-            ? substr($shortName, 0, -strlen(self::COMPANION_SUFFIX))
-            : $shortName;
     }
 
     /**

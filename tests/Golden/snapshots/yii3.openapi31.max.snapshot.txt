@@ -1,4 +1,4 @@
-# yii3 mode — 40 files, 8265 lines
+# yii3 mode — 40 files, 8273 lines
 # spec: OpenApiExamples/example-3.1.yaml, namespace: GoldenCorpus
 #
 # Badge.php
@@ -3940,6 +3940,7 @@ declare(strict_types=1);
 namespace GoldenCorpus;
 
 use DateTimeImmutable;
+use DateTimeZone;
 
 use function base64_decode;
 use function base64_encode;
@@ -4267,12 +4268,17 @@ trait OpenApiYii3FormatChecks
         return $valid && preg_match('//u', $value) === 1;
     }
 
+    /**
+     * A calendar day, which has no zone: read in UTC, which skips no day. Read in the process zone it
+     * depended on where the server ran — `2011-12-30` does not exist in Pacific/Apia (the island moved
+     * across the date line), so it rolled into the 31st and was refused there alone.
+     */
     private function isValidOpenApiDateFormat(string $value): bool
     {
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
             return false;
         }
-        $date = DateTimeImmutable::createFromFormat('Y-m-d', $value);
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
 
         return $date !== false && $date->format('Y-m-d') === $value;
     }
@@ -4288,7 +4294,9 @@ trait OpenApiYii3FormatChecks
         }
         // The four shapes every mode agrees on, and a WARNING check per shape. `createFromFormat()`
         // alone is not a validator: it overflows silently, so `2026-13-45T99:99:99+00:00` parsed
-        // clean and a payload the schema forbids was accepted.
+        // clean and a payload the schema forbids was accepted. RFC 3339 sets no limit on the fraction
+        // and PHP's `u` reads six digits: a longer one is cut to six first, as the reader cuts it.
+        $value = (string)preg_replace('/(\.\d{6})\d+/', '$1', $value);
         foreach (['Y-m-d\TH:i:sp', 'Y-m-d\TH:i:s.up', 'Y-m-d H:i:s', 'Y-m-d\TH:i:s'] as $format) {
             if (DateTimeImmutable::createFromFormat($format, $value) === false) {
                 continue;

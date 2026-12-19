@@ -46,6 +46,18 @@
     }
 
     /**
+     * A `format: date` the rules accepted, as the day it names: midnight in the process zone — or, on a
+     * day that zone skipped as a whole (`2011-12-30` in Pacific/Apia), midnight UTC, the only midnight
+     * that day has. A calendar day has no zone, and `format('Y-m-d')` gives back the day that was sent.
+     */
+    private static function openApiDate(string $value): \DateTimeImmutable
+    {
+        $local = new \DateTimeImmutable($value);
+
+        return $local->format('Y-m-d') === $value ? $local : new \DateTimeImmutable($value, new \DateTimeZone('UTC'));
+    }
+
+    /**
      * A map is a JSON object, at every level: `type: object` says so, and an empty one must encode as
      * `{}` rather than `[]`. A list stays a list. A generated DTO among the values is written as its
      * `toArray()` and an enum as its value — `json_encode()` would write the DTO's private state as `{}`.

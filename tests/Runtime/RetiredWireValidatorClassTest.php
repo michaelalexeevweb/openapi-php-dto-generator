@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Up to 5.1 symfony and yii3 wrote a class beside the DTOs, `OpenApiWireValidator` — the one generated
  * class there that was not a DTO. It is the trait `OpenApiWireValidation` now, and a copy of the old class
- * this generator wrote is removed where the traits go; a file of that name that is not the generator's stays.
+ * this generator wrote is removed where a run's own traits go; a file of that name that is not the generator's
+ * stays. `--traits-directory` is shared between runs, so there a copy stays too, and the run names it.
  */
 final class RetiredWireValidatorClassTest extends TestCase
 {
@@ -45,14 +46,15 @@ final class RetiredWireValidatorClassTest extends TestCase
         SoakHarness::deleteRecursively($this->root);
     }
 
-    public function testTheOldClassBesideTheTraitsIsRemovedAndTheTraitWritten(): void
+    public function testTheOldClassInTheTraitsDirectoryStaysNamedAndTheTraitIsWritten(): void
     {
         file_put_contents($this->root . '/traits/OpenApiWireValidator.php', sprintf(self::OLD_COPY, 'Shared\Traits'));
 
-        $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits');
+        $warnings = $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits');
 
         $listed = scandir($this->root . '/traits') ?: [];
-        $this->assertNotContains('OpenApiWireValidator.php', $listed);
+        $this->assertContains('OpenApiWireValidator.php', $listed);
+        $this->assertStringContainsString('OpenApiWireValidator.php stays in --traits-directory', implode("\n", $warnings));
         $this->assertContains('OpenApiWireValidation.php', $listed);
         $this->assertStringContainsString('trait OpenApiWireValidation', (string)file_get_contents($this->root . '/traits/OpenApiWireValidation.php'));
     }
@@ -68,10 +70,11 @@ final class RetiredWireValidatorClassTest extends TestCase
     }
 
     /**
-     * Without `--wire-validation` (5.3) no DTO uses the wire validation trait: a copy an earlier run wrote goes.
-     * With it the trait stays even where a run writes none — a document of no JSON body beside others that have.
+     * Without `--wire-validation` (5.3) no DTO of the run uses the wire validation trait — but the DTOs of
+     * another run that shares `--traits-directory` may: the copy stays, and the run names it. With the
+     * option it stays even where a run writes none — a document of no JSON body beside others that have.
      */
-    public function testTheWireTraitGoesWithoutTheOptionAndStaysWithIt(): void
+    public function testTheWireTraitInTheTraitsDirectoryStaysWithAndWithoutTheOption(): void
     {
         $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: true);
         $this->assertFileExists($this->root . '/traits/OpenApiWireValidation.php');
@@ -79,11 +82,15 @@ final class RetiredWireValidatorClassTest extends TestCase
         $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: true, withBody: false);
         $this->assertFileExists($this->root . '/traits/OpenApiWireValidation.php');
 
-        $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: false);
-        $this->assertNotContains('OpenApiWireValidation.php', scandir($this->root . '/traits') ?: []);
+        $warnings = $this->generate(mode: 'symfony', traitsNamespace: 'Shared\Traits', wireValidation: false);
+        $this->assertFileExists($this->root . '/traits/OpenApiWireValidation.php');
+        $this->assertStringContainsString('OpenApiWireValidation.php stays in --traits-directory', implode("\n", $warnings));
     }
 
-    private function generate(string $mode, string $traitsNamespace, bool $wireValidation = true, bool $withBody = true): void
+    /**
+     * @return array<int, string> the run's warnings
+     */
+    private function generate(string $mode, string $traitsNamespace, bool $wireValidation = true, bool $withBody = true): array
     {
         $generator = (new GenerateDtoCommand())->withWireValidation($wireValidation);
         $generator->useSharedTraits(directory: $this->root . '/traits', namespace: $traitsNamespace);
@@ -106,5 +113,7 @@ final class RetiredWireValidatorClassTest extends TestCase
         } finally {
             ob_end_clean();
         }
+
+        return $generator->getGenerationWarnings();
     }
 }

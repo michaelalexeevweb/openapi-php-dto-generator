@@ -73,7 +73,11 @@ final class Order
 A trait's bytes depend only on the mode and the target versions, never on the document, so every run and
 every document that points at the same directory writes the same file. The directory is shared, not
 owned: only the trait files are written there, a file of that name that is not generated is refused, and
-a schema class of the same name in the traits namespace stops the run.
+a schema class of the same name in the traits namespace stops the run. Nothing is ever removed from it
+either: a trait the run's own DTOs do not use — `OpenApiWireValidation` in a run without `--wire-validation`,
+the `OpenApiWireValidator` class of 5.1 — may still be used by the DTOs of another run that shares the
+directory, and the run cannot tell. It stays, and the run names it with a warning; delete it once no DTO
+uses it.
 
 **Switching an existing project to `--traits-directory`:** after the switch, delete the old
 `OpenApi*Validation.php` / `OpenApi*WireFormat.php` copies next to your DTOs. `--directory` is regenerated
@@ -88,7 +92,7 @@ Parameters:
 | `--file` | `-f` | ✅ | Path to OpenAPI spec file (YAML or JSON), or a mask (`specs/*/api.yml`) that generates every matching document in one run, with `{1}`, `{2}`… in `--directory` and `--namespace` — see [Many documents in one run](#many-documents-in-one-run). |
 | `--directory` | `-d` | ✅ | Output directory for generated DTOs. It is regenerated whole — what is not generated is deleted — so it must hold nothing else: the working directory or one above it, a project root (`.git`, `composer.json`) and a directory holding the document are refused. |
 | `--namespace` | | | Explicit DTO namespace (derived from `--directory` if omitted) |
-| `--runtime-services-directory` | | | Runtime mode. **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. Ignored with a warning in the framework modes. Was `--dto-generator-directory` in 2.x. |
+| `--runtime-services-directory` | | | Runtime mode. **Omit** to use the runtime services from `vendor/` (no copy — the default). Pass it to copy them into the given directory instead; the flag without a value defaults to `Common`. `Common` is created inside `--directory` and regenerated with it; any other relative path is resolved from the current working directory, an absolute one is used as is, and there only the service files are written — the directory's other files are left alone. A file there of a service's name is replaced only when it is that service's copy this package wrote: since 5.3.15 each copy carries a `// This file is a copy of a runtime service of michaelalexeevweb/openapi-php-dto-generator` line, and an earlier release's copy — no such line — is recognised by its text, most of which is still the package's. Any other file of that name (a class of your own) stops the run before anything is written; move it, or give the services a directory or namespace of their own. A service this run no longer copies (`DtoDeserializerPsr7` without `--with-psr7`) is removed only when it is such a copy; otherwise it stays and the run names it. Ignored with a warning in the framework modes. Was `--dto-generator-directory` in 2.x. |
 | `--runtime-services-namespace` | | | Namespace for the copied runtime services. Only has effect together with `--runtime-services-directory`; derived from the directory if omitted. Was `--dto-generator-namespace` in 2.x. |
 | `--traits-directory` | | | Framework modes. Write the mode's shared traits (`OpenApi<Mode>Validation` with its `…KeywordChecks` and `…FormatChecks` — `OpenApiLaravelValidation` for laravel-data too —, `OpenApi<Mode>WireFormat`, and `OpenApiWireValidation` with `--wire-validation`) once into this directory — relative to the current working directory, or absolute — and import them into every DTO, instead of one copy next to the DTOs of each namespace (the default). See [Framework modes — one copy of the shared traits](#generate-dto-classes-from-yaml-openapi-spec). Ignored with a warning in runtime mode. |
 | `--traits-namespace` | | | Namespace of `--traits-directory`; derived from the directory if omitted (`src/Generated/Traits` → `Src\Generated\Traits`). |
@@ -281,6 +285,10 @@ same options — in one process, published together:
 - a document that fails stops the run before anything is written, and the error names the document;
 - two documents may emit the same file — a `--ref`'d document both use, a shared `--runtime-services-directory`
   or `--traits-directory` — as long as the bytes are the same; different contents at one path stop the run;
+- one class declared by two different files stops the run, naming both: with one `--namespace` and
+  `--directory=generated/{1}`, two documents that each define `Widget` would write two `App\Widget`
+  classes, and PHP loads only one class of a name (case ignored). Put the placeholder into `--namespace`
+  too (`--namespace='App\{1}'`);
 - a mask that matches no file, or a `{n}` past the mask's last wildcard segment (or with a plain `--file`),
   is refused before anything is generated;
 - each document's `--directory` belongs to the run as described below; the directory of a document that
@@ -305,7 +313,9 @@ php bin/console openapi:generate-dto --file=specs/api.yml --directory=src/Genera
   a schema description that mentions a class name does not pull that class in.
 - `--exclude` leaves out what it matches. A kept class that still needs an excluded one stops generation,
   naming both — exclude that class as well, or narrow the mask.
-- a Laravel `<Dto>FormRequest` goes with its DTO: `--only=Order` keeps `OrderFormRequest`.
+- a Laravel `<Dto>FormRequest` goes with its DTO: `--only=Order` keeps `OrderFormRequest`. Only the one
+  laravel mode writes for a request body — a schema of the document that happens to be named
+  `WidgetFormRequest` is a class of its own in every mode, matched by its own name.
 - a mask that matches no class anywhere in the run is refused, so a typo does not pass as a filter.
 - the output directory still belongs to the run: a class the filter leaves out is removed from it.
 
@@ -342,7 +352,8 @@ by hand into the directory both fail the build. Pin the version instead (`versio
 upgrade itself a reviewed change — and with a branch version, whose line also names the commit.
 
 The runtime services `--runtime-services-directory` copies are this package's source files with their
-namespace rewritten, not generated code: they have no such header and no version line. When they sit inside
+namespace rewritten, not generated code: they have no such header and no version line — only a line that
+marks them as the package's copy. When they sit inside
 the directory being checked (the default `<output>/Common`), add `--exclude-dir=Common` to the `grep`.
 
 ## The output directory belongs to the command
