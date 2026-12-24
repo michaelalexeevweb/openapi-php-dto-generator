@@ -32,8 +32,6 @@ use function array_unique;
 use function array_values;
 use function call_user_func;
 use function class_exists;
-use function ctype_alnum;
-use function end;
 use function enum_exists;
 use function explode;
 use function get_class;
@@ -50,7 +48,7 @@ use function json_encode;
 use function lcfirst;
 use function ltrim;
 use function method_exists;
-use function preg_match_all;
+use function property_exists;
 use function spl_object_id;
 use function sprintf;
 use function str_contains;
@@ -91,7 +89,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     allowsNull: bool,
      *     typeNames: list<string>,
      *     nonNullTypeNames: list<string>,
-     *     arrayItemTypeNames: list<string>,
      *     writeOnly: bool,
      *     isParameter: bool,
      *     isMap: bool,
@@ -100,7 +97,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *   }>,
      *   hasExcludedFromOutput: bool,
      *   aliasesByProperty: array<string, string>,
-     *   constraintsByField: array<string, array<string, mixed>>
+     *   constraintsByField: array<string, array<string, mixed>>,
+     *   holdsJsonObjects: bool
      * }>
      */
     private static array $classMetaCache = [];
@@ -119,8 +117,14 @@ final class DtoNormalizer implements DtoNormalizerInterface
     /** The validator the values a parameter class holds are judged with: the configured one, reading JSON values. */
     private ?DtoValidatorInterface $requestValuesValidator = null;
 
+    /**
+     * @param DtoJudgedObjects|null $judgedObjects opt-in: the DTOs a {@see DtoDeserializer} handed the same one
+     *     built from a body their wire schema accepted; {@see validate()} judges none of them again — see
+     *     {@see DtoJudgedObjects}. Without it every DTO is judged.
+     */
     public function __construct(
         ?DtoValidatorInterface $constraintValidator = null,
+        private readonly ?DtoJudgedObjects $judgedObjects = null,
     ) {
         $this->constraintValidator = $constraintValidator ?? new DtoValidator();
     }
@@ -467,8 +471,10 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     private function validateOrThrow(GeneratedDtoInterface $dto): void
     {
-        // No shortcut for an object the deserializer built: it passed as a REQUEST, a note that survives
-        // `clone` and `with…()`, and says nothing of the response it writes — judged as sent, always.
+        // No shortcut for an object the deserializer built: it passed as a REQUEST, and says nothing of the
+        // response it writes — judged as sent, always. Unless the application opted in with a shared
+        // `DtoJudgedObjects`: then the very object built from an accepted body is not judged again, where the
+        // class is judged alike both ways (see `validate()`).
         $errors = $this->validate($dto);
         if ($errors !== []) {
             throw new RuntimeException('DTO validation failed: ' . implode(', ', $errors));
@@ -491,10 +497,7 @@ final class DtoNormalizer implements DtoNormalizerInterface
 
         try {
             // Seed the cycle guard with this root so a self-reference in its own payload is caught.
-            return $this->withJsonObjectsRestored(
-                dto: $dto,
-                normalized: $this->applyOutputExclusions($dto, $this->normalizeArrayPayload($result, [spl_object_id($dto) => true])),
-            );
+            return $this->finishedPayload(dto: $dto, normalized: $this->normalizeArrayPayload($result, [spl_object_id($dto) => true]));
         } catch (LogicException | RuntimeException) {
             // Fast-path is opportunistic; on an EXPECTED normalization failure (a not-provided
             // field, an unnormalizable value, or a circular reference) fall back to the
@@ -503,6 +506,24 @@ final class DtoNormalizer implements DtoNormalizerInterface
             // dtoToArray()'s behaviour instead of silently masking a bug behind the slow path.
             return null;
         }
+    }
+
+    /**
+     * A DTO's normalized payload as it is written: {@see applyOutputExclusions()}, then
+     * {@see withJsonObjectsRestored()} — each asked only of a class that can need it, read off its metadata
+     * once: most classes exclude nothing and can hold no note of a JSON object.
+     *
+     * @param array<array-key, mixed> $normalized
+     * @return array<array-key, mixed>
+     */
+    private function finishedPayload(object $dto, array $normalized): array
+    {
+        $meta = $this->getClassMeta($dto);
+        if ($meta['hasExcludedFromOutput']) {
+            $normalized = $this->applyOutputExclusions($dto, $normalized);
+        }
+
+        return $meta['holdsJsonObjects'] ? $this->withJsonObjectsRestored($dto, $normalized) : $normalized;
     }
 
     /**
@@ -560,7 +581,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
     {
         $result = [];
         foreach ($payload as $key => $value) {
-            $result[$key] = $this->normalizeValue($value, $visited);
+            // A scalar or null is written as it is: no call to learn that.
+            $result[$key] = is_array($value) || is_object($value) ? $this->normalizeValue($value, $visited) : $value;
         }
 
         return $result;
@@ -573,6 +595,12 @@ final class DtoNormalizer implements DtoNormalizerInterface
      */
     public function validate(GeneratedDtoInterface $dto): array
     {
+        // Opt-in only: the very object a deserializer sharing the registry built from a body its wire schema
+        // accepted, of a class whose response is judged as its request was, built losing nothing judged.
+        if ($this->judgedObjects !== null && $this->judgedObjects->holds($dto)) {
+            return [];
+        }
+
         return $this->wireVerdictOf($dto);
     }
 
@@ -784,9 +812,15 @@ final class DtoNormalizer implements DtoNormalizerInterface
         if (is_array($value)) {
             $result = [];
             foreach ($value as $key => $item) {
-                $result[$key] = $this->normalizeValue($item, $visited);
+                // A scalar or null is written as it is: no call to learn that.
+                $result[$key] = is_array($item) || is_object($item) ? $this->normalizeValue($item, $visited) : $item;
             }
             return $result;
+        }
+
+        // A scalar is written as it is: none of the object cases below applies to it.
+        if (!is_object($value)) {
+            return $value;
         }
 
         if ($value instanceof BackedEnum) {
@@ -812,15 +846,13 @@ final class DtoNormalizer implements DtoNormalizerInterface
         // Cycle guard for expandable objects (mirrors validateDtoRecursive's $visited):
         // a DTO graph with mutual references (built via array adders) would otherwise
         // recurse until the call stack is exhausted.
-        if (is_object($value)) {
-            $objectId = spl_object_id($value);
-            if (array_key_exists($objectId, $visited)) {
-                throw new RuntimeException(
-                    message: sprintf('Circular reference detected for object of class %s', get_class($value)),
-                );
-            }
-            $visited[$objectId] = true;
+        $objectId = spl_object_id($value);
+        if (array_key_exists($objectId, $visited)) {
+            throw new RuntimeException(
+                message: sprintf('Circular reference detected for object of class %s', get_class($value)),
+            );
         }
+        $visited[$objectId] = true;
 
         // A map field serialized as an object (via the DTO's toArray()). Keep it an object so dense
         // integer-like keys survive JSON encoding; normalize the values recursively.
@@ -833,17 +865,14 @@ final class DtoNormalizer implements DtoNormalizerInterface
         }
 
         $toArrayUnavailable = false;
-        if (is_object($value) && method_exists($value, 'toArray')) {
+        if (method_exists($value, 'toArray')) {
             try {
                 $arrayValue = $value->toArray();
                 if (is_array($arrayValue)) {
                     // Strip write-only fields of the nested DTO too (mirrors the root path in
                     // tryFastArray). Generated toArray() already omits them, so this is a
                     // belt-and-suspenders guard against an inconsistent hand-written toArray().
-                    $normalized = $this->withJsonObjectsRestored(
-                        dto: $value,
-                        normalized: $this->applyOutputExclusions($value, $this->normalizeArrayPayload($arrayValue, $visited)),
-                    );
+                    $normalized = $this->finishedPayload(dto: $value, normalized: $this->normalizeArrayPayload($arrayValue, $visited));
 
                     // An object with nothing to write is `{}`, not `[]`. PHP spells both as the empty
                     // array, and the only place that still knows the schema said `type: object` is
@@ -871,23 +900,19 @@ final class DtoNormalizer implements DtoNormalizerInterface
             return $this->normalizeValue($value->jsonSerialize(), $visited);
         }
 
-        if (is_object($value)) {
-            $meta = $this->getClassMeta($value);
-            if ($meta['getters'] !== []) {
-                return $this->dtoToArray($value, $visited);
-            }
-
-            if (method_exists($value, '__toString')) {
-                return (string)$value;
-            }
-
-            throw new LogicException(sprintf(
-                'Cannot normalize object of class %s: no getters, no __toString.',
-                get_class($value),
-            ));
+        $meta = $this->getClassMeta($value);
+        if ($meta['getters'] !== []) {
+            return $this->dtoToArray($value, $visited);
         }
 
-        return $value;
+        if (method_exists($value, '__toString')) {
+            return (string)$value;
+        }
+
+        throw new LogicException(sprintf(
+            'Cannot normalize object of class %s: no getters, no __toString.',
+            get_class($value),
+        ));
     }
 
     private function normalizeValueFallback(mixed $value): mixed
@@ -1021,7 +1046,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     allowsNull: bool,
      *     typeNames: list<string>,
      *     nonNullTypeNames: list<string>,
-     *     arrayItemTypeNames: list<string>,
      *     writeOnly: bool,
      *     isParameter: bool,
      *     isMap: bool,
@@ -1030,7 +1054,8 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *   }>,
      *   hasExcludedFromOutput: bool,
      *   aliasesByProperty: array<string, string>,
-     *   constraintsByField: array<string, array<string, mixed>>
+     *   constraintsByField: array<string, array<string, mixed>>,
+     *   holdsJsonObjects: bool
      * }
      */
     private function getClassMeta(object $dto): array
@@ -1040,12 +1065,12 @@ final class DtoNormalizer implements DtoNormalizerInterface
             return self::$classMetaCache[$className];
         }
 
-        $mapMeta = $this->buildClassMetaFromNormalizationMap($className);
-        if ($mapMeta !== null) {
-            return self::$classMetaCache[$className] = $mapMeta;
-        }
+        $meta = $this->buildClassMetaFromNormalizationMap($className) ?? $this->buildClassMetaFromPublicGetters($className);
+        // Whether an object of the class can carry the deserializer's note of a JSON object held as a list
+        // ({@see DtoServiceSupport::jsonObjectsOf()}): a generated class that declares the note's slot.
+        $meta['holdsJsonObjects'] = $dto instanceof GeneratedDtoInterface && property_exists($dto, DtoServiceSupport::RECEIVED_JSON_OBJECTS);
 
-        return self::$classMetaCache[$className] = $this->buildClassMetaFromPublicGetters($className);
+        return self::$classMetaCache[$className] = $meta;
     }
 
     /**
@@ -1057,7 +1082,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     allowsNull: bool,
      *     typeNames: list<string>,
      *     nonNullTypeNames: list<string>,
-     *     arrayItemTypeNames: list<string>,
      *     writeOnly: bool,
      *     isParameter: bool,
      *     isMap: bool,
@@ -1113,14 +1137,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
             // Request transport, not payload: a field bound to a path/query/header/cookie parameter.
             $isParameter = in_array($metadataArr['in'] ?? null, DtoServiceSupport::PARAMETER_LOCATIONS, true);
 
-            // The array item type is carried by the normalization map (reflection-free) for any
-            // DTO generated by this version — presence of the key means the map is authoritative.
-            // Reflection on the getter docblock is a fallback only for DTOs generated before the
-            // key existed (and the hand-written / public-getter path).
-            $arrayItemTypeNames = array_key_exists('arrayItemType', $metadataArr) && is_string($metadataArr['arrayItemType'])
-                ? $this->extractArrayItemTypeNames($className, $metadataArr['arrayItemType'])
-                : $this->resolveArrayItemTypeNames($className, $methodName);
-
             $getters[] = [
                 'methodName' => $methodName,
                 'propertyName' => $propertyName,
@@ -1128,7 +1144,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
                 'allowsNull' => $allowsNull,
                 'typeNames' => $typeNames,
                 'nonNullTypeNames' => array_values(array_filter($typeNames, static fn(string $t): bool => $t !== 'null')),
-                'arrayItemTypeNames' => $arrayItemTypeNames,
                 'writeOnly' => $writeOnly,
                 'isParameter' => $isParameter,
                 // `object` normalization type marks a map (or free-form object): it must serialize
@@ -1168,7 +1183,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
      *     allowsNull: bool,
      *     typeNames: list<string>,
      *     nonNullTypeNames: list<string>,
-     *     arrayItemTypeNames: list<string>,
      *     writeOnly: bool,
      *     isParameter: bool,
      *     isMap: bool,
@@ -1206,7 +1220,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
                 'allowsNull' => true,
                 'typeNames' => ['mixed'],
                 'nonNullTypeNames' => ['mixed'],
-                'arrayItemTypeNames' => $this->resolveArrayItemTypeNames($className, $methodName),
                 'writeOnly' => false,
                 'isParameter' => false,
                 'isMap' => false,
@@ -1249,194 +1262,6 @@ final class DtoNormalizer implements DtoNormalizerInterface
         }
 
         return $result === [] ? ['mixed'] : array_values(array_unique($result));
-    }
-
-    /**
-     * Reflection fallback: reads the getter's @return docblock. Used only when the
-     * normalization map does not carry the array item type (older generated DTOs, or the
-     * public-getter path). Reflection-free callers pass the type string to
-     * extractArrayItemTypeNames() directly.
-     *
-     * @return list<string>
-     */
-    private function resolveArrayItemTypeNames(string $className, string $methodName): array
-    {
-        if (!method_exists($className, $methodName)) {
-            return [];
-        }
-
-        $reflection = new ReflectionMethod($className, $methodName);
-        $docComment = $reflection->getDocComment();
-        if (!is_string($docComment) || $docComment === '') {
-            return [];
-        }
-
-        // The tag itself, the last one: the getter's docblock opens with the document's description,
-        // and a "@return" in that text is not the type.
-        if (preg_match_all('~^[ \t]*(?:/\*\*|\*)?[ \t]*@return[ \t]+([^\n\r*]+)~m', $docComment, $matches) < 1) {
-            return [];
-        }
-
-        return $this->extractArrayItemTypeNames($className, trim((string)end($matches[1])));
-    }
-
-    /**
-     * Parses an array/list generic type string (e.g. "array<Access>" or "array<string, Foo>")
-     * into resolved item type names. Reflection-free — the type string comes either from the
-     * normalization map (preferred) or from a getter docblock.
-     *
-     * @return list<string>
-     */
-    private function extractArrayItemTypeNames(string $className, string $typeString): array
-    {
-        if ($typeString === '') {
-            return [];
-        }
-
-        $result = [];
-        foreach ($this->topLevelGenericValueTypes($typeString) as $valueTypePart) {
-            foreach (explode('|', $valueTypePart) as $rawTypeName) {
-                $rawTypeName = trim($rawTypeName);
-                // `?X` is `X|null` written short, and the generator writes it short: an item schema
-                // marked `nullable` emits `array<?string>`. Read as one name it resolved to nothing
-                // known, so the permission was lost and the null the document allows came back as
-                // `returned null but type is non-nullable string`.
-                if (str_starts_with($rawTypeName, '?')) {
-                    $rawTypeName = substr($rawTypeName, 1);
-                    $result[] = 'null';
-                }
-                $normalizedTypeName = $this->normalizeDocTypeNameInClassContext($className, $rawTypeName);
-                if ($normalizedTypeName === '' || $normalizedTypeName === 'mixed') {
-                    continue;
-                }
-                $result[] = $normalizedTypeName;
-            }
-        }
-
-        return array_values(array_unique($result));
-    }
-
-    /**
-     * The item type of every TOP-LEVEL `array<…>` / `list<…>` in a docblock type.
-     *
-     * Nesting is the whole point. A regex whose class cannot cross a `>` matches the INNER
-     * generic of `array<array<string, DateTimeImmutable>>` and reports `DateTimeImmutable` as the
-     * OUTER array's item type — so every item, itself a map, was reported as the wrong type and a
-     * valid payload came back with an error for each element. The items of a nested generic are
-     * arrays, which is what this says.
-     *
-     * @return list<string>
-     */
-    private function topLevelGenericValueTypes(string $typeString): array
-    {
-        $valueTypes = [];
-        $length = strlen($typeString);
-
-        for ($position = 0; $position < $length; $position++) {
-            if ($typeString[$position] !== '<') {
-                continue;
-            }
-
-            $inner = $this->balancedGenericContent($typeString, $position);
-            if ($inner === null) {
-                // Unbalanced: nothing after this point can be read with any confidence.
-                break;
-            }
-
-            $genericName = $this->genericNameBefore($typeString, $position);
-            if ($genericName === 'array' || $genericName === 'list') {
-                $valueTypes[] = $this->genericValueType($inner);
-            }
-
-            // Step over the whole generic: what sits inside it is not a top-level item type.
-            $position += strlen($inner) + 1;
-        }
-
-        return $valueTypes;
-    }
-
-    /**
-     * The generic name written immediately before the `<` at $anglePosition, lowercased.
-     */
-    private function genericNameBefore(string $typeString, int $anglePosition): string
-    {
-        $end = $anglePosition;
-        while ($end > 0 && ($typeString[$end - 1] === ' ' || $typeString[$end - 1] === "\t")) {
-            $end--;
-        }
-
-        $start = $end;
-        while ($start > 0) {
-            $character = $typeString[$start - 1];
-            if (!ctype_alnum($character) && $character !== '_') {
-                break;
-            }
-            $start--;
-        }
-
-        return strtolower(substr($typeString, $start, $end - $start));
-    }
-
-    /**
-     * What sits between the `<` at $anglePosition and its MATCHING `>`, or null when unbalanced.
-     */
-    private function balancedGenericContent(string $typeString, int $anglePosition): ?string
-    {
-        $depth = 0;
-        $length = strlen($typeString);
-
-        for ($position = $anglePosition; $position < $length; $position++) {
-            $character = $typeString[$position];
-            if ($character === '<') {
-                $depth++;
-                continue;
-            }
-            if ($character !== '>') {
-                continue;
-            }
-
-            $depth--;
-            if ($depth === 0) {
-                return substr($typeString, $anglePosition + 1, $position - $anglePosition - 1);
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The VALUE half of one generic's content: everything after its last depth-0 comma, so
-     * `string, Foo` gives `Foo` and `Foo` gives `Foo`. A value that is itself generic is reported
-     * as `array`, because that is what the item is at runtime — `?array` when it is nullable: a map
-     * of nullable lists, `array<string, ?array<string>>`, lost the `?` and refused its own null.
-     */
-    private function genericValueType(string $inner): string
-    {
-        $depth = 0;
-        $valueStart = 0;
-        $length = strlen($inner);
-
-        for ($position = 0; $position < $length; $position++) {
-            $character = $inner[$position];
-            if ($character === '<') {
-                $depth++;
-                continue;
-            }
-            if ($character === '>') {
-                $depth--;
-                continue;
-            }
-            if ($character === ',' && $depth === 0) {
-                $valueStart = $position + 1;
-            }
-        }
-
-        $valueType = trim(substr($inner, $valueStart));
-        if (!str_contains($valueType, '<')) {
-            return $valueType;
-        }
-
-        return str_starts_with($valueType, '?') ? '?array' : 'array';
     }
 
     private function normalizeDocTypeNameInClassContext(string $className, string $typeName): string

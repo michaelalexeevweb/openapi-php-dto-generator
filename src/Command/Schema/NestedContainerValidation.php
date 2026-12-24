@@ -103,6 +103,23 @@ final class NestedContainerValidation
     private ?Closure $standingRecursionMarker = null;
 
     /**
+     * The references a walk under {@see withCeilingReportsHeld()} stopped at the inline ceiling, unreported;
+     * null when reports are made.
+     *
+     * @var list<string>|null
+     */
+    private ?array $heldCeilingReports = null;
+
+    /**
+     * yii3: the fold of the class a reference names, where the class's own file holds it
+     * (`ConstraintExtractor::holdsItsOwnFold()`), null where it does not; set once for the run, null in every
+     * other mode.
+     *
+     * @var (Closure(string): ?array<string, mixed>)|null
+     */
+    private ?Closure $heldFoldTest = null;
+
+    /**
      * Whether a class's schema reaches the class again through its references, by class name.
      *
      * @var array<string, bool>
@@ -179,13 +196,155 @@ final class NestedContainerValidation
     }
 
     /**
+     * yii3: a reference to a class whose own file holds its fold is left as the reference wherever nothing
+     * materializes, and the extraction points it at that fold (`ConstraintExtractor::unjudgedReference()`).
+     * Written out instead, every fold held the whole tree below it once more: an ancestor repeated all its
+     * descendants, and a deep document came to a third more bytes than 5.3.15 (5.4.0).
+     *
+     * @param Closure(string): ?array<string, mixed> $test the fold of such a class a reference names, null for any other
+     */
+    public function standHeldFoldTest(Closure $test): void
+    {
+        $this->heldFoldTest = $test;
+    }
+
+    /**
+     * Whether the reference a schema makes is left for the fold its class holds (`standHeldFoldTest()`): only where
+     * that fold judges exactly what the target written out would. Not where the schema says more than the reference
+     * and what annotates it, and not where something reads what the target evaluates (`$standsAlone`): `unevaluated*`
+     * beside it, or an `additionalProperties` of a sibling `allOf` member, which an `allOf` reads over the keys of
+     * every member (`ConstraintExtractor::withAdditionalPropertiesReadAsMerged()`). Beside sibling members
+     * (`$besideSiblings`) the target's own `additionalProperties` is read so too. Pointed at the fold there,
+     * `allOf: [{$ref: Closed}, {properties: {z}}]` refused `z` (5.4.0).
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function heldFoldStandsFor(string $ref, array $schema, bool $standsAlone, bool $besideSiblings): bool
+    {
+        if (!$standsAlone || $this->heldFoldTest === null || !self::saysNothingBesideItsReference($schema)) {
+            return false;
+        }
+        $fold = ($this->heldFoldTest)($ref);
+
+        return $fold !== null && !($besideSiblings && array_key_exists('additionalProperties', $fold));
+    }
+
+    /**
+     * Whether an `allOf` member stands alone in the sense of `heldFoldStandsFor()`: no other member declares an
+     * `additionalProperties`, which the `allOf` would read over this member's keys too — itself, or through the
+     * `$ref` it is, which the walk writes out (`{allOf: [{$ref: Roomy}, {$ref: Strings}]}`). A reference whose
+     * target is not found here is taken to declare one.
+     *
+     * @param array<mixed> $allOf
+     */
+    public function noOtherMemberClosesTheObject(array $allOf, int|string $member): bool
+    {
+        foreach ($allOf as $index => $fragment) {
+            if ($index === $member || !is_array($fragment)) {
+                continue;
+            }
+            $ref = $fragment['$ref'] ?? null;
+            $className = is_string($ref) ? $this->nestedRefClassName($ref, $this->run->extraction->constraintSourceFile) : null;
+            $target = $className !== null ? $this->run->dtoSchemas()[$className] ?? null : null;
+            if (
+                array_key_exists('additionalProperties', $fragment)
+                || (is_string($ref) && (!is_array($target) || array_key_exists('additionalProperties', $target)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a class that reaches itself, named by an `allOf` member beside others, is written out once there rather
+     * than re-entered through its fold: where the `allOf` reads an `additionalProperties` over the keys of every
+     * member — the class's own, or a sibling's (`$standsAlone` false) — as the class it builds reads it
+     * (`ConstraintExtractor::withAdditionalPropertiesReadAsMerged()`). A fold is read over its own keys, so
+     * `allOf: [{$ref: Loop}, {properties: {z}}]`, `Loop` closed, refused `z` below a container and took it where
+     * the class was built (5.4.0). Its own references to itself are the fold again.
+     *
+     * @param array<string, int> $seenRefs
+     */
+    private function unrolledOnceBesideSiblings(string $ref, array $seenRefs, bool $standsAlone, bool $besideSiblings): bool
+    {
+        if (!$besideSiblings || ($seenRefs[$ref] ?? 0) > 0) {
+            return false;
+        }
+        $definition = $this->nestedObjectRefDefinition($ref, $this->run->extraction->constraintSourceFile);
+
+        return $definition !== null && (!$standsAlone || array_key_exists('additionalProperties', $definition));
+    }
+
+    /**
+     * Whether a reference to an alias that holds itself — a union of maps and lists of itself, no class written
+     * for it — stays the reference, for the extraction to point at its fold (`ConstraintExtractor::unjudgedReference()`):
+     * every mode that keeps one (not runtime, whose wire schema holds the alias once already), and only a bare
+     * reference, beside which nothing reads what the alias evaluates. Written out twice on every path instead, each
+     * copy holding every branch of the next, a value alias of five recursive branches wrote a 7.9 MB symfony class
+     * and a 237 KB laravel one (5.4.0); pointed at, it is written once.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function aliasLeftToItsFold(string $ref, array $schema): bool
+    {
+        return $this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME
+            && array_key_exists('$ref', $schema)
+            && self::saysNothingBesideItsReference($schema)
+            && $this->registry->scalarAliasDefinition($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile()) !== null
+            && $this->refReachesItself($ref);
+    }
+
+    /**
+     * Whether a schema holds nothing but what annotates it beside its `$ref`.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private static function saysNothingBesideItsReference(array $schema): bool
+    {
+        foreach (array_keys($schema) as $keyword) {
+            if (
+                $keyword !== '$ref'
+                && !in_array($keyword, ['nullable', 'x-opg-nullable', ConstraintExtractor::UNJUDGED_REFERENCE], true)
+                && !in_array($keyword, ConstraintExtractor::ANNOTATION_ONLY_KEYWORDS, true)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Runs `$walk` with its inline-ceiling reports held instead of made, and hands them back: for a walk part of
+     * whose result is not read, which reports only what the part read still meets.
+     *
+     * @template T
+     * @param callable(): T $walk
+     * @return array{result: T, held: list<string>}
+     */
+    public function withCeilingReportsHeld(callable $walk): array
+    {
+        $before = $this->heldCeilingReports;
+        $this->heldCeilingReports = [];
+        try {
+            $result = $walk();
+            $held = $this->heldCeilingReports;
+        } finally {
+            $this->heldCeilingReports = $before;
+        }
+
+        return ['result' => $result, 'held' => $held];
+    }
+
+    /**
      * Runs `$walk` with every schema holding a reference to a class that reaches itself, below the
      * materialization boundary, replaced by what `$marker` returns for it (5.3.5). The Laravel modes store such a class
      * once and point at it (`x-openapi-recurse`): unrolled instead, a schema naming its own class in a
      * few branches came to tens of megabytes and judged the levels past the unrolling by nothing.
      *
      * @template T
-     * @param Closure(string, array<string, mixed>): ?array<string, mixed> $marker the reference and the schema holding it
      * @param callable(): T $walk
      * @return T
      */
@@ -274,6 +433,9 @@ final class NestedContainerValidation
      * @param array<string, int> $seenRefs how often each `$ref` is already inlined on THIS path
      * @param bool $memberOfAnAllOf whether this schema is a member of an `allOf`: the value it judges is the
      *                              object the `allOf` builds, not a class of its own
+     * @param bool $standsAlone whether nothing beside this schema reads what it evaluates — where a reference to a
+     *                          class holding its fold may point at that fold (`heldFoldStandsFor()`)
+     * @param bool $besideSiblings whether this schema is an `allOf` member beside others
      * @return array<string, mixed>
      */
     public function inlineNestedContainerValidation(
@@ -283,10 +445,12 @@ final class NestedContainerValidation
         int $refInlineBudget = self::REF_INLINE_BUDGET,
         array $seenRefs = [],
         bool $memberOfAnAllOf = false,
+        bool $standsAlone = true,
+        bool $besideSiblings = false,
     ): array {
         // A fresh count per outermost walk outside an extraction: the extraction walks once per branch it
         // spells out, and each of those walks counts towards the one property it is extracting.
-        if ($this->walkDepth === 0 && $this->run->extractionsUnderway === 0) {
+        if ($this->walkDepth === 0 && $this->run->extraction->extractionsUnderway === 0) {
             $this->inlinedSoFar = [];
             $this->repeatedInlinings = 0;
         }
@@ -300,6 +464,8 @@ final class NestedContainerValidation
                 refInlineBudget: $refInlineBudget,
                 seenRefs: $seenRefs,
                 memberOfAnAllOf: $memberOfAnAllOf,
+                standsAlone: $standsAlone,
+                besideSiblings: $besideSiblings,
             );
         } finally {
             $this->walkDepth--;
@@ -320,6 +486,8 @@ final class NestedContainerValidation
         int $refInlineBudget,
         array $seenRefs,
         bool $memberOfAnAllOf,
+        bool $standsAlone,
+        bool $besideSiblings,
     ): array {
         // Two containers down, nothing is materialized any more — and that stays true for everything
         // INSIDE what gets inlined here, however many `properties` hops away it is. A depth counter
@@ -357,6 +525,7 @@ final class NestedContainerValidation
                 belowMaterialization: true,
                 refInlineBudget: $refInlineBudget,
                 seenRefs: $seenRefs,
+                standsAlone: false,
             );
             // A class that reaches itself stays the reference where the mode folds it, and is carried all the
             // same where nothing materializes: the extraction makes it the fold's marker
@@ -377,7 +546,7 @@ final class NestedContainerValidation
         // its `type`, `items` and bounds in every mode — Laravel emitted no `array`/`list` rule at all.
         // Counted in `$seenRefs`, so an alias whose items lead back to it stops at `REF_REPEAT_LIMIT`.
         $ref = $this->shapes->referenceOrSingleRefAllOf($schema);
-        if ($ref !== null && ($seenRefs[$ref] ?? 0) < self::REF_REPEAT_LIMIT) {
+        if ($ref !== null && ($seenRefs[$ref] ?? 0) < self::REF_REPEAT_LIMIT && !$this->aliasLeftToItsFold(ref: $ref, schema: $schema)) {
             $inlined = $this->inlineArrayAliasForConstraints($schema);
             if ($inlined !== $schema) {
                 $seenRefs[$ref] = ($seenRefs[$ref] ?? 0) + 1;
@@ -391,6 +560,8 @@ final class NestedContainerValidation
                 depth: $depth,
                 refInlineBudget: $refInlineBudget,
                 seenRefs: $seenRefs,
+                standsAlone: $standsAlone,
+                besideSiblings: $besideSiblings,
             );
             if ($inlined['settled']) {
                 return $inlined['schema'];
@@ -444,8 +615,14 @@ final class NestedContainerValidation
      * @param array<string, int> $seenRefs
      * @return array{schema: array<string, mixed>, refInlineBudget: int, seenRefs: array<string, int>, settled: bool}
      */
-    private function referenceInlinedOnPath(array $schema, int $depth, int $refInlineBudget, array $seenRefs): array
-    {
+    private function referenceInlinedOnPath(
+        array $schema,
+        int $depth,
+        int $refInlineBudget,
+        array $seenRefs,
+        bool $standsAlone,
+        bool $besideSiblings,
+    ): array {
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref) && $refInlineBudget <= 0) {
             $this->reportInlineCeilingReached($ref);
@@ -465,7 +642,13 @@ final class NestedContainerValidation
         // megabytes. Once is what a keyword beside the reference needs — `unevaluatedProperties` reads the
         // names the class evaluates.
         $foldsCycles = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true);
-        $withinBounds = !($foldsCycles && is_string($ref) && $this->refReachesItself($ref))
+        $withinBounds = !($foldsCycles && is_string($ref) && $this->refReachesItself($ref) && !$this->unrolledOnceBesideSiblings(
+            ref: $ref,
+            seenRefs: $seenRefs,
+            standsAlone: $standsAlone,
+            besideSiblings: $besideSiblings,
+        ))
+            && !(is_string($ref) && $this->heldFoldStandsFor(ref: $ref, schema: $schema, standsAlone: $standsAlone, besideSiblings: $besideSiblings))
             && $refInlineBudget > 0
             && (is_string($ref) ? $seenRefs[$ref] ?? 0 : 0) < self::REF_REPEAT_LIMIT
             && (!$inlinedBefore || $this->repeatedInlinings < self::REPEATED_INLININGS_PER_EXTRACTION);
@@ -475,8 +658,8 @@ final class NestedContainerValidation
             $schema[ConstraintExtractor::UNJUDGED_REFERENCE] = true;
         }
         if (is_string($ref) && $withinBounds) {
-            $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
-                ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
+            $definition = $this->nestedScalarRefDefinition($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile())
+                ?? $this->nestedObjectRefDefinition($ref, $this->run->extraction->constraintSourceFile);
             if ($definition !== null) {
                 return $this->definitionInlinedOnPath(
                     schema: $schema,
@@ -550,18 +733,18 @@ final class NestedContainerValidation
         // Symfony checks an inlined member of a discriminated union by the tag, which names
         // the member by its class: the branch keeps that name, as the extraction reads it.
         if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
-            $schema['x-php-inlined-member'] = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+            $schema['x-php-inlined-member'] = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
         }
 
         // What was just inlined is written in ITS document: a relative `$ref` inside
         // `rows.yml#/…/Cell` is relative to `rows.yml`, not to the file that referred to
         // it. Walked in the referrer's context, `enums.yml` next to `rows.yml` was looked
         // up next to the referrer instead — "Referenced OpenAPI file not found".
-        $className = $this->nestedRefClassName($ref, $this->run->constraintSourceFile);
+        $className = $this->nestedRefClassName($ref, $this->run->extraction->constraintSourceFile);
         $definitionSource = $className === null ? null : $this->shapes->getSchemaSourceFile($className);
-        if ($definitionSource !== null && $definitionSource !== $this->run->constraintSourceFile) {
-            $sourceFileBefore = $this->run->constraintSourceFile;
-            $this->run->constraintSourceFile = $definitionSource;
+        if ($definitionSource !== null && $definitionSource !== $this->run->extraction->constraintSourceFile) {
+            $sourceFileBefore = $this->run->extraction->constraintSourceFile;
+            $this->run->extraction->constraintSourceFile = $definitionSource;
             try {
                 $walked = $this->inlineNestedContainerValidation(
                     schema: $schema,
@@ -570,10 +753,9 @@ final class NestedContainerValidation
                     refInlineBudget: $refInlineBudget,
                     seenRefs: $seenRefs,
                 );
-
                 return ['schema' => $walked, 'refInlineBudget' => $refInlineBudget, 'seenRefs' => $seenRefs, 'settled' => true];
             } finally {
-                $this->run->constraintSourceFile = $sourceFileBefore;
+                $this->run->extraction->constraintSourceFile = $sourceFileBefore;
             }
         }
         // A component that is itself the nullable wrapper (`Teala: {allOf: [{$ref: X}], nullable:
@@ -659,7 +841,9 @@ final class NestedContainerValidation
         // An `unevaluated*` in the tree is the other reason: it reads what every branch EVALUATED, and
         // a `$ref` branch left for the class it names is a branch it cannot read — `allOf: [{$ref: A}],
         // unevaluatedProperties: false` refused the keys A declares.
-        if ($depth >= 1 || $belowMaterialization) {
+        // A discriminated union with a scalar member is a value even on a property — no class of the union
+        // holds the tag to the mapping there, so the dispatch does.
+        if ($depth >= 1 || $belowMaterialization || self::isDiscriminatedValueUnion($schema)) {
             $schema = $this->discriminatedUnionAsTagDispatch($schema);
         }
         $evaluatesInPlace = $this->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
@@ -681,7 +865,7 @@ final class NestedContainerValidation
 
             foreach ($schema[$unionKey] as $index => $branch) {
                 if (is_array($branch)) {
-                    $schema[$unionKey][$index] = $this->inlineNestedContainerValidation(
+                    $inlinedBranch = $this->inlineNestedContainerValidation(
                         schema: $branch,
                         depth: $depth,
                         belowMaterialization: $belowMaterialization
@@ -693,12 +877,56 @@ final class NestedContainerValidation
                         refInlineBudget: $refInlineBudget,
                         seenRefs: $seenRefs,
                         memberOfAnAllOf: $unionKey === 'allOf',
+                        // Under `unevaluated*` no branch stands alone: it reads what each one evaluates.
+                        standsAlone: !$evaluatesInPlace && ($unionKey !== 'allOf' || $this->noOtherMemberClosesTheObject(allOf: $schema['allOf'], member: $index)),
+                        besideSiblings: $unionKey === 'allOf' && count($schema['allOf']) > 1,
                     );
+                    $schema[$unionKey][$index] = $unionKey === 'allOf' ? $inlinedBranch : $this->withHydrationTagKept(written: $branch, dispatched: $inlinedBranch);
                 }
             }
         }
 
         return $schema;
+    }
+
+    /**
+     * The tag dispatch of a discriminated union BRANCH of another union with the discriminator kept beside
+     * it for laravel's hydrator (`x-discriminator-property`, `x-discriminator-map`):
+     * `either: {oneOf: [$ref Pet, {type: integer}]}`, Pet inlined since a member is mapped by another union too. The property is typed by the members (`Cat|Dog|int`); without the tag laravel built the
+     * first member whose schema took the value — `{"kind": "dog", "bark": 1}` a Cat, `bark` lost.
+     *
+     * laravel-data reads them too: beside a value (`PetOrText: oneOf: [$ref Kitten, $ref Hound, {type: string}]`)
+     * or a map (`anyOf: [{oneOf: [$ref Kitten, $ref Hound], discriminator: …}, {additionalProperties: …}]`) no union
+     * machinery of its own builds such a property, and its constructor tried the members by their schemas instead:
+     * `{"kind": "Kitten", "meow": "x"}`, the map's, was built as the Hound that took it, `meow` lost.
+     *
+     * @param array<string, mixed> $written
+     * @param array<string, mixed> $dispatched
+     * @return array<string, mixed>
+     */
+    private function withHydrationTagKept(array $written, array $dispatched): array
+    {
+        $tag = $written['discriminator']['propertyName'] ?? null;
+        $mapping = $written['discriminator']['mapping'] ?? null;
+        // No mapping is the implicit one: each member named by its component, as the union itself reads it.
+        if ($mapping === null && is_string($tag)) {
+            $mapping = $this->shapes->implicitDiscriminatorMapping($written);
+        }
+        $readByMode = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL
+            || $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA;
+        if (!$readByMode || !is_string($tag) || !is_array($mapping) || $mapping === [] || array_key_exists('discriminator', $dispatched) || !is_array($dispatched['allOf'] ?? null)) {
+            return $dispatched;
+        }
+        $classMap = [];
+        foreach ($mapping as $value => $ref) {
+            $class = is_string($ref) ? $this->nestedRefClassName($ref, $this->run->extraction->constraintSourceFile) : null;
+            if ($class === null || !array_key_exists($class, $this->run->dtoSchemas())) {
+                return $dispatched;
+            }
+            $classMap[(string)$value] = $class;
+        }
+
+        return [...$dispatched, 'x-discriminator-property' => $tag, 'x-discriminator-map' => $classMap];
     }
 
     /**
@@ -899,10 +1127,15 @@ final class NestedContainerValidation
      * a member written inline, a mapping naming a schema the union does not list — comes back as it
      * was.
      *
+     * Beside a scalar member, symfony builds the property as the first class the serializer can make of the
+     * object, whatever its tag says: `{"kind": "Kitten", "meow": "soft"}` failed Kitten, became a Hound tagged
+     * Kitten, and passed Kitten's schema read off that Hound. There each tag's `then` also asks for its class
+     * (`$classOfTheTag`): a built object of another class is refused; a decoded object is judged as before.
+     *
      * @param array<string, mixed> $schema
      * @return array<string, mixed>
      */
-    public function discriminatedUnionAsTagDispatch(array $schema): array
+    public function discriminatedUnionAsTagDispatch(array $schema, bool $classOfTheTag = false): array
     {
         $tag = $schema['discriminator']['propertyName'] ?? null;
         $keywords = array_values(array_intersect(['oneOf', 'anyOf'], array_keys($schema)));
@@ -910,17 +1143,62 @@ final class NestedContainerValidation
             return $schema;
         }
         $refs = [];
+        $valueMembers = [];
         $nullable = $this->schemaClassifier->honoursNullable($schema);
         foreach ($schema[$keywords[0]] as $member) {
             if (is_array($member) && array_keys($member) === ['type'] && $member['type'] === 'null') {
                 $nullable = true;
+                $valueMembers[] = $member;
 
                 continue;
             }
-            if (!SchemaBranches::isAnnotatedReference($this->schemaClassifier, $member)) {
+            if (SchemaBranches::isAnnotatedReference($this->schemaClassifier, $member)) {
+                $refs[] = $member['$ref'];
+
+                continue;
+            }
+            if (!self::admitsNoObject($member)) {
                 return $schema;
             }
-            $refs[] = $member['$ref'];
+            $valueMembers[] = $member;
+        }
+        // A scalar member beside the classes (`oneOf: [$ref: Cat, {type: string}]`): the union is a value, and
+        // the tag dispatch is its object member — the scalars stay members of their own, which no object meets.
+        // Left as written, an object's tag was held to nothing (`{"t": "Dog"}` passed as a Cat), while the same
+        // union with a `null` member beside, a class, refused it.
+        $scalarMembers = array_values(array_filter($valueMembers, static fn(array $member): bool => $member !== ['type' => 'null']));
+        if ($scalarMembers !== [] && $refs !== []) {
+            $objects = $this->discriminatedUnionAsTagDispatch(
+                schema: [
+                    $keywords[0] => array_map(static fn(string $ref): array => ['$ref' => $ref], $refs),
+                    'discriminator' => $schema['discriminator'],
+                ],
+                classOfTheTag: $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY,
+            );
+            if (array_key_exists('discriminator', $objects)) {
+                return $schema;
+            }
+            // laravel's hydrator builds the member the tag names off these markers; without them it built the
+            // first class whose schema took the object — `{"kind": "dog", "bark": 1}` a Kitten, `bark` lost.
+            // Only where the map names every class: a class it leaves out is built by the members' own match.
+            $mapped = $schema['discriminator']['mapping'] ?? null;
+            if (!is_array($mapped) || array_diff($refs, $mapped) === []) {
+                $objects = $this->withHydrationTagKept(
+                    written: ['discriminator' => $schema['discriminator'], $keywords[0] => array_map(static fn(string $ref): array => ['$ref' => $ref], $refs)],
+                    dispatched: $objects,
+                );
+            }
+            $rest = [];
+            foreach ($schema as $keyword => $value) {
+                if ($keyword !== $keywords[0] && $keyword !== 'discriminator') {
+                    $rest[$keyword] = $value;
+                }
+            }
+
+            return [...$rest, $keywords[0] => [$objects, ...$valueMembers]];
+        }
+        if ($scalarMembers !== []) {
+            return $schema;
         }
         $mapping = $schema['discriminator']['mapping'] ?? null;
         $mapping = is_array($mapping) && $mapping !== [] ? $mapping : $this->shapes->implicitDiscriminatorMapping(['oneOf' => array_map(static fn(string $ref): array => ['$ref' => $ref], $refs)]);
@@ -951,7 +1229,8 @@ final class NestedContainerValidation
             }
             $allOf[] = [
                 'if' => ['type' => 'object', 'required' => [$tag], 'properties' => [$tag => ['const' => (string)$value]]],
-                'then' => ['$ref' => $ref],
+                // A union branch naming a class is "is that class" to symfony (`x-php-instanceof`).
+                'then' => $classOfTheTag ? ['$ref' => $ref, 'anyOf' => [['x-php-instanceof' => $this->qualifiedClassOf($ref)]]] : ['$ref' => $ref],
             ];
         }
         $dispatched = [];
@@ -965,6 +1244,57 @@ final class NestedContainerValidation
         }
 
         return [...$dispatched, 'allOf' => $allOf];
+    }
+
+    /**
+     * The class a `$ref` names, with its namespace, as a union branch spells it (`x-php-instanceof`).
+     */
+    private function qualifiedClassOf(string $ref): string
+    {
+        $className = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
+
+        return ltrim(($this->run->schemaNamespaces()[$className] ?? $this->run->baseNamespace()) . '\\' . $className, '\\');
+    }
+
+    /**
+     * Whether a discriminated `oneOf` / `anyOf` lists a scalar member beside its classes — a value, which
+     * {@see discriminatedUnionAsTagDispatch()} reads as its tag dispatch beside the scalars.
+     *
+     * @param array<string, mixed> $schema
+     */
+    public static function isDiscriminatedValueUnion(array $schema): bool
+    {
+        if (!is_array($schema['discriminator'] ?? null)) {
+            return false;
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $member) {
+                if (self::admitsNoObject($member) && $member !== ['type' => 'null']) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a union member is a value no object meets: a `type` naming no `object`, nothing that could
+     * widen it (no `$ref`, no composition).
+     */
+    public static function admitsNoObject(mixed $member): bool
+    {
+        if (!is_array($member) || !array_key_exists('type', $member)) {
+            return false;
+        }
+        foreach (['$ref', 'oneOf', 'anyOf', 'allOf', 'not', 'if'] as $widening) {
+            if (array_key_exists($widening, $member)) {
+                return false;
+            }
+        }
+        $types = is_array($member['type']) ? $member['type'] : [$member['type']];
+
+        return $types !== [] && !in_array('object', $types, true);
     }
 
     /**
@@ -983,7 +1313,7 @@ final class NestedContainerValidation
             return SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref));
         }
 
-        $resolved = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile);
+        $resolved = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile());
         $schemaName = $resolved === null ? null : SchemaNames::externalPointerSchemaName($resolved[1]);
 
         return $schemaName === null ? null : SchemaNames::schemaClassName($schemaName);
@@ -1015,7 +1345,7 @@ final class NestedContainerValidation
             return null;
         }
 
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($definition) || $this->enums->isEnumSchema($definition)) {
             return null;
         }
@@ -1071,7 +1401,7 @@ final class NestedContainerValidation
             return null;
         }
 
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
         if (
             is_array($definition)
             && $this->enums->isEnumSchema($definition)
@@ -1082,7 +1412,7 @@ final class NestedContainerValidation
 
         // A named enum COMPONENT is registered as an enum rather than a schema, and its members live
         // under `values`. Spelled back into `enum` here, which is the keyword a constraint carries.
-        $enum = $this->run->enumSchemas[$className] ?? null;
+        $enum = $this->run->enumSchemas()[$className] ?? null;
         if (
             $enum !== null
             && $enum['values'] !== []
@@ -1093,7 +1423,7 @@ final class NestedContainerValidation
             $inlined = ['type' => $enum['type'] === 'int' ? 'integer' : $enum['type'], 'enum' => $enum['values']];
             // The registered enum keeps its members, not its null: a nullable enum named where nothing
             // materializes (a `prefixItems` slot) refused the `null` it admits, in every mode.
-            $raw = $this->run->rawSchemasByClass[$className] ?? null;
+            $raw = $this->run->rawSchemasByClass()[$className] ?? null;
             if (is_array($raw) && $this->schemaClassifier->declaresNull($raw)) {
                 $inlined['nullable'] = true;
                 $inlined['enum'][] = null;
@@ -1121,8 +1451,23 @@ final class NestedContainerValidation
      */
     private function reportInlineCeilingReached(string $ref): void
     {
-        $definition = $this->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)
-            ?? $this->nestedObjectRefDefinition($ref, $this->run->constraintSourceFile);
+        if ($this->heldCeilingReports !== null) {
+            $this->heldCeilingReports[] = $ref;
+
+            return;
+        }
+        // yii3 and Symfony point a reference the ceiling stops at its class's fold, when it names a class
+        // (`ConstraintExtractor::unjudgedReference()`): every rule below it is still checked, so there is no
+        // silence to voice. yii3 alone warned on a response whose union branch reached a class six hops down,
+        // which the other modes judged without a word — and so did yii3 (5.4.0).
+        if (
+            in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true)
+            && array_key_exists($this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile()), $this->run->dtoSchemas())
+        ) {
+            return;
+        }
+        $definition = $this->nestedScalarRefDefinition($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile())
+            ?? $this->nestedObjectRefDefinition($ref, $this->run->extraction->constraintSourceFile);
         if ($definition === null) {
             return;
         }
@@ -1166,7 +1511,7 @@ final class NestedContainerValidation
             // a list's `items`, an `int` alias left the item type to the serializer, which Symfony 7
             // does not check inside a collection: `["a"]` passed for a list of `$ref: Num`. A keyword the
             // PHP type already enforces is pruned later, as for any inline schema.
-            $sourceFile = $this->run->constraintSourceFile ?? $this->run->rootSpecFile;
+            $sourceFile = $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile();
             $alias = $this->registry->scalarAliasDefinition($ref, $sourceFile);
             if ($alias !== null) {
                 if (array_key_exists('$ref', $schema)) {
@@ -1222,10 +1567,14 @@ final class NestedContainerValidation
     /** Whether the class a `$ref` names reaches itself again through the references in its schema. */
     public function refReachesItself(string $ref): bool
     {
-        $className = $this->nestedRefClassName($ref, $this->run->constraintSourceFile);
-        if ($className === null) {
-            return false;
-        }
+        $className = $this->nestedRefClassName($ref, $this->run->extraction->constraintSourceFile);
+
+        return $className !== null && $this->classReachesItself($className);
+    }
+
+    /** Whether the references under a class's schema lead back to it, however many hops away. */
+    public function classReachesItself(string $className): bool
+    {
         if (!array_key_exists($className, $this->classReachesItself)) {
             $this->classReachesItself[$className] = in_array($className, $this->classesReachedFrom($className), true);
         }
@@ -1244,11 +1593,11 @@ final class NestedContainerValidation
         $pending = [$className];
         while ($pending !== []) {
             $current = array_pop($pending);
-            $definition = $this->run->dtoSchemas[$current] ?? null;
+            $definition = $this->run->dtoSchemas()[$current] ?? null;
             if (!is_array($definition)) {
                 continue;
             }
-            $sourceFile = $this->shapes->getSchemaSourceFile($current) ?? $this->run->rootSpecFile;
+            $sourceFile = $this->shapes->getSchemaSourceFile($current) ?? $this->run->rootSpecFile();
             foreach (self::refsUnder($definition) as $innerRef) {
                 $next = $this->nestedRefClassName($innerRef, $sourceFile);
                 if ($next !== null && !array_key_exists($next, $reached)) {

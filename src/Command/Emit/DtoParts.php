@@ -6,14 +6,14 @@ namespace OpenapiPhpDtoGenerator\Command\Emit;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Command\Generation\OperationSchemas;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
 use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistryReads;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
@@ -37,17 +37,29 @@ use OpenapiPhpDtoGenerator\Service\DtoValidator;
 final class DtoParts
 {
     /**
+     * What `textWireComponentClasses()` answered per document; new with every run.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $textWireComponentCache = [];
+
+    /**
      * Marks an `allOf` fragment kept apart from its class (`allOfFragmentSplit()`): no nested class checks
      * it, the interpreter does.
      */
     public const string JUDGED_HERE = 'x-php-judged-here';
 
+    /**
+     * Keywords that read every key of an object, not the ones they name.
+     */
+    private const array WHOLE_OBJECT_KEYWORDS = ['minProperties', 'maxProperties', 'propertyNames', 'patternProperties', 'additionalProperties', 'unevaluatedProperties'];
+
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly PhpEmission $emission,
         private readonly SchemaShapes $shapes,
-        private readonly SchemaRegistry $registry,
+        private readonly SchemaRegistryReads $registry,
         private readonly InheritanceModel $inheritance,
         private readonly UnionModel $unions,
         private readonly NestedContainerValidation $nested,
@@ -115,7 +127,7 @@ final class DtoParts
      */
     public function inSchemaOrder(string $className, array $params): array
     {
-        if (!array_key_exists($className, $this->run->dtoSchemas)) {
+        if (!array_key_exists($className, $this->view->dtoSchemas())) {
             return $params;
         }
 
@@ -145,19 +157,19 @@ final class DtoParts
      */
     public function undiscriminatedUnionMemberList(string $className, array $unionTypes): ?array
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->view->dtoSchemas()[$className] ?? [];
         $keyword = is_array($schema['oneOf'] ?? null) ? 'oneOf' : (is_array($schema['anyOf'] ?? null) ? 'anyOf' : null);
         if (
             $keyword === null
             || $unionTypes === []
             || count($schema[$keyword]) !== count($unionTypes)
-            || array_key_exists($className, $this->run->discriminatorSchemas)
-            || ($this->run->unionInterfacesByClass[$className] ?? []) !== []
+            || array_key_exists($className, $this->view->discriminatorSchemas())
+            || ($this->view->unionInterfacesByClass()[$className] ?? []) !== []
         ) {
             return null;
         }
         foreach ($unionTypes as $member) {
-            $memberSchema = $this->run->dtoSchemas[PhpEmission::shortClassName($member)] ?? null;
+            $memberSchema = $this->view->dtoSchemas()[PhpEmission::shortClassName($member)] ?? null;
             if (
                 !is_array($memberSchema)
                 || array_key_exists('oneOf', $memberSchema)
@@ -204,8 +216,8 @@ final class DtoParts
         // way, such interfaces did not count, the class did not redeclare the constant, and loading it was a
         // fatal error (5.3.4). Redeclaring it is harmless where only one interface lists.
         $listing = 0;
-        foreach ($this->run->unionInterfacesByClass[$className] ?? [] as $interface) {
-            if (!array_key_exists($interface, $this->run->discriminatorSchemas)) {
+        foreach ($this->view->unionInterfacesByClass()[$className] ?? [] as $interface) {
+            if (!array_key_exists($interface, $this->view->discriminatorSchemas())) {
                 $listing++;
             }
         }
@@ -221,7 +233,7 @@ final class DtoParts
     public function unionInterfaceMembers(string $interface): array
     {
         $members = [];
-        foreach ($this->run->unionInterfacesByClass as $member => $interfaces) {
+        foreach ($this->view->unionInterfacesByClass() as $member => $interfaces) {
             if (in_array($interface, $interfaces, true)) {
                 $members[] = $member;
             }
@@ -239,7 +251,7 @@ final class DtoParts
      */
     public function implementedUnionInterfaces(string $className, ?string $extends): array
     {
-        $interfaces = $this->run->unionInterfacesByClass[$className] ?? [];
+        $interfaces = $this->view->unionInterfacesByClass()[$className] ?? [];
 
         $base = $extends;
         $guard = 0;
@@ -258,7 +270,7 @@ final class DtoParts
         // `Pet: allOf [Animal, …]`): the walk above stops at Pet, which no mapping names, and Cat did not
         // implement Animal — the serializer built Cat for an `Animal` property and PHP refused it (5.3.7).
         if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_YII3], true)) {
-            foreach ($this->run->discriminatorSchemas as $baseClass => $discriminator) {
+            foreach ($this->view->discriminatorSchemas() as $baseClass => $discriminator) {
                 if (
                     $this->isAllOfDiscriminatorBase($baseClass)
                     && in_array($className, $discriminator['mapping'], true)
@@ -392,8 +404,8 @@ final class DtoParts
             $isScalarOrDate = in_array($member, ['DateTimeImmutable', 'int', 'float', 'bool', 'array'], true);
             // An enum or a generated class beside the date arrives as an int or an array — never as
             // a string, so the string is still the date.
-            $isClass = ($this->run->enumSchemas[$member]['type'] ?? 'string') !== 'string'
-                || array_key_exists($member, $this->run->dtoSchemas);
+            $isClass = ($this->view->enumSchemas()[$member]['type'] ?? 'string') !== 'string'
+                || array_key_exists($member, $this->view->dtoSchemas());
             if (!$isScalarOrDate && !$isClass) {
                 return false;
             }
@@ -524,7 +536,7 @@ final class DtoParts
      */
     public function isAllOfDiscriminatorBase(string $className): bool
     {
-        $discriminator = $this->run->discriminatorSchemas[$className] ?? null;
+        $discriminator = $this->view->discriminatorSchemas()[$className] ?? null;
         if ($discriminator === null || $discriminator['mapping'] === [] || $this->inheritance->isOneOfDiscriminatorBase($className)) {
             return false;
         }
@@ -542,7 +554,7 @@ final class DtoParts
     public function discriminatorMembers(string $className): array
     {
         $members = [];
-        foreach ($this->run->dtoSchemas as $candidate => $_definition) {
+        foreach ($this->view->dtoSchemas() as $candidate => $_definition) {
             if ($this->inheritance->discriminatorBaseForMember($candidate) === $className) {
                 $members[] = $candidate;
             }
@@ -557,7 +569,7 @@ final class DtoParts
      */
     public function allOfParentOf(string $className): ?string
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->view->dtoSchemas()[$className] ?? [];
         $refClassNames = [];
         foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $allOfItem) {
             if (is_array($allOfItem) && is_string($allOfItem['$ref'] ?? null)) {
@@ -583,7 +595,7 @@ final class DtoParts
      */
     public function flattenedProperties(string $className, array $ownProperties): array
     {
-        $all = array_key_exists($className, $this->run->dtoSchemas)
+        $all = array_key_exists($className, $this->view->dtoSchemas())
             ? $this->types->getSchemaProperties($className)
             : $ownProperties;
 
@@ -653,7 +665,7 @@ final class DtoParts
                     ref: $branch['$ref'],
                     currentSourceFile: $this->shapes->getSchemaSourceFile($className),
                 );
-                $parentSchema = $this->run->dtoSchemas[$parentClass] ?? null;
+                $parentSchema = $this->view->dtoSchemas()[$parentClass] ?? null;
                 if (is_array($parentSchema) && !array_key_exists($parentClass, $visiting)) {
                     $parentMerged = $this->classSchemaWithInlineAllOfMerged(
                         schemaDefinition: $parentSchema,
@@ -810,7 +822,7 @@ final class DtoParts
                 'array' => ['array', 'object'],
                 // A generated DTO holds the object it was built from: `allOf: [{anyOf: [array, object]},
                 // {type: [integer, object], multipleOf: 3}]` put `DivisibleBy` on it (5.3.4).
-                default => array_key_exists(ltrim((string)strrchr('\\' . $phpMember, '\\'), '\\'), $this->run->dtoSchemas)
+                default => array_key_exists(ltrim((string)strrchr('\\' . $phpMember, '\\'), '\\'), $this->view->dtoSchemas())
                     ? ['object']
                     : ['?'],
             }];
@@ -1106,7 +1118,7 @@ final class DtoParts
         }
 
         $parentClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($sourceClass));
-        $parentSchema = $this->run->dtoSchemas[$parentClass] ?? null;
+        $parentSchema = $this->view->dtoSchemas()[$parentClass] ?? null;
         if (!is_array($parentSchema) || in_array($parentClass, $visitedClasses, true)) {
             return null;
         }
@@ -1218,7 +1230,7 @@ final class DtoParts
      */
     public function withUnevaluatedPropertiesEvaluated(array $constraints, string $className): array
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->view->dtoSchemas()[$className] ?? [];
         $extracted = $this->shapes->withConstraintSourceOf(
             className: $className,
             extraction: fn(): array => $this->constraints->extractValidationConstraints($schema),
@@ -1368,10 +1380,10 @@ final class DtoParts
                 continue;
             }
             $short = PhpEmission::shortClassName($member);
-            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->run->enumSchemas)) {
+            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->view->enumSchemas())) {
                 continue;
             }
-            if (!array_key_exists($short, $this->run->dtoSchemas)) {
+            if (!array_key_exists($short, $this->view->dtoSchemas())) {
                 return null;
             }
             $classes[] = $short;
@@ -1389,7 +1401,7 @@ final class DtoParts
     {
         foreach ($this->unions->unionMembersBesideNull($phpType) as $member) {
             $short = PhpEmission::shortClassName($member);
-            if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas)) {
+            if (array_key_exists($short, $this->view->dtoSchemas()) && !array_key_exists($short, $this->view->enumSchemas())) {
                 return true;
             }
         }
@@ -1418,7 +1430,7 @@ final class DtoParts
     public function undeclaredRequiredNamesOfHeldClass(string $heldType, array $constraints): array
     {
         $class = PhpEmission::shortClassName($heldType);
-        $definition = $this->run->dtoSchemas[$class] ?? null;
+        $definition = $this->view->dtoSchemas()[$class] ?? null;
         if (!is_array($definition) || ($definition['additionalProperties'] ?? null) === false) {
             return [];
         }
@@ -1454,6 +1466,105 @@ final class DtoParts
         $names = $this->requiredAndDeclaredNamesOfClass(schema: $schema, sourceClass: $sourceClass, depth: 0);
 
         return array_values(array_diff(array_unique($names['required']), $names['declared']));
+    }
+
+    /**
+     * The names a class's own conditional keywords read that it declares no property for: the `required`,
+     * `properties` and `dependentRequired` of its `if` / `then` / `else`, `not`, `dependentSchemas` (and of the
+     * inline `allOf` branches below them), and its own `dependentRequired`. `then: {required: [k]}` on a class
+     * with no `k`: symfony and yii3 build the declared properties only, so the class's check read a payload
+     * without `k` and refused a body that sent it. Empty for a closed class, which refuses such a key anyway,
+     * and where a condition reads every key (`minProperties`, `propertyNames`, …).
+     *
+     * @return list<string>
+     */
+    public function undeclaredNamesReadByOwnConditions(string $className): array
+    {
+        $definition = $this->view->dtoSchemas()[$className] ?? null;
+        if (!is_array($definition) || ($definition['additionalProperties'] ?? null) === false) {
+            return [];
+        }
+        $read = self::namesReadByDependencies($definition);
+        $pending = [];
+        foreach ([$definition, ...(is_array($definition['allOf'] ?? null) ? $definition['allOf'] : [])] as $part) {
+            if (!is_array($part)) {
+                continue;
+            }
+            $pending = [...$pending, ...self::conditionalSubschemas($part)];
+            $read = [...$read, ...($part === $definition ? [] : self::namesReadByDependencies($part))];
+        }
+        // Bounded: a subschema is walked once per place it is written, and each walk goes one level down.
+        while ($pending !== []) {
+            $subschema = array_pop($pending);
+            // A condition that counts or names every key (`dependentSchemas: {k: {minProperties: 4}}`) reads more than
+            // the names kept: shown `k` alone, it refused a body that sent four keys. Left as before — unseen.
+            if (array_intersect(self::WHOLE_OBJECT_KEYWORDS, array_keys($subschema)) !== []) {
+                return [];
+            }
+            foreach (is_array($subschema['required'] ?? null) ? $subschema['required'] : [] as $name) {
+                if (is_string($name) || is_int($name)) {
+                    $read[] = (string)$name;
+                }
+            }
+            foreach (is_array($subschema['properties'] ?? null) ? array_keys($subschema['properties']) : [] as $name) {
+                $read[] = (string)$name;
+            }
+            $read = [...$read, ...self::namesReadByDependencies($subschema)];
+            $pending = [...$pending, ...self::conditionalSubschemas($subschema)];
+            foreach (is_array($subschema['allOf'] ?? null) ? $subschema['allOf'] : [] as $branch) {
+                if (is_array($branch) && !array_key_exists('$ref', $branch)) {
+                    $pending[] = $branch;
+                }
+            }
+        }
+        $declared = array_column($this->types->getSchemaProperties($className), 'openApiName');
+
+        return array_values(array_unique(array_diff($read, $declared)));
+    }
+
+    /**
+     * @param array<array-key, mixed> $schema
+     * @return list<array<array-key, mixed>>
+     */
+    private static function conditionalSubschemas(array $schema): array
+    {
+        $subschemas = [];
+        foreach (['if', 'then', 'else', 'not'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null)) {
+                $subschemas[] = $schema[$keyword];
+            }
+        }
+        foreach (is_array($schema['dependentSchemas'] ?? null) ? $schema['dependentSchemas'] : [] as $dependent) {
+            if (is_array($dependent)) {
+                $subschemas[] = $dependent;
+            }
+        }
+
+        return $subschemas;
+    }
+
+    /**
+     * @param array<array-key, mixed> $schema
+     * @return list<string>
+     */
+    private static function namesReadByDependencies(array $schema): array
+    {
+        $names = [];
+        foreach (['dependentRequired', 'dependentSchemas'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $trigger => $dependent) {
+                $names[] = (string)$trigger;
+                if ($keyword !== 'dependentRequired' || !is_array($dependent)) {
+                    continue;
+                }
+                foreach ($dependent as $name) {
+                    if (is_string($name) || is_int($name)) {
+                        $names[] = (string)$name;
+                    }
+                }
+            }
+        }
+
+        return $names;
     }
 
     /**
@@ -1501,6 +1612,74 @@ final class DtoParts
         }
 
         return ['required' => $required, 'declared' => $declared];
+    }
+
+    /**
+     * The wire names `WireSchema::openObjectKeys()` gives, each with what the property's own value may be:
+     * `object` where it may be the `\stdClass` the request body sent — a `mixed` value, or a list-or-map
+     * `array` its builder notes as an object — and `array` where it is built from the array (a class), and
+     * only what it holds may be one. `raw …` where the property builds no class at any depth: an empty
+     * object anywhere in it is then the `{}` the body sent, whatever class the schema names there.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @param list<string> $keys
+     * @return array<string, string>
+     */
+    public function openObjectKeyFlags(array $properties, array $keys): array
+    {
+        $flags = [];
+        foreach ($properties as $property) {
+            $name = $property['openApiName'];
+            if (!in_array($name, $keys, true) || ($property['readOnly'] ?? null) === true) {
+                continue;
+            }
+            $asObject = str_ends_with($flags[$name] ?? '', 'object')
+                || ltrim($property['type'], '?') === 'mixed'
+                || $this->holdsJsonObjectAsList($property);
+            $flags[$name] = ($this->buildsNoClass($property['type']) ? 'raw ' : '') . ($asObject ? 'object' : 'array');
+        }
+
+        return $flags;
+    }
+
+    /**
+     * Whether a PHP type names no generated class anywhere in it: the value is held as the body decoded it.
+     */
+    private function buildsNoClass(string $type): bool
+    {
+        if (preg_match_all('/(?<![\w\\\])[A-Za-z_\\\][\w\\\]*+/', $type, $matches) === false) {
+            return false;
+        }
+        foreach ($matches[0] as $member) {
+            if (array_key_exists(PhpEmission::shortClassName(ltrim($member, '\\')), $this->view->dtoSchemas())) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a property of this PHP type may hold, below its own value, a container the class built no
+     * object for: a bare `array` (a tuple, an object of no class, a union of values), a `mixed` value, or a
+     * class inside a container (laravel and laravel-data hold one as the array it decoded to two or three
+     * containers down). A class property is built, and writes its own; a list or map of scalars, enums or
+     * dates holds none: its own empty container is named by the type.
+     */
+    public function holdsUntypedContainers(string $type): bool
+    {
+        if (preg_match_all('/(?<![\w\\\])[A-Za-z_\\\][\w\\\]*+(?!\s*<)/', $type, $matches) === false) {
+            return false;
+        }
+        foreach ($matches[0] as $member) {
+            $class = PhpEmission::shortClassName(ltrim($member, '\\'));
+            $heldClass = str_contains($type, '<') && array_key_exists($class, $this->view->dtoSchemas()) && !array_key_exists($class, $this->view->enumSchemas());
+            if ($heldClass || in_array(strtolower($member), ['array', 'mixed'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1571,7 +1750,7 @@ final class DtoParts
 
         // A generated class — an object on the wire, held as itself or as the decoded array inside a
         // container of them.
-        return !str_contains($type, '|') && array_key_exists(PhpEmission::shortClassName($type), $this->run->dtoSchemas)
+        return !str_contains($type, '|') && array_key_exists(PhpEmission::shortClassName($type), $this->view->dtoSchemas())
             ? 'object'
             : null;
     }
@@ -1644,11 +1823,11 @@ final class DtoParts
      */
     public function textWireComponentClasses(string $document): array
     {
-        if (array_key_exists($document, $this->run->textWireComponentCache)) {
-            return $this->run->textWireComponentCache[$document];
+        if (array_key_exists($document, $this->textWireComponentCache)) {
+            return $this->textWireComponentCache[$document];
         }
 
-        $openApi = $this->run->preparedDocuments[$document] ?? [];
+        $openApi = $this->view->preparedDocuments()[$document] ?? [];
         $schemas = [];
         foreach (['paths', 'webhooks'] as $section) {
             $pathItems = is_array($openApi[$section] ?? null) ? $openApi[$section] : [];
@@ -1694,7 +1873,7 @@ final class DtoParts
             }
         }
 
-        return $this->run->textWireComponentCache[$document] = $reached;
+        return $this->textWireComponentCache[$document] = $reached;
     }
 
     /**

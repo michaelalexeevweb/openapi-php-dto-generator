@@ -41,13 +41,41 @@ final class DtoServiceSupport
                 }
             }
         }
-        foreach (self::readOffPatterns() as $reading) {
-            if (preg_match($reading['whole'], $message, $match) === 1) {
-                return new Violation(error: $reading['error'], subject: $match[1], params: array_values(array_slice($match, 2)));
+        // A subject spelled as the validators spell one first — a name holding a space is quoted, so a
+        // name that spells a template (`f."e length must be at most 3 characters"`) is read whole, never
+        // cut at the words it holds. A subject of another spelling is read by the lazy pattern.
+        foreach (['subjectPath', 'whole'] as $kind) {
+            foreach (self::readOffPatterns() as $reading) {
+                if (preg_match($reading[$kind], $message, $match) === 1) {
+                    return new Violation(error: $reading['error'], subject: $match[1], params: array_values(array_slice($match, 2)));
+                }
             }
         }
 
-        return new Violation(error: ValidationError::NotAllowed, subject: $message);
+        // No template says it — a cast's own sentence (`param "0" expects int, got object`): the sentence whole,
+        // said of what it names. Before 5.4 the sentence itself was the subject of a `not_allowed` failure, so
+        // its message() read `… got object. is not allowed by the schema`.
+        // Without its full stop, as every template is: the report adds it.
+        $sentence = (string)preg_replace('/\.?\s*$/', '', $message);
+
+        return new Violation(error: ValidationError::Unreadable, subject: $subject ?? self::subjectNamedIn($sentence), params: [$sentence]);
+    }
+
+    /**
+     * The subject a sentence of no template names: the first parameter it quotes with the path below it
+     * (`param "l".1`, `Required parameter "x" not found` → `param "x"`), a validator path (`body.a`), or
+     * `body` where it names none.
+     */
+    private static function subjectNamedIn(string $sentence): string
+    {
+        if (preg_match('/\b(?:param|parameter|field) ("(?:[^"\\\]|\\\.)*")((?:\.[^\s.,:]+)*)/i', $sentence, $named) === 1) {
+            return 'param ' . $named[1] . $named[2];
+        }
+        if (preg_match('/^body(?:\.[^\s.,:]+)*/', $sentence, $path) === 1) {
+            return $path[0];
+        }
+
+        return 'body';
     }
 
     /**
@@ -56,7 +84,7 @@ final class DtoServiceSupport
      * once per process: built on every read-off, each refused value compiled a pattern per template,
      * and a list of wrong members cost a quarter of a millisecond apiece (5.3.14).
      *
-     * @return list<array{error: ValidationError, whole: non-empty-string, afterSubject: non-empty-string|null}>
+     * @return list<array{error: ValidationError, subjectPath: non-empty-string, whole: non-empty-string, afterSubject: non-empty-string|null}>
      */
     private static function readOffPatterns(): array
     {
@@ -69,6 +97,7 @@ final class DtoServiceSupport
                 $template = $error->template();
                 $patterns[] = [
                     'error' => $error,
+                    'subjectPath' => self::templatePattern(template: $template, subject: self::SUBJECT_PATH_PATTERN),
                     'whole' => '/^' . str_replace('%s', '(.+?)', preg_quote($template, '/')) . '$/s',
                     'afterSubject' => str_starts_with($template, '%s')
                         ? '/^' . str_replace('%s', '(.+?)', preg_quote(substr($template, 2), '/')) . '$/s'
@@ -78,6 +107,29 @@ final class DtoServiceSupport
         }
 
         return $patterns;
+    }
+
+    /**
+     * A subject as the validators spell it, as a capturing group: an optional word before a quoted name
+     * (`field "f"`, `param "x"`), segments joined by dots — a name holding a dot, a bracket, a space or a
+     * quote in quotes, its quote and backslash escaped — and an optional ` key "…"` for a property name.
+     */
+    public const string SUBJECT_PATH_PATTERN = '((?:[^\s"]+ (?="))?(?:"(?:[^"\\\]|\\\.)*"|[^\s".]+)'
+        . '(?:\.(?:"(?:[^"\\\]|\\\.)*"|[^\s".]+))*(?: key "(?:[^"\\\]|\\\.)*")?)';
+
+    /**
+     * The pattern that reads a sentence of `$template` back: the subject by `$subject`, every value after
+     * it lazily.
+     *
+     * @return non-empty-string
+     */
+    public static function templatePattern(string $template, string $subject): string
+    {
+        if (!str_starts_with($template, '%s')) {
+            return '/^' . str_replace('%s', '(.+?)', preg_quote($template, '/')) . '$/s';
+        }
+
+        return '/^' . $subject . str_replace('%s', '(.+?)', preg_quote(substr($template, 2), '/')) . '$/s';
     }
 
     /**
@@ -126,6 +178,19 @@ final class DtoServiceSupport
 
     private function __construct()
     {
+    }
+
+    /** The UTF-8 byte order mark, `U+FEFF` as UTF-8 writes it. */
+    public const string BYTE_ORDER_MARK = "\xEF\xBB\xBF";
+
+    /**
+     * A JSON body without the UTF-8 byte order mark an editor or a Windows tool puts at its start: RFC 8259
+     * §8.1 lets a reader ignore it, and refused as `Syntax error`, a body saved by such a tool never read.
+     * Only at the start — anywhere else it is text of a string, or no JSON.
+     */
+    public static function withoutByteOrderMark(string $content): string
+    {
+        return str_starts_with($content, self::BYTE_ORDER_MARK) ? substr($content, strlen(self::BYTE_ORDER_MARK)) : $content;
     }
 
     /**

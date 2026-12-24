@@ -145,8 +145,25 @@
                 $payload[$openApiName] = self::openApiPayloadValue($this->{$property}, self::OPENAPI_PAYLOAD_READS[$openApiName] ?? null);
             }
         }
+        // A key the class's own `then` / `dependentRequired` / … reads and no property declares, kept for the
+        // check alone: `getData()` does not write it.
+        foreach (self::openApiReceivedUndeclared() as $openApiName => $property) {
+            if ({{ 'new \\ReflectionProperty($this, $property)'|chainable_new }}->isInitialized($this)) {
+                $payload[$openApiName] = $this->{$property};
+            }
+        }
 
         return $payload;
+    }
+
+    /**
+     * OpenAPI name => the private property the hydrator keeps it in, for a class that keeps any.
+     *
+     * @return array<string, string>
+     */
+    private static function openApiReceivedUndeclared(): array
+    {
+        return defined(self::class . '::OPENAPI_RECEIVED_UNDECLARED') ? constant(self::class . '::OPENAPI_RECEIVED_UNDECLARED') : [];
     }
 
     /**
@@ -205,8 +222,9 @@
     private function openApiWireData(?\ArrayObject $window): array
     {
         $wire = [];
+        $received = self::openApiReceivedUndeclared();
         foreach ($this->toOpenApiValidationPayload() as $name => $value) {
-            if (in_array((string)$name, self::OPENAPI_WRITE_ONLY, true)) {
+            if (in_array((string)$name, self::OPENAPI_WRITE_ONLY, true) || array_key_exists($name, $received)) {
                 continue;
             }
             $value = self::openApiWireValue($value, self::OPENAPI_TEMPORAL_FORMATS[$name] ?? null, $window);

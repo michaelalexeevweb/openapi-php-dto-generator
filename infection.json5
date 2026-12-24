@@ -1,0 +1,243 @@
+// Mutation testing of the runtime services split out of DtoValidator / DtoDeserializer: the keyword
+// services, the verdict, the record, the stream reader, the casting, the union and class rules. Run weekly
+// by .github/workflows/mutation.yml, by hand with
+//
+//     php -d memory_limit=2G -d pcov.enabled=1 vendor/bin/infection --threads=max
+//
+// The tests are tests/Mutation/phpunit.xml (tests/Runtime + tests/Schema, the three slowest generation
+// tests left out), not the whole suite: they kill a mutant in seconds. `minCoveredMsi` is the score reached
+// when the gate was set — a ratchet: raise it when tests kill more, never lower it to let a change through.
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    "source": {
+        "directories": [
+            "src/Service"
+        ],
+        "excludes": [
+            // The façades, the walk and the request reading are mutated through the services below only.
+            "DtoClassMetadata.php",
+            "DtoDeserializer.php",
+            "DtoDeserializerPsr7.php",
+            "DtoJudgedObjects.php",
+            "DtoNormalizer.php",
+            "DtoRequestReader.php",
+            "DtoSchemaKeywords.php",
+            "DtoServiceSupport.php",
+            "DtoStreamBodySource.php",
+            "DtoUnionTrial.php",
+            "DtoValidationWalk.php",
+            "DtoValidator.php",
+            "DtoWireJudge.php",
+            "DtoWireSchemas.php"
+        ]
+    },
+    "phpUnit": {
+        "configDir": "tests/Mutation"
+    },
+    "tmpDir": ".infection",
+    "threads": "max",
+    "timeout": 60,
+    "logs": {
+        "text": ".infection/infection.log",
+        "summary": ".infection/summary.log",
+        "json": ".infection/infection.json",
+        "perMutator": ".infection/per-mutator.md",
+        "github": true
+    },
+    // Equivalent mutants: each changes code no input can tell apart. A survivor that IS observable gets a
+    // test, never an entry here.
+    "mutators": {
+        "@default": true,
+        // A key or a message parameter cast to string where PHP casts it anyway (an array key, the params
+        // `DtoValidationRecord::violation()` maps through `strval`, `json_encode()` of an enum value, a
+        // text source's value, which is a string already).
+        "CastString": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoArrayKeywords",
+                "OpenapiPhpDtoGenerator\\Service\\DtoObjectKeywords",
+                "OpenapiPhpDtoGenerator\\Service\\DtoEvaluatedLocations",
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::castToEnum"
+            ]
+        },
+        // A set of evaluated keys is asked with `array_key_exists()`: the value stored is never read.
+        "TrueValue": {
+            "ignoreSourceCodeByRegex": [
+                "\\$evaluated\\[.*\\] = true;",
+                "\\$all\\[.*\\] = true;",
+                "\\$lines\\[\\$line\\] = true;",
+                "\\$patternMatchedKeys\\[.*\\] = true;",
+                // Re-checks the media type on every record: the same answer each time.
+                "\\$checked = true;"
+            ]
+        },
+        // `floor($v) === $v`, `ceil($v) === $v` and `round($v) === $v` hold for the same finite floats.
+        "RoundingFamily": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::castJsonInt",
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::isStrictIntValue"
+            ]
+        },
+        // PHP compares an int with a float as floats: `(float)PHP_INT_MAX` and `PHP_INT_MAX` are one bound.
+        "CastFloat": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::isStrictIntValue"
+            ]
+        },
+        "ReturnRemoval": {
+            "ignoreSourceCodeByRegex": [
+                // Zero digits fall through to `strlen('') < strlen($bound)`: true all the same.
+                "return true; // value is zero.*"
+            ],
+            "ignore": [
+                // A stdClass and any other object fall through to the same 'object'.
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::getTypeString",
+                // `array_map()` over no failures is no messages as well.
+                "OpenapiPhpDtoGenerator\\Service\\DtoVerdict::messages"
+            ]
+        },
+        // Reached only when the lengths differ: `<` and `<=` agree there.
+        "LessThan": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::intStringInRange"
+            ]
+        },
+        // Without the throw the word falls through to the refusal below, which says the same.
+        "Throw_": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::castTextBool"
+            ]
+        },
+        // A date-shaped value both readers refuse gets the same sentence from either branch.
+        "PregMatchRemoveCaret": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::parseDateTimeStrict"
+            ]
+        },
+        "PregMatchRemoveFlags": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::parseDateTimeStrict"
+            ]
+        },
+        // Every numeric non-finite value is a float or a string: the type half of the test decides nothing.
+        "LogicalOrAllSubExprNegation": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::castTextFloat"
+            ],
+            // A hint that the schema composes: a schema that does not is walked the same with it set.
+            "ignoreSourceCodeByRegex": [
+                "\\$containsHasComposition = .*",
+                "\\$itemsHaveComposition = .*"
+            ]
+        },
+        "LogicalAnd": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarCasting::castTextFloat"
+            ],
+            "ignoreSourceCodeByRegex": [
+                // A branch is always an array once booleans are expanded; a mismatched type fails the
+                // branch's own check anyway.
+                "is_array\\(\\$branch\\)",
+                // A list's keys are ints.
+                "if \\(is_int\\(\\$key\\) && \\$key >= \\$prefixCount\\) \\{",
+                // `unevaluated*` that is neither false, a schema nor `{}` is no schema at all.
+                "\\} elseif \\(is_array\\(\\$unevaluated\\) && \\$unevaluated !== \\[\\]\\) \\{"
+            ]
+        },
+        // The spread operator reindexes: `array_values()` before it changes nothing.
+        "UnwrapArrayValues": {
+            "ignoreSourceCodeByRegex": [
+                "\\$errors = \\[\\.\\.\\.\\$errors, \\.\\.\\.array_values\\(array_unique\\(\\$incompleteMatch\\)\\)\\];",
+                "return array_values\\(array_unique\\(\\$errors\\)\\);",
+                "return \\$walk->record->incompleteVerdict\\(\\$refusals\\) === \\[\\] \\? array_values\\(array_unique\\(\\$refusals\\)\\) : \\[\\];",
+                // `array_slice()` reindexes as well.
+                "array: array_values\\(array_unique\\(array_filter\\(.*"
+            ]
+        },
+        // `break 2` at the cap, `break` or `continue`: every further line meets the same full list.
+        "DecrementInteger": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoVerdict::with"
+            ],
+            "ignoreSourceCodeByRegex": [
+                // No index is below 0 or below -1: no prefix either way.
+                ": 0;",
+                // A default only asked whether it is an int: -1, 0 and 1 all are.
+                "if \\(!is_int\\(\\$minLength \\?\\? 0\\) \\|\\| !is_int\\(\\$maxLength \\?\\? 0\\)\\) \\{"
+            ]
+        },
+        // The fast path of a list whose item schema is a bare `type`: an item it lets through passes the
+        // full walk as well, and one it does not is walked in full — the verdict is the walk's either way.
+        "LogicalAndAllSubExprNegation": {
+            "ignoreSourceCodeByRegex": [
+                "\\$onlyItemType = count\\(\\$itemConstraints\\) === 1",
+                "\\$onlyItemType !== null"
+            ]
+        },
+        "IncrementInteger": {
+            "ignoreSourceCodeByRegex": [
+                "&& \\$depth \\+ 1 < DtoValidationWalk::MAX_VALIDATION_DEPTH",
+                "if \\(!is_int\\(\\$minLength \\?\\? 0\\) \\|\\| !is_int\\(\\$maxLength \\?\\? 0\\)\\) \\{"
+            ]
+        },
+        "LogicalNot": {
+            "ignoreSourceCodeByRegex": [
+                "&& !is_object\\(\\$itemValue\\)"
+            ]
+        },
+        // A cache: the pattern is translated again, to the same regex.
+        "AssignCoalesce": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoScalarKeywords::schemaRegex"
+            ]
+        },
+        // A line is an array key: a numeric one turns int, and `implode()` writes it back the same.
+        "UnwrapArrayMap": {
+            "ignoreSourceCodeByRegex": [
+                "message: implode\\(\"\\\\n\", array_map\\(strval\\(\\.\\.\\.\\), array_keys\\(\\$lines\\)\\)\\),"
+            ]
+        },
+        "Break_": {
+            "ignore": [
+                // Prefix items run out together: once one is missing, every later one is too.
+                "OpenapiPhpDtoGenerator\\Service\\DtoArrayKeywords::validateArray",
+                "OpenapiPhpDtoGenerator\\Service\\DtoVerdict::with"
+            ]
+        },
+        // The buffer cut at offset 0 is the buffer.
+        "GreaterThan": {
+            "ignore": [
+                "OpenapiPhpDtoGenerator\\Service\\DtoStreamReader::pieces"
+            ],
+            // Exactly one match returned before: `> 1` and `>= 1` agree after it.
+            "ignoreSourceCodeByRegex": [
+                "if \\(\\$validBranches > 1\\) \\{"
+            ]
+        },
+        // Undecided beside exactly one match: the `oneOf` below accepts that one match all the same.
+        "LessThanOrEqualTo": {
+            "ignoreSourceCodeByRegex": [
+                "if \\(\\$undecidedBranches > 0 && \\$validBranches <= 1\\) \\{"
+            ]
+        },
+        // `$errors` is empty where the conditionals start, and where the numeric bounds are read: there is
+        // nothing before to keep.
+        "ArrayItemRemoval": {
+            "ignoreSourceCodeByRegex": [
+                "\\$errors = \\[\\.\\.\\.\\$errors, \\.\\.\\.\\$walk->record->incompleteVerdict\\(\\$notErrors\\)\\];",
+                "\\$errors = \\[\\.\\.\\.\\$errors, \\.\\.\\.DtoSchemaKeywords::numericErrors\\("
+            ]
+        },
+        // A bound read as not canonical is made canonical: an int or float bound comes out as it went in,
+        // so the shortcut only saves the call.
+        "LogicalOr": {
+            "ignoreSourceCodeByRegex": [
+                "\\$canonical = \\$canonical && \\(is_int\\(\\$bound\\) \\|\\| is_float\\(\\$bound\\)\\);"
+            ]
+        }
+    },
+    // 85.8: the covered MSI of 2026-12-22 (1,924 mutants: 1,619 detected, 267 escaped, 36 ignored as equivalent),
+    // counting as escaped the three mutants a loaded machine timed out that a quiet one lets through. The
+    // escapes left: mostly `DtoUnionSchema` and `DtoClassRules`, judged on generated classes these tests
+    // build few of.
+    "minCoveredMsi": 85.8
+}

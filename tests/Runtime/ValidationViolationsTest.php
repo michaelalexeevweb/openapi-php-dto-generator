@@ -117,8 +117,11 @@ final class ValidationViolationsTest extends TestCase
         $elsewhere = DtoServiceSupport::violationReadOff('body.n must be greater than or equal to 5', 'param "q"');
         $this->assertSame(['minimum', 'body.n', ['5']], [$elsewhere->error->value, $elsewhere->subject, $elsewhere->params]);
 
-        $unread = DtoServiceSupport::violationReadOff('no template says this');
-        $this->assertSame(['not_allowed', 'no template says this'], [$unread->error->value, $unread->subject]);
+        // A sentence no template reads is kept whole, said of what it names — never the subject itself.
+        $unread = DtoServiceSupport::violationReadOff('no template says this.');
+        $this->assertSame(['unreadable', 'body', 'no template says this'], [$unread->error->value, $unread->subject, $unread->message()]);
+        $cast = DtoServiceSupport::violationReadOff('param "l".1 expects int, got object.');
+        $this->assertSame(['unreadable', 'param "l".1', 'param "l".1 expects int, got object'], [$cast->error->value, $cast->subject, $cast->message()]);
     }
 
     public function testTheApplicationsTemplatesSayTheSameFailuresInItsWords(): void

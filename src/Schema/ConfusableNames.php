@@ -7,12 +7,15 @@ namespace OpenapiPhpDtoGenerator\Schema;
 use Spoofchecker;
 
 use function array_key_exists;
+use function array_keys;
 use function class_exists;
 use function count;
 use function dechex;
 use function implode;
 use function ord;
+use function preg_match;
 use function preg_split;
+use function sort;
 use function sprintf;
 use function strlen;
 use function strtoupper;
@@ -46,6 +49,14 @@ final class ConfusableNames
         'Ν' => 'N', 'Ο' => 'O', 'Ρ' => 'P', 'Τ' => 'T', 'Υ' => 'Y', 'Χ' => 'X',
         // Latin letters drawn as another
         'ı' => 'i',
+    ];
+
+    /**
+     * What the Unicode confusables list draws a printable ASCII character as, where that is not itself: two ASCII
+     * names read alike only when they are the same with these replaced — see {@see groups()}.
+     */
+    private const array ASCII_DRAWN_AS = [
+        '0' => 'O', '1' => 'l', 'I' => 'l', '|' => 'l', 'm' => 'rn', '"' => "''", '`' => "'",
     ];
 
     private static ?Spoofchecker $spoofchecker = null;
@@ -86,7 +97,10 @@ final class ConfusableNames
     }
 
     /**
-     * The names of `$names` that read alike, in groups of two or more.
+     * The names of `$names` that read alike, in groups of two or more: each name joins the first group whose first
+     * name it reads like. An ASCII name is compared only with the groups it can join — those whose first name is
+     * drawn the same or holds a character outside ASCII: compared with every group, the names of one object of
+     * 6,000 properties took 70% of the generation (5.4.0).
      *
      * @param iterable<array-key, string> $names
      * @return list<list<string>>
@@ -94,12 +108,27 @@ final class ConfusableNames
     public static function groups(iterable $names): array
     {
         $groups = [];
+        /** @var array<string, list<int>> $drawnAs the groups by how their first, ASCII name is drawn */
+        $drawnAs = [];
+        /** @var list<int> $beyondAscii the groups whose first name holds a character outside ASCII */
+        $beyondAscii = [];
         foreach ($names as $name) {
-            foreach ($groups as $index => $group) {
-                if (self::readAlike($group[0], $name)) {
+            $drawn = self::asciiDrawing($name);
+            $candidates = array_keys($groups);
+            if ($drawn !== null) {
+                $candidates = [...($drawnAs[$drawn] ?? []), ...$beyondAscii];
+                sort($candidates);
+            }
+            foreach ($candidates as $index) {
+                if (self::readAlike($groups[$index][0], $name)) {
                     $groups[$index][] = $name;
                     continue 2;
                 }
+            }
+            if ($drawn === null) {
+                $beyondAscii[] = count($groups);
+            } else {
+                $drawnAs[$drawn][] = count($groups);
             }
             $groups[] = [$name];
         }
@@ -111,6 +140,12 @@ final class ConfusableNames
         }
 
         return $alike;
+    }
+
+    /** A printable ASCII name with every character as it is drawn ({@see ASCII_DRAWN_AS}); null for any other name. */
+    private static function asciiDrawing(string $name): ?string
+    {
+        return preg_match('/^[\x20-\x7E]*$/D', $name) === 1 ? ' ' . strtr($name, self::ASCII_DRAWN_AS) : null;
     }
 
     /** The letters of `$name` outside ASCII: `"а" (U+0430) for "a"`, joined; empty when there are none. */

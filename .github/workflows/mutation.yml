@@ -1,0 +1,50 @@
+name: Mutation
+
+# Mutation testing of the runtime services (infection.json5): weekly, not per push — a run takes the
+# better part of an hour on a hosted runner. It fails when the covered MSI falls below the ratchet in
+# infection.json5 (`minCoveredMsi`); the escaped mutants are annotated on the run and listed in the
+# uploaded log. Locally:
+# `php -d memory_limit=2G -d pcov.enabled=1 vendor/bin/infection --threads=max`.
+on:
+  schedule:
+    - cron: '29 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  infection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    name: infection (runtime services, PHP 8.4)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: pcov
+          # Infection holds every mutant's test output: the CLI default of 128M ran out locally.
+          ini-values: memory_limit=2G
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Run Infection
+        run: vendor/bin/infection --threads=max --no-progress --show-mutations=0
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: infection-log
+          path: |
+            .infection/*.log
+            .infection/*.md
+          if-no-files-found: ignore
+          retention-days: 30

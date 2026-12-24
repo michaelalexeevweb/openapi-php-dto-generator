@@ -163,20 +163,25 @@ abstract class {{ className }} extends {{ morphBase.dataBase }} implements {{ mo
      * a `TypeError` from `array_key_exists()` — a 500 — where a plain object property answers 422. A
      * property's null is read as an empty payload and left to the rules; a list item or map value is
      * read as it is, null included. The discriminator itself is read the same way, by its wire name and
-     * by the property's, and anything but a string or a number there — an object, a list, a boolean —
-     * broke laravel-data's own `DataMorphClassResolver::normalizeValue()` with a `TypeError`.
+     * by the property's, and anything but a string or a whole number there — an object, a list, a boolean,
+     * a fraction (`2.5`, which it cuts to an `int`) — broke laravel-data's own
+     * `DataMorphClassResolver::normalizeValue()` with a `TypeError` or a deprecation.
+     *
+     * With `$tagsOnly`, only the discriminators are read, along every union below: what laravel-data itself
+     * reads before any rule runs — the value it reads them out of too, so `"x"` for the union is refused by
+     * `prepareForPipeline()` beside every other error of the payload, not on its own by `validate()`.
      *
      * @internal called by the classes that hold this union
      * @return array<string, string>
      */
-    public static function openApiMorphUnionErrors(mixed $value, string $path, bool $isItem): array
+    public static function openApiMorphUnionErrors(mixed $value, string $path, bool $isItem, bool $tagsOnly = false): array
     {
         if (!is_array($value)) {
             return $value === null && !$isItem ? [] : [$path => sprintf('%s expects object, got %s.', $path, get_debug_type($value))];
         }
 {% for key in morphBase.discriminatorKeys %}
         $discriminator = $value['{{ key|php_string }}'] ?? null;
-        if ($discriminator !== null && !is_string($discriminator) && !is_int($discriminator) && !is_float($discriminator)) {
+        if ($discriminator !== null && !is_string($discriminator) && !is_int($discriminator) && !(is_float($discriminator) && floor($discriminator) === $discriminator)) {
             return [$path . '.{{ key|php_string }}' => sprintf('%s.{{ key|php_string }} expects string, got %s.', $path, get_debug_type($discriminator))];
         }
 {% endfor %}
@@ -185,7 +190,7 @@ abstract class {{ className }} extends {{ morphBase.dataBase }} implements {{ mo
         // The member the discriminator names may hold a union of its own.
         $errors = match ($member) {
 {% for member in morphBase.reachingMembers %}
-            {{ member }}::class => {{ member }}::openApiMorphNodeErrors($value, $path),
+            {{ member }}::class => {{ member }}::openApiMorphNodeErrors($value, $path, $tagsOnly),
 {% endfor %}
             default => [],
         };
@@ -193,7 +198,7 @@ abstract class {{ className }} extends {{ morphBase.dataBase }} implements {{ mo
             return $errors;
         }
 {% endif %}
-        if (!$isItem || $member === null) {
+        if ($tagsOnly || !$isItem || $member === null) {
             return [];
         }
 
@@ -409,18 +414,48 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
     }
 {% endfor %}
 {% endif %}
-{% if parameterReads|default([]) is not empty or routeParameters|default([]) is not empty %}
+{% set readsParameters = parameterReads|default([]) is not empty or routeParameters|default([]) is not empty %}
+{% if readsParameters or morphGuard|default(null) is not null %}
 
     /**
+{% if morphGuard|default(null) is not null %}
+     * laravel-data 4.24 resolves every discriminated union below this class while it builds the rules —
+     * before `validate()` or `withValidator()` runs — and cuts a fraction it finds in a discriminator
+     * (`2.5`) to an `int` inside its `DataMorphClassResolver`: a deprecation, a `TypeError` under an error
+     * handler that throws. A discriminator laravel-data cannot read is refused here first, with every
+     * error `withValidator()` would report.
+{% if readsParameters %}
+     *
+{% endif %}
+{% endif %}
+{% if readsParameters %}
      * The query and path parameters as the document serializes them, read before laravel-data validates
      * or hydrates anything: `?ids=1,2` for an `explode: false` list, `?active=true` for a boolean,
      * `?levels[]=2` for a list of ints. Its own pipeline hands everything over as strings.
+{% endif %}
      *
      * @param array<array-key, mixed> $properties
      * @return array<array-key, mixed>
      */
     public static function prepareForPipeline(array $properties): array
     {
+{% if morphGuard|default(null) is not null %}
+        if (self::openApiMorphNodeErrors($properties, '', true) !== []) {
+            $messages = [];
+            foreach (self::openApiMorphNodeErrors($properties, '') as $key => $message) {
+                $messages[$key][] = $message;
+            }
+{% if judgesWire|default(false) %}
+            // Beside the discriminator laravel-data cannot read, every other error the payload has: the judge
+            // `withValidator()` runs reads the payload as decoded, never through laravel-data's morph resolver.
+            foreach (self::openApiJudgeWire($properties, false) as [$key, $message]) {
+                $messages[$key][] = $message;
+            }
+{% endif %}
+            throw {{ morphGuard.exceptionRef }}::withMessages($messages);
+        }
+
+{% endif %}
 {% if routeParameters|default([]) is not empty %}
         // The path parameters, off the route of the request being read: `$request->all()` has none.
         $container = \Illuminate\Container\Container::getInstance();
@@ -486,9 +521,26 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
     public static function pipeline(): {{ (temporalUnionCast ?? untypedAbsence).pipelineRef }}
     {
 {% if temporalUnionCast|default(null) is null %}
+{% if untypedAbsence.heldRawLiteral is not null %}
+        // Built here, in the class's own scope, where its helpers are: the pipe below is a class of its own.
+        $rawObjects = static fn(array $data, mixed $raw): mixed => self::openApiRawObjectsBySchema(
+            data: $data,
+            raw: $raw,
+            schema: ['x-php-schema-of' => self::class],
+            wireKey: static fn(string $key): string => $key,
+            depth: 0,
+        );
+
+{% endif %}
         return parent::pipeline()->replace(
             pipe: {{ untypedAbsence.defaultsPipeRef }}::class,
-            replacement: new class extends {{ untypedAbsence.defaultsPipeRef }} {
+            replacement: new class{% if untypedAbsence.heldRawLiteral is not null %}($rawObjects){% endif %} extends {{ untypedAbsence.defaultsPipeRef }} {
+{% if untypedAbsence.heldRawLiteral is not null %}
+                public function __construct(private readonly \Closure $rawObjects)
+                {
+                }
+
+{% endif %}
                 public function handle(mixed $payload, {{ untypedAbsence.classRef }} $class, array $properties, {{ untypedAbsence.contextRef }} $creationContext): array
                 {
 {% if untypedAbsence.namesLiteral is not null %}
@@ -499,7 +551,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                     }
 
 {% endif %}
-{% if untypedAbsence.rawLiteral is not null or untypedAbsence.jsonObjectsLiteral is not null %}
+{% if untypedAbsence.rawLiteral is not null or untypedAbsence.jsonObjectsLiteral is not null or untypedAbsence.heldRawLiteral is not null %}
                     // The body's own JSON for a free-form value, where it is what was handed over.
                     $raw = $payload instanceof {{ untypedAbsence.requestRef }} ? json_decode($payload->getContent()) : null;
 {% endif %}
@@ -517,12 +569,37 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                     }
 
 {% endif %}
+{% if untypedAbsence.heldRawLiteral is not null %}
+                    // Each JSON object of the body the wire schema leaves open — a free-form value, an object-or-list,
+                    // below a class or a union branch — kept as the object: decoded, `{}` is the `[]` a list is.
+                    if ($raw instanceof {{ untypedAbsence.stdClassRef }}) {
+                        $sent = [];
+                        $sentRaw = new {{ untypedAbsence.stdClassRef }}();
+                        foreach ({{ untypedAbsence.heldRawLiteral|raw }} as $name => $wireName) {
+                            if (property_exists($raw, $wireName) && is_array($properties[$name] ?? null)) {
+                                $sent[$wireName] = $properties[$name];
+                                $sentRaw->{$wireName} = $raw->{$wireName};
+                            }
+                        }
+                        $walked = ($this->rawObjects)($sent, $sentRaw);
+                        foreach ({{ untypedAbsence.heldRawLiteral|raw }} as $name => $wireName) {
+                            if (is_array($walked) && array_key_exists($wireName, $walked)) {
+                                $properties[$name] = $walked[$wireName];
+                            }
+                        }
+                    }
+
+{% endif %}
 {% if untypedAbsence.jsonObjectsLiteral is not null %}
                     // A list-or-map value the body sent as a JSON object: decoded, it is the PHP list a JSON
                     // array is — `{}` as `[]`, `{"0": 1}` as `[1]` — so the object is noted for `transform()`.
+                    // One put back as the object — above, or by the class holding this one — is held as the array.
                     $jsonObjects = [];
                     foreach ({{ untypedAbsence.jsonObjectsLiteral|raw }} as $name => $wireName) {
-                        if (
+                        if (($properties[$name] ?? null) instanceof {{ untypedAbsence.stdClassRef }}) {
+                            $properties[$name] = get_object_vars($properties[$name]);
+                            $jsonObjects[] = $name;
+                        } elseif (
                             $raw instanceof {{ untypedAbsence.stdClassRef }}
                             && property_exists($raw, $wireName)
                             && $raw->{$wireName} instanceof {{ untypedAbsence.stdClassRef }}
@@ -578,9 +655,26 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         );
 {% if untypedAbsence|default(null) is not null %}
 
+{% if untypedAbsence.heldRawLiteral is not null %}
+        // Built here, in the class's own scope, where its helpers are: the pipe below is a class of its own.
+        $rawObjects = static fn(array $data, mixed $raw): mixed => self::openApiRawObjectsBySchema(
+            data: $data,
+            raw: $raw,
+            schema: ['x-php-schema-of' => self::class],
+            wireKey: static fn(string $key): string => $key,
+            depth: 0,
+        );
+
+{% endif %}
         return $pipeline->replace(
             pipe: {{ untypedAbsence.defaultsPipeRef }}::class,
-            replacement: new class extends {{ untypedAbsence.defaultsPipeRef }} {
+            replacement: new class{% if untypedAbsence.heldRawLiteral is not null %}($rawObjects){% endif %} extends {{ untypedAbsence.defaultsPipeRef }} {
+{% if untypedAbsence.heldRawLiteral is not null %}
+                public function __construct(private readonly \Closure $rawObjects)
+                {
+                }
+
+{% endif %}
                 public function handle(mixed $payload, {{ untypedAbsence.classRef }} $class, array $properties, {{ untypedAbsence.contextRef }} $creationContext): array
                 {
 {% if untypedAbsence.namesLiteral is not null %}
@@ -591,7 +685,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                     }
 
 {% endif %}
-{% if untypedAbsence.rawLiteral is not null or untypedAbsence.jsonObjectsLiteral is not null %}
+{% if untypedAbsence.rawLiteral is not null or untypedAbsence.jsonObjectsLiteral is not null or untypedAbsence.heldRawLiteral is not null %}
                     // The body's own JSON for a free-form value, where it is what was handed over.
                     $raw = $payload instanceof {{ untypedAbsence.requestRef }} ? json_decode($payload->getContent()) : null;
 {% endif %}
@@ -609,12 +703,37 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
                     }
 
 {% endif %}
+{% if untypedAbsence.heldRawLiteral is not null %}
+                    // Each JSON object of the body the wire schema leaves open — a free-form value, an object-or-list,
+                    // below a class or a union branch — kept as the object: decoded, `{}` is the `[]` a list is.
+                    if ($raw instanceof {{ untypedAbsence.stdClassRef }}) {
+                        $sent = [];
+                        $sentRaw = new {{ untypedAbsence.stdClassRef }}();
+                        foreach ({{ untypedAbsence.heldRawLiteral|raw }} as $name => $wireName) {
+                            if (property_exists($raw, $wireName) && is_array($properties[$name] ?? null)) {
+                                $sent[$wireName] = $properties[$name];
+                                $sentRaw->{$wireName} = $raw->{$wireName};
+                            }
+                        }
+                        $walked = ($this->rawObjects)($sent, $sentRaw);
+                        foreach ({{ untypedAbsence.heldRawLiteral|raw }} as $name => $wireName) {
+                            if (is_array($walked) && array_key_exists($wireName, $walked)) {
+                                $properties[$name] = $walked[$wireName];
+                            }
+                        }
+                    }
+
+{% endif %}
 {% if untypedAbsence.jsonObjectsLiteral is not null %}
                     // A list-or-map value the body sent as a JSON object: decoded, it is the PHP list a JSON
                     // array is — `{}` as `[]`, `{"0": 1}` as `[1]` — so the object is noted for `transform()`.
+                    // One put back as the object — above, or by the class holding this one — is held as the array.
                     $jsonObjects = [];
                     foreach ({{ untypedAbsence.jsonObjectsLiteral|raw }} as $name => $wireName) {
-                        if (
+                        if (($properties[$name] ?? null) instanceof {{ untypedAbsence.stdClassRef }}) {
+                            $properties[$name] = get_object_vars($properties[$name]);
+                            $jsonObjects[] = $name;
+                        } elseif (
                             $raw instanceof {{ untypedAbsence.stdClassRef }}
                             && property_exists($raw, $wireName)
                             && $raw->{$wireName} instanceof {{ untypedAbsence.stdClassRef }}
@@ -680,12 +799,30 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      * A map is the PHP array it holds, so an empty one transformed to `[]` as well: `{"widths":{}}` came
      * back `{"widths":[]}`. It goes out as `{}` — on its own, as a map value and as a list item.
 {% endif %}
+{% if strayItemsLiteral|default(null) is not null %}
+     *
+     * An item of a list or map of `Data` that is no `Data` — put there by hand — goes out as it is:
+     * laravel-data transforms each one as a `Data`, and threw a TypeError at it.
+{% endif %}
      *
      * @return array<array-key, mixed>
      */
     public function transform(
         null|{{ wireNameRestore.contextFactoryRef }}|{{ wireNameRestore.contextRef }} $transformationContext = null,
     ): array {
+{% if outputKeysLiteral|default(null) is not null %}
+        // Asked not to map the property names, laravel-data writes each value under its PHP name: the
+        // steps below look for it there.
+        $phpNames = {{ outputKeysLiteral|raw }};
+        $outputKeys = ($transformationContext?->mapPropertyNames ?? true) ? [] : $phpNames;
+{% endif %}
+{% if strayItemsLiteral|default(null) is not null %}
+        $withStrayItems = self::openApiTransformStrayItems($this, {{ strayItemsLiteral|raw }}, $transformationContext);
+        if ($withStrayItems !== null) {
+            return $withStrayItems;
+        }
+
+{% endif %}
 {% if wireNameRestore.namesLiteral is not null %}
         $wireNamesByProperty = {{ wireNameRestore.namesLiteral|raw }};
         $wireNames = [];
@@ -700,7 +837,15 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         /** @var array<array-key, mixed> $transformed */
         $transformed = parent::transform($transformationContext);
         $restored = [];
+        $mapsNames = $transformationContext?->mapPropertyNames ?? true;
         foreach ($transformed as $key => $value) {
+            // `#[MapName('0')]` is falsy to laravel-data: it writes the value under the PHP name instead.
+            if ($mapsNames && is_string($key) && array_key_exists($key, $wireNamesByProperty)) {
+                $wireNames = array_values(array_diff($wireNames, [$wireNamesByProperty[$key]]));
+                $restored[$wireNamesByProperty[$key]] = $value;
+
+                continue;
+            }
             $restored[is_int($key) ? (array_shift($wireNames) ?? $key) : $key] = $value;
         }
 {% else %}
@@ -709,33 +854,53 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
 {% if emptyObjectWrite.nestedLiteral|default(null) is not null %}
         foreach ({{ emptyObjectWrite.nestedLiteral|raw }} as $propertyName => $wireName) {
-            if (($restored[$wireName] ?? null) === [] && $this->{$propertyName} instanceof {{ emptyObjectWrite.dataRef }}) {
-                $restored[$wireName] = new {{ emptyObjectWrite.stdClassRef }}();
+{% if outputKeysLiteral|default(null) is not null %}
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% endif %}
+            if (is_array($restored[$wireName] ?? null) && array_is_list($restored[$wireName]) && $this->{$propertyName} instanceof {{ emptyObjectWrite.dataRef }}) {
+                // Empty, or keyed `0..n-1` by properties of such names: the object, never a list.
+                $restored[$wireName] = (object)$restored[$wireName];
             }
         }
 {% endif %}
 {% if emptyObjectWrite.itemsLiteral|default(null) is not null %}
         foreach ({{ emptyObjectWrite.itemsLiteral|raw }} as $propertyName => $wireName) {
+{% if outputKeysLiteral|default(null) is not null %}
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% endif %}
             $source = $this->{$propertyName};
             if (!is_array($restored[$wireName] ?? null) || !is_iterable($source)) {
                 continue;
             }
             foreach ($source as $key => $item) {
-                if ($item instanceof {{ emptyObjectWrite.dataRef }} && ($restored[$wireName][$key] ?? null) === []) {
-                    $restored[$wireName][$key] = new {{ emptyObjectWrite.stdClassRef }}();
+                if ($item instanceof {{ emptyObjectWrite.dataRef }} && is_array($restored[$wireName][$key] ?? null) && array_is_list($restored[$wireName][$key])) {
+                    $restored[$wireName][$key] = (object)$restored[$wireName][$key];
                 }
             }
         }
 {% endif %}
 {% if emptyObjectWrite.shapesLiteral|default(null) is not null %}
         foreach ({{ emptyObjectWrite.shapesLiteral|raw }} as $wireName => $shape) {
+            // What the property holds, read by its PHP name: a `Data` in it wrote itself. Read by the wire name,
+            // a key named as a static of the class (`openApiScalarsFromStrings`, its property renamed) read that
+            // static as a property — a PHP warning on every write.
+{% if outputKeysLiteral|default(null) is not null %}
+            $propertyName = (string)($phpNames[$wireName] ?? $wireName);
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% else %}
+            $propertyName = (string)$wireName;
+{% endif %}
+            $held = property_exists($this, $propertyName) ? $this->{$propertyName} : null;
             if (array_key_exists($wireName, $restored)) {
-                $restored[$wireName] = self::openApiEmptyObjects($restored[$wireName], $shape);
+                $restored[$wireName] = self::openApiEmptyObjects($restored[$wireName], $shape, $held);
             }
         }
 {% endif %}
 {% if jsonObjectsLiteral|default(null) is not null %}
         foreach ({{ jsonObjectsLiteral|raw }} as $propertyName => $wireName) {
+{% if outputKeysLiteral|default(null) is not null %}
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% endif %}
             if (in_array($propertyName, $this->openApiJsonObjects, true) && is_array($restored[$wireName] ?? null) && array_is_list($restored[$wireName])) {
                 $restored[$wireName] = (object)$restored[$wireName];
             }
@@ -743,6 +908,9 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
 {% if temporalWrite.datesLiteral|default(null) is not null %}
         foreach ({{ temporalWrite.datesLiteral|raw }} as $propertyName => $wireName) {
+{% if outputKeysLiteral|default(null) is not null %}
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% endif %}
             if (array_key_exists($wireName, $restored) && $this->{$propertyName} instanceof {{ temporalWrite.dateRef }}) {
                 $restored[$wireName] = $this->{$propertyName}->format('Y-m-d');
             }
@@ -750,6 +918,9 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% endif %}
 {% if temporalWrite.momentsLiteral|default(null) is not null %}
         foreach ({{ temporalWrite.momentsLiteral|raw }} as $propertyName => $wireName) {
+{% if outputKeysLiteral|default(null) is not null %}
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% endif %}
             $moment = $this->{$propertyName};
             if (array_key_exists($wireName, $restored) && $moment instanceof {{ temporalWrite.dateRef }} && $moment->format('u') !== '000000') {
                 $restored[$wireName] = $moment->format('Y-m-d\TH:i:s.uP');
@@ -762,6 +933,9 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
         // discriminator came out last. In schema order, as every other mode writes it.
         $ordered = [];
         foreach ({{ schemaKeyOrderLiteral|raw }} as $wireName) {
+{% if outputKeysLiteral|default(null) is not null %}
+            $wireName = $outputKeys[$wireName] ?? $wireName;
+{% endif %}
             if (array_key_exists($wireName, $restored)) {
                 $ordered[$wireName] = $restored[$wireName];
             }
@@ -782,11 +956,13 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      * `#[DataCollectionOf]` builds the class out of the null. Walked along the payload, so it ends where
      * the data does, a union inside a union member included.
      *
-     * @internal called by `validate()`, by `withValidator()` and by the classes that hold this one
+     * With `$tagsOnly`, only the discriminators of the unions below are read (`prepareForPipeline()`).
+     *
+     * @internal called by `prepareForPipeline()`, `validate()`, `withValidator()` and the classes that hold this one
      * @param array<array-key, mixed> $node
      * @return array<string, string>
      */
-    public static function openApiMorphNodeErrors(array $node, string $path): array
+    public static function openApiMorphNodeErrors(array $node, string $path, bool $tagsOnly = false): array
     {
         $prefix = $path === '' ? '' : $path . '.';
         $errors = [];
@@ -795,26 +971,26 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
 {% if step.many %}
         foreach (is_array($node['{{ wire|php_string }}'] ?? null) ? $node['{{ wire|php_string }}'] : [] as $key => $item) {
 {% if step.union %}
-            $errors += {{ step.class }}::openApiMorphUnionErrors($item, $prefix . '{{ wire|php_string }}.' . $key, true);
+            $errors += {{ step.class }}::openApiMorphUnionErrors($item, $prefix . '{{ wire|php_string }}.' . $key, true, $tagsOnly);
 {% else %}
 {% if step.nullItems %}
             // `#[DataCollectionOf]` builds the class out of every element and has no null case.
-            if ($item === null) {
+            if (!$tagsOnly && $item === null) {
                 $errors[$prefix . '{{ wire|php_string }}.' . $key] = sprintf('%s expects object, got null.', $prefix . '{{ wire|php_string }}.' . $key);
             }
 {% endif %}
 {% if step.recurse %}
             if (is_array($item)) {
-                $errors += {{ step.class }}::openApiMorphNodeErrors($item, $prefix . '{{ wire|php_string }}.' . $key);
+                $errors += {{ step.class }}::openApiMorphNodeErrors($item, $prefix . '{{ wire|php_string }}.' . $key, $tagsOnly);
             }
 {% endif %}
 {% endif %}
         }
 {% elseif step.union %}
-        $errors += {{ step.class }}::openApiMorphUnionErrors($node['{{ wire|php_string }}'] ?? null, $prefix . '{{ wire|php_string }}', false);
+        $errors += {{ step.class }}::openApiMorphUnionErrors($node['{{ wire|php_string }}'] ?? null, $prefix . '{{ wire|php_string }}', false, $tagsOnly);
 {% else %}
         if (is_array($node['{{ wire|php_string }}'] ?? null)) {
-            $errors += {{ step.class }}::openApiMorphNodeErrors($node['{{ wire|php_string }}'], $prefix . '{{ wire|php_string }}');
+            $errors += {{ step.class }}::openApiMorphNodeErrors($node['{{ wire|php_string }}'], $prefix . '{{ wire|php_string }}', $tagsOnly);
         }
 {% endif %}
 {% endfor %}
@@ -973,7 +1149,7 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
      */
     public static function withValidator({{ validatorRef }} $validator): void
     {
-{% if morphGuard|default(null) is not null %}
+{{ foldsReadableGuard|default('') }}{% if morphGuard|default(null) is not null %}
         // laravel-data 4.24 validates a payload it builds from without calling `validate()`: the check it
         // runs first is run here, before any rule, and its errors are reported on their own just the same.
         // On 4.23 `validate()` ran it already and this walk only finds nothing again: no static flag to skip
@@ -1015,7 +1191,16 @@ final class {{ className }} extends {{ extends }}{% if implementedInterfaces is 
             $rawJson = self::openApiRawRequestBody($validator, true);
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
+            // A JSON string, number, boolean or `null` for a body reaches the validator as the array PHP casts it
+            // to (`["x"]`, `[]`), the query merged in: refused, as runtime refuses it — the body is what a DTO is
+            // built from, and no object is none, whatever else the root schema admits (`type: [object, 'null']`).
+            // A body nested deeper than `json_decode()` reads reaches it as no data: refused, not built empty.
+            $judged = match (true) {
+                !$rawKnown && $rawJson !== null && $rawJson !== '' && json_last_error() === JSON_ERROR_DEPTH => [['payload', 'payload exceeds maximum validation depth.']],
+                !$rawKnown && $rawJson !== null && ($raw !== null || strtolower(trim($rawJson)) === 'null') => [['payload', 'payload must be of type object.']],
+                default => self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown),
+            };
+            foreach ($judged as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
 {% else %}

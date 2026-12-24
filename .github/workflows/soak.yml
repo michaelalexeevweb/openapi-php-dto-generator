@@ -1,0 +1,115 @@
+name: Soak
+
+# The soaks of tests/Fuzz (*SoakTest.php) run a small budget in every CI job. Here they run 40-50 times
+# that budget every night, each shard on a seed of its own, so a night covers schemas no earlier night did.
+#
+# A failed shard prints its seed and the exact command; to replay it locally:
+#
+#     SOAK_SEED=<seed> SOAK_SCHEMAS=<schemas> vendor/bin/phpunit tests/Fuzz/<Test>.php
+#
+# The failing batch's name ("seed S, schemas A-B") narrows it further, and the shard's findings
+# (SOAK_REPORT) are uploaded as an artifact. tests/README.md ("Nightly Soak") has the rest.
+on:
+  schedule:
+    - cron: '41 1 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Base seed (default: the date, YYYYMMDD). Shard n runs SOAK_SEED = base * 10 + n.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    # Sized from measured runs: at 5x, locally, Composition took 8.3 min, FrameworkComposition 7.4, the
+    # others about a minute or less. A shard here is 10-50x, which puts the largest near 20-25 minutes on a
+    # hosted runner: none should pass ~45.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Default 500 schemas, ~1.5 min: 4 shards of 10x.
+          - { test: CompositionSoakTest, shard: 0, schemas: 5000 }
+          - { test: CompositionSoakTest, shard: 1, schemas: 5000 }
+          - { test: CompositionSoakTest, shard: 2, schemas: 5000 }
+          - { test: CompositionSoakTest, shard: 3, schemas: 5000 }
+          # Default 60, ~1.5 min (every mode generated): 4 shards of 10x.
+          - { test: FrameworkCompositionSoakTest, shard: 0, schemas: 600 }
+          - { test: FrameworkCompositionSoakTest, shard: 1, schemas: 600 }
+          - { test: FrameworkCompositionSoakTest, shard: 2, schemas: 600 }
+          - { test: FrameworkCompositionSoakTest, shard: 3, schemas: 600 }
+          # Default 60, ~25 s: 2 shards of 25x.
+          - { test: FrameworkKeywordSoakTest, shard: 0, schemas: 1500 }
+          - { test: FrameworkKeywordSoakTest, shard: 1, schemas: 1500 }
+          # Default 150 / 150 / 24, under 10 s each: one shard of 50x.
+          - { test: KeywordSoakTest, shard: 0, schemas: 7500 }
+          - { test: VersionSpellingSoakTest, shard: 0, schemas: 7500 }
+          - { test: ParameterSoakTest, shard: 0, schemas: 1200 }
+          # Odd OpenAPI shapes, every mode generated and loaded: 2 shards.
+          - { test: OddShapeSoakTest, shard: 0, schemas: 400 }
+          - { test: OddShapeSoakTest, shard: 1, schemas: 400 }
+          # Hand-built DTOs written and judged as responses.
+          - { test: ResponseSoakTest, shard: 0, schemas: 3200 }
+
+    name: soak (${{ matrix.test }}, shard ${{ matrix.shard }})
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+
+      # The committed lock: a night's finding is then the code's, not a dependency that moved.
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Seed
+        id: seed
+        env:
+          BASE_SEED: ${{ inputs.seed }}
+          SHARD: ${{ matrix.shard }}
+          SCHEMAS: ${{ matrix.schemas }}
+          TEST: ${{ matrix.test }}
+        run: |
+          base="${BASE_SEED:-$(date -u +%Y%m%d)}"
+          case "$base" in (''|*[!0-9]*) echo "seed must be digits: $base"; exit 1;; esac
+          seed=$((base * 10 + SHARD))
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "SOAK_SEED=$seed SOAK_SCHEMAS=$SCHEMAS"
+          echo "Replay: SOAK_SEED=$seed SOAK_SCHEMAS=$SCHEMAS vendor/bin/phpunit tests/Fuzz/$TEST.php"
+
+      - name: Soak
+        env:
+          SOAK_SEED: ${{ steps.seed.outputs.seed }}
+          SOAK_SCHEMAS: ${{ matrix.schemas }}
+          SOAK_REPORT: ${{ runner.temp }}/soak-report.txt
+          TEST: ${{ matrix.test }}
+        run: vendor/bin/phpunit --no-coverage "tests/Fuzz/$TEST.php"
+
+      - name: Replay command
+        if: failure()
+        env:
+          SEED: ${{ steps.seed.outputs.seed }}
+          SCHEMAS: ${{ matrix.schemas }}
+          TEST: ${{ matrix.test }}
+        run: |
+          echo "::error title=Soak failed::$TEST, seed $SEED. Replay: SOAK_SEED=$SEED SOAK_SCHEMAS=$SCHEMAS vendor/bin/phpunit tests/Fuzz/$TEST.php"
+
+      - name: Upload the findings
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-report-${{ matrix.test }}-shard-${{ matrix.shard }}-seed-${{ steps.seed.outputs.seed }}
+          path: ${{ runner.temp }}/soak-report.txt
+          if-no-files-found: ignore
+          retention-days: 30

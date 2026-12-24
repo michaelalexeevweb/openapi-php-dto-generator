@@ -31,6 +31,7 @@ use function function_exists;
 use function get_object_vars;
 use function hex2bin;
 use function idn_to_ascii;
+use function idn_to_utf8;
 use function implode;
 use function in_array;
 use function is_array;
@@ -178,7 +179,8 @@ final class DtoSchemaKeywords
             // JSON Schema format, but a spec that writes it means one: it reads as `uri` (5.3.5).
             'uri', 'url' => self::isValidUri($value),
             'iri' => self::isValidIri($value),
-            'uri-reference', 'iri-reference' => self::isValidUriReference($value),
+            'uri-reference' => self::isValidUriReference($value),
+            'iri-reference' => self::isValidIriReference($value),
             'uri-template' => self::isValidUriTemplate($value),
             'duration' => self::isValidDuration($value),
             'json-pointer' => self::isValidJsonPointer($value),
@@ -187,8 +189,7 @@ final class DtoSchemaKeywords
             // ASCII first: the filter asks the C library's `isalnum()`, which under a UTF-8 locale (macOS,
             // many container images) takes a Latin-1 byte such as `\xE9` for a letter — and under "C" does
             // not. A hostname is ASCII by definition (RFC 1123); `idn-hostname` is the format for more.
-            'hostname' => preg_match('/^[\x21-\x7E]+$/D', $value) === 1
-                && filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false,
+            'hostname' => self::isValidHostname($value),
             'idn-hostname' => self::isValidIdnHostname($value),
             'ipv4' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false,
             'ipv6' => filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false,
@@ -229,10 +230,22 @@ final class DtoSchemaKeywords
         return DtoServiceSupport::parseDateTime($value) !== null;
     }
 
-    /** RFC 3339 full-time: `HH:MM:SS[.frac]` with a required `Z` or numeric offset. */
+    /**
+     * RFC 3339 full-time: `HH:MM:SS[.frac]` with a required `Z` or numeric offset, `z` as well (RFC 3339
+     * §5.6 NOTE: the letters may be lowercase). A leap second `:60` is a time only where it falls on the
+     * last minute of a UTC day — `23:59:60Z`, `15:59:60-08:00` — once the offset is taken away.
+     */
     public static function isValidTimeFormat(string $value): bool
     {
-        return preg_match('/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/D', $value) === 1;
+        if (preg_match('/^([01]\d|2[0-3]):([0-5]\d):([0-5]\d|60)(?:\.\d+)?(?:[Zz]|([+-])([01]\d|2[0-3]):([0-5]\d))$/D', $value, $parts) !== 1) {
+            return false;
+        }
+        if ($parts[3] !== '60') {
+            return true;
+        }
+        $offset = ((int)($parts[5] ?? 0) * 60 + (int)($parts[6] ?? 0)) * (($parts[4] ?? '') === '-' ? -1 : 1);
+
+        return (((int)$parts[1] * 60 + (int)$parts[2] - $offset) % 1440 + 1440) % 1440 === 23 * 60 + 59;
     }
 
     public static function isValidUuid(string $value): bool
@@ -243,81 +256,162 @@ final class DtoSchemaKeywords
     }
 
     /**
-     * An absolute URI, which is not the same thing as a URL: `urn:isbn:0451450523` is one too.
+     * A hostname as RFC 1123 spells one, as browsers and PHP's URL functions take it: dot-separated labels of
+     * ASCII letters, digits and hyphens, 1-63 bytes each, none starting or ending with a hyphen, 253 bytes at
+     * most. A hyphen pair is a hyphen pair anywhere (`r3---sn-abc.example`, `ab--cd.example`), and an A-label
+     * (`xn--ls8h.la`) is a label: the IDNA2008 rules belong to `idn-hostname`. A trailing dot (`example.com.`)
+     * names a fully qualified name, no hostname.
+     */
+    public static function isValidHostname(string $value): bool
+    {
+        if ($value === '' || strlen($value) > 253) {
+            return false;
+        }
+        foreach (explode('.', $value) as $label) {
+            if (preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?$/D', $label) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * An absolute URI by RFC 3986's grammar, which is not the same thing as a URL: `urn:isbn:0451450523` and
+     * `x:` are ones too. Up to 5.4 `FILTER_VALIDATE_URL` and a loose pattern judged it: `1http://a`,
+     * `http://a/b?c#d#e`, `http://a/<b>` and `%zz` passed, and `x:` did not.
      */
     public static function isValidUri(string $value): bool
     {
-        if (filter_var($value, FILTER_VALIDATE_URL) !== false) {
+        return self::isValidUriShape(value: $value, international: false, relative: false);
+    }
+
+    /** An absolute IRI (RFC 3987): a URI that may hold any character from U+00A0 on as it is. */
+    public static function isValidIri(string $value): bool
+    {
+        return self::isValidUriShape(value: $value, international: true, relative: false);
+    }
+
+    /**
+     * RFC 3986 URI-reference, absolute or relative; the empty string is a same-document reference. Up to 5.4
+     * only whitespace and control characters were refused: `\\host\share`, `/%zz`, `/a"b` and `1:b` passed.
+     */
+    public static function isValidUriReference(string $value): bool
+    {
+        return self::isValidUriShape(value: $value, international: false, relative: true);
+    }
+
+    /** An IRI-reference (RFC 3987): a URI-reference that may hold any character from U+00A0 on as it is. */
+    public static function isValidIriReference(string $value): bool
+    {
+        return self::isValidUriShape(value: $value, international: true, relative: true);
+    }
+
+    /**
+     * The grammar of RFC 3986 (and, `international`, of RFC 3987) for `uri`, `iri` and their `-reference`
+     * forms, read as leniently as browsers and PHP's URL functions read it (5.4): the characters of the
+     * grammar plus `[` `]` `{` `}` `|` `^` and a backtick in the path, query and fragment
+     * (`?filter[color]=red`, `?ids[]=1`, `/users/{id}`, `?q=a|b`), each `%` before two hex digits, one fragment
+     * at most; a scheme of a letter and letters, digits, `+`, `-`, `.` — or, `relative`, none, and then no colon
+     * in the first segment, which would read as one; an authority after `//` (a host, an IP literal in
+     * brackets, a numeric port, one userinfo), brackets in it only around an IP literal. White space, `"`,
+     * `<`, `>` and `\` stay refused. Read part by part with patterns of one character class each, so a long
+     * value costs a scan and never a backtracking stack.
+     */
+    public static function isValidUriShape(string $value, bool $international, bool $relative): bool
+    {
+        // `!== 0`: on bytes that are not UTF-8 a `/u` pattern cannot run and answers false — a refusal.
+        $outside = $international
+            ? '/[^A-Za-z0-9\-._~!$&\'()*+,;=:@\/?#%\[\]{}|^`\x{A0}-\x{10FFFF}]/u'
+            : '/[^A-Za-z0-9\-._~!$&\'()*+,;=:@\/?#%\[\]{}|^`]/';
+        if (
+            preg_match($outside, $value) !== 0
+            || preg_match('/%(?![0-9A-Fa-f]{2})/', $value) !== 0
+            || substr_count($value, '#') > 1
+        ) {
+            return false;
+        }
+        if (preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:/', $value) === 1) {
+            $rest = substr($value, strcspn($value, ':') + 1);
+        } elseif ($relative && !str_contains(substr($value, 0, strcspn($value, '/?#')), ':')) {
+            $rest = $value;
+        } else {
+            return false;
+        }
+        if (!str_starts_with($rest, '//')) {
+            // No authority: the rest is a path, a query and a fragment.
             return true;
         }
+        $authorityLength = strcspn($rest, '/?#', 2);
+        $authority = substr($rest, 2, $authorityLength);
+        $at = strrpos($authority, '@');
+        if ($at !== false) {
+            if (str_contains(substr($authority, 0, $at), '@') || strpbrk(substr($authority, 0, $at), '[]{}|^`') !== false) {
+                return false;
+            }
+            $authority = substr($authority, $at + 1);
+        }
+        if (str_starts_with($authority, '[')) {
+            $close = strpos($authority, ']');
+            if ($close === false) {
+                return false;
+            }
+            $literal = substr($authority, 1, $close - 1);
+            $port = substr($authority, $close + 1);
+            $hostIsSound = filter_var($literal, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+                || preg_match('/^v[0-9A-Fa-f]+\.[A-Za-z0-9\-._~!$&\'()*+,;=:]+$/D', $literal) === 1;
+        } else {
+            $colon = strpos($authority, ':');
+            $host = $colon === false ? $authority : substr($authority, 0, $colon);
+            $port = $colon === false ? '' : substr($authority, $colon);
+            $hostIsSound = strpbrk($host, '[]{}|^`') === false;
+        }
 
-        // The scheme-only shapes — `urn:`, `mailto:`, `tel:` — the URL filter has no notion of. Not one
-        // starting with `//`: the filter above judged those, and `http://[` is a malformed host.
-        return preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*:(?!\/\/)[^\s]+$/D', $value) === 1;
+        return $hostIsSound && ($port === '' || preg_match('/^:[0-9]*$/D', $port) === 1);
     }
 
     public static function isValidIdnEmail(string $value): bool
     {
-        // Whatever the filter accepts stays accepted, first: a bracketed IP domain, a quoted local part.
-        if (filter_var($value, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false) {
+        // Whatever the filter accepts stays accepted, first: a bracketed IP domain, a quoted local part — but
+        // not a domain ending in a dot, which the filter takes and no hostname is.
+        if (!str_ends_with($value, '.') && filter_var($value, FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false) {
             return true;
         }
 
         // The filter checks the domain as ASCII: the local part is re-checked against a placeholder
         // domain, and the domain goes to the internationalized hostname check. Split at the LAST `@`:
-        // a quoted local part may hold one.
+        // a quoted local part may hold one. RFC 6531 lets the local part hold ANY character past ASCII
+        // (UTF8-non-ascii) — a combining mark, a C1 control, a noncharacter — where the filter knows fewer:
+        // each stands for a letter there.
         $at = strrpos($value, '@');
         if ($at === false || $at === 0 || $at === strlen($value) - 1) {
             return false;
         }
+        $localPart = preg_replace('/[^\x00-\x7F]/u', 'a', substr($value, 0, $at));
 
-        return filter_var(substr($value, 0, $at) . '@example.com', FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false
+        return is_string($localPart)
+            && filter_var($localPart . '@example.com', FILTER_VALIDATE_EMAIL) !== false
             && self::isValidIdnHostname(substr($value, $at + 1));
     }
 
     /**
-     * RFC 3986 URI-reference, absolute or relative; the empty string is a same-document reference.
-     * The full grammar is impractical: no whitespace or control character. Unicode passes, which also
-     * covers `iri-reference`.
+     * RFC 6570: literals of the characters it allows (the apostrophe too, erratum 6937), each `%` before two
+     * hex digits, and `{expression}` blocks — an optional operator, then a comma-separated list of varspecs,
+     * each a varname of ASCII letters, digits, `_` and percent-encoded octets, dot-separated, with an optional
+     * `:` prefix-length or `*` explode modifier. Every valid expression is set aside; a brace left over means
+     * the template is malformed. Up to 5.4 `a%`, `{%GG}` passed and `{a.b}` did not.
      */
-    public static function isValidUriReference(string $value): bool
-    {
-        // `=== 0`, not `!== 1`: on bytes that are not UTF-8 the pattern cannot run and answers false,
-        // which must not read as "no whitespace found".
-        return preg_match('/[\s\x00-\x1F\x7F]/u', $value) === 0;
-    }
-
     public static function isValidUriTemplate(string $value): bool
     {
-        // RFC 6570: a URI-reference that may embed {expression} blocks. Every brace has to belong to a
-        // well-formed expression — an optional operator followed by a comma-separated list of varspecs,
-        // each a varname with an optional ":" prefix-length or "*" explode modifier. Strip the valid
-        // expressions; a surviving brace means the template is malformed.
-        if (!self::isValidUriReference($value)) {
-            return false;
-        }
+        $varchar = '(?:[A-Za-z0-9_]|%[0-9A-Fa-f]{2})';
+        $varspec = $varchar . '(?:\.?' . $varchar . ')*(?::[1-9][0-9]{0,3}|\*)?';
+        // An expression stands as one literal character, so the literal around it cannot close a `%` triplet
+        // across it.
+        $literals = preg_replace('~\{[+#./;?&=,!@|]?' . $varspec . '(?:,' . $varspec . ')*\}~', 'x', $value);
 
-        if (!str_contains($value, '{')) {
-            return !str_contains($value, '}');
-        }
-
-        $expression = '\{[+#./;?&=,!@|]?(?:[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)'
-            . '(?:,[\p{L}\p{N}_%]+(?::[1-9][0-9]{0,3}|\*)?)*\}';
-        $stripped = preg_replace('~' . $expression . '~u', '', $value);
-
-        return $stripped !== null && !str_contains($stripped, '{') && !str_contains($stripped, '}');
-    }
-
-    public static function isValidIri(string $value): bool
-    {
-        // RFC 3987 ABSOLUTE IRI: a scheme is required, and a scheme alone ("a:") is not usable.
-        // `FILTER_VALIDATE_URL` cannot stand in — it rejects non-ASCII.
-        // `!== 0`: a pattern that cannot run (bytes that are not UTF-8) refuses, as a match would.
-        if ($value === '' || preg_match('/[\s\x00-\x1F\x7F]/u', $value) !== 0) {
-            return false;
-        }
-
-        return preg_match('/^[a-zA-Z][a-zA-Z0-9+.\-]*:.+/', $value) === 1;
+        // `=== 1`: on bytes that are not UTF-8 the pattern cannot run, and answers false — a refusal.
+        return is_string($literals)
+            && preg_match('/^(?:[\x21\x23\x24\x26-\x3B\x3D\x3F-\x5B\x5D\x5F\x61-\x7A\x7E\x{A0}-\x{10FFFF}]|%[0-9A-Fa-f]{2})*$/uD', $literals) === 1;
     }
 
     /**
@@ -344,18 +438,37 @@ final class DtoSchemaKeywords
     /**
      * Whether the value compiles as a pattern. No `u` flag: `format: regex` asks only that, and UTF-8
      * mode would refuse a valid byte-oriented pattern.
+     *
+     * PHP compiles only to match, so the pattern is matched — once, against `''` — under a match, depth and
+     * heap limit of one, placed after the value's own leading option settings (the last one wins) and before
+     * anything else — a backtracking verb such as `(*COMMIT)` is pattern, not a setting, and a limit after it
+     * would not compile. A catastrophic pattern (`(a*)*` repeated) stops at once with a limit error instead
+     * of spending the backtrack limit, or memory without bound, on every value. A limit error means the
+     * pattern compiled; only a compile failure (`PREG_INTERNAL_ERROR`) is "not a regex".
      */
     public static function isValidRegexFormat(string $value): bool
     {
         $regex = self::delimitPattern($value, unicode: false);
+        $settings = preg_match('/^#(?:\(\*(?:UTF8?|UCP|NO_AUTO_POSSESS|NO_DOTSTAR_ANCHOR|NO_JIT|NO_START_OPT|NOTEMPTY(?:_ATSTART)?'
+            . '|CR|LF|CRLF|ANYCRLF|ANY|NUL|BSR_ANYCRLF|BSR_UNICODE|LIMIT_(?:MATCH|DEPTH|HEAP|RECURSION)=\d+)\))*/', $regex, $leading) === 1
+            ? $leading[0]
+            : '#';
+        $limited = $settings . '(*LIMIT_MATCH=1)(*LIMIT_DEPTH=1)(*LIMIT_HEAP=1)' . substr($regex, strlen($settings));
         set_error_handler(static fn(): bool => true);
         try {
-            return preg_match($regex, '') !== false;
+            return preg_match($limited, '') !== false || preg_last_error() !== PREG_INTERNAL_ERROR;
         } finally {
             restore_error_handler();
         }
     }
 
+    /**
+     * An internationalized hostname by IDNA2008 (RFC 5890-5893), as far as PHP's IDNA reader carries it and
+     * a few patterns the rest: converted both ways with the Bidi and CONTEXTJ rules and STD3's ASCII, so an
+     * A-label (`xn--…`) must be valid Punycode of a valid label; every label of letters, marks, digits and
+     * hyphens (`¡`, `☃` are DISALLOWED) and the code points RFC 5892 makes exceptions of, the CONTEXTO
+     * rules on those, and no trailing dot — `example.` is a fully qualified name, not a hostname.
+     */
     public static function isValidIdnHostname(string $value): bool
     {
         // `idn_to_ascii('')` throws, and no hostname is longer than 253 bytes.
@@ -368,20 +481,50 @@ final class DtoSchemaKeywords
         if (preg_match('/(?:^|[.\x{3002}\x{FF0E}\x{FF61}])\p{M}/u', $value) === 1) {
             return false;
         }
-        if (function_exists('idn_to_ascii')) {
-            $ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+        if (!function_exists('idn_to_ascii')) {
+            // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
+            // at either end, rather than refusing every value.
+            foreach (explode('.', $value) as $label) {
+                if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1 || !self::isValidIdnLabel($label)) {
+                    return false;
+                }
+            }
 
-            return is_string($ascii) && filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+            return true;
         }
-        // Neither ext-intl nor the polyfill: each label 1-63 letters, digits, marks or hyphens, no hyphen
-        // at either end, rather than refusing every value.
-        foreach (explode('.', $value) as $label) {
-            if (preg_match('/^(?!-)[\p{L}\p{N}\p{M}-]{1,63}(?<!-)$/uD', $label) !== 1) {
+        $flags = IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ | IDNA_USE_STD3_RULES | IDNA_NONTRANSITIONAL_TO_ASCII | IDNA_NONTRANSITIONAL_TO_UNICODE;
+        $ascii = idn_to_ascii($value, $flags, INTL_IDNA_VARIANT_UTS46, $toAscii);
+        if (!is_string($ascii) || ($toAscii['errors'] ?? 0) !== 0 || str_ends_with($ascii, '.')) {
+            return false;
+        }
+        // Back to Unicode: an A-label is judged as the label it stands for.
+        $unicode = idn_to_utf8($ascii, $flags, INTL_IDNA_VARIANT_UTS46, $toUnicode);
+        if (!is_string($unicode) || ($toUnicode['errors'] ?? 0) !== 0) {
+            return false;
+        }
+        foreach (explode('.', $unicode) as $label) {
+            if (!self::isValidIdnLabel($label)) {
                 return false;
             }
         }
 
-        return true;
+        return filter_var($ascii, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+    }
+
+    /**
+     * One U-label by what RFC 5892 says beyond the IDNA reader: letters, marks, digits, the hyphen and the
+     * code points it lets in by exception or by context (PVALID `ß ς ۽ ۾ ་ 〇`, CONTEXTJ `ZWNJ ZWJ`, CONTEXTO
+     * `· ͵ ׳ ״ ・`); none of the DISALLOWED exceptions (`ـ ߺ 〮 〯 〱-〵 〻`); and each CONTEXTO rule (Appendix A):
+     * a middle dot between two `l`, a keraia before Greek, a geresh or gershayim after Hebrew, a katakana
+     * middle dot beside Hiragana, Katakana or Han, Arabic-Indic digits not mixed with the extended ones.
+     */
+    public static function isValidIdnLabel(string $label): bool
+    {
+        return preg_match('/^[\p{L}\p{M}\p{N}\-\x{B7}\x{375}\x{5F3}\x{5F4}\x{30FB}\x{200C}\x{200D}\x{DF}\x{3C2}\x{6FD}\x{6FE}\x{F0B}\x{3007}]+$/uD', $label) === 1
+            && preg_match('/[\x{640}\x{7FA}\x{302E}\x{302F}\x{3031}-\x{3035}\x{303B}]/u', $label) === 0
+            && preg_match('/(?<!l)\x{B7}|\x{B7}(?!l)|\x{375}(?!\p{Greek})|(?<!\p{Hebrew})[\x{5F3}\x{5F4}]/u', $label) === 0
+            && (!str_contains($label, "\u{30FB}") || preg_match('/[\p{Hiragana}\p{Katakana}\p{Han}]/u', str_replace("\u{30FB}", '', $label)) === 1)
+            && (preg_match('/[\x{660}-\x{669}]/u', $label) === 0 || preg_match('/[\x{6F0}-\x{6F9}]/u', $label) === 0);
     }
 
     public static function isValidBase64(string $value): bool

@@ -34,8 +34,16 @@ final class InheritanceModel
         private readonly SchemaShapes $shapes,
         private readonly SchemaRegistry $registry,
         private readonly SchemaClassifier $schemaClassifier,
+        private readonly DocumentLoader $documents,
     ) {
     }
+
+    /**
+     * {@see sharedClassOpenByItsOwnDocument()} by class.
+     *
+     * @var array<string, bool>
+     */
+    private array $openByOwnDocument = [];
 
     /**
      * Whether a component is emitted as a union interface — a union that is neither a value alias nor
@@ -43,12 +51,12 @@ final class InheritanceModel
      */
     public function rendersAsUnionInterface(string $className): bool
     {
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->run->dtoSchemas()[$className] ?? null;
 
         return is_array($schema)
             && $this->shapes->rendersAsUnion($schema)
             && !$this->registry->isScalarAliasSchema($schema)
-            && !array_key_exists($className, $this->run->discriminatorSchemas);
+            && !array_key_exists($className, $this->run->discriminatorSchemas());
     }
 
     /**
@@ -64,7 +72,7 @@ final class InheritanceModel
     {
         $matches = [];
         foreach ($refClassNames as $refClassName) {
-            $meta = $this->run->discriminatorSchemas[$refClassName] ?? null;
+            $meta = $this->run->discriminatorSchemas()[$refClassName] ?? null;
             if ($meta === null) {
                 continue;
             }
@@ -92,13 +100,108 @@ final class InheritanceModel
         if (
             count($refClassNames) !== 1
             || $this->rendersAsUnionInterface($refClassNames[0])
-            || array_key_exists($refClassNames[0], $this->run->enumSchemas)
+            || array_key_exists($refClassNames[0], $this->run->enumSchemas())
             || !$this->registry->writesAClass($refClassNames[0])
+            || $this->isClosedSharedParent($refClassNames[0])
         ) {
             return null;
         }
 
         return $refClassNames[0];
+    }
+
+    /**
+     * Runtime mode writes a class `final` unless a class extends it. A class of another document written
+     * where that document's own run writes it too (`--ref`, the `common` convention) is one file for every
+     * document, so whether it is open is that document's own answer: open when its own document extends it
+     * (an `allOf` there names it) or it is a discriminator base, `final` otherwise — and then a class of
+     * ANOTHER document that names it in an `allOf` merges it instead of extending it. Decided by the run
+     * at hand, it came out open in the run of a document that reached such a subclass and `final` in the
+     * run of one that did not, and a mask run over both refused the shared file as written differently
+     * (5.4.0).
+     */
+    public function sharedClassOpenByItsOwnDocument(string $className): bool
+    {
+        if (array_key_exists($className, $this->openByOwnDocument)) {
+            return $this->openByOwnDocument[$className];
+        }
+        $sourceFile = $this->shapes->getSchemaSourceFile($className);
+        $open = array_key_exists($className, $this->run->discriminatorSchemas());
+        if (!$open && $sourceFile !== null) {
+            foreach ($this->documents->externalSchemasOf($sourceFile) as $schema) {
+                if ($this->namesAsAllOfParent(node: $schema, file: $sourceFile, className: $className, component: true, depth: 0)) {
+                    $open = true;
+
+                    break;
+                }
+            }
+        }
+
+        return $this->openByOwnDocument[$className] = $open;
+    }
+
+    /** A runtime class shared with other documents' runs that its own document does not extend. */
+    private function isClosedSharedParent(string $className): bool
+    {
+        return $this->isSharedRuntimeClass($className) && !$this->sharedClassOpenByItsOwnDocument($className);
+    }
+
+    private function isSharedRuntimeClass(string $className): bool
+    {
+        return $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME && $this->placement->isGeneratedIntoASharedPlace($className);
+    }
+
+    /**
+     * Whether a schema of `$file`, or one below it that is a class of its own, names `$className` in an
+     * `allOf` — a component always, an inline schema when the `allOf` builds an object (another member, or
+     * `properties` beside it), as the document's own run registers the classes that extend it.
+     */
+    private function namesAsAllOfParent(mixed $node, string $file, string $className, bool $component, int $depth): bool
+    {
+        if (!is_array($node) || $depth >= DocumentLoader::SHAPE_PROBE_DEPTH) {
+            return false;
+        }
+        $allOf = $node['allOf'] ?? null;
+        if (is_array($allOf) && ($component || count($allOf) > 1 || array_key_exists('properties', $node))) {
+            foreach ($allOf as $member) {
+                $ref = is_array($member) ? $member['$ref'] ?? null : null;
+                if (is_string($ref) && $this->referenceNamesClassOf(ref: $ref, file: $file, className: $className)) {
+                    return true;
+                }
+            }
+        }
+        foreach ($node as $key => $value) {
+            if (
+                is_array($value)
+                && !in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true)
+                && !(is_string($key) && str_starts_with($key, 'x-'))
+                && $this->namesAsAllOfParent(node: $value, file: $file, className: $className, component: false, depth: $depth + 1)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether a `$ref` written in `$file` names the component of that file `$className` is generated from. */
+    private function referenceNamesClassOf(string $ref, string $file, string $className): bool
+    {
+        $hash = strpos($ref, '#');
+        $pointer = $hash === false ? '' : substr($ref, $hash);
+        if (!str_starts_with($pointer, '#/components/schemas/') || SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($pointer)) !== $className) {
+            return false;
+        }
+        if ($hash === 0) {
+            return true;
+        }
+        try {
+            $resolved = $this->documents->resolveExternalSchemaPointer(ref: $ref, currentSourceFile: $file);
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return $resolved !== null && $resolved[0] === $file;
     }
 
     /**
@@ -156,13 +259,13 @@ final class InheritanceModel
             return null;
         }
         $parents = [];
-        foreach ($this->run->discriminatorSchemas[$baseClass]['mapping'] as $memberClass) {
+        foreach ($this->run->discriminatorSchemas()[$baseClass]['mapping'] as $memberClass) {
             $parents[(string)$this->ownAllOfParent($memberClass)] = true;
         }
         $parent = count($parents) === 1 ? array_key_first($parents) : '';
         // A parent that is a discriminator base itself declares a discriminator of its own, which the
         // base's would shadow for every member: the members keep that parent instead.
-        if ($parent === '' || !array_key_exists($parent, $this->run->dtoSchemas) || array_key_exists($parent, $this->run->discriminatorSchemas)) {
+        if ($parent === '' || !array_key_exists($parent, $this->run->dtoSchemas()) || array_key_exists($parent, $this->run->discriminatorSchemas())) {
             return null;
         }
         // The base may not sit above its own parent: `AnyTile extends Tile extends AnyTile` is a cycle.
@@ -184,7 +287,7 @@ final class InheritanceModel
      */
     private function ownAllOfParent(string $className): ?string
     {
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($schema) || !is_array($schema['allOf'] ?? null)) {
             return null;
         }
@@ -209,11 +312,11 @@ final class InheritanceModel
      */
     public function isOneOfDiscriminatorBase(string $className): bool
     {
-        if (!array_key_exists($className, $this->run->discriminatorSchemas)) {
+        if (!array_key_exists($className, $this->run->discriminatorSchemas())) {
             return false;
         }
 
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->run->dtoSchemas()[$className] ?? null;
 
         return is_array($schema)
             && (
@@ -231,16 +334,34 @@ final class InheritanceModel
     public function discriminatorBaseForMember(string $memberClass): ?string
     {
         $matches = [];
-        foreach ($this->run->discriminatorSchemas as $baseClass => $meta) {
+        foreach ($this->run->discriminatorSchemas() as $baseClass => $meta) {
             if ($baseClass === $memberClass) {
                 continue;
             }
-            if (in_array($memberClass, $meta['mapping'], true)) {
+            if (in_array($memberClass, $meta['mapping'], true) && !$this->extendsOnItsOwn($baseClass, $memberClass)) {
                 $matches[$baseClass] = true;
             }
         }
 
         return count($matches) === 1 ? array_key_first($matches) : null;
+    }
+
+    /**
+     * Whether `$className`'s own `allOf` makes `$ancestor` its parent, or a parent of its parent: a base that
+     * extends its mapping target cannot have that target extend it — `Kestrel extends Perch extends Kestrel`
+     * was a cycle no class of it loaded (5.4.0). The target is then no member written below the base.
+     */
+    private function extendsOnItsOwn(string $className, string $ancestor): bool
+    {
+        $parent = $this->ownAllOfParent($className);
+        for ($guard = 0; $parent !== null && $guard < 32; $guard++) {
+            if ($parent === $ancestor) {
+                return true;
+            }
+            $parent = $this->ownAllOfParent($parent);
+        }
+
+        return false;
     }
 
     /**
@@ -453,7 +574,7 @@ final class InheritanceModel
         }
 
         $refClassName = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName));
-        $definition = $this->run->dtoSchemas[$refClassName] ?? null;
+        $definition = $this->run->dtoSchemas()[$refClassName] ?? null;
         if (
             !is_array($definition)
             || !$this->registry->isObjectDtoComponent($refClassName)
@@ -589,10 +710,10 @@ final class InheritanceModel
 
     public function detectParentClasses(): void
     {
-        foreach ($this->run->dtoSchemas as $className => $schemaDefinition) {
+        foreach ($this->run->dtoSchemas() as $className => $schemaDefinition) {
             // A oneOf/anyOf discriminator base is an abstract parent its members extend.
             if ($this->isOneOfDiscriminatorBase($className)) {
-                $this->run->parentClasses[$className] = true;
+                $this->run->markParentClass(className: $className);
             }
 
             if (!array_key_exists('allOf', $schemaDefinition) || !is_array($schemaDefinition['allOf'])) {
@@ -608,11 +729,17 @@ final class InheritanceModel
                     ref: $allOfItem['$ref'],
                     currentSourceFile: $this->shapes->getSchemaSourceFile($className),
                 );
-                // An interface is never extended — see `singleRefParent()`.
-                if ($this->rendersAsUnionInterface($parentClass)) {
+                // An interface is never extended — see `singleRefParent()`. A class shared with other
+                // documents' runs is open by its own document's answer, below.
+                if ($this->rendersAsUnionInterface($parentClass) || $this->isSharedRuntimeClass($parentClass)) {
                     continue;
                 }
-                $this->run->parentClasses[$parentClass] = true;
+                $this->run->markParentClass(className: $parentClass);
+            }
+        }
+        foreach (array_keys($this->run->dtoSchemas()) as $className) {
+            if ($this->isSharedRuntimeClass($className) && !$this->rendersAsUnionInterface($className) && $this->sharedClassOpenByItsOwnDocument($className)) {
+                $this->run->markParentClass(className: $className);
             }
         }
     }
@@ -625,7 +752,7 @@ final class InheritanceModel
         $processed = [];
 
         while (true) {
-            $unprocessed = array_diff(array_keys($this->run->dtoSchemas), array_keys($processed));
+            $unprocessed = array_diff(array_keys($this->run->dtoSchemas()), array_keys($processed));
             if ($unprocessed === []) {
                 $this->assertUnionMembersImplementInterfaces();
 
@@ -634,7 +761,7 @@ final class InheritanceModel
 
             foreach ($unprocessed as $schemaName) {
                 $processed[$schemaName] = true;
-                $schemaDefinition = $this->run->dtoSchemas[$schemaName];
+                $schemaDefinition = $this->run->dtoSchemas()[$schemaName];
                 // A union that is an alias of a value gets no file, so nothing may implement it — a list alias
                 // (`{type: array, oneOf: […]}`) included: its object branches implemented an interface never
                 // written, and loading one was a fatal error.
@@ -648,7 +775,7 @@ final class InheritanceModel
 
                 // A oneOf/anyOf schema with a discriminator is an abstract base, not a marker
                 // interface: its members extend it (see analyzeSchema), so skip interface linking.
-                if (array_key_exists($schemaName, $this->run->discriminatorSchemas)) {
+                if (array_key_exists($schemaName, $this->run->discriminatorSchemas())) {
                     continue;
                 }
 
@@ -657,26 +784,19 @@ final class InheritanceModel
                 // implemented — a name no interface carries, and generation stopped.
                 $className = $schemaName;
 
+                // Members of the keyword the interface is written from, and of no other: a `oneOf` of values
+                // beside an `anyOf` of classes (`{oneOf: [{type: array}], anyOf: [$ref Cat]}`) is a class,
+                // and `Cat implements Odd` was a fatal error when Cat loaded (5.4.0).
+                $keyword = SchemaShapes::interfaceUnionKeyword($schemaDefinition);
                 foreach (
                     $this->collectUnionTypes(
                         ownerClassName: $className,
-                        variants: $schemaDefinition['oneOf'] ?? [],
-                        keyword: 'oneOf',
+                        variants: $keyword === null ? [] : $schemaDefinition[$keyword],
+                        keyword: $keyword ?? 'oneOf',
                         owner: $schemaDefinition,
                     ) as $unionClass
                 ) {
-                    $this->run->unionInterfacesByClass[$unionClass][] = $className;
-                }
-
-                foreach (
-                    $this->collectUnionTypes(
-                        ownerClassName: $className,
-                        variants: $schemaDefinition['anyOf'] ?? [],
-                        keyword: 'anyOf',
-                        owner: $schemaDefinition,
-                    ) as $unionClass
-                ) {
-                    $this->run->unionInterfacesByClass[$unionClass][] = $className;
+                    $this->run->addUnionInterface(unionClass: $unionClass, className: $className);
                 }
             }
         }
@@ -780,9 +900,9 @@ final class InheritanceModel
      */
     public function resolvePendingAllOfDiscriminators(): void
     {
-        foreach ($this->run->pendingAllOfDiscriminators as $baseClass => $propertyName) {
+        foreach ($this->run->pendingAllOfDiscriminators() as $baseClass => $propertyName) {
             $mapping = [];
-            foreach ($this->run->dtoSchemas as $candidate => $definition) {
+            foreach ($this->run->dtoSchemas() as $candidate => $definition) {
                 foreach (is_array($definition['allOf'] ?? null) ? $definition['allOf'] : [] as $branch) {
                     if (!is_array($branch) || !is_string($branch['$ref'] ?? null)) {
                         continue;
@@ -792,7 +912,7 @@ final class InheritanceModel
                         currentSourceFile: $this->shapes->getSchemaSourceFile($candidate),
                     );
                     if ($parent === $baseClass) {
-                        $mapping[$this->run->componentNames[$candidate] ?? $candidate] = $candidate;
+                        $mapping[$this->run->componentNames()[$candidate] ?? $candidate] = $candidate;
                         break;
                     }
                 }
@@ -802,9 +922,9 @@ final class InheritanceModel
                 throw new RuntimeException(sprintf('Discriminator mapping must be a non-empty map in %s.', $baseClass));
             }
 
-            $this->run->discriminatorSchemas[$baseClass] = ['propertyName' => $propertyName, 'mapping' => $mapping];
+            $this->run->registerDiscriminator(className: $baseClass, discriminator: ['propertyName' => $propertyName, 'mapping' => $mapping]);
         }
-        $this->run->pendingAllOfDiscriminators = [];
+        $this->run->clearPendingAllOfDiscriminators();
     }
 
     /**
@@ -824,9 +944,9 @@ final class InheritanceModel
             haystack: [GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA],
             strict: true,
         );
-        foreach ($this->run->discriminatorSchemas as $baseClass => $discriminator) {
+        foreach ($this->run->discriminatorSchemas() as $baseClass => $discriminator) {
             $propertyName = $discriminator['propertyName'];
-            $baseSchema = $this->run->dtoSchemas[$baseClass] ?? null;
+            $baseSchema = $this->run->dtoSchemas()[$baseClass] ?? null;
             if (!is_array($baseSchema)) {
                 continue;
             }
@@ -835,7 +955,7 @@ final class InheritanceModel
                 : [$baseClass];
             $lacking = [];
             foreach ($holders as $holder) {
-                if (array_key_exists($holder, $this->run->dtoSchemas) && !$this->schemaDeclaresProperty(className: $holder, propertyName: $propertyName, depth: 0)) {
+                if (array_key_exists($holder, $this->run->dtoSchemas()) && !$this->schemaDeclaresProperty(className: $holder, propertyName: $propertyName, depth: 0)) {
                     $lacking[] = $holder;
                 }
             }
@@ -846,7 +966,7 @@ final class InheritanceModel
                 '"propertyName" at %s#/components/schemas/%s/discriminator/propertyName is "%s", which is not declared by %s; '
                 . 'it is required on input and written back on output — declare it.',
                 $this->shapes->getSchemaSourceFile($baseClass) ?? '',
-                strtr($this->run->componentNames[$baseClass] ?? $baseClass, ['~' => '~0', '/' => '~1']),
+                strtr($this->run->componentNames()[$baseClass] ?? $baseClass, ['~' => '~0', '/' => '~1']),
                 $propertyName,
                 implode(', ', $lacking),
             ));
@@ -854,11 +974,11 @@ final class InheritanceModel
                 continue;
             }
             foreach ($lacking as $holder) {
-                $schema = $this->run->dtoSchemas[$holder];
+                $schema = $this->run->dtoSchemas()[$holder];
                 $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
                 $properties[$propertyName] = ['type' => 'string'];
                 $schema['properties'] = $properties;
-                $this->run->dtoSchemas[$holder] = $schema;
+                $this->run->replaceDtoSchema(className: $holder, schema: $schema);
             }
         }
     }
@@ -869,7 +989,7 @@ final class InheritanceModel
      */
     private function schemaDeclaresProperty(string $className, string $propertyName, int $depth): bool
     {
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($schema) || $depth > 32) {
             return false;
         }
@@ -916,10 +1036,10 @@ final class InheritanceModel
      */
     private function assertUnionMembersImplementInterfaces(): void
     {
-        foreach ($this->run->unionInterfacesByClass as $memberClass => $interfaces) {
+        foreach ($this->run->unionInterfacesByClass() as $memberClass => $interfaces) {
             foreach ($interfaces as $interface) {
-                $schema = $this->run->dtoSchemas[$interface] ?? null;
-                if (is_array($schema) && $this->shapes->rendersAsUnion($schema) && !array_key_exists($interface, $this->run->discriminatorSchemas)) {
+                $schema = $this->run->dtoSchemas()[$interface] ?? null;
+                if (is_array($schema) && $this->shapes->rendersAsUnion($schema) && !array_key_exists($interface, $this->run->discriminatorSchemas())) {
                     continue;
                 }
 

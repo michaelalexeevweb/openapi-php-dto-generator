@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Contract;
 
 use RuntimeException;
+use Throwable;
 
 /**
  * A payload refused by its schema: the message is every sentence on a line of its own, as the refusal always
@@ -18,12 +19,15 @@ final class ValidationFailedException extends RuntimeException
 {
     /**
      * @param list<Violation> $violations
+     * @param Throwable|null $previous what the refusal was read from, where it is one failure of a larger
+     *        refusal — a record of a stream body
      */
     public function __construct(
         string $message,
         private readonly array $violations,
+        ?Throwable $previous = null,
     ) {
-        parent::__construct($message);
+        parent::__construct(message: $message, previous: $previous);
     }
 
     /**

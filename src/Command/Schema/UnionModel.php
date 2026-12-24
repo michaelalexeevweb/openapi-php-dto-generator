@@ -10,6 +10,7 @@ use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 
 /**
@@ -61,7 +62,7 @@ final class UnionModel
      */
     public function discriminatorValuesOf(string $className, string $tag, array $mapping): array
     {
-        $schema = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->run->rawSchemasByClass()[$className] ?? $this->run->dtoSchemas()[$className] ?? null;
 
         return self::discriminatorValues(
             mapping: $mapping,
@@ -103,8 +104,14 @@ final class UnionModel
 
     private bool $sawClasslessBranch = false;
 
+    /** Whether a branch `laravelUnionComponentLeaves()` names no class for admits a JSON object. */
+    private bool $sawClasslessObjectBranch = false;
+
     /** @var array<string, bool> union component => whether a branch of it names no class */
     private array $classlessBranchUnions = [];
+
+    /** @var array<string, bool> union component => whether a branch of it that names no class admits an object */
+    private array $classlessObjectBranchUnions = [];
 
     public function __construct(
         private readonly GenerationConfig $config,
@@ -297,7 +304,7 @@ final class UnionModel
         }
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref)) {
-            $enum = $this->run->enumSchemas[$this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile)] ?? null;
+            $enum = $this->run->enumSchemas()[$this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile())] ?? null;
             if (!is_array($enum) || (is_array($schema['enum'] ?? null) && $schema['enum'] !== [])) {
                 return $schema;
             }
@@ -369,8 +376,8 @@ final class UnionModel
             }
             $ref = $property['$ref'] ?? null;
             if (is_string($ref)) {
-                $className = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-                $enum = $this->run->enumSchemas[$className] ?? null;
+                $className = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
+                $enum = $this->run->enumSchemas()[$className] ?? null;
                 $hasSiblingEnum = is_array($property['enum'] ?? null) && $property['enum'] !== [];
                 // The keywords beside the reference — a `description`, a `title` — go along with the
                 // members. Kept as the raw `$ref` instead, the property was scrubbed with it, and a raw
@@ -445,7 +452,7 @@ final class UnionModel
             array: explode('|', ltrim($type, '?')),
             callback: static fn(string $member): bool => $member !== 'null',
         ));
-        $membersByBranch = $this->run->unionMembersByBranch[$ownerClassName . '|' . implode('|', $typeMembers)] ?? [];
+        $membersByBranch = $this->run->unionMembersByBranch()[$ownerClassName . '|' . implode('|', $typeMembers)] ?? [];
         foreach ($variants as $index => $variant) {
             if (!is_array($variant) || !is_array($variant[$inner] ?? null) || !is_array($branches[$index])) {
                 continue;
@@ -456,8 +463,8 @@ final class UnionModel
             }
             $classes = [];
             foreach ($membersByBranch[$index] ?? [] as $member) {
-                if (array_key_exists($member, $this->run->dtoSchemas)) {
-                    $classes[] = ltrim(($this->run->schemaNamespaces[$member] ?? $this->run->baseNamespace) . '\\' . $member, '\\');
+                if (array_key_exists($member, $this->run->dtoSchemas())) {
+                    $classes[] = ltrim(($this->run->schemaNamespaces()[$member] ?? $this->run->baseNamespace()) . '\\' . $member, '\\');
                 }
             }
             if (count($classes) > 1) {
@@ -496,64 +503,33 @@ final class UnionModel
         if ($this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
             return $constraints;
         }
+
+        return $this->withUnionBranchClassesMarked(constraints: $constraints, propertySchema: $propertySchema, type: $type, ownerClassName: $ownerClassName);
+    }
+
+    /**
+     * @param array<string, mixed> $constraints
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, mixed>
+     */
+    private function withUnionBranchClassesMarked(array $constraints, array $propertySchema, string $type, string $ownerClassName): array
+    {
         foreach (['oneOf', 'anyOf'] as $unionKey) {
             $variants = $propertySchema[$unionKey] ?? null;
             $branches = $constraints[$unionKey] ?? null;
             if (!is_array($variants) || !array_is_list($variants) || !is_array($branches) || !array_is_list($branches) || count($branches) < count($variants)) {
                 continue;
             }
-            $typeMembers = explode('|', ltrim($type, '?'));
-            $classIndexes = [];
-            $namedByOthers = [];
-            foreach ($variants as $index => $variant) {
-                if (is_bool($variant)) {
-                    continue;
-                }
-                // A non-schema branch is skipped by the extraction, and the indexes no longer line up.
-                if (!is_array($variant)) {
-                    continue 2;
-                }
-                if ($this->inheritance->unionBranchTypeOfItsOwn($variant, $ownerClassName) === 'class') {
-                    $classIndexes[] = $index;
-
-                    continue;
-                }
-                // `allOf: [{$ref: Teal}]` is Teal wrapped, typed and marked as the bare `$ref`: read as a
-                // branch of no class, its untyped `allOf` admitted an object and the union stayed
-                // spelled out, so the open object beside it matched the built Teal as well.
-                $ref = $this->shapes->referenceOrSingleRefAllOf($variant);
-                $referencedClass = is_string($ref)
-                    ? $this->registry->schemaRefToClassName($ref, $this->shapes->getSchemaSourceFile($ownerClassName) ?? $this->run->rootSpecFile)
-                    : null;
-                if ($referencedClass !== null) {
-                    $namedByOthers[] = $referencedClass;
-                }
-                // A branch that holds an object as the decoded array — a map, a free-form object, a
-                // nested union — leaves a payload no class was built from, where a marked branch is
-                // undecided: only the spelling can still refuse it.
-                $heldAs = $referencedClass !== null && in_array($referencedClass, $typeMembers, true)
-                    ? null
-                    : (is_string($ref) ? $this->registry->localComponentDefinition($ref) : $variant);
-                if ($heldAs !== null && $this->unionBranchAdmitsAnObject($heldAs)) {
-                    continue 2;
-                }
-            }
-            if ($classIndexes === []) {
+            $classes = $this->unionBranchClasses(variants: $variants, type: $type, ownerClassName: $ownerClassName);
+            if ($classes === []) {
                 continue;
             }
-            $candidates = array_values(array_filter(
-                array: $typeMembers,
-                callback: fn(string $member): bool => array_key_exists($member, $this->run->dtoSchemas) && !in_array($member, $namedByOthers, true),
-            ));
-            if (count($candidates) !== count($classIndexes)) {
-                continue;
-            }
-            foreach ($classIndexes as $position => $branchIndex) {
+            foreach ($classes as $branchIndex => $branchClass) {
                 $variant = $variants[$branchIndex];
                 if (!is_array($variant)) {
                     continue;
                 }
-                $marker = ['x-php-instanceof' => ltrim(($this->run->schemaNamespaces[$candidates[$position]] ?? $this->run->baseNamespace) . '\\' . $candidates[$position], '\\')];
+                $marker = ['x-php-instanceof' => ltrim(($this->run->schemaNamespaces()[$branchClass] ?? $this->run->baseNamespace()) . '\\' . $branchClass, '\\')];
                 // A `required` name the branch does not declare has no slot in its class: building the
                 // class says nothing about it, so the marker keeps it, for the raw payload to answer.
                 // Dropped, `{$ref: Teal, required: [zebu]}` matched `{"marten": 1}`.
@@ -573,6 +549,89 @@ final class UnionModel
         }
 
         return $constraints;
+    }
+
+    /**
+     * The branches of a property's `oneOf` / `anyOf` written in place as a plain object that the generator wrote a
+     * class for, by union keyword and branch index: what the framework modes write once per class file and point at,
+     * instead of spelling the branch out again in every class above it (`InlineBranchFolds`, 5.4.0).
+     *
+     * @param array<string, mixed> $propertySchema
+     * @return array<string, array<int, string>>
+     */
+    public function inlineUnionBranchClasses(array $propertySchema, string $type, string $ownerClassName): array
+    {
+        $found = [];
+        foreach (['oneOf', 'anyOf'] as $unionKey) {
+            $variants = $propertySchema[$unionKey] ?? null;
+            if (!is_array($variants) || !array_is_list($variants)) {
+                continue;
+            }
+            foreach ($this->unionBranchClasses(variants: $variants, type: $type, ownerClassName: $ownerClassName) as $index => $branchClass) {
+                if ($this->isInlineClassBranch($variants[$index])) {
+                    $found[$unionKey][$index] = $branchClass;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * The union branches that become classes, matched to the classes of the PHP type in order — the type lists its
+     * members in branch order, a bare `$ref` naming its own target — and only when the two counts agree and no
+     * other branch holds an object as the decoded array; by branch index. Empty otherwise.
+     *
+     * @param list<mixed> $variants
+     * @return array<int, string>
+     */
+    private function unionBranchClasses(array $variants, string $type, string $ownerClassName): array
+    {
+        $typeMembers = explode('|', ltrim($type, '?'));
+        $classIndexes = [];
+        $namedByOthers = [];
+        foreach ($variants as $index => $variant) {
+            if (is_bool($variant)) {
+                continue;
+            }
+            // A non-schema branch is skipped by the extraction, and the indexes no longer line up.
+            if (!is_array($variant)) {
+                return [];
+            }
+            if ($this->inheritance->unionBranchTypeOfItsOwn($variant, $ownerClassName) === 'class') {
+                $classIndexes[] = $index;
+
+                continue;
+            }
+            // `allOf: [{$ref: Teal}]` is Teal wrapped, typed and marked as the bare `$ref`: read as a
+            // branch of no class, its untyped `allOf` admitted an object and the union stayed
+            // spelled out, so the open object beside it matched the built Teal as well.
+            $ref = $this->shapes->referenceOrSingleRefAllOf($variant);
+            $referencedClass = is_string($ref)
+                ? $this->registry->schemaRefToClassName($ref, $this->shapes->getSchemaSourceFile($ownerClassName) ?? $this->run->rootSpecFile())
+                : null;
+            if ($referencedClass !== null) {
+                $namedByOthers[] = $referencedClass;
+            }
+            // A branch that holds an object as the decoded array — a map, a free-form object, a
+            // nested union — leaves a payload no class was built from, where a marked branch is
+            // undecided: only the spelling can still refuse it.
+            $heldAs = $referencedClass !== null && in_array($referencedClass, $typeMembers, true)
+                ? null
+                : (is_string($ref) ? $this->registry->localComponentDefinition($ref) : $variant);
+            if ($heldAs !== null && $this->unionBranchAdmitsAnObject($heldAs)) {
+                return [];
+            }
+        }
+        $candidates = array_values(array_filter(
+            array: $typeMembers,
+            callback: fn(string $member): bool => array_key_exists($member, $this->run->dtoSchemas()) && !in_array($member, $namedByOthers, true),
+        ));
+        if ($classIndexes === [] || count($candidates) !== count($classIndexes)) {
+            return [];
+        }
+
+        return array_combine($classIndexes, $candidates);
     }
 
     /**
@@ -636,6 +695,17 @@ final class UnionModel
         }
 
         return true;
+    }
+
+    /**
+     * A union branch written in place as a plain object, no reference, composition or required name it does not
+     * declare: the class the generator wrote for it is that branch, and nothing else.
+     */
+    private function isInlineClassBranch(mixed $branch): bool
+    {
+        return is_array($branch)
+            && array_intersect(array_keys($branch), ['$ref', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'discriminator']) === []
+            && $this->undeclaredRequiredNames($branch) === [];
     }
 
     /**
@@ -790,7 +860,7 @@ final class UnionModel
             return $propertySchema;
         }
 
-        $definition = $this->run->dtoSchemas[SchemaNames::schemaClassName(substr($ref, strlen($prefix)))] ?? null;
+        $definition = $this->run->dtoSchemas()[SchemaNames::schemaClassName(substr($ref, strlen($prefix)))] ?? null;
         if (!is_array($definition) || !$this->shapes->isFreeFormObjectSchema($definition)) {
             return $propertySchema;
         }
@@ -852,7 +922,7 @@ final class UnionModel
         $siblings = [];
         $ref = $propertySchema['$ref'] ?? null;
         if (is_string($ref)) {
-            $definition = str_starts_with($ref, '#/components/schemas/') ? $this->registry->localComponentDefinition($ref) : null;
+            $definition = $this->registry->localComponentDefinition($ref);
             if ($definition === null || array_key_exists('discriminator', $definition)) {
                 return $propertySchema;
             }
@@ -895,13 +965,15 @@ final class UnionModel
     private function sharedMemberUnionRefInlined(array $propertySchema): array
     {
         $reference = $this->unionReferenceTheSchemaConsistsOf($propertySchema);
-        if (!in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true) || $reference === null || !str_starts_with($reference['ref'], '#/components/schemas/')) {
+        if (!in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true) || $reference === null) {
             return $propertySchema;
         }
-        $ref = $reference['ref'];
-        $baseClass = SchemaNames::schemaClassName(substr($ref, strlen('#/components/schemas/')));
-        $definition = $this->run->dtoSchemas[$baseClass] ?? null;
-        $mapping = $this->run->discriminatorSchemas[$baseClass]['mapping'] ?? null;
+        $baseClass = $this->componentClassOfReference($reference['ref']);
+        if ($baseClass === null) {
+            return $propertySchema;
+        }
+        $definition = $this->run->dtoSchemas()[$baseClass] ?? null;
+        $mapping = $this->run->discriminatorSchemas()[$baseClass]['mapping'] ?? null;
         if (!is_array($definition) || !is_array($mapping) || !$this->inheritance->isOneOfDiscriminatorBase($baseClass)) {
             return $propertySchema;
         }
@@ -991,10 +1063,24 @@ final class UnionModel
         if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA || array_key_exists('$ref', $this->inlineSharedMemberUnionRef(['$ref' => $ref]))) {
             return null;
         }
-        $baseClass = SchemaNames::schemaClassName(substr($ref, strlen('#/components/schemas/')));
-        $mapping = $this->run->discriminatorSchemas[$baseClass]['mapping'] ?? [];
+        $baseClass = $this->componentClassOfReference($ref);
+        $mapping = $baseClass === null ? [] : $this->run->discriminatorSchemas()[$baseClass]['mapping'] ?? [];
 
         return implode('|', array_values(array_unique($mapping)));
+    }
+
+    /**
+     * The class of the component a `$ref` names — one of this document (`#/components/schemas/Pet`) or of
+     * another (`common/pets.yaml#/components/schemas/Pet`), read by the pointer its class is registered
+     * under ({@see SchemaRegistry::componentPointer()}). Only the bare local spelling was read: a `$ref`
+     * from the root to a discriminated union of a `--ref` document whose members live in a third one kept
+     * the abstract base, which those members never extend ("must extend or implement Pet").
+     */
+    public function componentClassOfReference(string $ref): ?string
+    {
+        $pointer = $this->registry->componentPointer($ref);
+
+        return $pointer === null ? null : SchemaNames::schemaClassName(substr($pointer, strlen('#/components/schemas/')));
     }
 
     /**
@@ -1066,9 +1152,10 @@ final class UnionModel
      * the alias, nullable, already.
      *
      * @param array<string, mixed> $propertySchema
+     * @param list<string> $aliasPath the aliases already inlined on the way here, see `inlineScalarAliasValue()`
      * @return array<string, mixed>
      */
-    public function inlineScalarAliasBranches(array $propertySchema, string $ownerClassName, int $depth = 0): array
+    public function inlineScalarAliasBranches(array $propertySchema, string $ownerClassName, int $depth = 0, array $aliasPath = []): array
     {
         foreach (['anyOf', 'oneOf', 'allOf'] as $compositionKey) {
             $branches = $propertySchema[$compositionKey] ?? null;
@@ -1078,7 +1165,7 @@ final class UnionModel
             $inlinedBranches = [];
             foreach ($branches as $index => $branch) {
                 $inlinedBranches[$index] = is_array($branch)
-                    ? $this->inlineScalarAliasValue(schema: $branch, ownerClassName: $ownerClassName, depth: $depth)
+                    ? $this->inlineScalarAliasValue(schema: $branch, ownerClassName: $ownerClassName, depth: $depth, aliasPath: $aliasPath)
                     : $branch;
             }
             $propertySchema[$compositionKey] = $inlinedBranches;
@@ -1086,11 +1173,11 @@ final class UnionModel
 
         $items = $propertySchema['items'] ?? null;
         if (is_array($items)) {
-            $propertySchema['items'] = $this->inlineScalarAliasValue(schema: $items, ownerClassName: $ownerClassName, depth: $depth);
+            $propertySchema['items'] = $this->inlineScalarAliasValue(schema: $items, ownerClassName: $ownerClassName, depth: $depth, aliasPath: $aliasPath);
         }
         $valueSchema = $propertySchema['additionalProperties'] ?? null;
         if (is_array($valueSchema) && $this->staysAMap($propertySchema)) {
-            $propertySchema['additionalProperties'] = $this->inlineScalarAliasValue(schema: $valueSchema, ownerClassName: $ownerClassName, depth: $depth);
+            $propertySchema['additionalProperties'] = $this->inlineScalarAliasValue(schema: $valueSchema, ownerClassName: $ownerClassName, depth: $depth, aliasPath: $aliasPath);
         }
 
         return $propertySchema;
@@ -1127,9 +1214,10 @@ final class UnionModel
      * of their own.
      *
      * @param array<mixed> $schema
+     * @param list<string> $aliasPath
      * @return array<mixed>
      */
-    private function inlineScalarAliasValue(array $schema, string $ownerClassName, int $depth): array
+    private function inlineScalarAliasValue(array $schema, string $ownerClassName, int $depth, array $aliasPath): array
     {
         if ($depth >= DocumentLoader::SHAPE_PROBE_DEPTH) {
             return $schema;
@@ -1140,7 +1228,7 @@ final class UnionModel
             // — names its aliases one level further down still: `anyOf: [{oneOf: [$ref Word, bool]},
             // null]` was typed `Word|bool|null`, and its class is never written.
             if ($this->isBareUnionSchema($schema)) {
-                return $this->inlineScalarAliasBranches(propertySchema: $schema, ownerClassName: $ownerClassName, depth: $depth + 1);
+                return $this->inlineScalarAliasBranches(propertySchema: $schema, ownerClassName: $ownerClassName, depth: $depth + 1, aliasPath: $aliasPath);
             }
 
             // A list one level down names its items' alias the way the property's own list does
@@ -1149,7 +1237,7 @@ final class UnionModel
             // every list at deserialization, runtime died on `unknown type`. A list is no class, so
             // rewriting its items collides with nothing.
             if ($this->shapes->soleTypeBesidesNull($schema['type'] ?? null) === 'array' && is_array($schema['items'] ?? null)) {
-                $schema['items'] = $this->inlineScalarAliasValue(schema: $schema['items'], ownerClassName: $ownerClassName, depth: $depth + 1);
+                $schema['items'] = $this->inlineScalarAliasValue(schema: $schema['items'], ownerClassName: $ownerClassName, depth: $depth + 1, aliasPath: $aliasPath);
 
                 return $schema;
             }
@@ -1163,6 +1251,7 @@ final class UnionModel
                     schema: $schema['additionalProperties'],
                     ownerClassName: $ownerClassName,
                     depth: $depth + 1,
+                    aliasPath: $aliasPath,
                 );
 
                 return $schema;
@@ -1174,7 +1263,7 @@ final class UnionModel
             // was `mixed` in symfony and any value in yii3. Such an `allOf` shapes no object, so no
             // class is extracted from it to collide with.
             if (array_key_exists('allOf', $schema) && $this->registry->allOfFoldsToScalar(branch: $schema, depth: $depth)) {
-                return $this->inlineScalarAliasBranches(propertySchema: $schema, ownerClassName: $ownerClassName, depth: $depth + 1);
+                return $this->inlineScalarAliasBranches(propertySchema: $schema, ownerClassName: $ownerClassName, depth: $depth + 1, aliasPath: $aliasPath);
             }
 
             // Any other inline subschema is left exactly as written: one that shapes an object is
@@ -1182,12 +1271,26 @@ final class UnionModel
             // longer be the same schema — the two collide on the class name.
             return $schema;
         }
+        // An alias already inlined on this path names itself — a value position holding a union of maps
+        // and lists of itself — and stays the reference: the property is typed by the first level, and the
+        // constraint extraction meets the reference with its own cycle bounds and folds. Inlined again down
+        // every branch to the probe depth, two branches came to 2^8 copies — a 14-line document wrote 4.6 MB,
+        // and three branches exhausted memory (5.4.0).
+        $ref = $this->shapes->referenceOrSingleRefAllOf($schema);
+        if ($ref !== null && in_array($ref, $aliasPath, true)) {
+            return $schema;
+        }
         $inlined = $this->inlineScalarAliasRef($schema, $ownerClassName);
         if (array_key_exists('$ref', $inlined)) {
             return $inlined;
         }
 
-        return $this->inlineScalarAliasBranches(propertySchema: $inlined, ownerClassName: $ownerClassName, depth: $depth + 1);
+        return $this->inlineScalarAliasBranches(
+            propertySchema: $inlined,
+            ownerClassName: $ownerClassName,
+            depth: $depth + 1,
+            aliasPath: $ref === null ? $aliasPath : [...$aliasPath, $ref],
+        );
     }
 
     /**
@@ -1325,7 +1428,7 @@ final class UnionModel
         }
 
         $className = SchemaNames::schemaClassName(array_shift($segments));
-        $node = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+        $node = $this->run->rawSchemasByClass()[$className] ?? $this->run->dtoSchemas()[$className] ?? null;
         foreach ($segments as $segment) {
             if (!is_array($node) || !array_key_exists($segment, $node)) {
                 return null;
@@ -1357,7 +1460,7 @@ final class UnionModel
 
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref)) {
-            $alias = $this->registry->scalarAliasDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+            $alias = $this->registry->scalarAliasDefinition($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
 
             return $alias !== null && $this->registry->isUntypedValueSchema($alias);
         }
@@ -1453,11 +1556,11 @@ final class UnionModel
             && $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL
             && $this->laravelUnionComponentMembers($itemClass) !== [];
         foreach ([$builtAsMember ? null : $this->laravelDtoClass($property), $itemBuiltAsMember ? null : $itemClass] as $candidate) {
-            if ($candidate === null || array_key_exists($candidate, $this->run->discriminatorSchemas)) {
+            if ($candidate === null || array_key_exists($candidate, $this->run->discriminatorSchemas())) {
                 continue;
             }
 
-            $schema = $this->run->dtoSchemas[$candidate] ?? null;
+            $schema = $this->run->dtoSchemas()[$candidate] ?? null;
             if (!is_array($schema) || !$this->shapes->rendersAsUnion($schema)) {
                 continue;
             }
@@ -1489,7 +1592,7 @@ final class UnionModel
 
     public function laravelIsEnumClass(string $className): bool
     {
-        return array_key_exists($className, $this->run->enumSchemas);
+        return array_key_exists($className, $this->run->enumSchemas());
     }
 
     /**
@@ -1499,7 +1602,7 @@ final class UnionModel
     {
         $base = $this->laravelBaseTypeName($property['type']);
 
-        return $base !== null && array_key_exists($base, $this->run->dtoSchemas) ? $base : null;
+        return $base !== null && array_key_exists($base, $this->run->dtoSchemas()) ? $base : null;
     }
 
     /**
@@ -1520,8 +1623,15 @@ final class UnionModel
         }
 
         $itemClass = PhpEmission::shortClassName($matches[1]);
+        if ($this->laravelIsEnumClass($itemClass)) {
+            return $itemClass;
+        }
+        // An alias of a scalar or a list writes no class: named here from a discriminated union of one
+        // alias (`additionalProperties: {anyOf: [$ref Label], discriminator: …}`), laravel-data wrote
+        // `#[DataCollectionOf(Label::class)]`, and every transform threw `CannotFindDataClass`.
+        $schema = $this->run->dtoSchemas()[$itemClass] ?? null;
 
-        return array_key_exists($itemClass, $this->run->dtoSchemas) || $this->laravelIsEnumClass($itemClass)
+        return is_array($schema) && !$this->registry->isScalarAliasSchema($schema) && !$this->registry->isArrayAliasComponent($schema)
             ? $itemClass
             : null;
     }
@@ -1550,17 +1660,27 @@ final class UnionModel
                 $levels[] = is_array($branch) ? $branch : [];
             }
         }
-        foreach ($levels as $level) {
-            if (array_key_exists('x-discriminator-property', $level) || array_key_exists('discriminator', $level)) {
-                return [];
-            }
-        }
-
         $members = array_filter(
             array: $this->unionMembersBesideNull($property['type']),
             callback: static fn(string $member): bool => $member !== 'array',
         );
         $classes = $this->unionClassMembers(implode('|', $members));
+        foreach ($levels as $index => $level) {
+            if (array_key_exists('discriminator', $level)) {
+                return [];
+            }
+            if (!array_key_exists('x-discriminator-property', $level)) {
+                continue;
+            }
+            // A discriminated branch beside another class (`anyOf: [{oneOf: [$ref Car, $ref Bike], discriminator:
+            // …}, $ref Other]`, typed `Car|Bike|Other`) names no member of an object its tag misses: the classes are
+            // chosen between here, as 5.3 did. Left to the tag, nothing built `{"name": "n"}` — a TypeError, a 500.
+            $mapped = is_array($level['x-discriminator-map'] ?? null) ? $level['x-discriminator-map'] : [];
+            if ($index === 0 || $classes === [] || array_diff(array_map(PhpEmission::shortClassName(...), $classes), $mapped) === []) {
+                return [];
+            }
+        }
+
         if ($classes !== []) {
             return $classes;
         }
@@ -1573,6 +1693,113 @@ final class UnionModel
         $component = $this->laravelDtoClass($property);
 
         return $component === null ? [] : $this->laravelUnionComponentMembers($component);
+    }
+
+    /**
+     * The discriminator of the one branch of a property's `oneOf` / `anyOf` that is a discriminated union of
+     * classes written inline (`x-discriminator-property` / `x-discriminator-map` beside its tag dispatch),
+     * where every class of the PHP type is one it maps and the rest are values (`Cat|Dog|int`); null otherwise.
+     * Laravel builds an object of such a property as the member its tag names.
+     *
+     * @param SchemaProperty $property
+     * @return array{propertyName: string, mapping: array<array-key, string>}|null
+     */
+    public function laravelDiscriminatedBranchBesideValues(array $property): ?array
+    {
+        $constraints = $property['constraints'] ?? [];
+        $found = null;
+        // At any depth of composition: the dispatch sits one union down where the union is wrapped (`allOf:
+        // [$ref PetOrText]`, `anyOf: [$ref PetOrText, {type: boolean}]`), and tried member by member there,
+        // `{"kind": "Hound", "bark": 1}` was built as the Kitten that does not close its object. Two dispatches
+        // (`oneOf: [$ref PetOrText, $ref PetOrNum]`) are one where no tag names two classes.
+        $pending = [$constraints];
+        while ($pending !== []) {
+            $node = array_pop($pending);
+            foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
+                foreach (is_array($node[$keyword] ?? null) ? $node[$keyword] : [] as $branch) {
+                    if (!is_array($branch)) {
+                        continue;
+                    }
+                    $propertyName = $branch['x-discriminator-property'] ?? null;
+                    $mapping = $branch['x-discriminator-map'] ?? null;
+                    if (!is_string($propertyName) || !is_array($mapping) || $mapping === []) {
+                        $pending[] = $branch;
+
+                        continue;
+                    }
+                    $mapping = array_filter($mapping, is_string(...));
+                    if ($found !== null && $found['propertyName'] !== $propertyName) {
+                        return null;
+                    }
+                    foreach ($mapping as $tagValue => $class) {
+                        if (($found['mapping'][$tagValue] ?? $class) !== $class) {
+                            return null;
+                        }
+                    }
+                    // `+`, not a spread: a numeric tag is an integer key, which a spread renumbers.
+                    $found = ['propertyName' => $propertyName, 'mapping' => ($found['mapping'] ?? []) + $mapping];
+                }
+            }
+        }
+        // The classes of the type; a value member (`int`, `array` — a list beside them) is the scalars' side.
+        $classes = [];
+        foreach ($this->unionMembersBesideNull($property['type']) as $member) {
+            $short = PhpEmission::shortClassName($member);
+            if (array_key_exists($short, $this->run->dtoSchemas()) && !array_key_exists($short, $this->run->enumSchemas())) {
+                $classes[] = $short;
+            }
+        }
+        if ($found === null || $classes === [] || array_diff($classes, $found['mapping']) !== [] || array_diff($found['mapping'], $classes) !== []) {
+            return null;
+        }
+
+        return $found;
+    }
+
+    /**
+     * For each class a discriminated union BRANCH of a property's `oneOf` / `anyOf` maps (`x-discriminator-map`,
+     * at any depth of composition), the tag property and the tags that name it. Beside
+     * other classes (`anyOf: [$ref Pet, $ref Other]`, typed `Kitten|Hound|Other`) such a tag names the member before
+     * the members are tried by their own schemas: a Kitten that requires nothing took every Hound, `bark` lost. A class two tag
+     * properties name is left out.
+     *
+     * @param SchemaProperty $property
+     * @return array<string, array{propertyName: string, tags: list<string>}>
+     */
+    public function laravelDiscriminatorTagsByClass(array $property): array
+    {
+        $byClass = [];
+        $conflicting = [];
+        $pending = [$property['constraints'] ?? []];
+        while ($pending !== []) {
+            $node = array_pop($pending);
+            foreach (['oneOf', 'anyOf', 'allOf'] as $keyword) {
+                foreach (is_array($node[$keyword] ?? null) ? $node[$keyword] : [] as $branch) {
+                    if (!is_array($branch)) {
+                        continue;
+                    }
+                    $pending[] = $branch;
+                    $propertyName = $branch['x-discriminator-property'] ?? null;
+                    $mapping = $branch['x-discriminator-map'] ?? null;
+                    if (!is_string($propertyName) || !is_array($mapping)) {
+                        continue;
+                    }
+                    foreach ($mapping as $tagValue => $class) {
+                        if (!is_string($class)) {
+                            continue;
+                        }
+                        if (($byClass[$class]['propertyName'] ?? $propertyName) !== $propertyName) {
+                            $conflicting[$class] = true;
+                        }
+                        $tags = $byClass[$class]['tags'] ?? [];
+                        $tags[] = (string)$tagValue;
+                        $byClass[$class] = ['propertyName' => $propertyName, 'tags' => array_values(array_unique($tags))];
+                    }
+                }
+            }
+        }
+
+        return array_diff_key($byClass, $conflicting);
     }
 
     /**
@@ -1589,14 +1816,14 @@ final class UnionModel
      */
     public function laravelUnionBodyMembers(string $className): ?array
     {
-        if (!array_key_exists($className, $this->run->requestPayloadClasses) || !$this->inheritance->rendersAsUnionInterface($className)) {
+        if (!array_key_exists($className, $this->run->requestPayloadClasses()) || !$this->inheritance->rendersAsUnionInterface($className)) {
             return null;
         }
         $members = $this->laravelUnionComponentMembers($className);
         if ($members === []) {
             return null;
         }
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->run->dtoSchemas()[$className] ?? [];
         $branches = $schema['oneOf'] ?? null;
         $exactlyOne = false;
         if (is_array($branches)) {
@@ -1631,8 +1858,11 @@ final class UnionModel
             return [];
         }
         $this->sawClasslessBranch = false;
-        $members = $this->laravelUnionComponentLeaves(schema: $this->run->dtoSchemas[$className] ?? [], ownerClassName: $className, seen: [$className]);
+        $this->sawClasslessObjectBranch = false;
+        $members = $this->laravelUnionComponentLeaves(schema: $this->run->dtoSchemas()[$className] ?? [], ownerClassName: $className, seen: [$className]);
         $this->classlessBranchUnions[$className] = $this->sawClasslessBranch;
+        // A member list that gives up (`null`) builds nothing either: every object is held as sent.
+        $this->classlessObjectBranchUnions[$className] = $this->sawClasslessObjectBranch || $members === null || $members === [];
 
         // One class is enough: the union of one object branch (`{properties, anyOf: [{properties}]}`) is
         // that class, which the validator has already judged the value against.
@@ -1650,6 +1880,79 @@ final class UnionModel
         }
 
         return $this->classlessBranchUnions[$className] ?? false;
+    }
+
+    /**
+     * Whether a JSON object an undiscriminated union component admits can be one no member class is built
+     * for: a branch that names no class takes objects (`{const: {k: 1}}`, `{required: [a]}`, a map, a union
+     * of values that admits an object), or no branch names a class at all. The validator accepts such an
+     * object, and there is no class to build it as.
+     */
+    public function laravelUnionComponentHoldsClasslessObject(string $className): bool
+    {
+        if (!$this->isUnhydratableUnionClass($className)) {
+            return false;
+        }
+        if (!array_key_exists($className, $this->classlessObjectBranchUnions)) {
+            $this->laravelUnionComponentMembers($className);
+        }
+
+        return $this->classlessObjectBranchUnions[$className] ?? false;
+    }
+
+    /**
+     * The properties with every union component holding a classless object
+     * (`laravelUnionComponentHoldsClasslessObject()`) held as the decoded value it arrives as, as runtime mode
+     * holds it (`TypeSoundness`): `Shade` becomes `mixed`, `array<Shade>` becomes `array<mixed>`. Typed as the
+     * interface, an object only such a branch takes died on the constructor's TypeError (laravel-data), on
+     * the "no discriminator" throw (laravel), or was built into the one class member it is no instance of.
+     *
+     * @param array<int, SchemaProperty> $properties
+     * @return array<int, SchemaProperty>
+     */
+    public function laravelWithClasslessObjectUnionsHeld(array $properties): array
+    {
+        $held = [];
+        foreach ($properties as $index => $property) {
+            foreach ($this->unionMembersBesideNull($property['type']) as $member) {
+                if ($this->namesClasslessObjectUnion($member)) {
+                    $property['type'] = 'mixed';
+                }
+            }
+            $type = preg_replace_callback(
+                pattern: '/\??\\\?[A-Za-z_][A-Za-z0-9_\\\]*/',
+                callback: fn(array $match): string => $this->namesClasslessObjectUnion($match[0]) ? 'mixed' : $match[0],
+                subject: $property['type'],
+            );
+            if (is_string($type)) {
+                // `mixed` admits null: a `Shade|null` item is `mixed` alone.
+                $property['type'] = str_replace(['mixed|null', 'null|mixed'], 'mixed', $type);
+            }
+            $held[$index] = $property;
+        }
+
+        return $held;
+    }
+
+    /**
+     * Whether a PHP type member (`Shade`, `?\Ns\Shade`) names a union component holding a classless object.
+     */
+    private function namesClasslessObjectUnion(string $member): bool
+    {
+        $class = PhpEmission::shortClassName(ltrim($member, '?\\'));
+
+        return array_key_exists($class, $this->run->dtoSchemas()) && $this->laravelUnionComponentHoldsClasslessObject($class);
+    }
+
+    /**
+     * Records a union branch `laravelUnionComponentLeaves()` names no class for, and whether it admits an object.
+     */
+    private function noteClasslessBranch(mixed $branch): void
+    {
+        $this->sawClasslessBranch = true;
+        if (in_array('object', SchemaKinds::admitted(schema: $branch, convention: false), true)) {
+            $this->sawClasslessObjectBranch = true;
+        }
     }
 
     /**
@@ -1736,7 +2039,7 @@ final class UnionModel
             }
             // `true` takes any value and names no class: a branch of assertions alone, as `{}` is (5.3.4).
             if ($branch === true || $branch === []) {
-                $this->sawClasslessBranch = true;
+                $this->noteClasslessBranch($branch);
 
                 continue;
             }
@@ -1777,7 +2080,7 @@ final class UnionModel
                 && SchemaBranches::isAnnotatedReference($this->schemaClassifier, $allOfOnly)
                 && array_diff(array_keys($branch), ['allOf', 'type', 'not', 'required', 'minProperties', 'maxProperties', 'if', 'then', 'else', 'dependentRequired', 'description', 'title', 'nullable']) === []
                 && in_array($branch['type'] ?? 'object', ['object', ['object', 'null'], ['null', 'object']], true)
-                && !array_key_exists(InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index), $this->run->dtoSchemas)
+                && !array_key_exists(InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index), $this->run->dtoSchemas())
             ) {
                 $ref = $allOfOnly['$ref'];
             }
@@ -1803,37 +2106,37 @@ final class UnionModel
                     || !self::branchNamesAClass($branch)
                 )
             ) {
-                $this->sawClasslessBranch = true;
+                $this->noteClasslessBranch($branch);
                 continue;
             }
             if (is_string($ref)) {
-                $member = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+                $member = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
             } elseif (
                 $this->inheritance->isObjectUnionMemberOfItsOwn($branch, $ownerClassName)
                 // Any branch the generator registered a class for is that member — a nested inline union with
                 // other keywords beside it (`{oneOf: […], not: {…}}`), entered below like a `$ref` to one, or an
                 // `allOf` of a reference and a union (5.3.4; laravel threw "a union with no discriminator" for
                 // every item of a list of them).
-                || array_key_exists(InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index), $this->run->dtoSchemas)
+                || array_key_exists(InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index), $this->run->dtoSchemas())
             ) {
                 $member = InheritanceModel::inlineUnionMemberClassName(ownerClassName: $ownerClassName, keyword: $keyword, index: $index);
             } else {
                 // No class was made of the branch (`{properties: {}, additionalProperties: false}` holds `{}` alone):
                 // it names none, and the members are the other branches' classes (5.3.4; laravel threw "a union
                 // with no discriminator" for an item only another branch takes).
-                $this->sawClasslessBranch = true;
+                $this->noteClasslessBranch($branch);
 
                 continue;
             }
-            $memberSchema = $this->run->dtoSchemas[$member] ?? null;
+            $memberSchema = $this->run->dtoSchemas()[$member] ?? null;
             // An inline branch the generator made no class of (`{properties: {}, additionalProperties: false}` holds
             // `{}` alone) names none: the members are the other branches' classes (5.3.4).
             if ($memberSchema === null && !is_string($ref)) {
-                $this->sawClasslessBranch = true;
+                $this->noteClasslessBranch($branch);
 
                 continue;
             }
-            if (!is_array($memberSchema) || array_key_exists($member, $this->run->discriminatorSchemas)) {
+            if (!is_array($memberSchema) || array_key_exists($member, $this->run->discriminatorSchemas())) {
                 return null;
             }
             if ($this->shapes->rendersAsUnion($memberSchema)) {
@@ -1866,11 +2169,11 @@ final class UnionModel
      */
     public function isUnhydratableUnionClass(string $class): bool
     {
-        if (array_key_exists($class, $this->run->discriminatorSchemas)) {
+        if (array_key_exists($class, $this->run->discriminatorSchemas())) {
             return false;
         }
 
-        $schema = $this->run->dtoSchemas[$class] ?? null;
+        $schema = $this->run->dtoSchemas()[$class] ?? null;
         if (!is_array($schema) || !$this->shapes->rendersAsUnion($schema)) {
             return false;
         }
@@ -1920,7 +2223,7 @@ final class UnionModel
             }
 
             $memberClass = $this->registry->schemaRefToClassName($variant['$ref']);
-            if (array_key_exists($memberClass, $this->run->dtoSchemas)) {
+            if (array_key_exists($memberClass, $this->run->dtoSchemas())) {
                 return true;
             }
         }
@@ -1979,10 +2282,10 @@ final class UnionModel
                 continue;
             }
             $short = PhpEmission::shortClassName($member);
-            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->run->enumSchemas)) {
+            if ($short === 'DateTimeImmutable' || array_key_exists($short, $this->run->enumSchemas())) {
                 continue;
             }
-            if (!array_key_exists($short, $this->run->dtoSchemas)) {
+            if (!array_key_exists($short, $this->run->dtoSchemas())) {
                 return [];
             }
             $classes[] = $short;

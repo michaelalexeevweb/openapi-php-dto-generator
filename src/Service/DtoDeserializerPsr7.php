@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Service;
 
+use Closure;
 use Generator;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -124,9 +125,19 @@ final class DtoDeserializerPsr7
      * The Symfony request of a body read as a stream. The bridge's streamed conversion takes the body's
      * PHP resource with `detach()`, which PSR-7 lets return null where there is none — a `PumpStream` —
      * and the request then read php://input instead, empty: no value, and no error. So the request is
-     * built here the way the bridge builds it (server values, query, attributes, cookies, headers),
-     * with the body as a stream that reads the PSR-7 one. A stream body is not a form: there are no
-     * uploads or form fields to carry over.
+     * built here the way the bridge builds it (server values, query, attributes, cookies, headers), and
+     * the body travels beside it as the blocks of its own reads ({@see blocksOf()}), which the
+     * deserializer splits into records as it splits a PHP stream. A stream body is not a form: there
+     * are no uploads or form fields to carry over.
+     *
+     * The request's own content is the body too, read only when it is asked for: a deserializer of the
+     * application's own (any {@see DtoDeserializerInterface}) that reads `getContent()` — as a string or
+     * as a resource — gets the body, which 5.3.15 and before handed it through a stream wrapper. The
+     * first `getContent()` reads the body into a `php://temp` buffer (memory, then a file past 2 MB) and
+     * every later read is that buffer; this package's deserializer never asks for it, so a large body is
+     * never held whole for it. Blocks asked for after the content was read are read off the buffer, so a
+     * decorator that reads the content and hands the request on to this package's deserializer loses
+     * nothing of a body that cannot seek.
      */
     private static function streamedRequest(ServerRequestInterface $request): Request
     {
@@ -142,124 +153,100 @@ final class DtoDeserializerPsr7
             $server['HTTPS'] = 'on';
         }
 
-        $converted = new Request(
-            query: $request->getQueryParams(),
-            attributes: $request->getAttributes(),
-            cookies: $request->getCookieParams(),
-            server: array_replace($request->getServerParams(), $server),
-            content: self::bodyResource($request->getBody()),
-        );
+        $converted = new class (query: $request->getQueryParams(), attributes: $request->getAttributes(), cookies: $request->getCookieParams(), server: array_replace($request->getServerParams(), $server)) extends Request implements DtoStreamBodySource {
+            /** @var (Closure(): iterable<string>)|null the blocks of the PSR-7 body, read when called */
+            private ?Closure $bodyBlocks = null;
+
+            /**
+             * @param Closure(): iterable<string> $bodyBlocks
+             */
+            public function readingTheBodyFrom(Closure $bodyBlocks): void
+            {
+                $this->bodyBlocks = $bodyBlocks;
+            }
+
+            /**
+             * The blocks of the body for this package's deserializer: the body's own reads, or the buffer
+             * {@see getContent()} filled when the content was read first.
+             *
+             * @return Generator<int, string, mixed, void>
+             */
+            public function blocks(): Generator
+            {
+                if (is_resource($this->content)) {
+                    rewind($this->content);
+
+                    yield from DtoStreamReader::blocksOfResource($this->content);
+
+                    return;
+                }
+                if ($this->bodyBlocks !== null) {
+                    yield from ($this->bodyBlocks)();
+                }
+            }
+
+            /**
+             * @return ($asResource is true ? resource : string)
+             */
+            public function getContent(bool $asResource = false)
+            {
+                if ($this->content === null && $this->bodyBlocks !== null) {
+                    $buffer = fopen('php://temp', 'r+b');
+                    if ($buffer === false) {
+                        throw new RuntimeException('The stream body could not be buffered.');
+                    }
+                    foreach (($this->bodyBlocks)() as $block) {
+                        fwrite($buffer, $block);
+                    }
+                    $this->content = $buffer;
+                }
+
+                return parent::getContent($asResource);
+            }
+        };
+        $body = $request->getBody();
+        $converted->readingTheBodyFrom(static function () use ($body): Generator {
+            return self::blocksOf($body);
+        });
         $converted->headers->add($request->getHeaders());
 
         return $converted;
     }
 
     /**
-     * A PHP stream over a PSR-7 body: each `fread()` is a `read()` of the body, its end the body's
-     * `eof()`. The stream wrapper is registered once per process under a name of this class, so a copy
-     * of the runtime in another namespace registers its own; the body travels in the stream context of
-     * each `fopen()`, never in the wrapper's class.
+     * The blocks of a PSR-7 body, read with `read()` until `eof()`: data is yielded, a confirmed end ends
+     * the blocks, and a read that throws — or returns nothing before the end — throws, so a body cut short
+     * is never taken for a whole one. A seekable body is rewound first, as Symfony rewinds a body it
+     * hands out; one that cannot seek is read from where it stands.
      *
-     * @return resource
+     * @return Generator<int, string, mixed, void>
      */
-    private static function bodyResource(StreamInterface $body)
+    private static function blocksOf(StreamInterface $body): Generator
     {
-        $protocol = 'openapi-dto-psr7-' . hash('crc32b', self::class);
-        if (!in_array($protocol, stream_get_wrappers(), true)) {
-            stream_wrapper_register($protocol, self::bodyStreamWrapperClass());
+        if ($body->isSeekable()) {
+            try {
+                $body->rewind();
+            } catch (Throwable) {
+                // A body that refuses to rewind is read from where it stands, as an unseekable one is.
+            }
         }
-        $resource = fopen($protocol . '://body', 'rb', false, stream_context_create([$protocol => ['body' => $body]]));
-        if ($resource === false) {
-            throw new RuntimeException('The PSR-7 stream body could not be opened.');
+        while (true) {
+            try {
+                $block = $body->read(DtoStreamReader::BLOCK_SIZE);
+            } catch (Throwable $failure) {
+                throw new RuntimeException('The stream body could not be read: ' . $failure->getMessage(), previous: $failure);
+            }
+            $ended = $body->eof();
+            if ($block === '') {
+                if ($ended) {
+                    return;
+                }
+                throw new RuntimeException('The stream body could not be read: a read returned nothing before its end.');
+            }
+            yield $block;
+            if ($ended) {
+                return;
+            }
         }
-
-        return $resource;
-    }
-
-    /**
-     * The class of the stream wrapper {@see bodyResource()} registers: written in place, so this
-     * service stays one file to copy.
-     *
-     * @return class-string
-     */
-    private static function bodyStreamWrapperClass(): string
-    {
-        // PHP calls a stream wrapper's methods by these names; they cannot be camelCase.
-        // phpcs:disable PSR1.Methods.CamelCapsMethodName.NotCamelCaps
-        $wrapper = new class {
-            /** @var resource|null set by PHP before stream_open() */
-            public $context;
-
-            private ?StreamInterface $body = null;
-
-            public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
-            {
-                $protocol = strstr($path, '://', true);
-                $body = is_resource($this->context) && $protocol !== false
-                    ? (stream_context_get_options($this->context)[$protocol]['body'] ?? null)
-                    : null;
-                if (!$body instanceof StreamInterface) {
-                    return false;
-                }
-                $this->body = $body;
-
-                return true;
-            }
-
-            public function stream_read(int $count): string
-            {
-                try {
-                    return $this->openedBody()->read($count);
-                } catch (Throwable $failure) {
-                    throw new RuntimeException('The stream body could not be read: ' . $failure->getMessage(), previous: $failure);
-                }
-            }
-
-            public function stream_eof(): bool
-            {
-                return $this->openedBody()->eof();
-            }
-
-            public function stream_tell(): int
-            {
-                return $this->openedBody()->tell();
-            }
-
-            /**
-             * Symfony rewinds a request's body before it hands it out: a seekable body is rewound
-             * with it, one that cannot seek is accepted only where it still stands at its start.
-             */
-            public function stream_seek(int $offset, int $whence): bool
-            {
-                $body = $this->openedBody();
-                try {
-                    if ($body->isSeekable()) {
-                        $body->seek($offset, $whence);
-
-                        return true;
-                    }
-
-                    return $offset === 0 && $whence === SEEK_SET && $body->tell() === 0;
-                } catch (Throwable) {
-                    return false;
-                }
-            }
-
-            /**
-             * @return array<string, int>
-             */
-            public function stream_stat(): array
-            {
-                return ['size' => $this->openedBody()->getSize() ?? 0];
-            }
-
-            private function openedBody(): StreamInterface
-            {
-                return $this->body ?? throw new RuntimeException('The PSR-7 stream body is not open.');
-            }
-        };
-        // phpcs:enable PSR1.Methods.CamelCapsMethodName.NotCamelCaps
-
-        return $wrapper::class;
     }
 }

@@ -86,14 +86,24 @@ final class GenerateDtoCommand extends Command
     /** The generator of the current run (or of the last one, until the next starts). */
     private DtoGenerator $generator;
 
+    /** The executor of every plan a run publishes; null: a default one. */
+    private readonly ?GeneratedFilePublisher $publisher;
+
     /**
      * @param (Closure(string): bool)|null $classExists whether a class or interface is autoloadable here
      * @param GeneratorVersion|null $generatorVersion the version the generated headers name; null: the one
      *                                                Composer installed. A test passes a fixed one.
+     * @param GeneratedFilePublisher|null $publisher the executor of the plans; null: a default one. A test passes
+     *                                               one whose filesystem step fails, to reach the rollback.
      */
-    public function __construct(?string $name = null, ?Closure $classExists = null, ?GeneratorVersion $generatorVersion = null)
-    {
+    public function __construct(
+        ?string $name = null,
+        ?Closure $classExists = null,
+        ?GeneratorVersion $generatorVersion = null,
+        ?GeneratedFilePublisher $publisher = null,
+    ) {
         parent::__construct($name);
+        $this->publisher = $publisher;
         $this->installedGeneratorVersion = $generatorVersion ?? GeneratorVersion::installed();
         $this->classExists = $classExists ?? static fn(string $class): bool => class_exists($class) || interface_exists($class);
         $this->useTarget(Target::minimum(self::ATTRIBUTE_MODE_RUNTIME));
@@ -597,6 +607,7 @@ final class GenerateDtoCommand extends Command
                 dtoGeneratorNamespace: $dtoGeneratorNamespace,
                 withPsr7: $withPsr7,
                 traitsPlacement: $mode === self::ATTRIBUTE_MODE_RUNTIME ? null : $traitsPlacement,
+                publisher: $this->publisher,
             );
         } catch (RuntimeException $exception) {
             $io->error($exception->getMessage());
@@ -671,29 +682,45 @@ final class GenerateDtoCommand extends Command
     private function runtimeServicesOption(InputInterface $input): array
     {
         $dtoGeneratorDirectoryOption = $input->getOption('runtime-services-directory');
-        $dtoGeneratorDirectory = null;
-        $dtoGeneratorNamespace = null;
+        if ($dtoGeneratorDirectoryOption === false) {
+            return ['directory' => null, 'namespace' => null];
+        }
+        $dtoGeneratorNamespaceOption = $input->getOption('runtime-services-namespace');
 
-        if ($dtoGeneratorDirectoryOption !== false) {
-            $dtoGeneratorDirectory = is_string($dtoGeneratorDirectoryOption)
-                ? $dtoGeneratorDirectoryOption
-                : 'Common';
-            $dtoGeneratorNamespaceOption = $input->getOption('runtime-services-namespace');
-            $dtoGeneratorNamespace = is_string($dtoGeneratorNamespaceOption)
-                ? $dtoGeneratorNamespaceOption
-                : null;
-            if ($dtoGeneratorNamespace !== null && trim($dtoGeneratorNamespace) !== '') {
-                DtoGenerator::assertNamespaceName(namespace: trim($dtoGeneratorNamespace, '\\'), source: '--runtime-services-namespace');
-            }
-
-            // Keep existing CLI behavior: when custom directory is provided without namespace,
-            // derive namespace from directory path itself.
-            if ($dtoGeneratorNamespace === null && $dtoGeneratorDirectory !== 'Common') {
-                $dtoGeneratorNamespace = DtoGenerator::directoryToNamespace($dtoGeneratorDirectory);
-            }
+        if (is_string($dtoGeneratorDirectoryOption) && trim($dtoGeneratorDirectoryOption) === '') {
+            throw new RuntimeException(
+                'Option --runtime-services-directory cannot be empty. Example: --runtime-services-directory=src/Generated/Runtime',
+            );
         }
 
-        return ['directory' => $dtoGeneratorDirectory, 'namespace' => $dtoGeneratorNamespace];
+        return self::runtimeServicesPlacement(
+            directory: is_string($dtoGeneratorDirectoryOption) ? $dtoGeneratorDirectoryOption : 'Common',
+            namespace: is_string($dtoGeneratorNamespaceOption) ? $dtoGeneratorNamespaceOption : null,
+            namespaceSource: '--runtime-services-namespace',
+        );
+    }
+
+    /**
+     * Where the runtime services are copied and under which namespace, read alike from the CLI options and
+     * from the PHP API's arguments: a namespace given is checked, a directory other than the default
+     * `Common` without one names its own (`src/Runtime` → `Src\Runtime`); `Common` without one lives under
+     * the DTO namespace, decided per document.
+     *
+     * @return array{directory: string, namespace: string|null}
+     */
+    private static function runtimeServicesPlacement(string $directory, ?string $namespace, string $namespaceSource): array
+    {
+        if ($namespace !== null && trim($namespace) !== '') {
+            DtoGenerator::assertNamespaceName(namespace: trim($namespace, '\\'), source: $namespaceSource);
+        }
+
+        // Keep existing CLI behavior: when custom directory is provided without namespace,
+        // derive namespace from directory path itself.
+        if ($namespace === null && $directory !== 'Common') {
+            $namespace = DtoGenerator::directoryToNamespace($directory);
+        }
+
+        return ['directory' => $directory, 'namespace' => $namespace];
     }
 
     /**
@@ -836,32 +863,144 @@ final class GenerateDtoCommand extends Command
         return is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
     }
 
-    public function generateFromFile(string $filePath, string $outputDirectory, string $namespace, string $mode = self::ATTRIBUTE_MODE_RUNTIME): int
-    {
+    /**
+     * Generates the DTOs of the document in `$filePath` into `$outputDirectory`.
+     *
+     * With `$runtimeServicesDirectory` (runtime mode) the run also copies the runtime services, exactly as
+     * `--runtime-services-directory` / `--runtime-services-namespace` / `--with-psr7` do on the command line:
+     * the DTOs, the shared traits and the service copies are ONE plan, checked once before anything on disk
+     * changes and written in one transaction — a failure leaves the tree as it was — and the files are those
+     * the command writes for the same options. `'Common'` is the default `<output>/Common`; another
+     * relative directory is read from the working directory. Without it the call writes the DTOs alone, as
+     * before; `copyCommonServices()` after it still copies the services as a second publication.
+     */
+    public function generateFromFile(
+        string $filePath,
+        string $outputDirectory,
+        string $namespace,
+        string $mode = self::ATTRIBUTE_MODE_RUNTIME,
+        ?string $runtimeServicesDirectory = null,
+        ?string $runtimeServicesNamespace = null,
+        bool $withPsr7 = false,
+    ): int {
         try {
             $this->setAttributeMode($mode);
-            $this->generator = new DtoGenerator(config: $this->generationConfig(), capabilities: $this->capabilities);
+            if ($runtimeServicesDirectory === null && $runtimeServicesNamespace === null && !$withPsr7) {
+                $this->generator = new DtoGenerator(config: $this->generationConfig(), capabilities: $this->capabilities, publisher: $this->publisher);
 
-            return $this->generator->generateFromFile(filePath: $filePath, outputDirectory: $outputDirectory, namespace: $namespace);
+                return $this->generator->generateFromFile(filePath: $filePath, outputDirectory: $outputDirectory, namespace: $namespace);
+            }
+
+            return $this->generateAsTheCommand(
+                filePath: $filePath,
+                openApi: null,
+                outputDirectory: $outputDirectory,
+                namespace: $namespace,
+                runtimeServicesDirectory: $runtimeServicesDirectory,
+                runtimeServicesNamespace: $runtimeServicesNamespace,
+                withPsr7: $withPsr7,
+            );
         } finally {
             $this->mirrorRunOutput();
         }
     }
 
     /**
+     * Generates the DTOs of a document handed over as an array; `$runtimeServicesDirectory`,
+     * `$runtimeServicesNamespace` and `$withPsr7` as in {@see generateFromFile()}.
+     *
      * @param array<mixed> $openApi
      */
-    public function generateFromArray(array $openApi, string $outputDirectory, string $namespace, string $mode = self::ATTRIBUTE_MODE_RUNTIME): int
-    {
+    public function generateFromArray(
+        array $openApi,
+        string $outputDirectory,
+        string $namespace,
+        string $mode = self::ATTRIBUTE_MODE_RUNTIME,
+        ?string $runtimeServicesDirectory = null,
+        ?string $runtimeServicesNamespace = null,
+        bool $withPsr7 = false,
+    ): int {
         try {
             DtoGenerator::assertNamespaceName(namespace: $namespace, source: 'namespace');
             $this->setAttributeMode($mode);
-            $this->generator = new DtoGenerator(config: $this->generationConfig(), capabilities: $this->capabilities);
+            if ($runtimeServicesDirectory === null && $runtimeServicesNamespace === null && !$withPsr7) {
+                $this->generator = new DtoGenerator(config: $this->generationConfig(), capabilities: $this->capabilities, publisher: $this->publisher);
 
-            return $this->generator->generateFromArray(openApi: $openApi, outputDirectory: $outputDirectory, namespace: $namespace);
+                return $this->generator->generateFromArray(openApi: $openApi, outputDirectory: $outputDirectory, namespace: $namespace);
+            }
+
+            return $this->generateAsTheCommand(
+                filePath: '',
+                openApi: $openApi,
+                outputDirectory: $outputDirectory,
+                namespace: $namespace,
+                runtimeServicesDirectory: $runtimeServicesDirectory,
+                runtimeServicesNamespace: $runtimeServicesNamespace,
+                withPsr7: $withPsr7,
+            );
         } finally {
             $this->mirrorRunOutput();
         }
+    }
+
+    /**
+     * One document generated as the command generates it, services included, in one plan and one
+     * transaction; the options the mode has no use for are named in the run's warnings, as the command
+     * prints them.
+     *
+     * @param array<mixed>|null $openApi the document itself; null: read `$filePath`
+     */
+    private function generateAsTheCommand(
+        string $filePath,
+        ?array $openApi,
+        string $outputDirectory,
+        string $namespace,
+        ?string $runtimeServicesDirectory,
+        ?string $runtimeServicesNamespace,
+        bool $withPsr7,
+    ): int {
+        // An empty directory is the working directory under the namespace `Generated`, never what was meant.
+        if ($runtimeServicesDirectory !== null && trim($runtimeServicesDirectory) === '') {
+            throw new RuntimeException("runtimeServicesDirectory cannot be empty. Example: runtimeServicesDirectory: 'src/Generated/Runtime'");
+        }
+        $placement = $runtimeServicesDirectory === null
+            ? ['directory' => null, 'namespace' => null]
+            : self::runtimeServicesPlacement(
+                directory: $runtimeServicesDirectory,
+                namespace: $runtimeServicesNamespace,
+                namespaceSource: 'runtimeServicesNamespace',
+            );
+        $runtime = $this->attributeMode === self::ATTRIBUTE_MODE_RUNTIME;
+        $count = DtoGenerator::generateDocumentWithServices(
+            config: $this->generationConfig(),
+            capabilities: $this->capabilities,
+            document: [
+                'file' => $filePath,
+                'directory' => $outputDirectory,
+                'namespace' => DtoGenerator::assertNamespaceName(namespace: trim(trim($namespace), '\\'), source: 'namespace'),
+            ],
+            openApi: $openApi,
+            dtoGeneratorDirectory: $placement['directory'],
+            dtoGeneratorNamespace: $placement['namespace'],
+            withPsr7: $withPsr7,
+            traitsPlacement: $runtime ? null : $this->traitsPlacement,
+            started: function (DtoGenerator $generator): void {
+                $this->generator = $generator;
+            },
+            publisher: $this->publisher,
+        );
+
+        $run = $this->generator->run();
+        if (!$runtime) {
+            $run->warnOnce(sprintf(
+                'runtimeServicesDirectory, runtimeServicesNamespace and withPsr7 are ignored with mode %s: those DTOs use no runtime services.',
+                $this->attributeMode,
+            ));
+        } elseif ($runtimeServicesDirectory === null) {
+            $run->warnOnce('runtimeServicesNamespace and withPsr7 are ignored without runtimeServicesDirectory: the runtime services are used from vendor/.');
+        }
+
+        return $count;
     }
 
     private function setAttributeMode(string $mode): void
@@ -963,6 +1102,9 @@ final class GenerateDtoCommand extends Command
         ?string $dtoGeneratorNamespace = null,
         bool $withPsr7 = false,
     ): void {
+        if ($dtoGeneratorDirectory !== null && trim($dtoGeneratorDirectory) === '') {
+            throw new RuntimeException("dtoGeneratorDirectory cannot be empty. Example: dtoGeneratorDirectory: 'src/Generated/Runtime'");
+        }
         $this->generator->copyCommonServices(
             outputDirectory: $outputDirectory,
             namespace: $namespace,
@@ -979,26 +1121,26 @@ final class GenerateDtoCommand extends Command
     private function mirrorRunOutput(): void
     {
         $run = $this->generator->run();
-        $this->dtoSchemas = $run->dtoSchemas;
-        $this->enumSchemas = $run->enumSchemas;
-        $this->rawSchemasByClass = $run->rawSchemasByClass;
-        $this->parentClasses = $run->parentClasses;
-        $this->unionInterfacesByClass = $run->unionInterfacesByClass;
-        $this->discriminatorSchemas = $run->discriminatorSchemas;
-        $this->schemaSourceFiles = $run->schemaSourceFiles;
-        $this->schemaNamespaces = $run->schemaNamespaces;
-        $this->schemaOutputDirectories = $run->schemaOutputDirectories;
-        $this->enumSourceFiles = $run->enumSourceFiles;
-        $this->enumNamespaces = $run->enumNamespaces;
-        $this->enumOutputDirectories = $run->enumOutputDirectories;
-        $this->externalDocSchemas = $run->externalDocSchemas;
-        $this->endpointByClass = $run->endpointByClass;
-        $this->parameterSummaryByClass = $run->parameterSummaryByClass;
-        $this->deprecatedByClass = $run->deprecatedByClass;
-        $this->relatedByClass = $run->relatedByClass;
-        $this->rootSpecFile = $run->rootSpecFile;
-        $this->baseOutputDirectory = $run->baseOutputDirectory;
-        $this->baseNamespace = $run->baseNamespace;
+        $this->dtoSchemas = $run->dtoSchemas();
+        $this->enumSchemas = $run->enumSchemas();
+        $this->rawSchemasByClass = $run->rawSchemasByClass();
+        $this->parentClasses = $run->parentClasses();
+        $this->unionInterfacesByClass = $run->unionInterfacesByClass();
+        $this->discriminatorSchemas = $run->discriminatorSchemas();
+        $this->schemaSourceFiles = $run->schemaSourceFiles();
+        $this->schemaNamespaces = $run->schemaNamespaces();
+        $this->schemaOutputDirectories = $run->schemaOutputDirectories();
+        $this->enumSourceFiles = $run->enumSourceFiles();
+        $this->enumNamespaces = $run->enumNamespaces();
+        $this->enumOutputDirectories = $run->enumOutputDirectories();
+        $this->externalDocSchemas = $this->generator->externalDocSchemas();
+        $this->endpointByClass = $run->endpointByClass();
+        $this->parameterSummaryByClass = $run->parameterSummaryByClass();
+        $this->deprecatedByClass = $run->deprecatedByClass();
+        $this->relatedByClass = $run->relatedByClass();
+        $this->rootSpecFile = $run->rootSpecFile();
+        $this->baseOutputDirectory = $run->baseOutputDirectory();
+        $this->baseNamespace = $run->baseNamespace();
         $this->twig = $this->generator->twig();
     }
 

@@ -86,8 +86,13 @@ final class SchemaNormalizer
 {
     private const string LOCAL_PREFIX = '#/components/schemas/';
 
-    /** A data value: never a schema, kept byte for byte. */
-    private const array DATA_VALUED_KEYWORDS = ['enum', 'const', 'default', 'example', 'examples'];
+    /**
+     * The keywords whose value is data, never a schema — kept byte for byte, and no `$ref`, `allOf` or `x-`
+     * key inside one names anything. The one list every reader of a document asks.
+     *
+     * @var list<string>
+     */
+    public const array DATA_VALUED_KEYWORDS = ['enum', 'const', 'default', 'example', 'examples'];
 
     /** Keywords and OpenAPI containers whose value maps NAMES to schemas or objects. */
     private const array NAME_KEYED_KEYWORDS = [
@@ -337,6 +342,22 @@ final class SchemaNormalizer
 
     /** Whether any document says `unevaluatedItems`: then `items: true` is not vacuous. */
     private bool $readsEvaluatedItems = false;
+
+    /**
+     * The file part of a reference in a referenced document, spelled by the file it names
+     * (`DocumentLoader::rootedFilePart()`): its canonical absolute path, `/` first on every system, a spelling no
+     * reading place changes.
+     */
+    public static function rootedFilePart(string $path): string
+    {
+        return '/' . ltrim(str_replace('\\', '/', $path), '/');
+    }
+
+    /** Whether a file part is spelled as {@see rootedFilePart()} spells one: the same file from every reader. */
+    public static function isRootedFilePart(string $filePart): bool
+    {
+        return str_starts_with($filePart, '/');
+    }
 
     /**
      * @param list<string> $rules the rules applied, of {@see ALL_RULES}
@@ -2118,6 +2139,11 @@ final class SchemaNormalizer
      */
     private function filePath(string $spelled, ?string $reader): string
     {
+        // A file named by its absolute path — the generator's spelling of a reference in a referenced
+        // document — is the same file from every reader.
+        if (self::isRootedFilePart($spelled)) {
+            return $spelled;
+        }
         if (!str_contains($spelled, '/') && !str_contains((string)$reader, '/')) {
             return $spelled;
         }
@@ -2144,6 +2170,9 @@ final class SchemaNormalizer
      */
     private function spelledRelativeTo(string $file, ?string $reader): string
     {
+        if (self::isRootedFilePart($file)) {
+            return $file;
+        }
         if (!str_contains($file, '/') && !str_contains((string)$reader, '/')) {
             return $file;
         }

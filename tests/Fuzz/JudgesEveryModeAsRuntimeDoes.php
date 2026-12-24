@@ -387,6 +387,13 @@ trait JudgesEveryModeAsRuntimeDoes
             }
         }
         $outcome = $this->payloadOutcome($mode, $class, $json, self::SYMFONY_REQUEST_PAYLOAD_CONTEXT);
+        // Every runtime refusal met on the way keeps the shape of its violations (`ViolationShape`).
+        if ($mode === GenerationMode::Runtime && $outcome->verdict === PayloadVerdict::Refused && $outcome->throwable !== null) {
+            $problems = ViolationShape::problems(refusal: $outcome->throwable, class: $class);
+            if ($problems !== []) {
+                return 'crashed: violation shape: ' . implode('; ', $problems);
+            }
+        }
         if (in_array($mode, [GenerationMode::Symfony, GenerationMode::Yii3], true) && $outcome->verdict === PayloadVerdict::Refused && $outcome->dto !== null) {
             $this->built[$class][$json] = $outcome->dto;
         }

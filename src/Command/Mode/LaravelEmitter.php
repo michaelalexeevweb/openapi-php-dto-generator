@@ -11,8 +11,8 @@ use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Command\Generation\RenderedClass;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
@@ -50,6 +50,14 @@ use RuntimeException;
  */
 final class LaravelEmitter implements ModeEmitter
 {
+    /**
+     * The classes each class's payload shape names (through union members), for telling a cyclic edge
+     * from a plain one. This emitter's alone, and new with every run.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $laravelPayloadEdgesCache = [];
+
     /** The wire-format trait's helpers a class may call; one called means the class `use`s the trait. */
     private const array LARAVEL_WIRE_FORMAT_TRAIT_HELPERS = ['openApiIntIfIntegral', 'openApiIntValue', 'openApiFloatValue', 'openApiBoolValue', 'openApiDate', 'openApiJsonObjects', 'openApiJsonValue'];
 
@@ -63,7 +71,7 @@ final class LaravelEmitter implements ModeEmitter
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly SchemaPlacement $placement,
         private readonly PhpEmission $emission,
         private readonly SchemaShapes $shapes,
@@ -98,7 +106,7 @@ final class LaravelEmitter implements ModeEmitter
         $rendered = $this->interpreter->recordingTraitUses(fn(): string => $this->renderLaravelDtoClass(
             namespace: $namespace,
             className: $className,
-            properties: $this->parts->flattenedProperties($className, $schemaMetadata['properties']),
+            properties: $this->unions->laravelWithClasslessObjectUnionsHeld($this->parts->flattenedProperties($className, $schemaMetadata['properties'])),
             unionTypes: $schemaMetadata['unionTypes'],
             discriminator: $schemaMetadata['discriminator'] ?? null,
             isAbstract: $schemaMetadata['abstract'] ?? false,
@@ -156,7 +164,7 @@ final class LaravelEmitter implements ModeEmitter
                 namespace: $namespace,
                 className: $className,
                 unionTypes: [],
-                discriminator: $this->run->discriminatorSchemas[$className],
+                discriminator: $this->view->discriminatorSchemas()[$className],
                 sharedProperties: $properties,
             );
         }
@@ -174,7 +182,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         // A parameters DTO is handed the request BODY as `$rawJson` by its FormRequest; a body field that
         // happens to share a parameter's name says nothing about that parameter.
-        $readsRawBody = !array_key_exists($className, $this->run->parameterPayloadClasses);
+        $readsRawBody = !array_key_exists($className, $this->view->parameterPayloadClasses());
         $parts = $this->laravelCollectProperties($namespace, $className, $properties, $readsRawBody);
         $useStatements = $parts['useStatements'];
         $params = $parts['params'];
@@ -228,7 +236,7 @@ final class LaravelEmitter implements ModeEmitter
                 'className' => $className,
                 'parameterReads' => $this->laravelRules->laravelParameterReads($properties),
                 'rulesKeyType' => $this->laravelRules->laravelRulesKeyType(array_column($parts['rules'], 'path')),
-                'rootIsObject' => $readsRawBody && array_key_exists($className, $this->run->requestPayloadClasses),
+                'rootIsObject' => $readsRawBody && array_key_exists($className, $this->view->requestPayloadClasses()),
                 'implementedInterfaces' => $interfaces['implementedInterfaces'],
                 'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
                 'parameterLocations' => $this->laravelParameterLocations($className),
@@ -242,10 +250,13 @@ final class LaravelEmitter implements ModeEmitter
                 // object: otherwise every class with an interpreter would carry three inert lines.
                 'hasObjectConstraints' => $interpreter['hasObjectConstraints'],
                 'usesInterpreter' => $interpreter['consts'] !== '',
+                'foldsReadableGuard' => $interpreter['foldsReadableGuard'],
                 'interpreterTraitUse' => SchemaInterpreterRenderer::GENERATED_TRAIT_USES_PLACEHOLDER,
                 ...$this->laravelSourceContext($className),
                 'params' => $params,
                 'toArrayParams' => $this->parts->inSchemaOrder($className, $params),
+                'heldContainersLiteral' => $interpreter['judgesWire'] ? $this->laravelHeldContainersLiteral($className, $properties) : null,
+                'readsHeldRawObjects' => $interpreter['judgesWire'] && $this->parts->openObjectKeyFlags($properties, $this->wire->openObjectKeys($className)) !== [],
                 'payloadAlias' => $this->laravelPayloadAlias($className),
                 'payloadShape' => $this->laravelPayloadShapeOf($className, $properties, $params, $parts['payloadEntries']),
                 'payloadImports' => $parts['payloadImports'],
@@ -261,6 +272,7 @@ final class LaravelEmitter implements ModeEmitter
                 'recursiveFreeForm' => $recursiveFreeForm,
                 'listOrMapPaths' => $listOrMapPaths,
                 'listOrMapKeys' => $listOrMapKeys,
+                'arrayLevels' => $parts['arrayLevels'],
                 'collectsFreeFormPaths' => $readsRawBody,
                 // The DTO's docblock points to the FormRequest generated for it, where there is one, rather
                 // than showing how to write one by hand.
@@ -298,6 +310,7 @@ final class LaravelEmitter implements ModeEmitter
      *     freeFormPaths: list<string>,
      *     listOrMapPaths: list<string>,
      *     listOrMapKeys: list<string>,
+     *     arrayLevels: array<array-key, int>,
      *     nestedChildren: list<array{class: string, suffix: string}>,
      *     payloadImports: array<string, string>,
      *     payloadEntries: array<string, array{optional: bool, type: string}>,
@@ -316,6 +329,7 @@ final class LaravelEmitter implements ModeEmitter
         $freeFormPaths = [];
         $listOrMapPaths = [];
         $listOrMapKeys = [];
+        $arrayLevels = [];
         $nestedChildren = [];
         $payloadImports = [];
         $payloadEntries = [];
@@ -374,6 +388,10 @@ final class LaravelEmitter implements ModeEmitter
                 $listOrMapKeys[] = $property['openApiName'];
             }
             $hydrators[] = $this->laravelHydratorFor($property, $param);
+            $arrayLevel = $this->laravelArrayLevel($property, $param);
+            if ($arrayLevel !== null) {
+                $arrayLevels[$property['openApiName']] = $arrayLevel;
+            }
             if (($property['readOnly'] ?? null) === true) {
                 $ignoredKeys[] = $property['openApiName'];
             }
@@ -394,6 +412,7 @@ final class LaravelEmitter implements ModeEmitter
             'freeFormPaths' => $freeFormPaths,
             'listOrMapPaths' => $listOrMapPaths,
             'listOrMapKeys' => $listOrMapKeys,
+            'arrayLevels' => $arrayLevels,
             'nestedChildren' => $nestedChildren,
             'payloadImports' => $payloadImports,
             'payloadEntries' => $payloadEntries,
@@ -405,7 +424,7 @@ final class LaravelEmitter implements ModeEmitter
      * judges its body.
      *
      * @param array<int, SchemaProperty> $properties
-     * @return array{consts: string, readsRawJsonShapes: bool, readsEmptyContainers: bool, hasObjectConstraints: bool, judgesWire: bool}
+     * @return array{consts: string, readsRawJsonShapes: bool, foldsReadableGuard: string, readsEmptyContainers: bool, hasObjectConstraints: bool, judgesWire: bool}
      */
     private function laravelInterpreterParts(string $className, array $properties, bool $readsRawBody): array
     {
@@ -417,6 +436,7 @@ final class LaravelEmitter implements ModeEmitter
             recursiveSchemas: $recursiveSchemas,
         );
         $interpreter = $this->laravelRules->renderLaravelInterpreterBlock(
+            className: $className,
             constraints: $interpreterConstraints,
             // A class whose fold carries no assertion needs no entry: the marker pointing at it resolves
             // to nothing, which is what "nothing left to check here" means.
@@ -427,12 +447,18 @@ final class LaravelEmitter implements ModeEmitter
         // payload. Beside the interpreter's constants, so the class uses the trait.
         $wireSchema = $this->wire->judgesTheBodyOf($className) ? $this->wire->of($className) : null;
         if ($wireSchema !== null) {
-            $interpreter['consts'] .= $this->laravelRules->renderLaravelWireSchemaMembers(wireSchema: $wireSchema, declaresShapesFlag: $interpreter['readsRawJsonShapes']);
+            $interpreter['consts'] .= $this->laravelRules->renderLaravelWireSchemaMembers(
+                wireSchema: $wireSchema,
+                declaresShapesFlag: $interpreter['readsRawJsonShapes'],
+                openObjectKeys: $this->parts->openObjectKeyFlags($properties, $this->wire->openObjectKeys($className)),
+                asSentDefinitions: $this->wire->asSentDefinitions($className, $wireSchema),
+            );
         }
 
         return [
             'consts' => $interpreter['consts'],
             'readsRawJsonShapes' => $interpreter['readsRawJsonShapes'],
+            'foldsReadableGuard' => $interpreter['foldsReadableGuard'],
             'readsEmptyContainers' => $readsEmptyContainers,
             'hasObjectConstraints' => $interpreterConstraints['object'] !== [],
             'judgesWire' => $wireSchema !== null,
@@ -510,10 +536,10 @@ final class LaravelEmitter implements ModeEmitter
     private function laravelSourceContext(string $className): array
     {
         return [
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$className] ?? null,
+            'parameterSummary' => $this->view->parameterSummaryByClass()[$className] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+            'sourceRelated' => $this->view->relatedByClass()[$className] ?? null,
         ];
     }
 
@@ -570,7 +596,7 @@ final class LaravelEmitter implements ModeEmitter
         $mapping = is_array($discriminator) && is_array($discriminator['mapping'] ?? null) ? $discriminator['mapping'] : [];
         $variants = [];
         foreach ($mapping as $value => $variant) {
-            if (is_string($variant) && array_key_exists($variant, $this->run->dtoSchemas)) {
+            if (is_string($variant) && array_key_exists($variant, $this->view->dtoSchemas())) {
                 $variants[(string)$value] = $variant;
             }
         }
@@ -597,7 +623,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         $unions = [];
         foreach ($this->laravelRules->laravelImplementedUnionInterfaces($className) as $unionInterface) {
-            if ($this->laravelPublishedVariants($this->run->discriminatorSchemas[$unionInterface] ?? null) !== []) {
+            if ($this->laravelPublishedVariants($this->view->discriminatorSchemas()[$unionInterface] ?? null) !== []) {
                 $unions[] = $unionInterface;
             }
         }
@@ -608,8 +634,8 @@ final class LaravelEmitter implements ModeEmitter
         $propertyNames = [];
         $variants = [];
         foreach ($unions as $union) {
-            $propertyNames[] = $this->run->discriminatorSchemas[$union]['propertyName'];
-            foreach ($this->laravelPublishedVariants($this->run->discriminatorSchemas[$union]) as $value => $variant) {
+            $propertyNames[] = $this->view->discriminatorSchemas()[$union]['propertyName'];
+            foreach ($this->laravelPublishedVariants($this->view->discriminatorSchemas()[$union]) as $value => $variant) {
                 if (($variants[$value] ?? $variant) !== $variant) {
                     throw new RuntimeException(sprintf(
                         '%s is a variant of the discriminated unions %s, which map the value "%s" to different classes; laravel mode cannot declare one VARIANTS map for it.',
@@ -689,11 +715,11 @@ final class LaravelEmitter implements ModeEmitter
             'interfaceGetters' => $interfaceGetters,
             'discriminatorVariants' => $variants,
             'className' => $className,
-            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'classDeprecated' => $this->view->deprecatedByClass()[$className] ?? false,
+            'sourceEndpoint' => $this->view->endpointByClass()[$className] ?? null,
+            'parameterSummary' => $this->view->parameterSummaryByClass()[$className] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+            'sourceRelated' => $this->view->relatedByClass()[$className] ?? null,
             'params' => [],
             'toArrayParams' => [],
             'rules' => [],
@@ -739,7 +765,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         $short = PhpEmission::shortClassName($className);
         $alias = $short . 'Payload';
-        for ($suffix = 2; array_key_exists($alias, $this->run->dtoSchemas) || array_key_exists($alias, $this->run->enumSchemas); $suffix++) {
+        for ($suffix = 2; array_key_exists($alias, $this->view->dtoSchemas()) || array_key_exists($alias, $this->view->enumSchemas()); $suffix++) {
             $alias = $short . 'Payload' . $suffix;
         }
 
@@ -800,7 +826,7 @@ final class LaravelEmitter implements ModeEmitter
             imports: $imports,
             // A query, path, header or cookie value is a string on the wire, and Laravel's rules hand it
             // over as one: `?page=5` reaches `fromValidated()` as `'5'`.
-            stringScalars: array_key_exists($ownerClass, $this->run->parameterPayloadClasses),
+            stringScalars: array_key_exists($ownerClass, $this->view->parameterPayloadClasses()),
         );
         $members = $this->laravelPayloadTopLevelMembers($type);
         $withoutNull = array_values(array_filter($members, static fn(string $member): bool => $member !== 'null'));
@@ -876,10 +902,10 @@ final class LaravelEmitter implements ModeEmitter
             in_array($member, ['array', 'iterable'], true) => 'array<mixed>',
             $member === 'object' => 'object',
             $short === 'DateTimeImmutable' => 'string',
-            array_key_exists($short, $this->run->enumSchemas) => $this->run->enumSchemas[$short]['type'] === 'int'
+            array_key_exists($short, $this->view->enumSchemas()) => $this->view->enumSchemas()[$short]['type'] === 'int'
                 ? ($stringScalars ? 'int|numeric-string' : 'int')
                 : 'string',
-            array_key_exists($short, $this->run->dtoSchemas) => $this->laravelPayloadOfClass(
+            array_key_exists($short, $this->view->dtoSchemas()) => $this->laravelPayloadOfClass(
                 className: $short,
                 ownerClass: $ownerClass,
                 imports: $imports,
@@ -942,11 +968,11 @@ final class LaravelEmitter implements ModeEmitter
     {
         if (
             $this->propertyRules->laravelIsAllOfDiscriminatorBase($className)
-            || (array_key_exists($className, $this->run->discriminatorSchemas) && $this->laravelRules->laravelDiscriminatorBaseIsInterface($className))
+            || (array_key_exists($className, $this->view->discriminatorSchemas()) && $this->laravelRules->laravelDiscriminatorBaseIsInterface($className))
         ) {
-            return array_values(array_map(PhpEmission::shortClassName(...), $this->run->discriminatorSchemas[$className]['mapping']));
+            return array_values(array_map(PhpEmission::shortClassName(...), $this->view->discriminatorSchemas()[$className]['mapping']));
         }
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->view->dtoSchemas()[$className] ?? null;
         if (is_array($schema) && $this->shapes->rendersAsUnion($schema)) {
             return array_map(PhpEmission::shortClassName(...), $this->unions->laravelUnionComponentMembers($className));
         }
@@ -986,10 +1012,10 @@ final class LaravelEmitter implements ModeEmitter
      */
     private function laravelPayloadEdges(string $className): array
     {
-        if (array_key_exists($className, $this->run->laravelPayloadEdgesCache)) {
-            return $this->run->laravelPayloadEdgesCache[$className];
+        if (array_key_exists($className, $this->laravelPayloadEdgesCache)) {
+            return $this->laravelPayloadEdgesCache[$className];
         }
-        $this->run->laravelPayloadEdgesCache[$className] = [];
+        $this->laravelPayloadEdgesCache[$className] = [];
 
         $edges = [];
         $members = $this->laravelPayloadUnionMembers($className);
@@ -1000,7 +1026,7 @@ final class LaravelEmitter implements ModeEmitter
                 preg_match_all('/[A-Za-z_\\\][A-Za-z0-9_\\\]*/', $property['type'], $names);
                 foreach ($names[0] as $name) {
                     $short = PhpEmission::shortClassName($name);
-                    if (array_key_exists($short, $this->run->dtoSchemas)) {
+                    if (array_key_exists($short, $this->view->dtoSchemas())) {
                         $edges[] = $short;
                     }
                 }
@@ -1014,7 +1040,7 @@ final class LaravelEmitter implements ModeEmitter
             }
         }
 
-        return $this->run->laravelPayloadEdgesCache[$className] = array_values(array_unique($expanded));
+        return $this->laravelPayloadEdgesCache[$className] = array_values(array_unique($expanded));
     }
 
     /**
@@ -1187,11 +1213,16 @@ final class LaravelEmitter implements ModeEmitter
 
         $raw = $this->laravelHydratorScalarAccess($property, $param, $key);
         $raw = $this->laravelHydratorUnionClassBesideScalars($property, $param, $key, $raw);
+        $raw = $this->laravelHydratorDiscriminatedBranch($property, $key, $raw);
         // `Olive|Teal`: two classes, and the array alone does not say which. Handed over raw, the
         // constructor threw a TypeError — a 500 on every valid object. The validator has already decided
         // the value matches a member (and, for `oneOf`, exactly one), so the first member whose own
         // schema accepts it is the one built.
-        $unionClasses = $this->unions->laravelUndiscriminatedUnionClasses($property);
+        // Where the tag names the member (above), no member is tried by its schema: that choice, laid over it,
+        // built `{"kind": "Hound", "bark": 1}` as the Kitten that does not close its object.
+        $unionClasses = $this->unions->laravelDiscriminatedBranchBesideValues($property) === null
+            ? $this->unions->laravelUndiscriminatedUnionClasses($property)
+            : [];
         // A union COMPONENT (`$ref: Shade`) is such a union too, though the type names one class.
         $builtAsUnionMember = $unionClasses !== [];
         if ($unionClasses !== []) {
@@ -1216,6 +1247,33 @@ final class LaravelEmitter implements ModeEmitter
         }
 
         return ['name' => $property['name'], 'expression' => $this->laravelHydratorAbsenceGuard($property, $param, $key, $value)];
+    }
+
+    /**
+     * How many containers stand around the classes a property is built of — 0 for a class, a union with one or a
+     * value held as an array — or null where nothing is built from an array: a scalar, a value held as sent.
+     *
+     * @param SchemaProperty $property
+     * @param array<string, mixed> $param
+     */
+    private function laravelArrayLevel(array $property, array $param): ?int
+    {
+        $members = array_map(PhpEmission::shortClassName(...), explode('|', ltrim((string)$param['declaredType'], '?')));
+        if (($property['readOnly'] ?? null) === true || array_intersect($members, ['mixed', 'object', 'stdClass']) !== []) {
+            return null;
+        }
+        $built = array_filter(
+            array: array_diff($members, ['null', 'string', 'int', 'float', 'bool', 'true', 'false', 'DateTimeImmutable']),
+            callback: fn(string $member): bool => !$this->unions->laravelIsEnumClass($member),
+        );
+        $itemClass = $this->unions->laravelDtoItemClass($property);
+
+        return match (true) {
+            $built === [] => null,
+            $this->laravelNestedDtoContainerExpression($property['type'], '$data', $property['openApiName']) !== null => 2,
+            $itemClass !== null && !$this->unions->laravelIsEnumClass($itemClass) => 1,
+            default => 0,
+        };
     }
 
     /**
@@ -1288,6 +1346,38 @@ final class LaravelEmitter implements ModeEmitter
     }
 
     /**
+     * A discriminated union written as one BRANCH of a union beside scalars (`oneOf: [$ref Pet, {type:
+     * integer}]` with Pet inline, typed `Cat|Dog|int`): an object is the member its tag names. Tried member
+     * by member instead, `{"kind": "dog", "bark": 1}` matched the Cat that does not close its object first and
+     * was built as one — `bark` lost.
+     *
+     * @param SchemaProperty $property
+     */
+    private function laravelHydratorDiscriminatedBranch(array $property, string $key, string $raw): string
+    {
+        $discriminator = $this->unions->laravelDiscriminatedBranchBesideValues($property);
+        if ($discriminator === null) {
+            return $raw;
+        }
+        $access = sprintf('$data[%s]', $key);
+
+        return sprintf(
+            '(%s ? %s : (%s))',
+            $this->laravelRules->laravelUnionClassesObjectCondition(phpType: $property['type'], valueAccess: $access),
+            $this->laravelDiscriminatorMatch(
+                rawAccess: $access,
+                propertyName: $discriminator['propertyName'],
+                mapping: $discriminator['mapping'],
+                // Beside a map (`anyOf: [$ref PetOrText, $ref Tags]`, typed `Kitten|Hound|string|array`) an object
+                // whose tag names no member is the map's, held as sent: thrown on, `{"a": 1}` was a 500 the
+                // validator had accepted.
+                keepsUnknownTag: $this->parts->unionHasArrayMember($property['type']),
+            ),
+            $raw,
+        );
+    }
+
+    /**
      * A union of classes the value alone chooses between: the first member whose own schema accepts it.
      *
      * @param SchemaProperty $property
@@ -1297,6 +1387,9 @@ final class LaravelEmitter implements ModeEmitter
     {
         $access = sprintf('$data[%s]', $key);
         $arms = [];
+        foreach ($this->laravelRules->laravelTaggedMemberConditions(property: $property, classNames: $unionClasses, valueAccess: $access) as $memberClass => $condition) {
+            $arms[] = sprintf('%s => %s', $condition, $this->laravelNestedDtoExpression(dtoClass: $memberClass, rawAccess: $access, wireName: $property['openApiName']));
+        }
         $lastClass = array_pop($unionClasses);
         foreach ($unionClasses as $memberClass) {
             $arms[] = sprintf(
@@ -1347,6 +1440,7 @@ final class LaravelEmitter implements ModeEmitter
 
         $itemsNullable = $this->propertyRules->laravelItemsNullable($property);
         $inlineDiscriminator = $this->laravelRules->laravelInlineDiscriminator($property);
+        $keptDiscriminator = $this->laravelDiscriminatorBesideKeptUnion($property);
         $nestedDtoContainer = $this->laravelNestedDtoContainerExpression($property['type'], $containerRaw, $property['openApiName']);
 
         return match (true) {
@@ -1391,6 +1485,11 @@ final class LaravelEmitter implements ModeEmitter
                 rawAccess: $containerRaw,
                 propertyName: $inlineDiscriminator['propertyName'],
                 mapping: $inlineDiscriminator['mapping'],
+            ),
+            $keptDiscriminator !== null => $this->laravelDiscriminatorMatch(
+                rawAccess: $containerRaw,
+                propertyName: $keptDiscriminator['propertyName'],
+                mapping: $keptDiscriminator['mapping'],
             ),
             $dtoClass !== null && !$builtAsUnionMember => $this->laravelNestedDtoExpression(
                 dtoClass: $dtoClass,
@@ -1492,7 +1591,7 @@ final class LaravelEmitter implements ModeEmitter
 
         $leafNullable = str_starts_with($inner, '?');
         $leaf = ltrim($inner, '?');
-        if (!array_key_exists($leaf, $this->run->dtoSchemas) || $this->unions->laravelIsEnumClass($leaf)) {
+        if (!array_key_exists($leaf, $this->view->dtoSchemas()) || $this->unions->laravelIsEnumClass($leaf)) {
             return null;
         }
 
@@ -1523,19 +1622,19 @@ final class LaravelEmitter implements ModeEmitter
         }
 
         $leaf = ltrim($inner, '?');
-        if (!array_key_exists($leaf, $this->run->dtoSchemas) || $this->unions->laravelIsEnumClass($leaf)) {
+        if (!array_key_exists($leaf, $this->view->dtoSchemas()) || $this->unions->laravelIsEnumClass($leaf)) {
             return null;
         }
 
-        $itemMapper = $this->laravelItemToWireMapper($leaf, str_starts_with($inner, '?'));
+        $itemMapper = $this->laravelItemToWireMapper($leaf);
 
         $isMap = static fn(string $container): bool => preg_match('/^\??array<\s*(?:string|int)\s*,/', $container) === 1;
         $row = $isMap($outer)
             ? sprintf('self::openApiJsonObjects(array_map(%s, $row))', $itemMapper)
             : sprintf('array_map(%s, array_values($row))', $itemMapper);
-        $rowClosure = str_starts_with($outer, '?')
-            ? sprintf('static fn(?array $row): array|object|null => $row === null ? null : %s', $row)
-            : sprintf('static fn(array $row): array|object => %s', $row);
+        // A row that is no array — a null where `?` allows it, or what a DTO built by hand holds — goes
+        // out as it is: typed `array $row`, the closure threw a TypeError at it.
+        $rowClosure = sprintf('static fn(mixed $row): mixed => is_array($row) ? %s : $row', $row);
 
         return $isMap($type)
             ? sprintf('self::openApiJsonObjects(array_map(%s, %s))', $rowClosure, $access)
@@ -1633,12 +1732,19 @@ final class LaravelEmitter implements ModeEmitter
         }
 
         if ($this->unions->laravelDtoClass($property) !== null || $this->laravelRules->laravelInlineDiscriminator($property) !== null) {
-            // `?: (object)[]` because `type: object` with nothing to write is `{}`, and `toArray()`
-            // hands back the empty array PHP cannot tell from an empty LIST. Spelled long-hand for
-            // the nullable case: `?->toArray() ?: (object)[]` would turn a legitimate null into `{}`.
+            // Held as `mixed` — an inline `discriminator` over branches that are no class, say only
+            // `{type: null}` — the property takes what a DTO built by hand puts there, and `->toArray()` on
+            // an int was an Error. A DTO goes out as its `jsonSerialize()`, as below; anything else as it
+            // is, null included.
+            if (!$this->laravelHoldsObjectType($property['type'])) {
+                return sprintf('%1$s instanceof JsonSerializable ? %1$s->jsonSerialize() : %1$s', $propertyAccess);
+            }
+            // `jsonSerialize()`, not `toArray()`: the object with nothing to write, or with properties named
+            // `0..n-1`, is the array PHP cannot tell from a LIST, and `jsonSerialize()` hands it back as
+            // the object. Spelled long-hand for the nullable case: `?->` reads the same, and is kept off.
             return $nullable
-                ? sprintf('%s === null ? null : (%s->toArray() ?: (object)[])', $propertyAccess, $propertyAccess)
-                : sprintf('%s->toArray() ?: (object)[]', $propertyAccess);
+                ? sprintf('%s === null ? null : %s->jsonSerialize()', $propertyAccess, $propertyAccess)
+                : sprintf('%s->jsonSerialize()', $propertyAccess);
         }
 
         $itemsWire = $this->laravelItemListToWire($property, $propertyAccess, $nullable);
@@ -1667,6 +1773,49 @@ final class LaravelEmitter implements ModeEmitter
     }
 
     /**
+     * The properties `toArray()` writes by the wire schema, `wire name => PHP name`, or null for none: those that
+     * may hold a container the class built no object for (`DtoParts::holdsUntypedContainers()`), whose empty
+     * containers, at any depth, the schema decides: `{}` for an object, `[]` for a list. A class held below
+     * wrote itself, and is not walked. The writers per property guess below what the type names: a class held
+     * as the array it decoded to (three containers deep nothing builds it), the value of a union of a class
+     * and an object of no class, a `prefixItems` position, a `patternProperties` value. The schema names
+     * each of them.
+     *
+     * @param array<int, SchemaProperty> $properties
+     */
+    private function laravelHeldContainersLiteral(string $className, array $properties): ?string
+    {
+        $entries = [];
+        foreach ($properties as $property) {
+            if (
+                ($property['writeOnly'] ?? null) !== true
+                && $this->parts->holdsUntypedContainers($property['type'])
+                && $this->wire->describesBelow($className, $property['openApiName'])
+            ) {
+                $entries[] = $this->emission->phpStringLiteral($property['openApiName']) . ' => ' . $this->emission->phpStringLiteral($property['name']);
+            }
+        }
+
+        return $entries === [] ? null : '[' . implode(', ', array_values(array_unique($entries))) . ']';
+    }
+
+    /**
+     * Whether the PHP type admits classes and interfaces only, null aside (`Fox`, `?Shape`,
+     * `Circle|Square|null`): nothing else gets past the constructor, so `->toArray()` cannot miss.
+     */
+    private function laravelHoldsObjectType(string $type): bool
+    {
+        $members = array_diff(explode('|', ltrim($type, '?')), ['null']);
+        foreach ($members as $member) {
+            if (preg_match('/^[A-Za-z_\\\][\w\\\]*$/', $member) !== 1 || in_array(strtolower($member), ['int', 'float', 'string', 'bool', 'true', 'false', 'mixed', 'array', 'object', 'iterable'], true)) {
+                return false;
+            }
+        }
+
+        return $members !== [];
+    }
+
+    /**
      * A map on the wire: a JSON object, empty or not, at every level.
      *
      * @param SchemaProperty $property
@@ -1683,7 +1832,7 @@ final class LaravelEmitter implements ModeEmitter
         $valueClass = $this->unions->laravelDtoItemClass($property);
         $objectValues = $valueClass === null ? $this->laravelObjectItemWriter($property) : null;
         $mapped = match (true) {
-            $valueClass !== null => sprintf('array_map(%s, %s)', $this->laravelItemToWireMapper($valueClass, $this->propertyRules->laravelItemsNullable($property)), $propertyAccess),
+            $valueClass !== null => sprintf('array_map(%s, %s)', $this->laravelItemToWireMapper($valueClass), $propertyAccess),
             $objectValues !== null => sprintf('array_map(%s, %s)', $objectValues, $propertyAccess),
             default => $propertyAccess,
         };
@@ -1703,8 +1852,10 @@ final class LaravelEmitter implements ModeEmitter
     {
         if ($this->laravelDescribesListOfMaps($property['type'])) {
             $itemSchema = $this->propertyRules->laravelConstraintsFor($property)['items'] ?? null;
+            // An item that is no array — a value a caller put in by hand — is written as it is, for the
+            // validation to name: typed `?array`, the mapper threw a TypeError at it.
             $mapper = sprintf(
-                'static fn(?array $item): ?object => $item === null ? null : %s',
+                'static fn(mixed $item): mixed => is_array($item) ? %s : $item',
                 is_array($itemSchema) ? $this->laravelObjectFromSchema($itemSchema, '$item', 0) : 'self::openApiJsonObjects($item)',
             );
 
@@ -1715,7 +1866,7 @@ final class LaravelEmitter implements ModeEmitter
 
         $itemClass = $this->unions->laravelDtoItemClass($property);
         if ($itemClass !== null) {
-            $mapper = $this->laravelItemToWireMapper($itemClass, $this->propertyRules->laravelItemsNullable($property));
+            $mapper = $this->laravelItemToWireMapper($itemClass);
 
             return $nullable
                 ? sprintf('%s === null ? null : array_map(%s, array_values(%s))', $propertyAccess, $mapper, $propertyAccess)
@@ -1806,7 +1957,7 @@ final class LaravelEmitter implements ModeEmitter
         $wire = $unionDtoMember === null
             ? $this->laravelUnionEnumToWire($property, $propertyAccess)
             : sprintf(
-                '%1$s instanceof %2$s ? (%1$s->toArray() ?: (object)[]) : (%3$s)',
+                '%1$s instanceof %2$s ? %1$s->jsonSerialize() : (%3$s)',
                 $propertyAccess,
                 PhpEmission::shortClassName($unionDtoMember),
                 $this->laravelUnionEnumToWire($property, $propertyAccess),
@@ -1838,7 +1989,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         foreach (explode('|', str_replace('?', '', $property['type'])) as $member) {
             $enumName = PhpEmission::shortClassName(trim($member));
-            if (str_contains($property['type'], '|') && array_key_exists($enumName, $this->run->enumSchemas)) {
+            if (str_contains($property['type'], '|') && array_key_exists($enumName, $this->view->enumSchemas())) {
                 return sprintf('%1$s instanceof %2$s ? %1$s->value : %1$s', $propertyAccess, $enumName);
             }
         }
@@ -1857,6 +2008,25 @@ final class LaravelEmitter implements ModeEmitter
      */
     private function laravelObjectFromSchema(array $schema, string $access, int $depth): string
     {
+        // A class held as the array it decoded to (three containers deep nothing builds it): its own empty
+        // objects are found by its wire schema — `openApiJsonObjects()` alone wrote `{"tags":{}}` back `[]`.
+        $class = $this->propertyRules->laravelReferencedClass($schema);
+        if ($class !== null && $this->wire->judgesTheBodyOf($class)) {
+            return sprintf(
+                // An empty one comes back a `\stdClass` already, which `openApiJsonObjects()` does not take.
+                "(static fn(mixed \$held): mixed => is_array(\$held) ? self::openApiJsonObjects(\$held) : \$held)(self::openApiEmptyObjectsBySchema(%s, ['x-php-schema-of' => %s::class], 0))",
+                $access,
+                $this->propertyRules->laravelDtoClassRef($class),
+            );
+        }
+        // A recursion into a list component (`Tree: {type: array, items: {$ref: Tree}}`) is no object: its
+        // empty lists stay `[]` — `openApiJsonObjects()` wrote `{"tree":[[],[[]]]}` back `[[],[{}]]`.
+        $recursion = $schema['x-openapi-recurse'] ?? null;
+        $definition = is_string($recursion) ? $this->view->dtoSchemas()[$recursion] ?? null : null;
+        if (is_array($definition) && in_array('array', (array)($definition['type'] ?? []), true)) {
+            return sprintf('self::openApiJsonValue(%s)', $access);
+        }
+
         $values = $schema['additionalProperties'] ?? null;
         $properties = $schema['properties'] ?? null;
         $valueWriter = is_array($values) && $values !== [] && (!is_array($properties) || $properties === [])
@@ -1997,29 +2167,25 @@ final class LaravelEmitter implements ModeEmitter
      * a DTO into its array. Used by both containers — a list maps it over the items, a map maps it
      * over the values and then casts the result.
      *
-     * `$itemNullable`: the items admit null (`array<?Fox>`, an item `oneOf: [$ref, null]` or a
-     * `nullable: true` item). The constructor already lets a null item through, so the mapper must
-     * hand it back as null — typed `Fox $item`, it was a TypeError in `toArray()`.
+     * The closure takes ANY item and writes one that is not the class as it is — a null (`array<?Fox>`,
+     * an item `oneOf: [$ref, null]`), and whatever else a DTO built by hand holds where PHP's `array`
+     * lets it: an int, a string, a nested array. Typed `Fox $item` or `?JsonSerializable $item`, each
+     * was a TypeError in `toArray()`; written as it is, the application's own validation of the
+     * response sees the real value, as in runtime mode.
      */
-    private function laravelItemToWireMapper(string $itemClass, bool $itemNullable): string
+    private function laravelItemToWireMapper(string $itemClass): string
     {
-        $short = PhpEmission::shortClassName($itemClass);
-
         if ($this->unions->laravelIsEnumClass($itemClass)) {
-            return $itemNullable
-                ? sprintf('static fn(?%s $item): int|string|null => $item?->value', $short)
-                : sprintf('static fn(%s $item): int|string => $item->value', $short);
+            return sprintf('static fn(mixed $item): mixed => $item instanceof %s ? $item->value : $item', PhpEmission::shortClassName($itemClass));
         }
 
         // A DTO item goes out as its `jsonSerialize()` — `toArray()`, with an object that has nothing to
-        // write as `{}` — typed by the interface every Laravel DTO implements rather than by the item
+        // write as `{}` — asked of the interface every Laravel DTO implements rather than of the item
         // class. Laravel mode flattens `allOf`, so a variant `allOf: [$ref Base, {…}]` does NOT extend
-        // `Base`, yet the schema admits it wherever `Base` is: typed `Base $item`, a map of variants was
-        // a TypeError in `toArray()`. `openApiJsonObjects()` leaves a non-array alone, so a cast item survives
-        // the map cast that follows it.
-        return $itemNullable
-            ? 'static fn(?JsonSerializable $item): mixed => $item?->jsonSerialize()'
-            : 'static fn(JsonSerializable $item): mixed => $item->jsonSerialize()';
+        // `Base`, yet the schema admits it wherever `Base` is: asked `instanceof Base`, a map of variants
+        // would go out as the objects. `openApiJsonObjects()` leaves a non-array alone, so a cast item
+        // survives the map cast that follows it.
+        return 'static fn(mixed $item): mixed => $item instanceof JsonSerializable ? $item->jsonSerialize() : $item';
     }
 
     /**
@@ -2048,11 +2214,11 @@ final class LaravelEmitter implements ModeEmitter
      */
     private function laravelParameterLocations(string $className): array
     {
-        if (!array_key_exists($className, $this->run->parameterPayloadClasses)) {
+        if (!array_key_exists($className, $this->view->parameterPayloadClasses())) {
             return [];
         }
         $locations = [];
-        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        $properties = $this->view->dtoSchemas()[$className]['properties'] ?? [];
         foreach (is_array($properties) ? $properties : [] as $name => $schema) {
             // A name that reads as an integer (`7`) is an int key of the map.
             $name = (string)$name;
@@ -2118,7 +2284,7 @@ final class LaravelEmitter implements ModeEmitter
             'cookieParameters' => $located['cookie'],
             'readsParameters' => $this->laravelRules->laravelParameterReads($this->types->getSchemaProperties($dtoClassName)) !== [],
             'rulesKeyType' => $this->laravelRules->laravelRulesKeyType(array_column($this->types->getSchemaProperties($dtoClassName), 'openApiName')),
-            'sourceEndpoint' => $this->run->endpointByClass[$dtoClassName] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$dtoClassName] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($dtoClassName),
         ]);
     }
@@ -2131,12 +2297,12 @@ final class LaravelEmitter implements ModeEmitter
     private function laravelHasVariantFormRequest(string $className): bool
     {
         return $this->laravelRules->laravelDiscriminatorBaseIsInterface($className)
-            && ($this->run->discriminatorSchemas[$className]['mapping'] ?? []) !== [];
+            && ($this->view->discriminatorSchemas()[$className]['mapping'] ?? []) !== [];
     }
 
     private function renderLaravelVariantFormRequestClass(string $namespace, string $dtoClassName): string
     {
-        $discriminator = $this->run->discriminatorSchemas[$dtoClassName];
+        $discriminator = $this->view->discriminatorSchemas()[$dtoClassName];
         $imports = [];
         $this->emission->importLibraryClass(fqcn: 'Illuminate\Foundation\Http\FormRequest', namespace: $namespace, useStatements: $imports);
         $this->emission->importLibraryClass(fqcn: 'Illuminate\Validation\Validator', namespace: $namespace, useStatements: $imports);
@@ -2161,7 +2327,7 @@ final class LaravelEmitter implements ModeEmitter
             'dtoClassName' => $dtoClassName,
             'discriminatorProperty' => $discriminator['propertyName'],
             'arms' => $arms,
-            'sourceEndpoint' => $this->run->endpointByClass[$dtoClassName] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$dtoClassName] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($dtoClassName),
         ]);
     }
@@ -2194,7 +2360,7 @@ final class LaravelEmitter implements ModeEmitter
             'dtoClassName' => $dtoClassName,
             'members' => $memberNames,
             'exactlyOne' => $exactlyOne,
-            'sourceEndpoint' => $this->run->endpointByClass[$dtoClassName] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$dtoClassName] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($dtoClassName),
         ]);
     }
@@ -2208,7 +2374,7 @@ final class LaravelEmitter implements ModeEmitter
     {
         return $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL
             && $this->config->laravelFormRequest
-            && array_key_exists($className, $this->run->requestPayloadClasses)
+            && array_key_exists($className, $this->view->requestPayloadClasses())
             && (
                 ($this->laravelClassesWithInterpreter[$className] ?? null) !== null
                 || $this->laravelHasVariantFormRequest($className)
@@ -2325,13 +2491,13 @@ final class LaravelEmitter implements ModeEmitter
         // A plain `type: object` base with a discriminator is a class of its own and hydrates itself;
         // only a union base has no `fromValidated()` to call.
         if (
-            !array_key_exists($dtoClass, $this->run->discriminatorSchemas)
+            !array_key_exists($dtoClass, $this->view->discriminatorSchemas())
             || !$this->laravelRules->laravelDiscriminatorBaseIsInterface($dtoClass)
         ) {
             return sprintf('%s::fromValidated(%s)', PhpEmission::shortClassName($dtoClass), $rawAccess);
         }
 
-        $discriminator = $this->run->discriminatorSchemas[$dtoClass];
+        $discriminator = $this->view->discriminatorSchemas()[$dtoClass];
         $mapping = $discriminator['mapping'];
         if ($mapping === []) {
             return sprintf('%s::fromValidated(%s)', PhpEmission::shortClassName($dtoClass), $rawAccess);
@@ -2341,18 +2507,77 @@ final class LaravelEmitter implements ModeEmitter
     }
 
     /**
+     * The discriminator of a union of classes the constraints kept as `oneOf` / `anyOf`, because its map
+     * leaves a member out (`anyOf: [$ref Cat, $ref Dog]` mapping only `c: Cat`) — or null.
+     *
+     * The wire judge refuses a tag the map does not name, so a validated value is the member its tag
+     * names. A union component one of whose members another union maps too is spelled inline like this
+     * (`inlineSharedMemberUnionRef()`), and the value reached the constructor typed `Cat|Dog` as the
+     * array it arrived as: a TypeError on every valid payload.
+     *
+     * @param SchemaProperty $property
+     * @return array{propertyName: string, mapping: array<array-key, string>}|null
+     */
+    private function laravelDiscriminatorBesideKeptUnion(array $property): ?array
+    {
+        $constraints = $property['constraints'] ?? [];
+        $propertyName = $constraints['x-discriminator-property'] ?? null;
+        $mapping = $constraints['x-discriminator-map'] ?? null;
+        if (
+            !is_string($propertyName)
+            || !is_array($mapping)
+            || $mapping === []
+            || (!array_key_exists('oneOf', $constraints) && !array_key_exists('anyOf', $constraints))
+        ) {
+            return null;
+        }
+        // Classes only: beside a scalar or a free-form member the tag cannot be read off every value.
+        $classes = $this->unions->unionClassMembers($property['type']);
+        if ($classes === [] || count($classes) !== count($this->unions->unionMembersBesideNull($property['type']))) {
+            return null;
+        }
+        $classMap = [];
+        foreach ($mapping as $tagValue => $class) {
+            if (!is_string($class) || !in_array($class, $classes, true)) {
+                return null;
+            }
+            $classMap[$tagValue] = $class;
+        }
+
+        return ['propertyName' => $propertyName, 'mapping' => $classMap];
+    }
+
+    /**
      * The variant a payload's discriminator names, built from that payload.
      *
      * @param array<array-key, string> $mapping discriminator value => class; a numeric value is an int key
+     * @param bool $keepsUnknownTag whether a tag the mapping does not name leaves the payload as sent, not thrown on
      */
-    private function laravelDiscriminatorMatch(string $rawAccess, string $propertyName, array $mapping): string
+    private function laravelDiscriminatorMatch(string $rawAccess, string $propertyName, array $mapping, bool $keepsUnknownTag = false): string
     {
         $arms = [];
         foreach ($mapping as $discriminatorValue => $targetClass) {
-            $arms[] = sprintf(
-                '%s => %s::fromValidated(%s)',
-                $this->emission->phpStringLiteral((string)$discriminatorValue),
-                PhpEmission::shortClassName($targetClass),
+            $built = sprintf('%s::fromValidated(%s)', PhpEmission::shortClassName($targetClass), $rawAccess);
+            // Beside a map the validator may have accepted the object as the map's while the member its tag names
+            // refuses it (`{"kind": "Kitten", "meow": "x"}`): built only where the member's schema accepts it, else
+            // held as sent. Built anyway, the constructor threw a TypeError on a valid body.
+            if ($keepsUnknownTag) {
+                $built = sprintf(
+                    '(%s ? %s : %s)',
+                    $this->laravelRules->laravelUnionMemberMatchCondition($targetClass, $rawAccess),
+                    $built,
+                    $rawAccess,
+                );
+            }
+            $arms[] = sprintf('%s => %s', $this->emission->phpStringLiteral((string)$discriminatorValue), $built);
+        }
+
+        if ($keepsUnknownTag) {
+            return sprintf(
+                'match (%s[%s] ?? null) { %s, default => %s }',
+                $rawAccess,
+                $this->emission->phpStringLiteral($propertyName),
+                implode(', ', $arms),
                 $rawAccess,
             );
         }
@@ -2465,7 +2690,7 @@ final class LaravelEmitter implements ModeEmitter
                 . "\n * coercions `fromValidated()` applies, the JSON-object writers `toArray()` uses, and"
                 . "\n * `jsonSerialize()`; and the blank-string rule every rule list is wrapped in, with the raw-body"
                 . "\n * checks `withValidator()` runs.",
-            body: rtrim($this->emission->renderTwig('trait.laravel.shared-helpers.php.twig', [])) . "\n\n" . rtrim($this->emission->renderTwig('trait.laravel.wire-format.php.twig', [])),
+            body: rtrim($this->emission->renderTwig('trait.laravel.shared-helpers.php.twig', ['buildsFromArrays' => true])) . "\n\n" . rtrim($this->emission->renderTwig('trait.laravel.wire-format.php.twig', [])),
         );
     }
 }

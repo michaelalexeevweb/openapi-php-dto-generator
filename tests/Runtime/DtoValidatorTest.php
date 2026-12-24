@@ -9,6 +9,8 @@ use DateTimeInterface;
 use LogicException;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
+use OpenapiPhpDtoGenerator\Service\DtoValidationRecord;
+use OpenapiPhpDtoGenerator\Service\DtoValidationWalk;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -583,8 +585,9 @@ final class DtoValidatorTest extends TestCase
 
     public function testFormatIriRejectsSchemelessOrWhitespace(): void
     {
-        // 'a:' is a scheme with no body — not a usable IRI.
-        foreach (['no-scheme/path', 'http://has space.com', 'a:'] as $bad) {
+        // 'a:' is a scheme and an empty path: an IRI by RFC 3987's grammar, as `x:` is a URI.
+        $this->assertSame([], $this->validator->validate(subject: 'iri', value: 'a:', constraints: ['format' => 'iri']));
+        foreach (['no-scheme/path', 'http://has space.com', 'http://a/%zz', 'http://a/b#c#d'] as $bad) {
             $errors = $this->validator->validate(subject: 'iri', value: $bad, constraints: ['format' => 'iri']);
             $this->assertNotEmpty($errors, "expected rejection for '{$bad}'");
         }
@@ -2691,10 +2694,11 @@ final class DtoValidatorTest extends TestCase
 
     public function testMatchesOpenApiTypeEmptyListPlacesNoConstraint(): void
     {
-        // An empty `type` list matches any value (no constraint).
-        $matches = new ReflectionMethod($this->validator, 'matchesOpenApiType');
-        $this->assertTrue($matches->invoke($this->validator, 5, []));
-        $this->assertTrue($matches->invoke($this->validator, 'x', []));
+        // An empty `type` list matches any value (no constraint). Asked of the walk one call makes.
+        $walk = (new ReflectionMethod($this->validator, 'walk'))->invoke($this->validator, new DtoValidationRecord());
+        $this->assertInstanceOf(DtoValidationWalk::class, $walk);
+        $this->assertTrue($walk->matchesOpenApiType(5, []));
+        $this->assertTrue($walk->matchesOpenApiType('x', []));
     }
 
     public function testObjectPropertiesAreValidatedRecursively(): void
@@ -2838,10 +2842,22 @@ final class DtoValidatorTest extends TestCase
         $this->assertSame([], $this->validator->validate('ip', '::ffff:1.2.3.4', ['format' => 'ipv6']));
     }
 
+    /**
+     * A trailing dot names the DNS root — a fully qualified name, not a hostname (JSON-Schema-Test-Suite,
+     * `optional/format/hostname.json`). `hostname` is RFC 1123, as browsers and PHP read it (owner decision
+     * 5.4.0): an A-label is a label of letters, digits and hyphens, its Punycode unchecked, and a hyphen pair
+     * stands anywhere; the IDNA2008 rules are `idn-hostname`'s.
+     */
     public function testFormatHostnameTrailingDotAndPunycode(): void
     {
-        $this->assertSame([], $this->validator->validate('h', 'example.com.', ['format' => 'hostname']));
+        $this->assertNotEmpty($this->validator->validate('h', 'example.com.', ['format' => 'hostname']));
         $this->assertSame([], $this->validator->validate('h', 'xn--e1afmkfd.xn--p1ai', ['format' => 'hostname']));
+        $this->assertSame([], $this->validator->validate('h', 'xn--X', ['format' => 'hostname']));
+        $this->assertSame([], $this->validator->validate('h', 'r3---sn-abc.googlevideo.com', ['format' => 'hostname']));
+        $this->assertSame([], $this->validator->validate('h', 'ab--cd.example', ['format' => 'hostname']));
+        $this->assertNotEmpty($this->validator->validate('h', 'xn--X', ['format' => 'idn-hostname']));
+        $this->assertNotEmpty($this->validator->validate('h', 'a-.example', ['format' => 'hostname']));
+        $this->assertNotEmpty($this->validator->validate('h', str_repeat('a', 64) . '.example', ['format' => 'hostname']));
     }
 
     public function testFormatUuidRejectsUrnPrefix(): void
@@ -3795,24 +3811,23 @@ final class DtoValidatorTest extends TestCase
     }
 
     /**
-     * Where the `uri-reference` check stops, stated as a test so the README line cannot drift from it.
-     *
-     * A reference may be RELATIVE, so most of what reads like garbage is legal and any conforming
-     * validator accepts it. What this check does not do is parse the grammar: a broken percent-escape
-     * or a malformed host passes here while the stricter `uri` refuses both. That asymmetry is the
-     * documented behaviour, not an oversight, and it is pinned from both sides.
+     * Where the `uri-reference` check stops, stated as a test so the README line cannot drift from it: RFC
+     * 3986's grammar, relative forms included. Up to 5.4 only whitespace and control characters were refused,
+     * and `###`, `%zz`, `http://[` and `1:b` passed.
      */
-    public function testFormatUriReferenceIsNoStricterThanWhitespaceAndControlCharacters(): void
+    public function testFormatUriReferenceFollowsTheRfc3986Grammar(): void
     {
-        foreach (['not_a_uri', '###', '%zz', 'http://['] as $accepted) {
+        foreach (['not_a_uri', '', '#frag', '../a?b=c', '//host:8080/p', 'urn:isbn:0451450523'] as $accepted) {
             $this->assertSame(
                 expected: [],
                 actual: $this->validator->validate('u', $accepted, ['type' => 'string', 'format' => 'uri-reference']),
                 message: sprintf("'%s' is accepted as a uri-reference", $accepted),
             );
+        }
+        foreach (['###', '%zz', 'http://[', '1:b', '/a b', '/a"b', '//a@b@c/', "/caf\u{e9}"] as $refused) {
             $this->assertNotEmpty(
-                actual: $this->validator->validate('u', $accepted, ['type' => 'string', 'format' => 'uri']),
-                message: sprintf("'%s' is refused as a uri", $accepted),
+                actual: $this->validator->validate('u', $refused, ['type' => 'string', 'format' => 'uri-reference']),
+                message: sprintf("'%s' is refused as a uri-reference", $refused),
             );
         }
     }

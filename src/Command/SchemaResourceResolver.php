@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command;
 
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use RuntimeException;
 
 /**
@@ -41,12 +42,6 @@ final class SchemaResourceResolver
      * resource.
      */
     public const string ARRAY_DOCUMENT_BASE = 'https://openapi-php-dto-generator.invalid/document';
-
-    /**
-     * Keywords whose value is data, not a schema: a `$ref` or an `$id` inside an `enum` member is a
-     * value to compare against.
-     */
-    private const array DATA_KEYWORDS = ['const', 'enum', 'default', 'examples', 'example'];
 
     /**
      * The keywords that identify a schema rather than constrain it.
@@ -395,7 +390,7 @@ final class SchemaResourceResolver
         }
 
         foreach ($node as $key => $child) {
-            if ($isObject && in_array($key, self::DATA_KEYWORDS, true)) {
+            if ($isObject && in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true)) {
                 continue;
             }
             $this->index(
@@ -444,7 +439,7 @@ final class SchemaResourceResolver
                 // a scalar alias look like more than one to the rest of the generator.
                 continue;
             }
-            if ($isObject && in_array($key, self::DATA_KEYWORDS, true)) {
+            if ($isObject && in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true)) {
                 $rewritten[$key] = $child;
 
                 continue;

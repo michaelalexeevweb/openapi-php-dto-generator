@@ -7,6 +7,7 @@ namespace OpenapiPhpDtoGenerator\Command\Emit;
 use ArgumentCountError;
 use OpenapiPhpDtoGenerator\Contract\ValidationError;
 use OpenapiPhpDtoGenerator\Contract\ValidationMessageTemplatesInterface;
+use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
 use ValueError;
 
@@ -45,16 +46,24 @@ final readonly class MessageCatalog
 
         $entries = '';
         foreach ($errors as $error) {
-            $pattern = '/^' . str_replace('%s', '(.+?)', preg_quote($error->template(), '/')) . '$/s';
-            $entries .= sprintf("        %s => [%s, %s],\n", var_export($error->value, true), var_export($pattern, true), var_export($this->ownTemplate($error), true));
+            // The subject as the interpreter spells it first, so a name that spells a template is read
+            // whole; any other spelling by the lazy pattern.
+            $entries .= sprintf(
+                "        %s => [%s, %s, %s],\n",
+                var_export($error->value, true),
+                var_export(DtoServiceSupport::templatePattern(template: $error->template(), subject: DtoServiceSupport::SUBJECT_PATH_PATTERN), true),
+                var_export('/^' . str_replace('%s', '(.+?)', preg_quote($error->template(), '/')) . '$/s', true),
+                var_export($this->ownTemplate($error), true),
+            );
         }
 
         return <<<PHP
     /**
-     * Every failure the interpreter reports, by code: the pattern that reads its sentence back, and the
-     * sentence it leaves the trait with — `sprintf()` formats, the subject first.
+     * Every failure the interpreter reports, by code: the patterns that read its sentence back — the
+     * subject spelled as the interpreter spells one, then any subject — and the sentence it leaves the
+     * trait with — `sprintf()` formats, the subject first.
      *
-     * @var array<string, array{0: string, 1: string}>
+     * @var array<string, array{0: string, 1: string, 2: string}>
      */
     private const array OPENAPI_MESSAGE_TEMPLATES = [
 {$entries}    ];
@@ -68,12 +77,14 @@ final readonly class MessageCatalog
      */
     private static function openApiViolation(string \$error): array
     {
-        foreach (self::OPENAPI_MESSAGE_TEMPLATES as \$code => [\$pattern, \$template]) {
-            if (preg_match(\$pattern, \$error, \$match) === 1) {
-                \$params = array_values(array_slice(\$match, 2));
-                \$message = sprintf(\$template, \$match[1], ...\$params);
+        foreach ([0, 1] as \$kind) {
+            foreach (self::OPENAPI_MESSAGE_TEMPLATES as \$code => \$entry) {
+                if (preg_match(\$entry[\$kind], \$error, \$match) === 1) {
+                    \$params = array_values(array_slice(\$match, 2));
+                    \$message = sprintf(\$entry[2], \$match[1], ...\$params);
 
-                return ['code' => (string)\$code, 'subject' => \$match[1], 'params' => \$params, 'message' => str_ends_with(\$message, '.') ? \$message : \$message . '.'];
+                    return ['code' => (string)\$code, 'subject' => \$match[1], 'params' => \$params, 'message' => str_ends_with(\$message, '.') ? \$message : \$message . '.'];
+                }
             }
         }
 

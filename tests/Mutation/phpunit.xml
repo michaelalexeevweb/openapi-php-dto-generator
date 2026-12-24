@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tests Infection (`infection.json5`) runs against the runtime services' mutants: the ones that drive
+     `DtoValidator` / `DtoDeserializer` and kill a mutant within seconds. Not a suite of `phpunit.xml` — those
+     partition `tests/` for CI (tests/Docs/PhpunitSuitesPartitionTest) and this one overlaps them. -->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="../../vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="../bootstrap.php"
+         colors="true"
+         failOnDeprecation="true"
+         failOnNotice="true"
+         failOnWarning="true"
+         failOnRisky="true"
+         beStrictAboutOutputDuringTests="true"
+         cacheDirectory="../../.phpunit.cache/mutation">
+    <php>
+        <ini name="memory_limit" value="3G"/>
+    </php>
+    <testsuites>
+        <testsuite name="mutation">
+            <directory>../Runtime</directory>
+            <!-- Generation-heavy, 25-65 s each, and they judge the generator more than these services: near
+                 the mutant timeout, they turned a run's verdict on a few dozen mutants with the machine's
+                 load. -->
+            <exclude>../Runtime/ImportedClassNameCollisionTest.php</exclude>
+            <exclude>../Runtime/GenerationIntegrityTest.php</exclude>
+            <exclude>../Runtime/BodyPropertySourcesJudgedTest.php</exclude>
+            <directory>../Schema</directory>
+        </testsuite>
+    </testsuites>
+    <source restrictDeprecations="true">
+        <include>
+            <directory>../../src/Service</directory>
+        </include>
+    </source>
+</phpunit>

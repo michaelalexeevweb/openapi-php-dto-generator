@@ -7,26 +7,30 @@ namespace OpenapiPhpDtoGenerator\Command\Generation;
 use LogicException;
 
 /**
- * Everything one generation run builds up: the schema registry, the document state, the output it
- * queues, its warnings, and the caches the emitters keep for the run.
+ * What one generation run shares between its services: the schema registry, the request attribution,
+ * the facts of the document being read, and its warnings.
  *
  * A new one is made for every run (`DtoGenerator::initializeGeneration()`), so nothing of one run
- * reaches the next and no reset list has to name every property. The properties that are public on the
- * command too (`dtoSchemas`, `schemaOutputDirectories`, …) are copied back onto it when a run ends.
+ * reaches the next and no reset list has to name every property. The registry is written only through
+ * the named methods here (`registerDto()`, `registerEnum()`, `registerDiscriminator()`, …), during
+ * analysis; rendering reads it through {@see SchemaRegistryView}, and {@see completeRegistry()} keeps
+ * the registry as analysis left it, so a test can prove rendering changed nothing. What is the command's
+ * public registry too (`dtoSchemas`, `schemaOutputDirectories`, …) is copied back onto it when a run ends.
  *
- * The caches reset in the middle of a run, after the pre-passes (`resetSymfonyReachabilityCache()`,
- * `resetLaravelRenderState()`), stay where they are for now. The state several services save and
- * restore around a constraint extraction (`constraintSourceFile`, …) is kept here, at the end.
+ * Not here: the documents read (`DocumentLoader`), what the run plans to write (`DtoGenerator`, then
+ * {@see GenerationPlan}), and the caches one emitter or service keeps for itself (on that instance,
+ * which is new with every run too). The state several services save and restore around a constraint
+ * extraction (`constraintSourceFile`, …) is kept here, public, at the end.
  *
  * @internal
  */
 final class GenerationRun
 {
     /** @var array<string, array<mixed>> */
-    public array $dtoSchemas = [];
+    private array $dtoSchemas = [];
 
     /** @var array<string, array{type: string, values: array<int, string|int>, caseNames: array<int, string>, descriptions: array<int, ?string>}> */
-    public array $enumSchemas = [];
+    private array $enumSchemas = [];
 
     /**
      * Raw, unmodified schema definitions keyed by generated class name, captured for every
@@ -36,41 +40,34 @@ final class GenerationRun
      *
      * @var array<string, array<string, mixed>>
      */
-    public array $rawSchemasByClass = [];
+    private array $rawSchemasByClass = [];
 
     /** @var array<string, true> */
-    public array $parentClasses = [];
+    private array $parentClasses = [];
 
     /** @var array<string, array<int, string>> */
-    public array $unionInterfacesByClass = [];
+    private array $unionInterfacesByClass = [];
 
     /** @var array<string, array{propertyName: string, mapping: array<array-key, string>}> */
-    public array $discriminatorSchemas = [];
+    private array $discriminatorSchemas = [];
 
     /** @var array<string, string|null> */
-    public array $schemaSourceFiles = [];
+    private array $schemaSourceFiles = [];
 
     /** @var array<string, string> */
-    public array $schemaNamespaces = [];
+    private array $schemaNamespaces = [];
 
     /** @var array<string, string> */
-    public array $schemaOutputDirectories = [];
+    private array $schemaOutputDirectories = [];
 
     /** @var array<string, string|null> */
-    public array $enumSourceFiles = [];
+    private array $enumSourceFiles = [];
 
     /** @var array<string, string> */
-    public array $enumNamespaces = [];
+    private array $enumNamespaces = [];
 
     /** @var array<string, string> */
-    public array $enumOutputDirectories = [];
-
-    /**
-     * Cache of parsed external documents: canonical file path => [schemaName => schemaDefinition].
-     *
-     * @var array<string, array<string, mixed>>
-     */
-    public array $externalDocSchemas = [];
+    private array $enumOutputDirectories = [];
 
     /**
      * Source endpoint (e.g. "GET /api/orders/shipment-report/{date}") of a DTO derived from an
@@ -80,7 +77,7 @@ final class GenerationRun
      *
      * @var array<string, string>
      */
-    public array $endpointByClass = [];
+    private array $endpointByClass = [];
 
     /**
      * The one docblock line of an `<Operation>QueryParams` class: which of the operation's parameter
@@ -88,7 +85,7 @@ final class GenerationRun
      *
      * @var array<string, string>
      */
-    public array $parameterSummaryByClass = [];
+    private array $parameterSummaryByClass = [];
 
     /**
      * Classes whose schema — or the operation that produced it — is marked `deprecated`.
@@ -97,7 +94,7 @@ final class GenerationRun
      *
      * @var array<string, true>
      */
-    public array $deprecatedByClass = [];
+    private array $deprecatedByClass = [];
 
     /**
      * Origin of a DTO the generator synthesised itself (an inline nested object/array-item/allOf
@@ -107,7 +104,7 @@ final class GenerationRun
      *
      * @var array<string, string>
      */
-    public array $relatedByClass = [];
+    private array $relatedByClass = [];
 
     /**
      * The classes a reference became together with the `unevaluatedProperties` beside it, on the way
@@ -118,131 +115,16 @@ final class GenerationRun
      *
      * @var array<string, array<string, string>>
      */
-    public array $sharedObjectClassesAbove = [];
+    private array $sharedObjectClassesAbove = [];
 
-    public ?string $rootSpecFile = null;
+    private ?string $rootSpecFile = null;
 
-    public string $baseOutputDirectory = '';
+    private string $baseOutputDirectory = '';
 
-    public string $baseNamespace = '';
-
-    /** @var array<string, string> */
-    public array $pendingOutputFiles = [];
-
-    /** @var list<string> */
-    public array $ownedOutputDirectories = [];
-
-    /**
-     * Vendored service files this run no longer writes, removed once the run's output is published.
-     *
-     * @var list<string>
-     */
-    public array $staleOutputFiles = [];
-
-    /**
-     * The class every queued file declares: output path => fully qualified name. Two documents of one run
-     * that declare one class in two files are refused before anything is written.
-     *
-     * @var array<string, string>
-     */
-    public array $declaredClassFiles = [];
-
-    /**
-     * The classes a mode writes beside a DTO (Laravel's FormRequest): companion => owner, both fully
-     * qualified. `--only`/`--exclude` match a companion by its owner's name, and only these.
-     *
-     * @var array<string, string>
-     */
-    public array $companionClasses = [];
-
-    /**
-     * Every document the run read — the root and each file a `$ref` led to. No output directory the run
-     * replaces may hold one, whichever way the output is published.
-     *
-     * @return list<string>
-     */
-    public function inputDocuments(): array
-    {
-        $documents = array_map(strval(...), array_keys($this->externalDocSchemas));
-        if ($this->rootSpecFile !== null && $this->rootSpecFile !== '') {
-            array_unshift($documents, $this->rootSpecFile);
-        }
-
-        return array_values(array_unique($documents));
-    }
-
-    /**
-     * The classes a property hands its validation to, see `laravelComposedTargets()`; null until asked,
-     * reset with every generation.
-     *
-     * @var array<string, true>|null
-     */
-    public ?array $laravelComposedTargetCache = null;
-
-    /**
-     * The classes a discriminated union can be reached from, see `laravelDataMorphReach()`; null until
-     * asked, reset with every generation.
-     *
-     * @var array<string, true>|null
-     */
-    public ?array $laravelDataMorphReachCache = null;
-
-    /** @var array<string, bool> */
-    public array $laravelNestedPathsCache = [];
-
-    /** @var array<string, array<string, true>> */
-    public array $laravelReachableCache = [];
-
-    /**
-     * The classes whose values may arrive as text, see `yii3StringWireClasses()`; null until asked,
-     * reset with every generation.
-     *
-     * @var array<string, true>|null
-     */
-    public ?array $yii3StringWireCache = null;
-
-    /**
-     * What `textWireComponentClasses()` answered per document, reset with every generation.
-     *
-     * @var array<string, array<string, true>>
-     */
-    public array $textWireComponentCache = [];
-
-    /**
-     * The classes each class's payload shape names (through union members), for telling a cyclic edge
-     * from a plain one. Reset per run with the other caches.
-     *
-     * @var array<string, list<string>>
-     */
-    public array $laravelPayloadEdgesCache = [];
-
-    /** @var array<string, list<string>> lowercased short name => the generated names spelled so */
-    public array $foldedClassNames = [];
-
-    public int $foldedClassNameCount = -1;
-
-    /**
-     * Local `#/components/schemas/…` references seen while resolving types, keyed by the class name
-     * they resolve to. Read once at the end by {@see assertEveryLocalReferenceResolved()}.
-     *
-     * @var array<string, string>
-     */
-    public array $localSchemaReferences = [];
-
-    /**
-     * References into another document's components seen while resolving types, keyed by the class
-     * name they resolve to. Read once at the end by {@see assertEveryLocalReferenceResolved()}: such a
-     * class has to be written, not only registered.
-     *
-     * @var array<string, string>
-     */
-    public array $externalSchemaReferences = [];
-
-    /** @var array<string, true> canonical external document and schema pointer */
-    public array $registeredExternalSchemas = [];
+    private string $baseNamespace = '';
 
     /** OAS 3.2 `$self`: the document's own URI, used to recognise self-addressing `$ref`s. */
-    public ?string $documentSelfUri = null;
+    private ?string $documentSelfUri = null;
 
     /**
      * Warnings collected during generation and reported by the CLI. Append-only: `warn()`, `warnOnce()`.
@@ -259,7 +141,7 @@ final class GenerationRun
      *
      * @var array<string, true>
      */
-    public array $requestPayloadClasses = [];
+    private array $requestPayloadClasses = [];
 
     /**
      * The media types each class is declared as a REQUEST BODY under, across every operation that
@@ -269,7 +151,7 @@ final class GenerationRun
      *
      * @var array<string, list<string>>
      */
-    public array $requestBodyMediaTypes = [];
+    private array $requestBodyMediaTypes = [];
 
     /**
      * Request bodies that name no class of their own — a `$ref`, or any schema that is not an inline
@@ -282,7 +164,7 @@ final class GenerationRun
      *
      * @var list<array{schema: array<mixed>, mediaType: string, sourceFile: string|null, operation: string, document: string|null, namesPayload: bool}>
      */
-    public array $referencedRequestBodies = [];
+    private array $referencedRequestBodies = [];
 
     /**
      * Request bodies written at an operation that are no inline object and no inline union of references —
@@ -292,7 +174,7 @@ final class GenerationRun
      *
      * @var list<array{operation: string, schema: array<mixed>}>
      */
-    public array $valueRequestBodies = [];
+    private array $valueRequestBodies = [];
 
     /**
      * The root document's `components.schemas`, as written — what a body's local `$ref` is resolved
@@ -301,7 +183,7 @@ final class GenerationRun
      *
      * @var array<mixed>
      */
-    public array $requestBodyComponents = [];
+    private array $requestBodyComponents = [];
 
     /**
      * The subset of {@see $requestPayloadClasses} built from an operation's PARAMETERS. Their values come
@@ -310,7 +192,7 @@ final class GenerationRun
      *
      * @var array<string, true>
      */
-    public array $parameterPayloadClasses = [];
+    private array $parameterPayloadClasses = [];
 
     /**
      * The PHP type members each branch of an inline union contributed, by owner class and the union's
@@ -318,7 +200,16 @@ final class GenerationRun
      *
      * @var array<string, array<int, list<string>>>
      */
-    public array $unionMembersByBranch = [];
+    private array $unionMembersByBranch = [];
+
+    /**
+     * The `oneOf` / `anyOf` branches of a property written in place as an object the generator wrote a class
+     * for: owner class => OpenAPI property name => union keyword => branch index => class. Recorded once every
+     * class is analysed; the framework modes write such a branch once per class file (`InlineBranchFolds`).
+     *
+     * @var array<string, array<string, array<string, array<int, string>>>>
+     */
+    private array $inlineUnionBranchClasses = [];
 
     /**
      * The name each component schema has in its document, by class name — what an implicit
@@ -326,7 +217,7 @@ final class GenerationRun
      *
      * @var array<string, string>
      */
-    public array $componentNames = [];
+    private array $componentNames = [];
 
     /**
      * Object bases with a `discriminator` and no `mapping`, by class name, waiting for their variants:
@@ -334,16 +225,7 @@ final class GenerationRun
      *
      * @var array<string, string> class name => discriminator property name
      */
-    public array $pendingAllOfDiscriminators = [];
-
-    /**
-     * The same external documents whole, for the `requestBodies` and `mediaTypes` components a body
-     * may point at in another file; filled beside {@see $externalDocSchemas}, so every file read is
-     * still listed there.
-     *
-     * @var array<string, array<mixed>>
-     */
-    public array $externalDocuments = [];
+    private array $pendingAllOfDiscriminators = [];
 
     /**
      * Every document of the run as written — its anchors resolved and its `$defs` folded, its references
@@ -353,90 +235,659 @@ final class GenerationRun
      *
      * @var array<string, array<mixed>>
      */
-    public array $preparedDocuments = [];
-
-    /**
-     * The component each schema `$ref` that addresses a file whole, or a place outside its
-     * `components.schemas`, was given: canonical file path => pointer ('' for the whole file) =>
-     * component name. See `pointedSchemaComponent()`.
-     *
-     * @var array<string, array<string, string>>
-     */
-    public array $pointedSchemaComponents = [];
-
-    /**
-     * The schemas `rewriteSchemaPointers()` lifted out of the document it is rewriting, by the
-     * pointer they were found at; merged into that document's `components.schemas` when it is done. A
-     * null schema: the pointed schema only named the component `name`, and nothing was lifted.
-     *
-     * @var array<string, array{name: string, schema: mixed}>
-     */
-    public array $localPointedSchemas = [];
-
-    /**
-     * The first spelling seen for each FILE, keyed by device and inode. `realpath()` keeps the case it
-     * was given, so on a case-insensitive filesystem `items.json` and `ITEMS.json` — one file — came
-     * back as two, and their schemas collided with themselves. A hard link is the same question.
-     *
-     * @var array<string, string>
-     */
-    public array $canonicalSourceFiles = [];
-
-    /** Set once the registered schemas went through `SchemaRegistry::hoistUnionMembersOfComponentAllOf()`. */
-    public bool $allOfUnionsHoisted = false;
+    private array $preparedDocuments = [];
 
     /** Set once the registered schemas went through `inlineNullSchemaReferences()`. */
-    public bool $referencesNormalized = false;
+    private bool $referencesNormalized = false;
 
     /**
      * Set once every class is analysed, before the first is rendered (`finalizeGeneration()`): from
      * then on the registry is complete, and registering a class it does not hold is a bug.
      */
-    public bool $registryComplete = false;
+    private bool $registryComplete = false;
+
+    /** The registry as analysis left it, taken by {@see completeRegistry()}. */
+    private ?RegistrySnapshot $registryAtCompletion = null;
+
+    /** What rendering reads, frozen by {@see completeRegistry()}. */
+    private ?FrozenRegistry $frozenRegistry = null;
 
     /** The `openapi` version of the root document, for a referenced file that names none. */
-    public ?string $rootOpenApiVersion = null;
+    private ?string $rootOpenApiVersion = null;
 
     /**
-     * The file whose property constraints are being extracted, so a `$ref` in them resolves against
-     * the document that wrote it. Null outside that extraction — the root document.
+     * Where the constraint extraction under way stands: not the registry, the walk's own cursor, which every
+     * extraction moves, before and after the registry is complete (`ExtractionState`).
      */
-    public ?string $constraintSourceFile = null;
+    public readonly ExtractionState $extraction;
+
+    public function __construct()
+    {
+        $this->extraction = new ExtractionState();
+    }
 
     /**
-     * How many `extractValidationConstraints()` frames are on the stack — see the note there. Zero
-     * means the next call is the outermost one and owns the `$ref` inlining.
+     * @return array<string, array<mixed>>
      */
-    public int $constraintExtractionDepth = 0;
+    public function dtoSchemas(): array
+    {
+        return $this->dtoSchemas;
+    }
 
     /**
-     * The `$ref`s a union branch is spelling out right now (`ConstraintExtractor`): each spell-out
-     * inlines afresh, so a component whose own body holds the same branch spelled it out again
-     * without end — `child: {oneOf: [{allOf: [{$ref: Tree}, {required: [v]}]}, {type: null}]}`
-     * inside `Tree` overflowed the stack (5.3.4).
+     * @return array<string, array{type: string, values: array<int, string|int>, caseNames: array<int, string>, descriptions: array<int, ?string>}>
+     */
+    public function enumSchemas(): array
+    {
+        return $this->enumSchemas;
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public function rawSchemasByClass(): array
+    {
+        return $this->rawSchemasByClass;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    public function parentClasses(): array
+    {
+        return $this->parentClasses;
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    public function unionInterfacesByClass(): array
+    {
+        return $this->unionInterfacesByClass;
+    }
+
+    /**
+     * @return array<string, array{propertyName: string, mapping: array<array-key, string>}>
+     */
+    public function discriminatorSchemas(): array
+    {
+        return $this->discriminatorSchemas;
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    public function schemaSourceFiles(): array
+    {
+        return $this->schemaSourceFiles;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function schemaNamespaces(): array
+    {
+        return $this->schemaNamespaces;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function schemaOutputDirectories(): array
+    {
+        return $this->schemaOutputDirectories;
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    public function enumSourceFiles(): array
+    {
+        return $this->enumSourceFiles;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function enumNamespaces(): array
+    {
+        return $this->enumNamespaces;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function enumOutputDirectories(): array
+    {
+        return $this->enumOutputDirectories;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function endpointByClass(): array
+    {
+        return $this->endpointByClass;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function parameterSummaryByClass(): array
+    {
+        return $this->parameterSummaryByClass;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    public function deprecatedByClass(): array
+    {
+        return $this->deprecatedByClass;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function relatedByClass(): array
+    {
+        return $this->relatedByClass;
+    }
+
+    /**
+     * @return array<string, array<string, string>>
+     */
+    public function sharedObjectClassesAbove(): array
+    {
+        return $this->sharedObjectClassesAbove;
+    }
+
+    public function rootSpecFile(): ?string
+    {
+        return $this->rootSpecFile;
+    }
+
+    public function baseOutputDirectory(): string
+    {
+        return $this->baseOutputDirectory;
+    }
+
+    public function baseNamespace(): string
+    {
+        return $this->baseNamespace;
+    }
+
+    public function documentSelfUri(): ?string
+    {
+        return $this->documentSelfUri;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    public function requestPayloadClasses(): array
+    {
+        return $this->requestPayloadClasses;
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    public function requestBodyMediaTypes(): array
+    {
+        return $this->requestBodyMediaTypes;
+    }
+
+    /**
+     * @return list<array{schema: array<mixed>, mediaType: string, sourceFile: string|null, operation: string, document: string|null, namesPayload: bool}>
+     */
+    public function referencedRequestBodies(): array
+    {
+        return $this->referencedRequestBodies;
+    }
+
+    /**
+     * @return list<array{operation: string, schema: array<mixed>}>
+     */
+    public function valueRequestBodies(): array
+    {
+        return $this->valueRequestBodies;
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    public function requestBodyComponents(): array
+    {
+        return $this->requestBodyComponents;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    public function parameterPayloadClasses(): array
+    {
+        return $this->parameterPayloadClasses;
+    }
+
+    /**
+     * @return array<string, array<int, list<string>>>
+     */
+    public function unionMembersByBranch(): array
+    {
+        return $this->unionMembersByBranch;
+    }
+
+    /**
+     * @return array<string, array<string, array<string, array<int, string>>>>
+     */
+    public function inlineUnionBranchClasses(): array
+    {
+        return $this->inlineUnionBranchClasses;
+    }
+
+    /**
+     * @param array<string, array<int, string>> $byKeyword union keyword => branch index => class
+     */
+    public function recordInlineUnionBranchClasses(string $ownerClassName, string $propertyName, array $byKeyword): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->inlineUnionBranchClasses[$ownerClassName][$propertyName] = $byKeyword;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function componentNames(): array
+    {
+        return $this->componentNames;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function pendingAllOfDiscriminators(): array
+    {
+        return $this->pendingAllOfDiscriminators;
+    }
+
+    /**
+     * @return array<string, array<mixed>>
+     */
+    public function preparedDocuments(): array
+    {
+        return $this->preparedDocuments;
+    }
+
+    public function referencesNormalized(): bool
+    {
+        return $this->referencesNormalized;
+    }
+
+    public function rootOpenApiVersion(): ?string
+    {
+        return $this->rootOpenApiVersion;
+    }
+
+    /** Where the run reads from and writes to; set once, when the run starts. */
+    public function startAt(?string $rootSpecFile, string $baseOutputDirectory, string $baseNamespace): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->rootSpecFile = $rootSpecFile;
+        $this->baseOutputDirectory = $baseOutputDirectory;
+        $this->baseNamespace = $baseNamespace;
+    }
+
+    public function useRootOpenApiVersion(?string $version): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->rootOpenApiVersion = $version;
+    }
+
+    public function useDocumentSelfUri(?string $uri): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->documentSelfUri = $uri;
+    }
+
+    /**
+     * @param array<mixed> $document
+     */
+    public function recordPreparedDocument(string $file, array $document): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->preparedDocuments[$file] = $document;
+    }
+
+    /**
+     * A new class: its schema and where it is written. {@see SchemaRegistry::registerSchema()} is the one caller.
      *
-     * @var array<string, true>
+     * @param array<mixed> $schema
      */
-    public array $refsBeingSpelledOut = [];
+    public function registerDto(string $className, array $schema, ?string $sourceFile, string $namespace, string $outputDirectory): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->dtoSchemas[$className] = $schema;
+        $this->schemaSourceFiles[$className] = $sourceFile;
+        $this->schemaNamespaces[$className] = $namespace;
+        $this->schemaOutputDirectories[$className] = $outputDirectory;
+    }
 
     /**
-     * How many union branches naming a class the current outermost constraint extraction spelled out
-     * (5.3.5), see `ConstraintExtractor::SPELLED_OUT_BRANCHES_PER_EXTRACTION`.
+     * The schema of a class already registered, rewritten by a pass over the registry.
+     *
+     * @param array<mixed> $schema
      */
-    public int $spelledOutBranches = 0;
+    public function replaceDtoSchema(string $className, array $schema): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->dtoSchemas[$className] = $schema;
+    }
 
     /**
-     * How many constraint extractions are under way, however nested (5.3.5). Unlike
-     * `constraintExtractionDepth`, which a property read mid-extraction restarts at zero to be the root
-     * of its own, this is never reset: the budgets of one extraction cover everything it set off.
+     * A new enum class: its cases and where it is written. {@see EnumRegistry} is the one caller.
+     *
+     * @param array{type: string, values: array<int, string|int>, caseNames: array<int, string>, descriptions: array<int, ?string>} $enum
      */
-    public int $extractionsUnderway = 0;
+    public function registerEnum(string $enumName, array $enum, ?string $sourceFile, string $namespace, string $outputDirectory): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->enumSchemas[$enumName] = $enum;
+        $this->enumSourceFiles[$enumName] = $sourceFile;
+        $this->enumNamespaces[$enumName] = $namespace;
+        $this->enumOutputDirectories[$enumName] = $outputDirectory;
+    }
 
     /**
-     * Whether the property whose constraints are being extracted is typed `mixed` — nothing is
-     * materialized below it, so the outermost extraction inlines every `$ref` it can resolve there.
+     * @param array<string, mixed> $schema
      */
-    public bool $constraintRootUnmaterialized = false;
+    public function recordRawSchema(string $className, array $schema): void
+    {
+        // Analysis met again while a class renders records what it recorded then: nothing to write.
+        if ($this->registryComplete && array_key_exists($className, $this->rawSchemasByClass) && $this->rawSchemasByClass[$className] === $schema) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->rawSchemasByClass[$className] = $schema;
+    }
+
+    public function markParentClass(string $className): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->parentClasses[$className] = true;
+    }
+
+    public function addUnionInterface(string $unionClass, string $className): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->unionInterfacesByClass[$unionClass][] = $className;
+    }
+
+    /**
+     * @param array{propertyName: string, mapping: array<array-key, string>} $discriminator
+     */
+    public function registerDiscriminator(string $className, array $discriminator): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->discriminatorSchemas[$className] = $discriminator;
+    }
+
+    /**
+     * Forgets the discriminator of a schema that writes no class — a union with a scalar member
+     * (`oneOf: [$ref: Cat, {type: string}]`): it is a value, so no member can extend or implement it.
+     */
+    public function withdrawDiscriminator(string $className): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $kept = [];
+        foreach ($this->discriminatorSchemas as $baseClass => $discriminator) {
+            if ($baseClass !== $className) {
+                $kept[$baseClass] = $discriminator;
+            }
+        }
+        $this->discriminatorSchemas = $kept;
+    }
+
+    public function recordComponentName(string $className, string $componentName): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->componentNames[$className] = $componentName;
+    }
+
+    public function deferAllOfDiscriminator(string $className, string $propertyName): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->pendingAllOfDiscriminators[$className] = $propertyName;
+    }
+
+    public function clearPendingAllOfDiscriminators(): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->pendingAllOfDiscriminators = [];
+    }
+
+    public function markDeprecated(string $className): void
+    {
+        // A schema met again while a class renders marks what analysis marked: nothing to write.
+        if ($this->registryComplete && array_key_exists($className, $this->deprecatedByClass)) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->deprecatedByClass[$className] = true;
+    }
+
+    public function recordEndpoint(string $className, string $endpoint): void
+    {
+        // Analysis met again while a class renders records what it recorded then: nothing to write.
+        if ($this->registryComplete && array_key_exists($className, $this->endpointByClass) && $this->endpointByClass[$className] === $endpoint) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->endpointByClass[$className] = $endpoint;
+    }
+
+    public function recordParameterSummary(string $className, string $summary): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->parameterSummaryByClass[$className] = $summary;
+    }
+
+    public function recordRelated(string $className, string $origin): void
+    {
+        // Analysis met again while a class renders records what it recorded then: nothing to write.
+        if ($this->registryComplete && array_key_exists($className, $this->relatedByClass) && $this->relatedByClass[$className] === $origin) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->relatedByClass[$className] = $origin;
+    }
+
+    /**
+     * @param array<string, string> $classesAbove
+     */
+    public function recordSharedObjectClasses(string $className, array $classesAbove): void
+    {
+        // A class rendering resolves again to one analysis already placed: the record it makes is that one.
+        if ($this->registryComplete && ($this->sharedObjectClassesAbove[$className] ?? null) === $classesAbove) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->sharedObjectClassesAbove[$className] = $classesAbove;
+    }
+
+    /**
+     * @param array<int, list<string>> $membersByBranch
+     */
+    public function recordUnionMembersByBranch(string $key, array $membersByBranch): void
+    {
+        // Analysis met again while a class renders records what it recorded then: nothing to write.
+        if ($this->registryComplete && array_key_exists($key, $this->unionMembersByBranch) && $this->unionMembersByBranch[$key] === $membersByBranch) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->unionMembersByBranch[$key] = $membersByBranch;
+    }
+
+    public function markRequestPayload(string $className): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->requestPayloadClasses[$className] = true;
+    }
+
+    public function markParameterPayload(string $className): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->parameterPayloadClasses[$className] = true;
+    }
+
+    /**
+     * @param list<string> $mediaTypes
+     */
+    public function recordRequestBodyMediaTypes(string $className, array $mediaTypes): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->requestBodyMediaTypes[$className] = $mediaTypes;
+    }
+
+    /**
+     * The request bodies once every referenced one is attributed (`DtoGenerator::attributeReferencedRequestBodies()`).
+     *
+     * @param array<string, list<string>> $mediaTypes
+     * @param array<string, true> $payloadClasses
+     */
+    public function attributeRequestBodies(array $mediaTypes, array $payloadClasses): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->requestBodyMediaTypes = $mediaTypes;
+        $this->requestPayloadClasses = $payloadClasses;
+    }
+
+    /**
+     * @param array{schema: array<mixed>, mediaType: string, sourceFile: string|null, operation: string, document: string|null, namesPayload: bool} $body
+     */
+    public function recordReferencedRequestBody(array $body): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->referencedRequestBodies[] = $body;
+    }
+
+    /**
+     * @param array{operation: string, schema: array<mixed>} $body
+     */
+    public function recordValueRequestBody(array $body): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->valueRequestBodies[] = $body;
+    }
+
+    /**
+     * @param array<mixed> $components
+     */
+    public function useRequestBodyComponents(array $components): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->requestBodyComponents = $components;
+    }
+
+    public function markReferencesNormalized(): void
+    {
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->referencesNormalized = true;
+    }
+
+    /**
+     * Every class is analysed: from now on the registry is complete and rendering only reads it.
+     */
+    public function completeRegistry(): void
+    {
+        $this->registryComplete = true;
+        $this->registryAtCompletion = $this->registrySnapshot();
+        $this->frozenRegistry = new FrozenRegistry(
+            dtoSchemas: $this->dtoSchemas,
+            inlineUnionBranchClasses: $this->inlineUnionBranchClasses,
+            enumSchemas: $this->enumSchemas,
+            discriminatorSchemas: $this->discriminatorSchemas,
+            unionInterfacesByClass: $this->unionInterfacesByClass,
+            parentClasses: $this->parentClasses,
+            schemaNamespaces: $this->schemaNamespaces,
+            enumNamespaces: $this->enumNamespaces,
+            endpointByClass: $this->endpointByClass,
+            parameterSummaryByClass: $this->parameterSummaryByClass,
+            deprecatedByClass: $this->deprecatedByClass,
+            relatedByClass: $this->relatedByClass,
+            requestPayloadClasses: $this->requestPayloadClasses,
+            parameterPayloadClasses: $this->parameterPayloadClasses,
+            requestBodyMediaTypes: $this->requestBodyMediaTypes,
+            baseNamespace: $this->baseNamespace,
+            rootSpecFile: $this->rootSpecFile,
+            preparedDocuments: $this->preparedDocuments,
+            rawSchemasByClass: $this->rawSchemasByClass,
+            componentNames: $this->componentNames,
+            schemaSourceFiles: $this->schemaSourceFiles,
+            enumSourceFiles: $this->enumSourceFiles,
+        );
+    }
+
+    /** What rendering reads of the registry, frozen when it completed; null before {@see completeRegistry()}. */
+    public function frozenRegistry(): ?FrozenRegistry
+    {
+        return $this->frozenRegistry;
+    }
+
+    /**
+     * Refuses a registry write once the registry is complete: rendering reads the snapshot taken then
+     * ({@see SchemaRegistryView}), so a write after it would reach no class, or only those rendered after it.
+     *
+     * @throws LogicException
+     */
+    private function assertRegistryOpen(string $write): void
+    {
+        if ($this->registryComplete) {
+            throw new LogicException(sprintf('GenerationRun::%s() after every class was analysed: rendering must only read the registry.', $write));
+        }
+    }
+
+    /** Whether every class is analysed, see {@see completeRegistry()}. */
+    public function registryComplete(): bool
+    {
+        return $this->registryComplete;
+    }
+
+    /** The registry as analysis left it; null before {@see completeRegistry()}. */
+    public function registryAtCompletion(): ?RegistrySnapshot
+    {
+        return $this->registryAtCompletion;
+    }
+
+    /** The registry as it is now: every class, its placement, its schema and its relations. */
+    public function registrySnapshot(): RegistrySnapshot
+    {
+        return RegistrySnapshot::of([
+            'dtoSchema' => $this->dtoSchemas,
+            'enumSchema' => $this->enumSchemas,
+            'rawSchema' => $this->rawSchemasByClass,
+            'parentClass' => $this->parentClasses,
+            'unionInterfaces' => $this->unionInterfacesByClass,
+            'discriminator' => $this->discriminatorSchemas,
+            'schemaSourceFile' => $this->schemaSourceFiles,
+            'schemaNamespace' => $this->schemaNamespaces,
+            'schemaOutputDirectory' => $this->schemaOutputDirectories,
+            'enumSourceFile' => $this->enumSourceFiles,
+            'enumNamespace' => $this->enumNamespaces,
+            'enumOutputDirectory' => $this->enumOutputDirectories,
+            'endpoint' => $this->endpointByClass,
+            'parameterSummary' => $this->parameterSummaryByClass,
+            'deprecated' => $this->deprecatedByClass,
+            'related' => $this->relatedByClass,
+            'componentName' => $this->componentNames,
+            'requestPayload' => $this->requestPayloadClasses,
+            'parameterPayload' => $this->parameterPayloadClasses,
+            'requestBodyMediaTypes' => $this->requestBodyMediaTypes,
+            'unionMembersByBranch' => $this->unionMembersByBranch,
+            'inlineUnionBranchClasses' => $this->inlineUnionBranchClasses,
+            'sharedObjectClassesAbove' => $this->sharedObjectClassesAbove,
+        ]);
+    }
 
     /**
      * Refuses a class the registry does not hold yet once it is complete: a class registered while
@@ -457,9 +908,15 @@ final class GenerationRun
      */
     public function placeBelow(string $className, string $ownerClassName): void
     {
-        if ($className !== $ownerClassName && array_key_exists($ownerClassName, $this->sharedObjectClassesAbove)) {
-            $this->sharedObjectClassesAbove[$className] = $this->sharedObjectClassesAbove[$ownerClassName];
+        if ($className === $ownerClassName || !array_key_exists($ownerClassName, $this->sharedObjectClassesAbove)) {
+            return;
         }
+        // Analysis met again while a class renders places the class where it placed it then: nothing to write.
+        if ($this->registryComplete && ($this->sharedObjectClassesAbove[$className] ?? null) === $this->sharedObjectClassesAbove[$ownerClassName]) {
+            return;
+        }
+        $this->assertRegistryOpen(__FUNCTION__);
+        $this->sharedObjectClassesAbove[$className] = $this->sharedObjectClassesAbove[$ownerClassName];
     }
 
     /** Reports a warning; nothing that reports one can take back or replace another's. */

@@ -705,6 +705,13 @@ Everything else reaches the emitted interpreter through the class-level `#[Callb
 `dependentRequired`, `dependentSchemas`, `discriminator`, `content*`, `minProperties`/`maxProperties`,
 `multipleOf`, `const`, every `format` absent from the table above — and **`uniqueItems`**.
 
+The interpreter reads the object the hydrator built, which holds the declared properties only. A key the
+class's own `if` / `then` / `else`, `not`, `dependentSchemas` or `dependentRequired` names and no property
+declares (`then: {required: [tone]}`) is kept for it in a private property the hydrator fills through
+`#[Data('tone')]`, listed in `OPENAPI_RECEIVED_UNDECLARED` — unless such a keyword counts or names every key
+(`minProperties`, `propertyNames`, …), which stays unseen; `getData()` does not write it (5.4.0 — until then
+such a `then` refused every body, and `not: {required: [secret]}` passed one that sent `secret`).
+
 `uniqueItems` is in that list rather than the table on purpose. `#[UniqueIterable]` was emitted for it
 and then measured: `['a','a']` came back VALID. The rule guards the ITEM TYPES an iterable may hold
 (scalars, `Stringable`, `DateTimeInterface`), not their distinctness, so it enforced nothing the

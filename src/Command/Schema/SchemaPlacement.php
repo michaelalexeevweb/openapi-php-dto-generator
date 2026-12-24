@@ -29,8 +29,8 @@ final class SchemaPlacement
 
     public function resolveNamespaceForSourceFile(?string $sourceFile): string
     {
-        if ($sourceFile === null || $this->run->rootSpecFile === null || $sourceFile === $this->run->rootSpecFile) {
-            return $this->run->baseNamespace;
+        if ($sourceFile === null || $this->run->rootSpecFile() === null || $sourceFile === $this->run->rootSpecFile()) {
+            return $this->run->baseNamespace();
         }
 
         // Explicit --ref-namespace mapping takes highest precedence.
@@ -46,16 +46,16 @@ final class SchemaPlacement
 
         $segments = $this->relativeSpecDirectorySegments($sourceFile);
         if ($segments === []) {
-            return $this->run->baseNamespace;
+            return $this->run->baseNamespace();
         }
 
-        return $this->run->baseNamespace . '\\' . implode('\\', $segments);
+        return $this->run->baseNamespace() . '\\' . implode('\\', $segments);
     }
 
     public function resolveOutputDirectoryForSourceFile(?string $sourceFile): string
     {
-        if ($sourceFile === null || $this->run->rootSpecFile === null || $sourceFile === $this->run->rootSpecFile) {
-            return $this->run->baseOutputDirectory;
+        if ($sourceFile === null || $this->run->rootSpecFile() === null || $sourceFile === $this->run->rootSpecFile()) {
+            return $this->run->baseOutputDirectory();
         }
 
         // Explicit --ref mapping takes highest precedence.
@@ -76,10 +76,10 @@ final class SchemaPlacement
         // Neither file could be autoloaded, and the first is a write the output directory does not contain.
         $segments = $this->relativeSpecDirectorySegments($sourceFile);
         if ($segments === []) {
-            return $this->run->baseOutputDirectory;
+            return $this->run->baseOutputDirectory();
         }
 
-        return rtrim($this->run->baseOutputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
+        return rtrim($this->run->baseOutputDirectory(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
             . implode(DIRECTORY_SEPARATOR, $segments);
     }
 
@@ -106,13 +106,13 @@ final class SchemaPlacement
 
     private function resolveRelativeSpecDirectory(string $sourceFile): string
     {
-        if ($this->run->rootSpecFile === null || $this->run->rootSpecFile === '') {
+        if ($this->run->rootSpecFile() === null || $this->run->rootSpecFile() === '') {
             return '';
         }
 
         // Relative path is calculated from root spec file path (not its directory),
         // so external refs naturally go one level up (../common, ../../test/common, etc.).
-        $relativeFile = $this->makeRelativePath(fromDirectory: $this->run->rootSpecFile, toPath: $sourceFile);
+        $relativeFile = $this->makeRelativePath(fromDirectory: $this->run->rootSpecFile(), toPath: $sourceFile);
         $relativeDirectory = dirname($relativeFile);
 
         return $relativeDirectory === '.' ? '' : trim(str_replace('\\', '/', $relativeDirectory));
@@ -126,7 +126,7 @@ final class SchemaPlacement
         }
 
         $baseNamespaceParts = array_values(
-            array: array_filter(explode('\\', $this->run->baseNamespace), static fn(string $part): bool => $part !== ''),
+            array: array_filter(explode('\\', $this->run->baseNamespace()), static fn(string $part): bool => $part !== ''),
         );
         if ($baseNamespaceParts === []) {
             return null;
@@ -152,7 +152,7 @@ final class SchemaPlacement
             return null;
         }
 
-        $baseOutputParts = $this->splitPathSegments($this->run->baseOutputDirectory);
+        $baseOutputParts = $this->splitPathSegments($this->run->baseOutputDirectory());
         if ($baseOutputParts === []) {
             return null;
         }
@@ -164,10 +164,10 @@ final class SchemaPlacement
 
         $targetParts = [...$rebasedOutputParts, ...array_slice($relativeSegments, 1)];
         if ($targetParts === []) {
-            return $this->run->baseOutputDirectory;
+            return $this->run->baseOutputDirectory();
         }
 
-        $prefix = str_starts_with($this->run->baseOutputDirectory, DIRECTORY_SEPARATOR) ? DIRECTORY_SEPARATOR : '';
+        $prefix = str_starts_with($this->run->baseOutputDirectory(), DIRECTORY_SEPARATOR) ? DIRECTORY_SEPARATOR : '';
         $target = $prefix . implode(DIRECTORY_SEPARATOR, $targetParts);
         $this->assertCommonTargetChosen(sourceFile: $sourceFile, target: $target);
 
@@ -185,7 +185,7 @@ final class SchemaPlacement
     private function assertCommonTargetChosen(string $sourceFile, string $target): void
     {
         $absoluteTarget = $this->lexicalAbsolutePath($target);
-        $roots = [$this->run->baseOutputDirectory, ...$this->config->extraOutputRoots];
+        $roots = [$this->run->baseOutputDirectory(), ...$this->config->extraOutputRoots];
         foreach ($this->config->refOutputDirectoryMap as $refTarget) {
             // A target with a `{n}` is filled per file; what it covers is not known here, so it
             // allows nothing it did not map itself.
@@ -205,10 +205,10 @@ final class SchemaPlacement
             . "To write them there, map its directory with --ref='%s=%s=%s'.",
             $sourceFile,
             $target,
-            $this->run->baseOutputDirectory,
+            $this->run->baseOutputDirectory(),
             dirname($sourceFile),
             $target,
-            $this->resolveCommonNamespaceForSourceFile($sourceFile) ?? $this->run->baseNamespace,
+            $this->resolveCommonNamespaceForSourceFile($sourceFile) ?? $this->run->baseNamespace(),
         ));
     }
 
@@ -276,11 +276,11 @@ final class SchemaPlacement
 
     private function getRootSpecSegmentName(): ?string
     {
-        if ($this->run->rootSpecFile === null || $this->run->rootSpecFile === '') {
+        if ($this->run->rootSpecFile() === null || $this->run->rootSpecFile() === '') {
             return null;
         }
 
-        $rootSpecName = pathinfo($this->run->rootSpecFile, PATHINFO_FILENAME);
+        $rootSpecName = pathinfo($this->run->rootSpecFile(), PATHINFO_FILENAME);
         if ($rootSpecName === '') {
             return null;
         }
@@ -334,8 +334,8 @@ final class SchemaPlacement
      */
     public function isGeneratedIntoASharedPlace(string $className): bool
     {
-        $sourceFile = $this->run->schemaSourceFiles[$className] ?? null;
-        if ($sourceFile === null || $sourceFile === $this->run->rootSpecFile) {
+        $sourceFile = $this->run->schemaSourceFiles()[$className] ?? null;
+        if ($sourceFile === null || $sourceFile === $this->run->rootSpecFile()) {
             return false;
         }
 
@@ -352,14 +352,14 @@ final class SchemaPlacement
      */
     public function resolveSpecLink(string $className): ?string
     {
-        $specFile = $this->run->schemaSourceFiles[$className] ?? $this->run->enumSourceFiles[$className] ?? null;
+        $specFile = $this->run->schemaSourceFiles()[$className] ?? $this->run->enumSourceFiles()[$className] ?? null;
         if ($specFile === null) {
             return null;
         }
 
-        $outputDirectory = $this->run->schemaOutputDirectories[$className]
-            ?? $this->run->enumOutputDirectories[$className]
-            ?? $this->run->baseOutputDirectory;
+        $outputDirectory = $this->run->schemaOutputDirectories()[$className]
+            ?? $this->run->enumOutputDirectories()[$className]
+            ?? $this->run->baseOutputDirectory();
         if ($outputDirectory === '') {
             return null;
         }
@@ -389,7 +389,7 @@ final class SchemaPlacement
 
     public function getClassNamespace(string $className): ?string
     {
-        return $this->run->schemaNamespaces[$className] ?? $this->run->enumNamespaces[$className] ?? null;
+        return $this->run->schemaNamespaces()[$className] ?? $this->run->enumNamespaces()[$className] ?? null;
     }
 
     public static function resolveOutputDirectory(string $directory): string

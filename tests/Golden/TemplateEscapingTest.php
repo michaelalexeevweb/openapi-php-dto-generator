@@ -77,6 +77,7 @@ final class TemplateEscapingTest extends TestCase
             'param.toArrayExpression|raw' => 'the toArray() expression from laravelToArrayExpression(): sanitized names and fixed code',
             'hydrator.expression|raw' => 'the fromValidated() hydration expression: sanitized names, wire keys via phpStringLiteral()',
             'payloadShape|raw' => 'the PHPStan array shape from laravelPayloadShape(): keys via phpStringLiteral(), a key holding `*/` drops the shape',
+            'heldContainersLiteral|raw' => 'the wire name => property name array literal from laravelHeldContainersLiteral(), both via phpStringLiteral()',
         ],
         'dto.laravel-data.php.twig' => [
             'attribute|raw' => 'a laravel-data attribute built with sprintf(), every document string via phpStringLiteral()',
@@ -85,6 +86,8 @@ final class TemplateEscapingTest extends TestCase
             'interpreterConstsBlock|raw' => 'the emitted interpreter constants (SchemaInterpreterRenderer), literals via renderPhpLiteral()',
             'wireNameRestore.namesLiteral|raw' => 'integer-like wire names as an array literal from renderPhpArrayLiteral()',
             'schemaKeyOrderLiteral|raw' => 'the wire names in schema order as an array literal from renderPhpArrayLiteral()',
+            'outputKeysLiteral|raw' => 'wire name => PHP property name of every property, read when laravel-data is asked not to map names, as an array literal from renderPhpArrayLiteral() (var_export() of every key and value)',
+            'strayItemsLiteral|raw' => 'PHP property name => wire name of each list or map of Data, as an array literal from renderPhpArrayLiteral() (var_export() of every key and value)',
             'temporalUnionCast.enumsLiteral|raw' => 'property name (phpStringLiteral()) => list of generated enum class references (`Name::class`) as a PHP array literal',
             'temporalUnionCast.namesLiteral|raw' => 'sanitized PHP property names as an array literal, each via phpStringLiteral()',
             'temporalUnionCast.uncastLiteral|raw' => 'sanitized PHP property names as an array literal, each via phpStringLiteral()',
@@ -92,6 +95,7 @@ final class TemplateEscapingTest extends TestCase
             'untypedAbsence.defaultedLiteral|raw' => 'sanitized PHP property names as an array literal, each via phpStringLiteral()',
             'untypedAbsence.rawLiteral|raw' => 'PHP property name => [wire name, bool] as an array literal, names via phpStringLiteral()',
             'untypedAbsence.jsonObjectsLiteral|raw' => 'PHP property name => wire name as an array literal, each via phpStringLiteral()',
+            'untypedAbsence.heldRawLiteral|raw' => 'PHP property name => wire name as an array literal, each via phpStringLiteral()',
             'jsonObjectsLiteral|raw' => 'PHP property name => wire name as an array literal, each via phpStringLiteral()',
             'temporalWrite.datesLiteral|raw' => 'PHP property name => wire name as an array literal from renderPhpArrayLiteral()',
             'temporalWrite.momentsLiteral|raw' => 'PHP property name => wire name as an array literal from renderPhpArrayLiteral()',
@@ -107,7 +111,7 @@ final class TemplateEscapingTest extends TestCase
             "(param.default ?? 'null')|raw" => 'the schema default as a PHP literal from the shared default-literal builder',
             'param.createValue|raw' => 'the create() assignment expression: sanitized parameter names and fixed code',
             'payloadReadsBlock|raw' => 'the OPENAPI_PAYLOAD_READS constant: names via phpStringLiteral()',
-            'listShapeBlock|raw' => 'the list-shape check method: fixed code, library names via yii3Lib()',
+            'listShapeBlock|raw' => 'the list-shape check method: fixed code, library names via Yii3FileScope::lib()',
         ],
         'laravel.nested-validation.php.twig' => [
             'rule.rules|raw' => 'a Laravel rules array literal from laravelRulesLiteral(), strings via phpStringLiteral()',

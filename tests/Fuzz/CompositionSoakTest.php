@@ -398,8 +398,11 @@ final class CompositionSoakTest extends TestCase
         try {
             /** @var class-string $class */
             $dto = $this->deserialize(class: $class, json: $json);
-        } catch (RuntimeException) {
-            return false;
+        } catch (RuntimeException $refusal) {
+            // Every refusal met on the way keeps the shape of its violations (`ViolationShape`).
+            $problems = ViolationShape::problems(refusal: $refusal, class: $class);
+
+            return $problems === [] ? false : 'violation shape: ' . implode('; ', $problems);
         } catch (Throwable $throwable) {
             return $throwable::class . ': ' . $throwable->getMessage();
         }
@@ -410,8 +413,10 @@ final class CompositionSoakTest extends TestCase
         }
         try {
             $readBack = $this->deserialize(class: $class, json: $written);
-        } catch (RuntimeException) {
-            return true;
+        } catch (RuntimeException $refusal) {
+            $problems = ViolationShape::problems(refusal: $refusal, class: $class);
+
+            return $problems === [] ? true : 'round trip, violation shape: ' . implode('; ', $problems);
         } catch (Throwable $throwable) {
             return 'round trip: ' . $throwable::class . ': ' . $throwable->getMessage();
         }

@@ -105,12 +105,15 @@
     }
 
     /**
-     * What `json_encode()` and `response()->json()` write: `toArray()`, with an object that has nothing
-     * to write as `{}` — the empty array `toArray()` returns would encode as `[]`.
+     * What `json_encode()` and `response()->json()` write: `toArray()`, as the object it is — an object that
+     * has nothing to write, or whose keys are `0..n-1`, would encode as a list.
      *
      * @return array<array-key, mixed>|object
      */
     public function jsonSerialize(): array|object
     {
-        return $this->toArray() ?: (object)[];
+        $data = $this->toArray();
+
+        // A property named `0` (or `0`, `1`, …) leaves keys a list has: the object is written as one still.
+        return array_is_list($data) ? (object)$data : $data;
     }

@@ -10,6 +10,7 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
@@ -28,7 +29,7 @@ final class GenerateDtoCommandTest extends TestCase
     protected function setUp(): void
     {
         $this->generator = new GenerateDtoCommand();
-        $this->outputDirectory = __DIR__ . '/output';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output');
 
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
@@ -1183,6 +1184,9 @@ final class GenerateDtoCommandTest extends TestCase
                         ],
                     ],
                 ],
+                // A class shared through `--ref` is open for extension when its own document extends it
+                // (5.4.0): every document's run then writes it alike, and another document may extend it too.
+                'ExtKin' => ['allOf' => [['$ref' => '#/components/schemas/ExtBase'], ['type' => 'object']]],
             ]],
         ]));
 
@@ -1653,7 +1657,7 @@ final class GenerateDtoCommandTest extends TestCase
             ],
             'a non-string type' => [
                 ['type' => 'object', 'properties' => ['s' => ['type' => 7]]],
-                'declares type int',
+                'declares type 7, a number,',
             ],
         ];
     }
@@ -4035,14 +4039,17 @@ final class GenerateDtoCommandTest extends TestCase
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'TestNamespace');
     }
 
-    public function testDiscriminatorDuplicateMappingTargetThrowsException(): void
+    public function testDiscriminatorMappingMayNameOneTargetByTwoTags(): void
     {
+        // Until 5.4.0 refused ("duplicate target"): every mode builds the class from either tag and writes back
+        // the tag the object holds (DiscriminatorTagWrittenAsHeldParityTest).
         $openApi = Yaml::parseFile(__DIR__ . '/../fixtures/discriminator-duplicate-mapping.yaml');
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('duplicate target "DogAnimal"');
-
         $this->generator->generateFromArray($openApi, $this->outputDirectory, 'TestNamespace');
+
+        $base = (string)file_get_contents($this->outputDirectory . '/BaseAnimal.php');
+        $this->assertStringContainsString("'dog' => DogAnimal::class", $base);
+        $this->assertStringContainsString("'dogAlias' => DogAnimal::class", $base);
     }
 
     public function testInheritedEnumOverrideSubsetReusesParentEnumType(): void

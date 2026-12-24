@@ -6,3 +6,4 @@ generated
 tests/*/output
 tests/*/output-*
 .claude
+.infection

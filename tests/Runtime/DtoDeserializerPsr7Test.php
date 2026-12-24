@@ -9,6 +9,7 @@ use Nyholm\Psr7\UploadedFile as Psr7UploadedFile;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializerPsr7;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -40,7 +41,7 @@ final class DtoDeserializerPsr7Test extends TestCase
 
         $this->deserializer = new DtoDeserializer();
         $this->psr7Deserializer = new DtoDeserializerPsr7($this->deserializer);
-        $this->outputDirectory = __DIR__ . '/output-psr7';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output-psr7');
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
         }

@@ -199,6 +199,16 @@ final class InterpreterMessageParityTest extends TestCase
                 '{"f":{"y":1}}',
                 'key "y" must match pattern ^x.',
             ],
+            // A quote or a backslash in the key is escaped, as in a member's name: `key "y"z"` read as the key `y` (5.4).
+            'propertyNames, a quote in the key' => [
+                [
+                    'type' => 'object',
+                    'additionalProperties' => ['type' => 'integer'],
+                    'propertyNames' => ['pattern' => '^x'],
+                ],
+                '{"f":{"y\"z\\\":1}}',
+                'key "y\"z\\\" must match pattern ^x.',
+            ],
         ];
 
         $withKey = [];

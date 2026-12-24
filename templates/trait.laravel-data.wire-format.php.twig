@@ -1,9 +1,32 @@
     /**
      * A map, or an object held as an array, with nothing in it is `{}`, not the `[]` PHP spells it as.
      * `$shape` is `object`, `object<…>` for a map of such values, or `list<…>` for a list of them.
+     *
+     * `@` and a wire name is that property's value read by this class's wire schema: two containers deep
+     * laravel-data builds no `Data`, and an item there is the array it decoded to — in `{"rows":[[{"tags":
+     * {}}]]}` the `{}` of the held row item went out as `[]`. `$held` is what the property holds: a `Data` in it
+     * wrote itself, and is not walked again.
      */
-    private static function openApiEmptyObjects(mixed $value, string $shape): mixed
+    private static function openApiEmptyObjects(mixed $value, string $shape, mixed $held = null): mixed
     {
+        if (!is_array($value) && !$value instanceof \stdClass) {
+            return $value;
+        }
+        if (str_starts_with($shape, '@')) {
+            // A value the body sent as an object may be one still (a `mixed` property): its members are walked.
+            if (self::openApiBuiltThrough($held)) {
+                return $value;
+            }
+            $name = substr($shape, 1);
+            $written = self::openApiEmptyObjectsBySchema(
+                value: [$name => $value],
+                schema: ['x-php-schema-of' => self::class],
+                depth: 0,
+                held: [$name => $held],
+            );
+
+            return is_array($written) ? $written[$name] ?? $value : $value;
+        }
         if (!is_array($value)) {
             return $value;
         }
@@ -16,7 +39,72 @@
             );
         }
 
-        return $value === [] && !str_starts_with($shape, 'list') ? new \stdClass() : $value;
+        // A map whose keys are `0..n-1` is still the object: PHP holds it as a list, which encodes as one.
+        return !str_starts_with($shape, 'list') && array_is_list($value) ? (object)$value : $value;
+    }
+
+    /**
+     * What `transform()` writes of an object whose list or map of `Data` (`#[DataCollectionOf]`) holds an
+     * item that is no `Data` — an int, a string, an array, put there by hand: laravel-data transforms each
+     * item as a `Data`, and threw a TypeError at it. A copy without those items is transformed, and each
+     * one goes back in its place as it is, for the application's validation of the response to name.
+     * Null when every item is a `Data`, and laravel-data's own transform runs as it always does.
+     *
+     * @param array<string, string> $collections property name => wire name
+     * @return array<array-key, mixed>|null
+     */
+    private static function openApiTransformStrayItems(
+        self $data,
+        array $collections,
+        null|\Spatie\LaravelData\Support\Transformation\TransformationContextFactory|\Spatie\LaravelData\Support\Transformation\TransformationContext $transformationContext,
+    ): ?array {
+        $isData = static fn(mixed $item): bool => $item instanceof \Spatie\LaravelData\Contracts\BaseData;
+        $strays = [];
+        foreach ($collections as $propertyName => $wireName) {
+            $items = $data->{$propertyName};
+            if (is_array($items) && count(array_filter($items, $isData)) !== count($items)) {
+                $strays[$propertyName] = $wireName;
+            }
+        }
+        if ($strays === []) {
+            return null;
+        }
+
+        // The properties are readonly: the copy is made without its constructor and each one written
+        // once, through reflection, as it is in the object — the lists and maps above without the strays.
+        $class = new \ReflectionObject($data);
+        $copy = $class->newInstanceWithoutConstructor();
+        for ($declaring = $class; $declaring !== false; $declaring = $declaring->getParentClass()) {
+            foreach ($declaring->getProperties() as $property) {
+                if ($property->isStatic() || !$property->isInitialized($data) || ($property->isReadOnly() && $property->isInitialized($copy))) {
+                    continue;
+                }
+                $value = $property->getValue($data);
+                if (array_key_exists($property->getName(), $strays) && is_array($value)) {
+                    $value = array_filter($value, $isData);
+                }
+                $property->setValue($copy, $value);
+            }
+        }
+
+        $transformed = $copy->transform($transformationContext);
+        // Asked not to map the property names, laravel-data writes each value under its PHP name.
+        $mapsNames = $transformationContext?->mapPropertyNames ?? true;
+        foreach ($strays as $propertyName => $wireName) {
+            $writtenUnder = $mapsNames ? $wireName : $propertyName;
+            $written = $transformed[$writtenUnder] ?? null;
+            if (!is_array($written) && !$written instanceof \stdClass) {
+                continue;
+            }
+            $writtenItems = (array)$written;
+            $items = [];
+            foreach ($data->{$propertyName} as $key => $item) {
+                $items[$key] = $isData($item) && array_key_exists($key, $writtenItems) ? $writtenItems[$key] : $item;
+            }
+            $transformed[$writtenUnder] = is_object($written) ? (object)$items : $items;
+        }
+
+        return $transformed;
     }
 
     /**
@@ -30,7 +118,7 @@
     {
         $transformed = $this->transform();
 
-        return (string)json_encode($transformed === [] ? new \stdClass() : $transformed, $options);
+        return (string)json_encode(array_is_list($transformed) ? (object)$transformed : $transformed, $options);
     }
 
     /**
@@ -77,8 +165,22 @@
 
         $content = $request->getContent();
         $body = json_decode($content, true);
-        if (!is_array($body)) {
-            return null;
+        // A JSON string, number, boolean or `null` reaches the validator as the array PHP casts it to: the body
+        // judged as sent, where the validator holds that array.
+        if ($shapesOnly && !is_array($body) && ($body !== null || strtolower(trim($content)) === 'null')) {
+            $body = (array)$body;
+        } elseif (!is_array($body)) {
+            if (!$shapesOnly || json_last_error() !== JSON_ERROR_DEPTH) {
+                return null;
+            }
+            // A body nested deeper than `json_decode()` reads reached the validator as no data at all: handed on
+            // whole, for the judge to refuse it rather than build an empty object — where the validator holds
+            // that request's input, compared below value for value with what the request reads (a key merged in
+            // by middleware, a form field, a query parameter): read as an empty body, a merged key passed for data
+            // of its own, and the deep body was ignored. `validateAndCreate($array)` while such a request is bound
+            // holds data of its own, and was refused for the request's depth.
+            $body = $request->all();
+            $shapesOnly = false;
         }
 
         // `getData()` holds every `.` and `*` of a key as a placeholder; the body spells them literally.

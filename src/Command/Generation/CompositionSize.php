@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Generation;
 
 use Closure;
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 
 /**
  * How large the components of a document become once the generator reads their compositions (5.3.14).
@@ -64,9 +65,6 @@ final class CompositionSize
 
     /** What may stand beside a `$ref` that only names its target. */
     private const array NAMING_KEYS = ['$ref', 'description', 'summary', 'title', 'nullable', 'readOnly', 'writeOnly', 'deprecated', 'example', 'examples', 'default'];
-
-    /** Keys whose value is data, not schema. */
-    private const array DATA_KEYWORDS = ['example', 'examples', 'default', 'enum', 'const'];
 
     /** @var array<string, int> by target key, and whether it was read inlined */
     private array $sizes = [];
@@ -179,7 +177,7 @@ final class CompositionSize
         $size = 1 + $this->referenceSize(node: $node, file: $file, merged: $merged, inlined: $inlined);
         foreach ($node as $keyword => $value) {
             $keyword = (string)$keyword;
-            if (!is_array($value) || in_array($keyword, self::DATA_KEYWORDS, true) || str_starts_with($keyword, 'x-')) {
+            if (!is_array($value) || in_array($keyword, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) || str_starts_with($keyword, 'x-')) {
                 continue;
             }
             $size += match (true) {

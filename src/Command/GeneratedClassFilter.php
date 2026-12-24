@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command;
 
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationPlan;
+use OpenapiPhpDtoGenerator\Command\Generation\PlannedFileKind;
 use PhpToken;
 use RuntimeException;
 
@@ -21,15 +23,11 @@ use RuntimeException;
  * What a class needs is read from the emitted code itself — every class name its tokens, strings and
  * docblock tags spell — because that is the only list that cannot miss a reference an emitter adds
  * later. A word that only happens to look like a class name keeps one class too many, never too few.
+ *
+ * @internal
  */
 final class GeneratedClassFilter
 {
-    /**
-     * The tags whose first word is a type. The rest — `@see`, `@deprecated` — carry text, and the text
-     * of a generated docblock is the document's own description.
-     */
-    private const string TYPE_TAG = '/^(?:(?:phpstan|psalm)-)?(?:var|param|return|throws|property(?:-read|-write)?|extends|implements|mixin|template(?:-\w+)?)$/';
-
     /** @var array<string, true> */
     private array $matchedMasks = [];
 
@@ -49,26 +47,31 @@ final class GeneratedClassFilter
     }
 
     /**
-     * @param array<string, string> $files absolute path => contents
-     * @param array<string, string> $companions the classes the mode wrote beside a DTO (Laravel's
-     *        FormRequest), companion => owner, fully qualified: matched by the owner's name
-     * @return array<string, string> the files to keep
+     * The plan with what the masks keep. What a file declares and whose companion it is are the plan's
+     * word; only what a class needs is read from its code. A runtime service copy is not a generated
+     * class of the document: it is never matched and always kept.
      */
-    public function filter(array $files, array $companions = []): array
+    public function filter(GenerationPlan $plan): GenerationPlan
     {
         if (!$this->isActive()) {
-            return $files;
+            return $plan;
         }
 
         /** @var array<string, array{path: string, shortName: string, interface: bool}> $classes fqcn => declaration */
         $classes = [];
-        // Tokenized once per file: the declaration and the references are read from the same tokens.
+        /** @var array<string, string> $companions companion => owner, fully qualified */
+        $companions = [];
+        // Tokenized once per file, for the references.
         $tokensByPath = [];
-        foreach ($files as $path => $content) {
-            $tokensByPath[$path] = PhpToken::tokenize($content);
-            $declared = $this->declaredClass($tokensByPath[$path]);
-            if ($declared !== null) {
-                $classes[$declared['fqcn']] = ['path' => $path, 'shortName' => $declared['shortName'], 'interface' => $declared['interface']];
+        foreach ($plan->files as $path => $file) {
+            if ($file->fqcn === null || $file->kind === PlannedFileKind::ServiceCopy) {
+                continue;
+            }
+            $tokensByPath[$path] = PhpToken::tokenize($file->content);
+            $shortName = basename(str_replace('\\', '/', $file->fqcn));
+            $classes[$file->fqcn] = ['path' => $path, 'shortName' => $shortName, 'interface' => $file->kind === PlannedFileKind::Interface];
+            if ($file->kind === PlannedFileKind::Companion && $file->owner !== null) {
+                $companions[$file->fqcn] = $file->owner;
             }
         }
 
@@ -77,7 +80,7 @@ final class GeneratedClassFilter
         $needs = [];
         $implementers = [];
         foreach ($classes as $fqcn => $class) {
-            ['all' => $needs[$fqcn], 'header' => $header] = $this->referencedClasses(tokens: $tokensByPath[$class['path']], classes: $classes);
+            ['all' => $needs[$fqcn], 'header' => $header] = GeneratedClassReferences::in(tokens: $tokensByPath[$class['path']], classes: $classes);
             foreach ($header as $parent) {
                 if ($parent !== $fqcn && $classes[$parent]['interface']) {
                     $implementers[$parent][] = $fqcn;
@@ -129,11 +132,11 @@ final class GeneratedClassFilter
             }
         }
 
-        return array_filter(
-            array: $files,
+        return $plan->withFiles(array_filter(
+            array: $plan->files,
             callback: static fn(string $path): bool => !array_key_exists($path, $dropped),
             mode: ARRAY_FILTER_USE_KEY,
-        );
+        ));
     }
 
     /**
@@ -165,184 +168,5 @@ final class GeneratedClassFilter
         }
 
         return $matched;
-    }
-
-    /**
-     * @param array<int, PhpToken> $tokens
-     * @return array{fqcn: string, shortName: string, interface: bool}|null
-     */
-    private function declaredClass(array $tokens): ?array
-    {
-        $namespace = '';
-        foreach ($tokens as $index => $token) {
-            if ($token->id === T_NAMESPACE) {
-                $name = $this->nextSignificant(tokens: $tokens, index: $index);
-                if ($name !== null && in_array($name->id, [T_NAME_QUALIFIED, T_STRING], true)) {
-                    $namespace = $name->text;
-                }
-                continue;
-            }
-            if (!in_array($token->id, [T_CLASS, T_INTERFACE, T_ENUM, T_TRAIT], true)) {
-                continue;
-            }
-            $previous = $this->previousSignificant(tokens: $tokens, index: $index);
-            if ($previous !== null && in_array($previous->id, [T_DOUBLE_COLON, T_NEW], true)) {
-                continue;
-            }
-            $name = $this->nextSignificant(tokens: $tokens, index: $index);
-            if ($name !== null && $name->id === T_STRING) {
-                return [
-                    'fqcn' => ltrim($namespace . '\\' . $name->text, '\\'),
-                    'shortName' => $name->text,
-                    'interface' => $token->id === T_INTERFACE,
-                ];
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Every generated class the source names: a qualified name (a `use` line, an inline `\Fqcn`), a
-     * short name — imported or of the same namespace —, a class string, and the type in a
-     * `@var`/`@param`/… tag (not the description after it), which the runtime mode reads to know a
-     * list's item class. `header` is what the declaration line itself names: the parent and the
-     * implemented interfaces.
-     *
-     * @param array<int, PhpToken> $tokens
-     * @param array<string, array{path: string, shortName: string, interface: bool}> $classes
-     * @return array{all: list<string>, header: list<string>}
-     */
-    private function referencedClasses(array $tokens, array $classes): array
-    {
-        $namespace = '';
-        $imports = [];
-        $names = [];
-        $header = [];
-        $inHeader = false;
-        $headerSeen = false;
-        foreach ($tokens as $index => $token) {
-            if ($token->id === T_NAMESPACE) {
-                $name = $this->nextSignificant(tokens: $tokens, index: $index);
-                $namespace = $name !== null ? $name->text : '';
-                continue;
-            }
-            if ($token->id === T_USE) {
-                $imported = $this->nextSignificant(tokens: $tokens, index: $index);
-                if ($imported !== null && in_array($imported->id, [T_NAME_QUALIFIED, T_STRING], true)) {
-                    $segments = explode('\\', $imported->text);
-                    $imports[end($segments)] = $imported->text;
-                }
-            }
-            if (!$headerSeen && in_array($token->id, [T_CLASS, T_INTERFACE, T_ENUM], true)) {
-                $previous = $this->previousSignificant(tokens: $tokens, index: $index);
-                $inHeader = $previous === null || !in_array($previous->id, [T_DOUBLE_COLON, T_NEW], true);
-                $headerSeen = $inHeader;
-            } elseif ($inHeader && $token->text === '{') {
-                $inHeader = false;
-            }
-
-            $spelled = [];
-            if (in_array($token->id, [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
-                $spelled[] = $token->text;
-            } elseif ($token->id === T_CONSTANT_ENCAPSED_STRING) {
-                $spelled[] = str_replace('\\\\', '\\', substr($token->text, 1, -1));
-            } elseif ($token->id === T_DOC_COMMENT) {
-                preg_match_all('/@([\w-]+)[ \t]+([^\n]*)/', $token->text, $tags, PREG_SET_ORDER);
-                foreach ($tags as [, $tagName, $tagText]) {
-                    if (preg_match(self::TYPE_TAG, $tagName) !== 1) {
-                        continue;
-                    }
-                    preg_match_all('/\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\[A-Za-z_][A-Za-z0-9_]*)*/', $this->leadingType($tagText), $words);
-                    array_push($spelled, ...$words[0]);
-                }
-            }
-            foreach ($spelled as $name) {
-                $resolved = $this->resolveName(name: $name, namespace: $namespace, imports: $imports, classes: $classes);
-                if ($resolved === null) {
-                    continue;
-                }
-                $names[$resolved] = true;
-                if ($inHeader) {
-                    $header[] = $resolved;
-                }
-            }
-        }
-
-        return [
-            'all' => array_keys($names),
-            'header' => $header,
-        ];
-    }
-
-    /**
-     * The type a tag opens with — `array<string, list<Item>>|null` — and not the description after it:
-     * `@var string a Holder's note` names no class. The type ends at the first blank outside `<>`, `()`,
-     * `{}` and `[]`, so a generic's `, ` stays inside it.
-     */
-    private function leadingType(string $tagText): string
-    {
-        $depth = 0;
-        $length = strlen($tagText);
-        for ($index = 0; $index < $length; $index++) {
-            $character = $tagText[$index];
-            if (str_contains('<({[', $character)) {
-                $depth++;
-            } elseif (str_contains('>)}]', $character)) {
-                $depth = max(0, $depth - 1);
-            } elseif ($depth === 0 && ctype_space($character)) {
-                return substr($tagText, 0, $index);
-            }
-        }
-
-        return $tagText;
-    }
-
-    /**
-     * @param array<string, string> $imports
-     * @param array<string, array{path: string, shortName: string, interface: bool}> $classes
-     */
-    private function resolveName(string $name, string $namespace, array $imports, array $classes): ?string
-    {
-        $qualified = ltrim($name, '\\');
-        $candidates = [$qualified, ltrim($namespace . '\\' . $qualified, '\\')];
-        if (array_key_exists($qualified, $imports)) {
-            array_unshift($candidates, $imports[$qualified]);
-        }
-        foreach ($candidates as $candidate) {
-            if (array_key_exists($candidate, $classes)) {
-                return $candidate;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param array<int, PhpToken> $tokens
-     */
-    private function nextSignificant(array $tokens, int $index): ?PhpToken
-    {
-        for ($next = $index + 1; $next < count($tokens); $next++) {
-            if (!$tokens[$next]->isIgnorable()) {
-                return $tokens[$next];
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param array<int, PhpToken> $tokens
-     */
-    private function previousSignificant(array $tokens, int $index): ?PhpToken
-    {
-        for ($previous = $index - 1; $previous >= 0; $previous--) {
-            if (!$tokens[$previous]->isIgnorable()) {
-                return $tokens[$previous];
-            }
-        }
-
-        return null;
     }
 }

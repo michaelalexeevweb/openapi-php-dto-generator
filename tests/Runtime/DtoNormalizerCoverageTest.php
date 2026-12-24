@@ -267,8 +267,7 @@ final class DtoNormalizerCoverageTest extends TestCase
 
     public function testArrayItemTypesEmptyWhenDocblockHasNoGeneric(): void
     {
-        // Getter @return is a bare 'array' (no generic) → resolveArrayItemTypeNames returns []
-        // (line 1017); array contents are not item-validated.
+        // Getter @return is a bare 'array' (no generic): array contents are not item-validated.
         $normalizer = new DtoNormalizer();
         $dto = new CovNormNoGenericDocblockDto(items: [1, 'two']);
 
@@ -279,7 +278,7 @@ final class DtoNormalizerCoverageTest extends TestCase
 
     public function testArrayItemTypesEmptyWhenDocblockHasNoReturnTag(): void
     {
-        // Getter docblock has no @return tag → resolveArrayItemTypeNames returns [] (line 1006).
+        // Getter docblock has no @return tag: array contents are not item-validated.
         $normalizer = new DtoNormalizer();
         $dto = new CovNormNoReturnTagDocblockDto(items: [1, 2]);
 
@@ -332,16 +331,6 @@ final class DtoNormalizerCoverageTest extends TestCase
         $this->assertSame('Owner', $m->invoke($n, 'Owner', 'self'));
         // A bare leading backslash trims to empty → ''.
         $this->assertSame('', $m->invoke($n, 'Owner', '\\'));
-    }
-
-    public function testResolveArrayItemTypeNamesEdgeCases(): void
-    {
-        $m = new ReflectionMethod(DtoNormalizer::class, 'resolveArrayItemTypeNames');
-        $n = new DtoNormalizer();
-        // Missing method → [].
-        $this->assertSame([], $m->invoke($n, CovNormNoReturnTagDocblockDto::class, 'noSuchGetter'));
-        // Getter whose docblock has no @return tag → [].
-        $this->assertSame([], $m->invoke($n, CovNormNoReturnTagDocblockDto::class, 'getItems'));
     }
 
     public function testResolveOpenApiPropertyAliasesByClassIgnoresNonArrayReturn(): void

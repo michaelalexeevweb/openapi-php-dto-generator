@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Generation;
 
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 use stdClass;
 
 use function array_is_list;
@@ -24,16 +25,14 @@ use function str_starts_with;
  * `['x-php-object' => <its members>]`, read back by `DtoSchemaKeywords::schemaValue()` (JSON) and `plain()` (PHP code); an object whose
  * only member is named `x-php-object` is wrapped too, so the mark is never ambiguous.
  *
- * A schema position stays as it was read: `properties: {}` is still `[]`.
+ * A schema position stays as it was read: `properties: {}` is still `[]`. An object as the value of `type` is
+ * marked too, so it is reported as the object it is.
  *
  * @internal
  */
 final class DocumentValues
 {
     public const string OBJECT_MARK = 'x-php-object';
-
-    /** The keywords whose value is data, not a schema. Same list as `SchemaNormalizer`. */
-    private const array DATA_VALUED_KEYWORDS = ['enum', 'const', 'default', 'example', 'examples'];
 
     /** Keywords and OpenAPI containers whose value maps NAMES to schemas or objects. */
     private const array NAME_KEYED_KEYWORDS = [
@@ -73,7 +72,9 @@ final class DocumentValues
         }
         $result = [];
         foreach ($node as $key => $value) {
-            if (!$namesKeys && in_array($key, self::DATA_VALUED_KEYWORDS, true)) {
+            // `type` is no data, but an object there is told from a list the same way, so its message can
+            // say which it is: `type: {}` was refused as "an empty list of types".
+            if (!$namesKeys && (in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) || $key === 'type')) {
                 $result[$key] = self::value($value);
 
                 continue;

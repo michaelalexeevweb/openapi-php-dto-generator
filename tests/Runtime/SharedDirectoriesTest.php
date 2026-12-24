@@ -61,8 +61,8 @@ final class SharedDirectoriesTest extends TestCase
         $tester = $this->generateServices();
 
         $this->assertSame(1, $tester->getStatusCode());
-        $display = (string)preg_replace('/\s+/', ' ', $tester->getDisplay());
-        $this->assertStringContainsString('Refusing to replace', $display);
+        $display = (string)preg_replace('/\s+/', '', $tester->getDisplay());
+        $this->assertStringContainsString('Refusingtoreplace', $display);
         $this->assertStringContainsString('DtoValidator.php', $display);
         $this->assertSame($handWritten, file_get_contents($this->root . '/shared/DtoValidator.php'));
         $this->assertSame(['.', '..', 'DtoValidator.php'], scandir($this->root . '/shared'));
@@ -102,7 +102,8 @@ final class SharedDirectoriesTest extends TestCase
 
         $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
         $this->assertSame($handWritten, file_get_contents($this->root . '/shared/DtoDeserializerPsr7.php'));
-        $this->assertStringContainsString('DtoDeserializerPsr7.php stays', (string)preg_replace('/\s+/', ' ', $tester->getDisplay()));
+        // The console wraps a long temp path mid-word, so the display is compared without any whitespace.
+        $this->assertStringContainsString('DtoDeserializerPsr7.phpstays', (string)preg_replace('/\s+/', '', $tester->getDisplay()));
         $this->assertFileExists($this->root . '/shared/DtoValidator.php');
     }
 
@@ -128,6 +129,27 @@ final class SharedDirectoriesTest extends TestCase
         file_put_contents($this->root . '/shared/DtoValidator.php', $validator . "\n// edited\n");
         $this->assertSame(0, $this->generateServices()->getStatusCode(), 'the marked copy, edited or not, is the package\'s');
         $this->assertSame($validator, file_get_contents($this->root . '/shared/DtoValidator.php'));
+    }
+
+    /**
+     * A copy written before a service was split in several (5.4.0: DtoValidator into its walk and keyword
+     * services) holds the lines now spread over the new files. Compared with the new façade alone it would
+     * share almost nothing and be kept as hand-written, refusing the run; it is recognised as ours.
+     */
+    public function testACopyFromBeforeAServiceWasSplitIsStillOurs(): void
+    {
+        $body = '';
+        foreach (['DtoValidationWalk', 'DtoCompositionKeywords', 'DtoObjectKeywords', 'DtoArrayKeywords', 'DtoClassRules'] as $part) {
+            $source = $this->earlierReleaseCopy('Service/' . $part . '.php');
+            $body .= substr($source, (int)strpos($source, "\n", (int)strpos($source, 'final ')));
+        }
+        $unsplit = "<?php\n\ndeclare(strict_types=1);\n\nnamespace Shared;\n\nfinal class DtoValidator\n{" . $body . "\n}\n";
+        file_put_contents($this->root . '/shared/DtoValidator.php', $unsplit);
+
+        $tester = $this->generateServices();
+
+        $this->assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
+        $this->assertStringContainsString('copy of a runtime service', (string)file_get_contents($this->root . '/shared/DtoValidator.php'));
     }
 
     /**
@@ -160,7 +182,7 @@ final class SharedDirectoriesTest extends TestCase
         $this->assertFileExists($this->root . '/traits/OpenApiWireValidation.php');
         if ($wireValidationFirst) {
             $this->assertNotNull($last);
-            $this->assertStringContainsString('OpenApiWireValidation.php stays in --traits-directory', (string)preg_replace('/\s+/', ' ', $last->getDisplay()));
+            $this->assertStringContainsString('OpenApiWireValidation.phpstaysin--traits-directory', (string)preg_replace('/\s+/', '', $last->getDisplay()));
         }
 
         file_put_contents($this->root . '/load.php', sprintf(

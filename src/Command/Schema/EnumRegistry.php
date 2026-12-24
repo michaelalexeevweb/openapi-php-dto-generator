@@ -245,8 +245,8 @@ final class EnumRegistry
         $candidate = $enumName;
         $suffix = 1;
         while (
-            array_key_exists($candidate, $this->run->dtoSchemas)
-            || array_key_exists($candidate, $this->run->enumSchemas) && ($this->run->enumSchemas[$candidate]['type'] !== $type || $this->run->enumSchemas[$candidate]['values'] !== $distinct)
+            array_key_exists($candidate, $this->run->dtoSchemas())
+            || array_key_exists($candidate, $this->run->enumSchemas()) && ($this->run->enumSchemas()[$candidate]['type'] !== $type || $this->run->enumSchemas()[$candidate]['values'] !== $distinct)
         ) {
             $suffix++;
             $candidate = $enumName . $suffix;
@@ -309,19 +309,19 @@ final class EnumRegistry
         $varnames = $uniqueVarnames;
         $descriptions = $uniqueDescriptions;
 
-        if (array_key_exists($enumName, $this->run->enumSchemas)) {
-            $existing = $this->run->enumSchemas[$enumName];
+        if (array_key_exists($enumName, $this->run->enumSchemas())) {
+            $existing = $this->run->enumSchemas()[$enumName];
             if ($existing['type'] !== $type || $existing['values'] !== $values) {
                 throw new RuntimeException(sprintf('Enum schema name collision for %s.', $enumName));
             }
 
-            if (($this->run->enumNamespaces[$enumName] ?? $namespace) !== $namespace) {
+            if (($this->run->enumNamespaces()[$enumName] ?? $namespace) !== $namespace) {
                 throw new RuntimeException(sprintf('Enum schema namespace collision for %s.', $enumName));
             }
             return;
         }
 
-        if (array_key_exists($enumName, $this->run->dtoSchemas)) {
+        if (array_key_exists($enumName, $this->run->dtoSchemas())) {
             throw new RuntimeException(sprintf('Enum/DTO name collision for %s.', $enumName));
         }
 
@@ -334,15 +334,18 @@ final class EnumRegistry
                 : null;
         }
 
-        $this->run->enumSchemas[$enumName] = [
-            'type' => $type,
-            'values' => $values,
-            'caseNames' => $caseNames,
-            'descriptions' => $normalizedDescriptions,
-        ];
-        $this->run->enumSourceFiles[$enumName] = $sourceFile;
-        $this->run->enumNamespaces[$enumName] = $namespace;
-        $this->run->enumOutputDirectories[$enumName] = $outputDirectory;
+        $this->run->registerEnum(
+            enumName: $enumName,
+            enum: [
+                'type' => $type,
+                'values' => $values,
+                'caseNames' => $caseNames,
+                'descriptions' => $normalizedDescriptions,
+            ],
+            sourceFile: $sourceFile,
+            namespace: $namespace,
+            outputDirectory: $outputDirectory,
+        );
     }
 
     /**
@@ -514,7 +517,7 @@ final class EnumRegistry
      */
     public function resolveEnumCaseNameForValue(string $enumName, string|int $value): ?string
     {
-        $enum = $this->run->enumSchemas[$enumName] ?? null;
+        $enum = $this->run->enumSchemas()[$enumName] ?? null;
         if ($enum === null) {
             return null;
         }
@@ -586,9 +589,9 @@ final class EnumRegistry
                 'enumName' => $enumName,
                 'backingType' => $backingType,
                 'cases' => $cases,
-                'sourceEndpoint' => $this->run->endpointByClass[$enumName] ?? null,
+                'sourceEndpoint' => $this->run->endpointByClass()[$enumName] ?? null,
                 'sourceSpecLink' => $this->placement->resolveSpecLink($enumName),
-                'sourceRelated' => $this->run->relatedByClass[$enumName] ?? null,
+                'sourceRelated' => $this->run->relatedByClass()[$enumName] ?? null,
                 'generatedDtoInterfaceRef' => $generatedDtoInterfaceRef,
                 'jsonExceptionRef' => $jsonExceptionRef,
             ],

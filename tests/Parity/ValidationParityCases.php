@@ -490,6 +490,21 @@ trait ValidationParityCases
             'format uri' => [['type' => 'string', 'format' => 'uri'], '{"f":"https://a.example/x"}', '{"f":"/rel/path"}'],
             // The URL filter knows authority URIs only: framework modes refused a URN.
             'format uri as a URN' => [['type' => 'string', 'format' => 'uri'], '{"f":"urn:isbn:0451450523"}', '{"f":"urn: spaced"}'],
+            // RFC 3986 in every mode (5.4): the URL filter and a loose pattern took a scheme opening with a digit,
+            // a second fragment, `<` and a `%` without two hex digits, and refused `x:`, a scheme and an empty path.
+            'format uri with a scheme and nothing else' => [['type' => 'string', 'format' => 'uri'], '{"f":"x:"}', '{"f":"1http://a"}'],
+            'format uri with one fragment' => [['type' => 'string', 'format' => 'uri'], '{"f":"http://a/b?c#d"}', '{"f":"http://a/b?c#d#e"}'],
+            'format uri of the characters the grammar allows' => [['type' => 'string', 'format' => 'uri'], '{"f":"http://a/~b;c=d"}', '{"f":"http://a/<b>"}'],
+            'oneOf of two string members refuses an integer' => [['oneOf' => [['type' => 'string', 'maxLength' => 3], ['type' => 'string', 'minLength' => 5]]], '{"f":"ab"}', '{"f":1}'],
+            'oneOf of two string members refuses an integer in a list' => [['type' => 'array', 'items' => ['oneOf' => [['type' => 'string', 'maxLength' => 3], ['type' => 'string', 'minLength' => 5]]]], '{"f":["ab"]}', '{"f":[1]}'],
+            'format uri with percent-encoding' => [['type' => 'string', 'format' => 'uri'], '{"f":"http://example.com/%7A"}', '{"f":"http://example.com/%zz"}'],
+            // Lenient like browsers and PHP (owner decision 5.4.0): brackets, braces, `|`, `^` and a backtick in
+            // a path or query; brackets in a host only around an IP literal.
+            'format uri with brackets in the query' => [['type' => 'string', 'format' => 'uri'], '{"f":"https://shop.example/items?filter[color]=red&ids[]=1"}', '{"f":"http://a[b]/c"}'],
+            'format uri with the characters browsers take' => [['type' => 'string', 'format' => 'uri'], '{"f":"https://x.example/{id}?q=a|b^c`d"}', '{"f":"https://x.example/a\"b"}'],
+            'format uri with an IP literal' => [['type' => 'string', 'format' => 'uri'], '{"f":"http://[::1]:8080/a?b#c"}', '{"f":"http://[::1/a"}'],
+            'format uri-reference with a template path' => [['type' => 'string', 'format' => 'uri-reference'], '{"f":"/users/{id}"}', '{"f":"/a%zz"}'],
+            'format hostname with a hyphen pair' => [['type' => 'string', 'format' => 'hostname'], '{"f":"r3---sn-abc.googlevideo.com"}', '{"f":"example.com."}'],
             // `url` is no JSON Schema format but reads as `uri` in every mode (5.3.5): runtime and laravel took any
             // text, symfony and yii3 judged a property by their own URL rule and a list item not at all.
             'format url' => [['type' => 'string', 'format' => 'url'], '{"f":"urn:isbn:0451450523"}', '{"f":""}'],
@@ -1269,6 +1284,12 @@ trait ValidationParityCases
         $pairOrNull = ['anyOf' => [['$ref' => '#/components/schemas/Pair'], ['type' => 'null']]];
         $tallyOrNull = ['anyOf' => [['type' => 'object', 'additionalProperties' => ['type' => 'integer']], ['type' => 'null']]];
         $shape = static fn(array $keywords): array => ['type' => 'object', 'properties' => ['a' => ['type' => 'integer']]] + $keywords;
+        $freeForm = static function (array $keywords): array {
+            $spec = self::probeSpec([]);
+            $spec['components']['schemas']['Probe'] = ['type' => 'object'] + $keywords;
+
+            return $spec;
+        };
         // Symfony and yii3 build the class from the payload and drop every undeclared key before a
         // rule runs: README.support-matrix lists it beside `additionalProperties: false`.
         // Runtime judges the body by its wire schema and the object built from it is not judged again,
@@ -1302,6 +1323,16 @@ trait ValidationParityCases
             'class propertyNames sees undeclared keys' => [self::probeSpec($shape(['propertyNames' => ['maxLength' => 1]])), '{"f":{"a":1,"z":2}}', '{"f":{"a":1,"zz":2}}', $undeclaredUnseen],
             'class patternProperties sees undeclared keys' => [self::probeSpec($shape(['patternProperties' => ['^x' => ['type' => 'integer']]])), '{"f":{"a":1,"x1":2}}', '{"f":{"a":1,"x1":"s"}}', $undeclaredUnseen],
             'class minProperties met by declared keys' => [self::probeSpec($shape(['minProperties' => 1])), '{"f":{"a":1}}', '{"f":{}}'],
+            // A class of no property, built from the body itself: runtime read such a class as one of
+            // parameters and judged `{}` (5.3.15: `{"z":1}` refused by `minProperties: 1`, every bound
+            // and name check passed) — `FreeFormClassBodyTest`. Symfony and yii3 build the class first and
+            // see no key at all: the declared-keys row of README.support-matrix.md.
+            'free-form class minProperties' => [$freeForm(['minProperties' => 1]), '{"z":1}', '{}', $declaredOnly],
+            'free-form class maxProperties' => [$freeForm(['maxProperties' => 1]), '{"z":1}', '{"y":1,"z":2}', $undeclaredUnseen],
+            'free-form class propertyNames' => [$freeForm(['propertyNames' => ['maxLength' => 1]]), '{"z":1}', '{"zz":1}', $undeclaredUnseen],
+            // The keys a class's own `dependentSchemas` names are kept for its check in symfony and yii3 (5.4.0).
+            'free-form class dependentSchemas' => [$freeForm(['dependentSchemas' => ['z' => ['required' => ['y']]]]), '{"z":1,"y":2}', '{"z":1}'],
+            'free-form class const' => [$freeForm(['const' => ['z' => 1]]), '{"z":1}', '{"z":2}', $declaredOnly],
             // Symfony's `BackedEnumNormalizer` hands "1" to `Level::from()`, which takes it:
             // README.support-matrix lists it beside the numeric string for `type: integer`. laravel-data
             // did too until 3.0; its raw-body check refuses the string in a JSON body now.
@@ -1951,7 +1982,8 @@ trait ValidationParityCases
             '{"alpha":"red","beta":"blue"}',
             '{"beta":"blue"}',
             true,
-            true,
+            // `alpha`, which the `if` reads, is kept for the check in symfony and yii3 (5.4.0).
+            false,
         ];
         yield 'root: a branch sees only its own evaluation' => [
             'uneval-root-cousin',

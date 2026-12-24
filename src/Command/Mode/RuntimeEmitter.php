@@ -9,8 +9,8 @@ use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Command\Generation\RenderedClass;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
 use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
@@ -102,7 +102,7 @@ final class RuntimeEmitter implements ModeEmitter
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly SchemaPlacement $placement,
         private readonly PhpEmission $emission,
         private readonly SchemaShapes $shapes,
@@ -130,11 +130,11 @@ final class RuntimeEmitter implements ModeEmitter
      */
     private function recursionMarked(string $ref, array $schema): ?array
     {
-        $className = $this->nested->nestedRefClassName($ref, $this->run->constraintSourceFile);
+        $className = $this->nested->nestedRefClassName($ref, $this->view->constraintSourceFile());
         if ($className === null || !$this->wire->isNamedByItsOwnSchema($className)) {
             return null;
         }
-        $admitsNull = ($schema['nullable'] ?? false) === true || $this->schemaClassifier->componentAdmitsNull($this->run->dtoSchemas[$className]);
+        $admitsNull = ($schema['nullable'] ?? false) === true || $this->schemaClassifier->componentAdmitsNull($this->view->dtoSchemas()[$className]);
         $beside = array_diff_key($schema, ['$ref' => true, 'nullable' => true, 'x-opg-nullable' => true]);
 
         return [...$beside, 'x-openapi-recurse' => $className, ...($admitsNull ? ['nullable' => true] : [])];
@@ -266,13 +266,13 @@ final class RuntimeEmitter implements ModeEmitter
      */
     private function runtimeUnionInterfaceBuildableMembers(string $namespace, string $className, array $unionTypes): ?string
     {
-        if (array_key_exists($className, $this->run->discriminatorSchemas)) {
+        if (array_key_exists($className, $this->view->discriminatorSchemas())) {
             return null;
         }
         $interfaces = [$className];
         $members = [];
         for ($index = 0; $index < count($interfaces); $index++) {
-            foreach ($this->run->unionInterfacesByClass as $class => $implemented) {
+            foreach ($this->view->unionInterfacesByClass() as $class => $implemented) {
                 if (!in_array($interfaces[$index], $implemented, true) || in_array($class, $members, true)) {
                     continue;
                 }
@@ -280,7 +280,7 @@ final class RuntimeEmitter implements ModeEmitter
             }
             foreach ($unionTypes as $type) {
                 $short = PhpEmission::shortClassName($type);
-                if ($index === 0 && !in_array($short, $interfaces, true) && in_array($short, array_merge([], ...array_values($this->run->unionInterfacesByClass)), true)) {
+                if ($index === 0 && !in_array($short, $interfaces, true) && in_array($short, array_merge([], ...array_values($this->view->unionInterfacesByClass())), true)) {
                     $interfaces[] = $short;
                 }
             }
@@ -404,14 +404,14 @@ final class RuntimeEmitter implements ModeEmitter
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
-            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'classDeprecated' => $this->view->deprecatedByClass()[$className] ?? false,
             ...$this->runtimeSourceContext($className),
             'unionMembers' => null,
             // A member of two union interfaces — or of one, below a parent that may be a member of
             // another — would inherit `OPENAPI_UNION_CONSTRAINTS` twice, a fatal error at load. Its own
             // declaration overrides both; every interface keeps its own value.
-            'redeclaresUnionConstraints' => count($this->run->unionInterfacesByClass[$className] ?? []) > 1
-                || (($this->run->unionInterfacesByClass[$className] ?? []) !== [] && $extends !== null),
+            'redeclaresUnionConstraints' => count($this->view->unionInterfacesByClass()[$className] ?? []) > 1
+                || (($this->view->unionInterfacesByClass()[$className] ?? []) !== [] && $extends !== null),
             'signature' => $classHead['signature'],
             'implementedInterfaces' => $classHead['implementedInterfaces'],
             'privateProperties' => $privateProperties,
@@ -533,7 +533,7 @@ final class RuntimeEmitter implements ModeEmitter
             // call `parent::getParameterStyles()`, and a parent that skipped the method turns that
             // into `Call to undefined method`. Measured the hard way — the corpus's discriminated
             // unions and one plain `allOf` base both blew up before this flag existed.
-            'isExtendedByAnother' => array_key_exists($className, $this->run->parentClasses),
+            'isExtendedByAnother' => array_key_exists($className, $this->view->parentClasses()),
             'parameterStyleAssignments' => $parameterStyleAssignments,
             'parameterAllowReservedAssignments' => $parameterAllowReservedAssignments,
             'parameterAllowEmptyValueAssignments' => $parameterAllowEmptyValueAssignments,
@@ -595,10 +595,10 @@ final class RuntimeEmitter implements ModeEmitter
     private function runtimeSourceContext(string $className): array
     {
         return [
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$className] ?? null,
+            'parameterSummary' => $this->view->parameterSummaryByClass()[$className] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+            'sourceRelated' => $this->view->relatedByClass()[$className] ?? null,
         ];
     }
 
@@ -615,7 +615,7 @@ final class RuntimeEmitter implements ModeEmitter
         $interfaceExtends = array_values(array_unique(array_map(
             callback: fn(string $type): string => $this->emission->formatClassNameForNamespace($type, $namespace),
             array: array_filter(
-                array: $this->run->unionInterfacesByClass[$className] ?? [],
+                array: $this->view->unionInterfacesByClass()[$className] ?? [],
                 callback: static fn(string $parent): bool => $parent !== $className,
             ),
         )));
@@ -677,7 +677,7 @@ final class RuntimeEmitter implements ModeEmitter
     ): array {
         $classModifiers = $isAbstract
             ? 'abstract '
-            : (array_key_exists($className, $this->run->parentClasses) ? '' : 'final ');
+            : (array_key_exists($className, $this->view->parentClasses()) ? '' : 'final ');
         // Every library class this file names goes through libraryClassRef(), so a document that calls
         // a schema `Stringable` gets `\Stringable` here instead of an import that would collide with
         // its own class. {@see \OpenapiPhpDtoGenerator\Command\Emit\PhpEmission::libraryClassRef()}
@@ -691,7 +691,7 @@ final class RuntimeEmitter implements ModeEmitter
         sort($useStatements);
 
         $implementedInterfaces = array_values(array_unique([
-            ...($this->run->unionInterfacesByClass[$className] ?? []),
+            ...($this->view->unionInterfacesByClass()[$className] ?? []),
             $generatedDtoInterfaceRef,
             $stringableRef,
         ]));
@@ -922,8 +922,8 @@ final class RuntimeEmitter implements ModeEmitter
             // Only on the class an operation names as its body: a subclass or a nested component says
             // nothing about how a request carries it, and the deserializer reads the method only where
             // the class declares it itself.
-            'requestBodyMediaTypes' => array_key_exists($className, $this->run->requestBodyMediaTypes)
-                ? $this->renderPhpLiteral($this->run->requestBodyMediaTypes[$className])
+            'requestBodyMediaTypes' => array_key_exists($className, $this->view->requestBodyMediaTypes())
+                ? $this->renderPhpLiteral($this->view->requestBodyMediaTypes()[$className])
                 : null,
             // The schema the body is judged by before anything is built — see `WireSchema`. A component
             // only: an operation's request class also reads parameters, which this schema does not hold.
@@ -1040,14 +1040,19 @@ final class RuntimeEmitter implements ModeEmitter
             $phpDocType = $this->emission->formatDocblockTypeForNamespace($phpDocType, $namespace);
         }
 
-        $type = $this->details->composePhpTypeHint($phpType, $property['nullable']);
+        $usesUnsetSentinel = $this->propertyUsesUnsetSentinel($property);
+        // An argument left out (`UnsetValue::UNSET`) is held as null unless a default stands in: the property
+        // must take it. A REQUIRED `readOnly` list or map is left out of every request, and was declared
+        // `array` — `Cannot assign null` on each one, and on `new` without it (5.4).
+        $nullable = $property['nullable'] || ($usesUnsetSentinel && $defaultInsteadOfNull === null);
+        $type = $this->details->composePhpTypeHint($phpType, $nullable);
         $description = $property['description'] ?? null;
         $example = $property['example'] ?? null;
         $constraints = is_array($property['constraints'] ?? null) ? $property['constraints'] : [];
         $constraintsLine = $this->formatConstraintsForDocBlock($constraints);
         $docVarType = null;
         if ($phpType !== $phpDocType) {
-            $docVarType = $this->details->composePhpTypeHint($phpDocType, $property['nullable']);
+            $docVarType = $this->details->composePhpTypeHint($phpDocType, $nullable);
         }
 
         return [
@@ -1059,7 +1064,7 @@ final class RuntimeEmitter implements ModeEmitter
             'name' => $property['name'],
             'providedFlagName' => $this->normalizeProvidedFlagName($property['name']),
             'isArray' => $isArray,
-            'usesUnsetSentinel' => $this->propertyUsesUnsetSentinel($property),
+            'usesUnsetSentinel' => $usesUnsetSentinel,
             // What an array property holds when the argument was `UnsetValue::UNSET`.
             'unsetFallback' => $defaultInsteadOfNull ?? 'null',
         ];
@@ -1286,7 +1291,9 @@ final class RuntimeEmitter implements ModeEmitter
             'presenceFlagName' => $this->resolvePresenceFlagName($property),
             'presenceAlwaysTrue' => $presenceAlwaysTrue,
             ...$this->resolveMethodPropertyContainerData($property, $docReturnType),
-            'nullableArray' => $property['nullable'],
+            // Null too where a left-out argument is held as null: a REQUIRED `readOnly` list is written as
+            // null when unset, and `array_values(null)` was a TypeError (5.4).
+            'nullableArray' => $property['nullable'] || ($usesUnsetSentinel && $unsetReadsAsNull),
             'usesUnsetSentinel' => $usesUnsetSentinel,
             'getterUsesSentinel' => $getterUsesSentinel,
             'hasWireFormatter' => $hasWireFormatter,
@@ -1831,7 +1838,7 @@ final class RuntimeEmitter implements ModeEmitter
      */
     private function resolveObjectConstraints(string $className, ?string $extends = null): array
     {
-        $schema = self::withLoneAllOfBranchUnwrapped($this->run->dtoSchemas[$className] ?? []);
+        $schema = self::withLoneAllOfBranchUnwrapped($this->view->dtoSchemas()[$className] ?? []);
         $extracted = $this->shapes->withConstraintSourceOf(
             className: $className,
             extraction: fn(): array => $this->constraints->extractValidationConstraints($schema),
@@ -1994,11 +2001,11 @@ final class RuntimeEmitter implements ModeEmitter
             }
         }
         $refClass = $this->nested->nestedRefClassName($ref, $this->shapes->getSchemaSourceFile($className));
-        $refSchema = $refClass === null ? null : $this->run->dtoSchemas[$refClass] ?? null;
+        $refSchema = $refClass === null ? null : $this->view->dtoSchemas()[$refClass] ?? null;
         if (
             $refClass === null
             || !is_array($refSchema)
-            || array_key_exists($refClass, $this->run->enumSchemas)
+            || array_key_exists($refClass, $this->view->enumSchemas())
             || array_key_exists('oneOf', $refSchema)
             || array_key_exists('anyOf', $refSchema)
             || !($this->shapes->soleTypeBesidesNull($refSchema['type'] ?? null) === 'object' || array_key_exists('properties', $refSchema) || array_key_exists('allOf', $refSchema))
@@ -2007,7 +2014,7 @@ final class RuntimeEmitter implements ModeEmitter
         }
 
         return [
-            'class' => ltrim(($this->run->schemaNamespaces[$refClass] ?? $this->run->baseNamespace) . '\\' . $refClass, '\\'),
+            'class' => ltrim(($this->view->schemaNamespaces()[$refClass] ?? $this->view->baseNamespace()) . '\\' . $refClass, '\\'),
             'nullable' => $this->schemaClassifier->honoursNullable($schema) || $this->schemaClassifier->declaresNull($refSchema),
         ];
     }

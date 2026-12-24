@@ -701,13 +701,9 @@ final class NormalizationParityTest extends TestCase
                 'reason' => 'runtime casts the map to stdClass, so it encodes as an OBJECT and the '
                     . 'keys survive; Symfony hands the serializer the PHP array, which is a list '
                     . 'here, and encodes ["a","b"] with the names gone',
+                // laravel-data wrote the PHP array as spatie returns it, a list, until 5.4.0: its
+                // `transform()` now writes a map keyed `0..n-1` as the object, as runtime does.
                 'diverges' => [
-                    'laravel-data' => [
-                        'like' => 'symfony',
-                        'reason' => 'laravel-data has no toArray() of its own — spatie returns the PHP '
-                            . 'array untouched, so the dense integer keys encode as a list exactly as '
-                            . 'they do in Symfony mode',
-                    ],
                     'yii3' => [
                         'like' => 'symfony',
                         'reason' => 'the data set is the PHP array the hydrator filled, and a JSON '

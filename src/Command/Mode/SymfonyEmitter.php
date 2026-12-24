@@ -6,13 +6,14 @@ namespace OpenapiPhpDtoGenerator\Command\Mode;
 
 use Closure;
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
+use OpenapiPhpDtoGenerator\Command\Emit\InlineBranchFolds;
 use OpenapiPhpDtoGenerator\Command\Emit\InterpreterConstraintFilter;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Command\Generation\RenderedClass;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
@@ -20,7 +21,7 @@ use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistryReads;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
@@ -73,12 +74,15 @@ use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
  *     assignedValue: string,
  *     constructorValue: string,
  *     temporalDefault: ?string,
+ *     writesHeldTag: bool,
  * }
  *
  * @internal
  */
 final class SymfonyEmitter implements ModeEmitter
 {
+    private readonly InlineBranchFolds $branchFolds;
+
     /**
      * Whether the generated Symfony DTOs carry `read`/`write` serialization groups. Set once per
      * run from the whole schema set — see `documentNeedsSerializationGroups()` for why it is all
@@ -117,11 +121,11 @@ final class SymfonyEmitter implements ModeEmitter
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly SchemaPlacement $placement,
         private readonly PhpEmission $emission,
         private readonly SchemaShapes $shapes,
-        private readonly SchemaRegistry $registry,
+        private readonly SchemaRegistryReads $registry,
         private readonly InheritanceModel $inheritance,
         private readonly UnionModel $unions,
         private readonly NestedContainerValidation $nested,
@@ -136,6 +140,7 @@ final class SymfonyEmitter implements ModeEmitter
         private readonly SymfonySchemaDecisions $decisions,
         private readonly SymfonyRawBranches $rawBranches,
     ) {
+        $this->branchFolds = new InlineBranchFolds(view: $view);
     }
 
     /**
@@ -146,6 +151,16 @@ final class SymfonyEmitter implements ModeEmitter
     public function unionRefBranchChecks(string $ref, string $qualifiedBranchClass, ?array $definition): ?array
     {
         if (is_array($definition) && $this->shapes->rendersAsUnion($definition)) {
+            // A union of classes beside a value, split (`PetOrText: oneOf: [$ref PetOrTextMembers, string]`), is
+            // no interface: nothing implements it. Reaching itself it is not written out, and "is that
+            // interface" refused its member and its value alike; its fold judges both.
+            if ($this->unionMembersOf(PhpEmission::shortClassName($qualifiedBranchClass)) === [] && $this->nested->refReachesItself($ref)) {
+                $fold = $this->constraints->recursiveFoldMarker($this->constraints->constraintRefClassName($ref) ?? '');
+                if ($fold !== []) {
+                    return $fold;
+                }
+            }
+
             return $this->decisions->symfonyUnionComponentBranch(ref: $ref, interface: $qualifiedBranchClass);
         }
         // A list, a map or a value alias is no class. Where it holds itself it is written out in place until it
@@ -226,7 +241,7 @@ final class SymfonyEmitter implements ModeEmitter
      */
     private function documentNeedsSerializationGroups(): bool
     {
-        foreach ($this->run->dtoSchemas as $schemaDefinition) {
+        foreach ($this->view->dtoSchemas() as $schemaDefinition) {
             if ($this->schemaDeclaresReadOrWriteOnly($schemaDefinition)) {
                 return true;
             }
@@ -276,7 +291,7 @@ final class SymfonyEmitter implements ModeEmitter
      */
     private function symfonyWithDiscriminatedUnionItemsTyped(string $className, array $properties): array
     {
-        $schemaProperties = $this->run->dtoSchemas[$className]['properties'] ?? null;
+        $schemaProperties = $this->view->dtoSchemas()[$className]['properties'] ?? null;
         if (!$this->config->emitterProfile->unionCollectionItems->buildsDiscriminatedUnionItems() || !is_array($schemaProperties)) {
             return $properties;
         }
@@ -354,7 +369,7 @@ final class SymfonyEmitter implements ModeEmitter
                 if (
                     $union !== null
                     || !$this->inheritance->isOneOfDiscriminatorBase($refClass)
-                    || ($this->run->discriminatorSchemas[$refClass]['mapping'] ?? []) === []
+                    || ($this->view->discriminatorSchemas()[$refClass]['mapping'] ?? []) === []
                     || $this->constraints->symfonyUnionClassHasMemberWrittenElsewhere($refClass)
                 ) {
                     return null;
@@ -450,6 +465,7 @@ final class SymfonyEmitter implements ModeEmitter
             : $this->symfonyUnreadQueryValuesProperty(params: $params, receivedUndeclaredKeysProperty: $receivedUndeclaredKeysProperty);
         $payloadExtras = array_values(array_filter([$receivedUndeclaredKeysProperty, $unreadQueryValuesProperty], static fn(?string $extra): bool => $extra !== null));
         ['consts' => $validationConsts, 'methods' => $validationMethods, 'payloadConstant' => $payloadConstant] = $this->symfonyDtoValidationMembers(
+            className: $className,
             properties: $properties,
             params: $params,
             validationConstraints: $validationConstraints,
@@ -477,16 +493,16 @@ final class SymfonyEmitter implements ModeEmitter
             'namespace' => $namespace,
             'imports' => $useStatements,
             'className' => $className,
-            'classDeprecated' => $this->run->deprecatedByClass[$className] ?? false,
+            'classDeprecated' => $this->view->deprecatedByClass()[$className] ?? false,
             'implementedInterfaces' => $implementedInterfaces,
             'redeclaresUnionMemberList' => $this->parts->redeclaresUnionMemberList($className),
             'unionMembers' => null,
             'interfaceExtends' => [],
             'discriminatorMap' => null,
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$className] ?? null,
+            'parameterSummary' => $this->view->parameterSummaryByClass()[$className] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+            'sourceRelated' => $this->view->relatedByClass()[$className] ?? null,
             'extends' => null,
             'params' => $params,
             'wireShapes' => $wireShapes,
@@ -496,12 +512,20 @@ final class SymfonyEmitter implements ModeEmitter
             'interpreterTraitUse' => $this->interpreter->generatedTraitUses(
                 interpreterConstants: $validationConsts,
                 // The loop behind the payload view lives in the wire-format trait, with the formatters and readers.
-                usesWireFormat: $writesWireShapes || $payloadConstant !== '',
+                // So does `writeOpenApiTag`, which reads nothing of the class.
+                usesWireFormat: $writesWireShapes || $payloadConstant !== '' || in_array(true, array_column($params, 'writesHeldTag'), true),
             ),
             'wireValidationBlock' => $this->wire->judgesTheJsonBodyOf($className)
                 ? $this->interpreter->wireValidationMembers(wireSchema: $this->wire->of($className), isRequestBody: $this->wire->isJsonRequestBody($className))
                 : '',
             'validationConstsBlock' => $validationConsts,
+            // Where the constants as written name the class holding a fold (`x-openapi-fold-of`, 5.4.0): a trait
+            // older than those markers lacks the method, and Symfony refuses the DTO at once.
+            'foldsReadableAttribute' => $validationConsts === '' ? '' : $this->interpreter->foldReadingChoice(
+                qualifiedClassName: ltrim(($this->view->schemaNamespaces()[$className] ?? $this->view->baseNamespace()) . '\\' . $className, '\\'),
+                reading: "#[\\Symfony\\Component\\Validator\\Constraints\\Callback('" . SchemaInterpreterRenderer::FOLDS_READABLE_METHOD . "')]\n",
+                plain: '',
+            ),
             'validationMethodsBlock' => $validationMethods,
             'serializationGroups' => $needsGroups,
             'receivedUndeclared' => $receivedUndeclared,
@@ -551,6 +575,7 @@ final class SymfonyEmitter implements ModeEmitter
                 property: $property,
                 namespace: $namespace,
                 underADateContext: array_key_exists($className, $this->symfonyClassesUnderADateContext()),
+                writesHeldTag: $property['name'] === $property['openApiName'] && in_array($property['openApiName'], $this->symfonyMappedTags($className), true),
             );
             foreach ($param['attributes'] as $attribute) {
                 if (str_contains($attribute, 'Groups(')) {
@@ -582,7 +607,7 @@ final class SymfonyEmitter implements ModeEmitter
         array $heldDecoded,
         array $heldAsArray,
     ): array {
-        $schemaDefinition = $this->run->dtoSchemas[$className] ?? [];
+        $schemaDefinition = $this->view->dtoSchemas()[$className] ?? [];
         $validationConstraints = $this->symfonyClassConstraints(
             className: $className,
             schemaDefinition: $schemaDefinition,
@@ -728,7 +753,7 @@ final class SymfonyEmitter implements ModeEmitter
         // from `allOf: [{oneOf: [$ref Pebble]}, …]` refused every payload (5.3.9).
         return $this->rawBranches->ofClass(
             constraints: $this->parts->withUnevaluatedPropertiesEvaluated(
-                constraints: $this->pruneConstraintsCoveredByPhpType($validationConstraints, $params),
+                constraints: $this->pruneConstraintsCoveredByPhpType($this->symfonyDateTimeSpellingKeywordsLeftToTheWire($className, $validationConstraints, $properties), $params),
                 className: $className,
             ),
             heldTypes: $heldTypes,
@@ -773,17 +798,26 @@ final class SymfonyEmitter implements ModeEmitter
      * @param list<string> $payloadExtras
      * @return array{consts: string, methods: string, payloadConstant: string}
      */
-    private function symfonyDtoValidationMembers(array $properties, array $params, array $validationConstraints, array $payloadExtras): array
+    private function symfonyDtoValidationMembers(string $className, array $properties, array $params, array $validationConstraints, array $payloadExtras): array
     {
+        $recursiveSchemas = array_map(
+            $this->constraintFilter->interpreterRecursiveFold(...),
+            $this->rawBranches->foldsReachedFrom($validationConstraints),
+        );
+        // Each inline class branch written once and pointed at, where the tail below it was spelled out again (5.4.0).
+        if (is_array($validationConstraints['properties'] ?? null)) {
+            $factored = $this->branchFolds->factored(ownerClass: $className, properties: $validationConstraints['properties'], entries: $recursiveSchemas);
+            $validationConstraints['properties'] = $factored['properties'];
+            $recursiveSchemas += $factored['entries'];
+            ksort($recursiveSchemas);
+        }
         // The entry Symfony calls, `validateOpenApiConstraints()`, is in the validation trait with the rest.
         $validationParts = [
             // A cycle below a raw container is re-entered through its fold, as in yii3 (5.3.8).
             'consts' => $this->interpreter->renderInterpreterConstants(
                 constraints: $validationConstraints,
-                recursiveSchemas: array_map(
-                    $this->constraintFilter->interpreterRecursiveFold(...),
-                    $this->rawBranches->foldsReachedFrom($validationConstraints),
-                ),
+                recursiveSchemas: $recursiveSchemas,
+                qualifiedClassName: ltrim(($this->view->schemaNamespaces()[$className] ?? $this->view->baseNamespace()) . '\\' . $className, '\\'),
             ),
             'methods' => '',
         ];
@@ -878,7 +912,7 @@ final class SymfonyEmitter implements ModeEmitter
         // A member two discriminated unions share has no one base to extend, so it implements each
         // interface whose own mapping names it (`symfonyDiscriminatedMembers()`).
         $unionInterfaces = $this->parts->implementedUnionInterfaces($className, $extends);
-        foreach ($this->run->discriminatorSchemas as $baseClass => $meta) {
+        foreach ($this->view->discriminatorSchemas() as $baseClass => $meta) {
             if (
                 $baseClass !== $className
                 && $this->inheritance->isOneOfDiscriminatorBase($baseClass)
@@ -891,6 +925,28 @@ final class SymfonyEmitter implements ModeEmitter
         }
 
         return $unionInterfaces;
+    }
+
+    /**
+     * The tag properties of the `#[DiscriminatorMap]`s that name the class. The serializer writes such a class
+     * with the tag of the first map it takes part in (an interface it implements, in declaration order), not
+     * the one it was read through, and not the one a plain property of the class was sent with; a tag property
+     * the class declares under the same PHP name is written as it holds it instead (`writeOpenApiTag`).
+     *
+     * @return list<string>
+     */
+    private function symfonyMappedTags(string $className): array
+    {
+        $tags = [];
+        foreach ($this->view->discriminatorSchemas() as $baseClass => $meta) {
+            // A class of another document its own run writes names no union of this one, and is written as that run
+            // writes it: no map rewrites its tag.
+            if ($baseClass !== $className && in_array($className, $meta['mapping'], true) && !$this->inheritance->memberIsWrittenByItsOwnDocument($className, $baseClass)) {
+                $tags[] = $meta['propertyName'];
+            }
+        }
+
+        return array_values(array_unique($tags));
     }
 
     private function resetSymfonyReachabilityCache(): void
@@ -956,7 +1012,7 @@ final class SymfonyEmitter implements ModeEmitter
      */
     private function symfonyAllOfParentObjectKeywords(string $className, array $visitedClasses, bool $ownInlineBranches): array
     {
-        $allOf = $this->run->dtoSchemas[$className]['allOf'] ?? null;
+        $allOf = $this->view->dtoSchemas()[$className]['allOf'] ?? null;
         if (!is_array($allOf)) {
             return [];
         }
@@ -976,7 +1032,7 @@ final class SymfonyEmitter implements ModeEmitter
             }
 
             $parentClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
-            $parentSchema = $this->run->dtoSchemas[$parentClass] ?? null;
+            $parentSchema = $this->view->dtoSchemas()[$parentClass] ?? null;
             if (in_array($parentClass, $visitedClasses, true) || !is_array($parentSchema)) {
                 continue;
             }
@@ -1031,7 +1087,7 @@ final class SymfonyEmitter implements ModeEmitter
         }
 
         // A union of classes beside the parent's own `allOf` does judge the parent as a whole.
-        $parentSchema = $this->run->dtoSchemas[$sourceClass] ?? [];
+        $parentSchema = $this->view->dtoSchemas()[$sourceClass] ?? [];
         if ($parentSchema === $branch && is_array($parentSchema['allOf'] ?? null) && $parentSchema['allOf'] !== []) {
             foreach (['anyOf', 'oneOf'] as $keyword) {
                 if (is_array($branch[$keyword] ?? null) && $this->unions->unionHasReferenceBranch($branch[$keyword])) {
@@ -1075,7 +1131,7 @@ final class SymfonyEmitter implements ModeEmitter
         // schema for it, as the class's own branches do (`symfonyExtractedClassConstraints()`, 5.3.8).
         $unions = $this->rawBranches->ofDecoded($this->constraints->classLevelUnionsBesideAllOf(className: $className, extracted: $extracted));
         $oneOf = $unions['oneOf'] ?? null;
-        $schemaOneOf = $this->run->dtoSchemas[$className]['oneOf'] ?? null;
+        $schemaOneOf = $this->view->dtoSchemas()[$className]['oneOf'] ?? null;
         if (is_array($oneOf) && is_array($schemaOneOf) && $this->unions->unionHasReferenceBranch($schemaOneOf)) {
             $filtered = [...$filtered, ...$this->constraintFilter->filterInterpreterConstraints(constraints: ['oneOf' => $oneOf], allowScalarKeywords: true)];
         }
@@ -1143,7 +1199,7 @@ final class SymfonyEmitter implements ModeEmitter
                 continue;
             }
             $short = PhpEmission::shortClassName($candidate);
-            if (array_key_exists($short, $this->run->dtoSchemas)) {
+            if (array_key_exists($short, $this->view->dtoSchemas())) {
                 $names[] = $short;
             }
         }
@@ -1157,7 +1213,7 @@ final class SymfonyEmitter implements ModeEmitter
     private function unionMembersOf(string $interfaceName): array
     {
         $members = [];
-        foreach ($this->run->unionInterfacesByClass as $memberClass => $interfaces) {
+        foreach ($this->view->unionInterfacesByClass() as $memberClass => $interfaces) {
             if (in_array($interfaceName, $interfaces, true)) {
                 $members[] = $memberClass;
             }
@@ -1301,6 +1357,21 @@ PHP;
         }
 
         return $payload;
+    }
+
+    /**
+     * The discriminator tag the DTO holds, written as it is. A class a `#[DiscriminatorMap]` names is written
+     * with the tag of the first map it takes part in, whatever its property holds — `{"kind": "cat"}` read
+     * through one mapping came back `{"kind": "Kitten"}` from another, and the class held by a plain property
+     * lost its own value. The serializer calls it through the tag property's #[Context] callback.
+     *
+     * `$tag` is the one the map would write; it is required by the Symfony normalization-callback signature
+     * (value, object, attribute), which passes the arguments by position. A member built in code with its tag
+     * left unset writes that one: `{"meow": 3}` alone could not be read back as the member.
+     */
+    public static function writeOpenApiTag(mixed $tag, object $object, string $attribute): mixed
+    {
+        return $object->{$attribute} ?? $tag;
     }
 
     /**
@@ -1617,6 +1688,69 @@ PHP;
     }
 
     /**
+     * The keywords that judge a string by its spelling — `minLength`, `maxLength`, `pattern`, and the
+     * values it must equal, `const` and `enum`: on the built date they compared a DateTimeImmutable, and
+     * `const: '2024-01-01'` refused every value, the one it names included.
+     *
+     * @var list<string>
+     */
+    private const array SPELLING_KEYWORDS = ['minLength', 'maxLength', 'pattern', 'const', 'enum'];
+
+    /**
+     * The callback's constraints without the spelling keywords of a value held as a `date-time`
+     * `DateTimeImmutable` — the property itself, or the items of a list or map of them. They judge the
+     * string the client sent, which the built date no longer tells: `2024-01-01T00:00:00Z` was judged as
+     * `2024-01-01T00:00:00+00:00`, so `pattern: 'Z$'` refused it, and a fraction past six digits was cut
+     * before `maxLength` saw it. The wire check judges them as sent (`validateOpenApiBody()`). A `date`
+     * keeps them: the date it holds is written back as the one string it was read from, `Y-m-d`
+     * (`stripPhpEnforcedKeywords()` keeps its `format` for that). Without `--wire-validation` nothing judges
+     * them, and the run says so.
+     *
+     * @param array<string, mixed> $constraints
+     * @param array<int, SchemaProperty> $properties
+     * @return array<string, mixed>
+     */
+    private function symfonyDateTimeSpellingKeywordsLeftToTheWire(string $className, array $constraints, array $properties): array
+    {
+        if (!is_array($constraints['properties'] ?? null)) {
+            return $constraints;
+        }
+        $leftToTheWire = [];
+        foreach ($properties as $property) {
+            $propertySchema = $constraints['properties'][$property['openApiName']] ?? null;
+            if (!is_array($propertySchema)) {
+                continue;
+            }
+            $judged = $propertySchema;
+            if ($this->symfonyPropertyIsTemporalScalar($property) && ($property['temporalFormat'] ?? null) !== 'Y-m-d') {
+                $judged = array_diff_key($propertySchema, array_flip(self::SPELLING_KEYWORDS));
+            } elseif ($this->parts->propertyHasTemporalItems($property) && ($property['itemsTemporalFormat'] ?? null) !== 'Y-m-d') {
+                foreach (['items', 'additionalProperties'] as $keyword) {
+                    if (is_array($propertySchema[$keyword] ?? null)) {
+                        $judged[$keyword] = array_diff_key($propertySchema[$keyword], array_flip(self::SPELLING_KEYWORDS));
+                    }
+                }
+            }
+            if ($judged !== $propertySchema) {
+                $leftToTheWire[] = $property['openApiName'];
+                $constraints['properties'][$property['openApiName']] = $judged;
+            }
+        }
+        if ($leftToTheWire !== [] && !$this->config->wireValidation) {
+            $this->symfonyClassWarnings[] = sprintf(
+                '%s: minLength, maxLength, pattern, const or enum beside format: date-time (%s) judge the string the client sent, '
+                    . 'which the DateTimeImmutable #[MapRequestPayload] builds no longer tells: they are not enforced '
+                    . 'unless the body is judged first by the generated validateOpenApiBody() (README.symfony.md, '
+                    . '"Judging the body as the client sent it"; generate with --wire-validation to have it).',
+                $className,
+                implode(', ', $leftToTheWire),
+            );
+        }
+
+        return $constraints;
+    }
+
+    /**
      * Drops property-level keywords the generated PHP type already guarantees: a
      * `DateTimeImmutable` property cannot violate `type: string` / `format: date-time`, an enum
      * class cannot hold a value outside its `enum`, and a scalar type hint cannot hold the wrong
@@ -1677,7 +1811,11 @@ PHP;
         $short = PhpEmission::shortClassName($type);
 
         if ($short === 'DateTimeImmutable') {
-            if (in_array($propertySchema['format'] ?? null, ['date', 'date-time', 'datetime'], true)) {
+            // A `date` beside a spelling keyword keeps its `format`: the callback writes the date as that
+            // string, `Y-m-d`, before the keyword judges it. Without it the date was judged as a timestamp,
+            // `2024-01-01T00:00:00+00:00`, which passed `minLength: 11` and failed `maxLength: 10`.
+            $spelled = ($propertySchema['format'] ?? null) === 'date' && array_intersect_key($propertySchema, array_flip(self::SPELLING_KEYWORDS)) !== [];
+            if (!$spelled && in_array($propertySchema['format'] ?? null, ['date', 'date-time', 'datetime'], true)) {
                 $propertySchema = array_diff_key($propertySchema, ['format' => true]);
             }
             if (($propertySchema['type'] ?? null) === 'string') {
@@ -1687,7 +1825,7 @@ PHP;
             return $propertySchema;
         }
 
-        if (array_key_exists($short, $this->run->enumSchemas)) {
+        if (array_key_exists($short, $this->view->enumSchemas())) {
             return array_filter(
                 array: $propertySchema,
                 callback: static fn(string $keyword): bool => $keyword !== 'type'
@@ -1696,7 +1834,7 @@ PHP;
             );
         }
 
-        if (array_key_exists($short, $this->run->dtoSchemas)) {
+        if (array_key_exists($short, $this->view->dtoSchemas())) {
             if (($propertySchema['type'] ?? null) === 'object') {
                 $propertySchema = array_diff_key($propertySchema, ['type' => true]);
             }
@@ -1748,7 +1886,7 @@ PHP;
 
         // A nested union: this interface is itself a branch of an outer one.
         $interfaceExtends = [];
-        foreach ($this->run->unionInterfacesByClass[$className] ?? [] as $outerUnion) {
+        foreach ($this->view->unionInterfacesByClass()[$className] ?? [] as $outerUnion) {
             if ($outerUnion === $className) {
                 continue;
             }
@@ -1787,10 +1925,10 @@ PHP;
             'imports' => $imports,
             'className' => $className,
             'unionMemberList' => $this->parts->unionMemberListFor($className, $unionTypes, $discriminator, $namespace),
-            'sourceEndpoint' => $this->run->endpointByClass[$className] ?? null,
-            'parameterSummary' => $this->run->parameterSummaryByClass[$className] ?? null,
+            'sourceEndpoint' => $this->view->endpointByClass()[$className] ?? null,
+            'parameterSummary' => $this->view->parameterSummaryByClass()[$className] ?? null,
             'sourceSpecLink' => $this->placement->resolveSpecLink($className),
-            'sourceRelated' => $this->run->relatedByClass[$className] ?? null,
+            'sourceRelated' => $this->view->relatedByClass()[$className] ?? null,
             'extends' => null,
             'params' => [],
             'interpreterTraitUse' => '',
@@ -1823,7 +1961,7 @@ PHP;
     {
         $mapped = $discriminator === null ? [] : array_values($discriminator['mapping']);
         $members = [];
-        foreach (array_keys($this->run->dtoSchemas) as $candidate) {
+        foreach (array_keys($this->view->dtoSchemas()) as $candidate) {
             if ($candidate !== $className && in_array($candidate, $mapped, true)) {
                 $members[] = $candidate;
             }
@@ -1884,7 +2022,7 @@ PHP;
      * @param SchemaProperty $property
      * @return SymfonyParam
      */
-    private function resolveSymfonyParam(array $property, string $namespace, bool $underADateContext = false): array
+    private function resolveSymfonyParam(array $property, string $namespace, bool $underADateContext = false, bool $writesHeldTag = false): array
     {
         ['phpType' => $phpType, 'docType' => $docType] = $this->symfonyParamTypes(property: $property, namespace: $namespace);
 
@@ -1964,7 +2102,7 @@ PHP;
         // A map is a PHP array to the serializer, and the empty one encodes as `[]`: `{"widths": {}}` came
         // back `{"widths": []}`. A property held as a generated class is the serializer's own object, and
         // `PRESERVE_EMPTY_OBJECTS` is the caller's choice there (README.support-matrix).
-        $wireShape = array_key_exists(PhpEmission::shortClassName(ltrim($property['type'], '?')), $this->run->dtoSchemas)
+        $wireShape = array_key_exists(PhpEmission::shortClassName(ltrim($property['type'], '?')), $this->view->dtoSchemas())
             ? null
             : $this->parts->emptyObjectWireShape(type: $property['type'], constraints: $property['constraints'] ?? []);
 
@@ -2033,7 +2171,9 @@ PHP;
                 nullIsAValue: $nullIsAValue,
                 declaredNullable: $declaredNullable,
                 wireShape: $wireShape,
+                writesHeldTag: $writesHeldTag,
             ),
+            'writesHeldTag' => $writesHeldTag,
         ];
     }
 
@@ -2080,9 +2220,11 @@ PHP;
         bool $nullIsAValue,
         bool $declaredNullable,
         ?string $wireShape,
+        bool $writesHeldTag,
     ): ?string {
         return $this->symfonyContextAttribute(
             name: $property['name'],
+            writesHeldTag: $writesHeldTag,
             skipNullValues: $nullIsAValue ? false : ($declaredNullable ? true : null),
             temporalFormatter: $this->symfonyTemporalFormatter($property),
             writesEmptyObjects: $wireShape !== null,
@@ -2211,11 +2353,11 @@ PHP;
         $untypedRequiredObject = false;
         // Through `allOf` too: `allOf: [{type: object, properties: …}]` builds a class whose own schema
         // names no `type`, and `{"lemur": null}` passed as an empty object.
-        $targetPinsObject = $this->symfonySchemaPinsObject($this->run->dtoSchemas[ltrim($property['type'], '?\\')] ?? []);
+        $targetPinsObject = $this->symfonySchemaPinsObject($this->view->dtoSchemas()[ltrim($property['type'], '?\\')] ?? []);
         // A union with a class member (`string|Leaf`) is read the same way: the serializer turned the
         // null into `new Leaf()` — the optional case only, a required union keeps its typed parameter.
         $unionClass = $this->parts->unionClassBesideScalars($property['type']);
-        $unionTargetPinsObject = $unionClass !== null && $this->symfonySchemaPinsObject($this->run->dtoSchemas[$unionClass] ?? []);
+        $unionTargetPinsObject = $unionClass !== null && $this->symfonySchemaPinsObject($this->view->dtoSchemas()[$unionClass] ?? []);
         if (!$schemaNullable && !$required && $defaultLiteral === ' = null' && $unionTargetPinsObject) {
             $inputType = $this->details->composePhpTypeHint($phpType, true);
             $nullRefusedByCallback = true;
@@ -2322,11 +2464,16 @@ PHP;
         // admits a type the property does not. So a query list is a constructor parameter of
         // `array|string`, optional ones included, and the DTO splits the string itself.
         $queryList = $schemaNullable ? null : $this->symfonyQueryList($property, $namespace);
-        $constructorType = ($required && $schemaNullable) || $untypedRequiredObject ? '' : $declaredType;
+        // A required parameter whose type admits null is left untyped: the serializer fills a missing
+        // argument of a nullable TYPE with null, and only an untyped one is reported missing. `mixed`
+        // admits null as well — `required: [a]` with `a: {}` took `{}` as `a: null` (JSON-Schema-Test-Suite,
+        // dynamicRef.json, "incorrect extended schema").
+        $untypedRequired = $required && ($schemaNullable || $phpType === 'mixed');
+        $constructorType = $untypedRequired || $untypedRequiredObject ? '' : $declaredType;
         if ($required && $queryScalar) {
             $constructorType = $this->details->composePhpTypeHint(ltrim($phpType, '?'), false);
         }
-        $constructorDocType = ($required && $schemaNullable) || $untypedRequiredObject ? ($inputDocType ?? $declaredType) : $inputDocType;
+        $constructorDocType = $untypedRequired || $untypedRequiredObject ? ($inputDocType ?? $declaredType) : $inputDocType;
         if ($required && $queryScalar) {
             // The serializer reads the docblock first: a `?bool` there read `?flag=x` as null, then false.
             $constructorDocType = $inputDocType === null ? null : (string)preg_replace('/^\?/', '', $inputDocType);
@@ -2378,7 +2525,7 @@ PHP;
     {
         preg_match_all('/[A-Za-z_\\\][A-Za-z0-9_\\\]*/', $type, $matches);
         foreach ($matches[0] as $name) {
-            if (array_key_exists(PhpEmission::shortClassName(ltrim($name, '\\')), $this->run->dtoSchemas)) {
+            if (array_key_exists(PhpEmission::shortClassName(ltrim($name, '\\')), $this->view->dtoSchemas())) {
                 return true;
             }
         }
@@ -2395,7 +2542,7 @@ PHP;
     private function symfonyClassConstructorRequiresAnArgument(string $type): bool
     {
         $class = PhpEmission::shortClassName(ltrim($type, '?'));
-        $definition = $this->run->dtoSchemas[$class] ?? null;
+        $definition = $this->view->dtoSchemas()[$class] ?? null;
         if (
             !is_array($definition)
             || array_key_exists('oneOf', $definition)
@@ -2536,7 +2683,7 @@ PHP;
             default => null,
         };
         if ($itemDocType === null) {
-            $enum = $this->run->enumSchemas[PhpEmission::shortClassName($itemType)] ?? null;
+            $enum = $this->view->enumSchemas()[PhpEmission::shortClassName($itemType)] ?? null;
             if ($enum === null) {
                 return null;
             }
@@ -2574,6 +2721,7 @@ PHP;
      */
     private function symfonyContextAttribute(
         string $name,
+        bool $writesHeldTag,
         ?bool $skipNullValues,
         ?string $temporalFormatter,
         bool $writesEmptyObjects,
@@ -2588,6 +2736,10 @@ PHP;
         }
         // One callback per property: a map's own writes its values through the date formatter as well.
         $callback = $writesEmptyObjects ? 'writeOpenApiObjects' : $temporalFormatter;
+        // A discriminator tag is a string or an enum: no other callback writes it.
+        if ($writesHeldTag) {
+            $callback = 'writeOpenApiTag';
+        }
         if ($callback !== null) {
             $entries[] = sprintf(
                 '\Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer::CALLBACKS => [%s => [self::class, %s]]',
@@ -2688,8 +2840,8 @@ PHP;
             if (
                 PhpEmission::shortClassName($member) !== 'DateTimeImmutable'
                 && !in_array($member, ['int', 'float', 'string', 'bool', 'true', 'false', 'array'], true)
-                && !array_key_exists(PhpEmission::shortClassName($member), $this->run->enumSchemas)
-                && !array_key_exists(PhpEmission::shortClassName($member), $this->run->dtoSchemas)
+                && !array_key_exists(PhpEmission::shortClassName($member), $this->view->enumSchemas())
+                && !array_key_exists(PhpEmission::shortClassName($member), $this->view->dtoSchemas())
             ) {
                 return false;
             }
@@ -2723,13 +2875,20 @@ PHP;
             return $this->symfonyReceivedUndeclaredNames;
         }
         $names = [];
-        foreach (array_keys($this->run->dtoSchemas) as $className) {
-            $own = $this->symfonyUseSiteNamesInOwnDocument($className);
+        foreach (array_keys($this->view->dtoSchemas()) as $className) {
+            // The class's own `then` / `dependentRequired` / … read off its own schema: the same in every run.
+            // And the tag of a union that names a class declaring no tag property: the union's check reads it off
+            // the built member, which held no `kind` — `{"kind": "mole", "dig": 1}` was refused as tagless.
+            $own = array_values(array_unique([
+                ...$this->symfonyUseSiteNamesInOwnDocument($className),
+                ...$this->parts->undeclaredNamesReadByOwnConditions($className),
+                ...array_diff($this->symfonyMappedTags($className), array_column($this->types->getSchemaProperties($className), 'openApiName')),
+            ]));
             if ($own !== []) {
                 $names[$className] = $own;
             }
         }
-        foreach (array_keys($this->run->dtoSchemas) as $className) {
+        foreach (array_keys($this->view->dtoSchemas()) as $className) {
             foreach ($this->types->getSchemaProperties($className) as $property) {
                 $heldType = ltrim($property['type'], '?');
                 if (str_contains($heldType, '|')) {
@@ -2770,8 +2929,8 @@ PHP;
      */
     private function symfonyUseSiteNamesInOwnDocument(string $className): array
     {
-        $document = $this->shapes->getSchemaSourceFile($className) ?? $this->run->rootSpecFile ?? '';
-        $openApi = $this->run->preparedDocuments[$document] ?? null;
+        $document = $this->shapes->getSchemaSourceFile($className) ?? $this->view->rootSpecFile() ?? '';
+        $openApi = $this->view->preparedDocuments()[$document] ?? null;
         if (!is_array($openApi)) {
             return [];
         }
@@ -2910,7 +3069,7 @@ PHP;
             return $this->symfonyClassesUnderADateContext;
         }
         $reached = [];
-        foreach (array_keys($this->run->dtoSchemas) as $className) {
+        foreach (array_keys($this->view->dtoSchemas()) as $className) {
             foreach ($this->types->getSchemaProperties($className) as $property) {
                 if (
                     !$this->symfonyDateParsedStrictly($property)
@@ -2933,7 +3092,7 @@ PHP;
      */
     private function symfonyCollectReachableClasses(string $className, array &$reached): void
     {
-        if (array_key_exists($className, $reached) || !array_key_exists($className, $this->run->dtoSchemas)) {
+        if (array_key_exists($className, $reached) || !array_key_exists($className, $this->view->dtoSchemas())) {
             return;
         }
         $reached[$className] = true;
@@ -3200,7 +3359,7 @@ PHP;
         }
 
         $short = PhpEmission::shortClassName($itemType);
-        if (array_key_exists($short, $this->run->enumSchemas) || $itemType === 'DateTimeImmutable') {
+        if (array_key_exists($short, $this->view->enumSchemas()) || $itemType === 'DateTimeImmutable') {
             return $short . '::class';
         }
 
@@ -3220,8 +3379,8 @@ PHP;
 
         $short = PhpEmission::shortClassName($valueType);
         if (
-            array_key_exists($short, $this->run->enumSchemas)
-            || array_key_exists($short, $this->run->dtoSchemas)
+            array_key_exists($short, $this->view->enumSchemas())
+            || array_key_exists($short, $this->view->dtoSchemas())
             || $valueType === 'DateTimeImmutable'
         ) {
             return $short . '::class';

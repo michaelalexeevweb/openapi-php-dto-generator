@@ -179,6 +179,16 @@ final class FrameworkCompositionSoakTest extends TestCase
      * @var list<array{string, string}>
      */
     private const array REGRESSIONS = [
+        // A union member (Hoop) whose property names a class (Coil) reaching back through a union (Loop): the
+        // laravel fold of Coil, still being computed when Loop's branches reached it again, was left out, so
+        // Hoop matched `{"z": []}` by `{type: object}` alone and was built — Coil without its required `x`, a
+        // TypeError (laravel) or CannotCreateData (laravel-data) where runtime builds Four (seed 20261222013).
+        ['{"anyOf":[{"oneOf":[{"allOf":[{"$ref":"#/components/schemas/Self"},{"$ref":"#/components/schemas/Hoop"}]},{"$ref":"#/components/schemas/Hoop"}]},{"$ref":"#/components/schemas/Four"}]}', '{"z":[]}'],
+        // laravel: the branch `{anyOf: [{properties: {y: Self}}], properties: {y: integer}}` refuses `{"y": {}}`, the
+        // walk that puts objects back judged it by the other branch (Self, which does not name `y`) and wrote `y`
+        // as `{}`; the hydrator, matching by the class fold alone, built the first branch's class from it — a
+        // TypeError on a `\stdClass` where runtime accepts (seed 20261224090).
+        ['{"anyOf":[{"anyOf":[{"type":"object","properties":{"y":{"$ref":"#/components/schemas/Self"}}}],"properties":{"y":{"type":"integer"}}},{"$ref":"#/components/schemas/Self"}]}', '{"y":{}}'],
         // An `allOf` declaring `a` as a string and as an integer: generated as `mixed`, any value refused.
         ['{"allOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"object","properties":{"a":{"type":"integer"}}}]}', '{"a":"s"}'],
         ['{"allOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"object","properties":{"a":{"type":"integer"}}}]}', '{}'],
@@ -321,6 +331,9 @@ final class FrameworkCompositionSoakTest extends TestCase
         // which the wire's judge refuses for a class, so what was built looked valid (5.3.12).
         ['{"allOf":[{"oneOf":[{"properties":{"a":{"$ref":"#/components/schemas/Self"}},"additionalProperties":false},{"properties":{}}]},{"type":"object","properties":{}}]}', '{"a":[],"b":[]}'],
         ['{"allOf":[{"oneOf":[{"properties":{"a":{"$ref":"#/components/schemas/Self"}},"additionalProperties":false},{"properties":{}}]},{"type":"object","properties":{}}]}', '{"a":{},"b":{}}'],
+        // laravel: only the open branch meets the item, and it names no `x`: the walk put `x` back as the `{}` sent,
+        // which the class the hydrator builds (the closed branch's, naming `x` as Self) took as its own — a TypeError.
+        ['{"oneOf":[{"oneOf":[{"properties":{"x":{"$ref":"#/components/schemas/Self"}}}],"additionalProperties":false},{"properties":{}}],"type":"object","properties":{}}', '{"x":{},"y":1,"z":[]}'],
         // Unrolled, symfony wrote this one out to 79 MB; cycles are folded (5.3.8) — and `testACycleStaysSmall()`.
         [self::CYCLE_UNROLLED_TO_MEGABYTES, '{}'],
     ];

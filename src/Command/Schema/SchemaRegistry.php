@@ -25,13 +25,40 @@ use RuntimeException;
  * that every local reference named a registered class.
  *
  * Made per run with the run's config, state, documents, placement, enums and shapes
- * (`DtoGenerator::beginRun()`); the registry itself is kept in the run (`dtoSchemas`,
- * `schemaNamespaces`, `localSchemaReferences`, …).
+ * (`DtoGenerator::beginRun()`); the registry itself is kept in the run and written through its named
+ * methods (`registerDto()`, `replaceDtoSchema()`, …); the references it checks at the end
+ * (`localSchemaReferences`, …) are its own.
  *
  * @internal
  */
-final class SchemaRegistry
+final class SchemaRegistry implements SchemaRegistryReads
 {
+    /** Keywords beside a union that judge only an object's keys — see `isValueUnionWithKeyKeywords()`. */
+    private const array OBJECT_KEY_UNION_SIBLINGS = ['unevaluatedProperties', 'additionalProperties', 'patternProperties', 'dependentSchemas'];
+
+    /**
+     * Local `#/components/schemas/…` references seen while resolving types, keyed by the class name
+     * they resolve to. Read once at the end by {@see assertEveryLocalReferenceResolved()}.
+     *
+     * @var array<string, string>
+     */
+    private array $localSchemaReferences = [];
+
+    /**
+     * References into another document's components seen while resolving types, keyed by the class
+     * name they resolve to. Read once at the end by {@see assertEveryLocalReferenceResolved()}: such a
+     * class has to be written, not only registered.
+     *
+     * @var array<string, string>
+     */
+    private array $externalSchemaReferences = [];
+
+    /** @var array<string, true> canonical external document and schema pointer */
+    private array $registeredExternalSchemas = [];
+
+    /** Set once the registered schemas went through `SchemaRegistry::hoistUnionMembersOfComponentAllOf()`. */
+    private bool $allOfUnionsHoisted = false;
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -104,10 +131,10 @@ final class SchemaRegistry
      */
     public function isObjectDtoComponent(string $className): bool
     {
-        if (array_key_exists($className, $this->run->enumSchemas)) {
+        if (array_key_exists($className, $this->run->enumSchemas())) {
             return false;
         }
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
 
         return is_array($definition)
             && !$this->isScalarAliasSchema($definition)
@@ -151,7 +178,7 @@ final class SchemaRegistry
         }
         // A target with an `unevaluated*` of its own judges its own keys only — the `$ref` is a new
         // scope — and a class extending it would widen that scope to the keys beside: left as it was.
-        $target = $this->run->dtoSchemas[$targetClass] ?? [];
+        $target = $this->run->dtoSchemas()[$targetClass] ?? [];
         if (array_key_exists('unevaluatedProperties', $target) || array_key_exists('unevaluatedItems', $target)) {
             return $schema;
         }
@@ -265,6 +292,48 @@ final class SchemaRegistry
     }
 
     /**
+     * A union with a keyword about an object's keys beside it, one of whose branches admits a value that is
+     * no object: `{anyOf: [{type: boolean}, {not: {type: integer}}], unevaluatedProperties: false}`, `{oneOf:
+     * [{type: integer}, {minLength: 2}], additionalProperties: false}`. The keyword judges the keys of an
+     * object and says nothing of a string; the union admits both. The OpenAPI convention read the keyword as
+     * "an object" and a class was written that the string it admits could not be built of — laravel and
+     * laravel-data validated `{"f": "abc"}` and died building it, symfony checked nothing — while the wire
+     * schema and the runtime held it as the union of values it is. It is a value, as the same union with a
+     * bound beside it is (`isMixedValueUnionSchema()`); the keyword still judges an object.
+     *
+     * A branch is read as a component's member is: `{required: [a]}` names an object, and a union of such
+     * branches with the keyword beside it stays a class.
+     *
+     * @param array<string, mixed> $schema
+     */
+    private function isValueUnionWithKeyKeywords(array $schema): bool
+    {
+        $rest = [];
+        foreach ($schema as $keyword => $value) {
+            if (!in_array($keyword, self::OBJECT_KEY_UNION_SIBLINGS, true)) {
+                $rest[$keyword] = $value;
+            }
+        }
+        if (count($rest) === count($schema) || $this->enums->isEnumSchema($schema)) {
+            return false;
+        }
+        $branches = $this->shapes->bareUnionBranches(schema: $rest, valueSiblings: true);
+        if ($branches === null || $this->shapes->unionReachesItself($schema)) {
+            return false;
+        }
+        foreach ($branches as $branch) {
+            if ($branch === true) {
+                return true;
+            }
+            if (is_array($branch) && array_diff($this->admittedKinds($branch), ['null', 'object']) !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a reference names a backed-enum component — a scalar value, though its own class. An
      * `allOf` fragment naming one (`allOf: [{type: string}, {$ref: Hue}]`) folds to that scalar like a
      * fragment naming a plain alias: read as no scalar, a union of it and two object branches became a
@@ -276,7 +345,7 @@ final class SchemaRegistry
         if ($pointer === null) {
             return false;
         }
-        $enum = $this->run->enumSchemas[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($pointer))] ?? null;
+        $enum = $this->run->enumSchemas()[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($pointer))] ?? null;
 
         return is_array($enum) && $this->shapes->hasScalarValues($enum);
     }
@@ -371,7 +440,7 @@ final class SchemaRegistry
             if (!$this->shapes->isValueBoundReference($branch) || $pointer === null) {
                 return false;
             }
-            $definition = $this->run->dtoSchemas[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($pointer))] ?? null;
+            $definition = $this->run->dtoSchemas()[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($pointer))] ?? null;
 
             // A component that is a scalar wrapped in an `allOf` — `{allOf: [{type: string}]}` — is
             // that scalar as much as its bare spelling.
@@ -500,9 +569,9 @@ final class SchemaRegistry
                 return null;
             }
             $className = SchemaNames::schemaClassName(substr($pointer, strlen($prefix)));
-            $target = array_key_exists($className, $this->run->enumSchemas)
-                ? ($this->run->rawSchemasByClass[$className] ?? $this->run->enumSchemas[$className])
-                : ($this->run->dtoSchemas[$className] ?? null);
+            $target = array_key_exists($className, $this->run->enumSchemas())
+                ? ($this->run->rawSchemasByClass()[$className] ?? $this->run->enumSchemas()[$className])
+                : ($this->run->dtoSchemas()[$className] ?? null);
 
             return is_array($target) ? $target : null;
         };
@@ -543,7 +612,7 @@ final class SchemaRegistry
      */
     public function writesAClass(string $className): bool
     {
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->run->dtoSchemas()[$className] ?? null;
 
         return is_array($schema)
             && !$this->isAliasComponent($schema)
@@ -565,6 +634,7 @@ final class SchemaRegistry
             $this->isUntypedValueSchema($schema)
             || $this->isScalarUnionSchema($schema, depth: 0)
             || $this->isMixedValueUnionSchema($schema)
+            || $this->isValueUnionWithKeyKeywords($schema)
         ) {
             return true;
         }
@@ -678,10 +748,10 @@ final class SchemaRegistry
             // Once the registry is complete, a reference to a class it holds has nothing left to
             // answer; only one to a class it lacks is kept for that report.
             if (
-                !$this->run->registryComplete
-                || (!array_key_exists($className, $this->run->dtoSchemas) && !array_key_exists($className, $this->run->enumSchemas))
+                !$this->run->registryComplete()
+                || (!array_key_exists($className, $this->run->dtoSchemas()) && !array_key_exists($className, $this->run->enumSchemas()))
             ) {
-                $this->run->localSchemaReferences[$className] ??= $ref;
+                $this->localSchemaReferences[$className] ??= $ref;
             }
 
             return $className;
@@ -703,7 +773,7 @@ final class SchemaRegistry
 
         $this->registerExternalSchema(externalFile: $externalFile, schemaName: $schemaName);
         $className = SchemaNames::schemaClassName($schemaName);
-        $this->run->externalSchemaReferences[$className] ??= $ref;
+        $this->externalSchemaReferences[$className] ??= $ref;
 
         return $className;
     }
@@ -719,13 +789,25 @@ final class SchemaRegistry
         }
 
         $propertyName = $discriminator['propertyName'] ?? null;
-        $mapping = $discriminator['mapping'] ?? null;
-
         if (!is_string($propertyName) || trim($propertyName) === '') {
             throw new RuntimeException(
                 message: sprintf('Discriminator propertyName must be a non-empty string in %s.', $className),
             );
         }
+
+        // A framework mode writes a schema with an `allOf` as a CLASS (`rendersAsUnion()`), and the
+        // `oneOf` / `anyOf` beside it as a check of that object (`classLevelUnionsBesideAllOf()`). Made
+        // a discriminator base, its members were written `implements` / `extends` that final class —
+        // `Gear cannot implement ProbeF - it is not an interface`, a fatal on load. Runtime keeps
+        // classes, so it makes the base an abstract class its members extend.
+        if (
+            $this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME
+            && is_array($schemaDefinition['allOf'] ?? null)
+            && $this->shapes->hasUnionMembers($schemaDefinition)
+        ) {
+            return;
+        }
+        $mapping = $discriminator['mapping'] ?? null;
 
         // An ABSENT mapping is not an error. OAS says the implicit mapping is the schema NAME behind each
         // `$ref` of the union, and documents lean on that — writing `mapping` out is the exception, not
@@ -739,7 +821,7 @@ final class SchemaRegistry
             // `allOf`, which is the polymorphism example of the specification itself. They are not all
             // registered yet, so the map is built once they are — `resolvePendingAllOfDiscriminators()`.
             if ($mapping === [] && !$this->shapes->hasUnionMembers($schemaDefinition)) {
-                $this->run->pendingAllOfDiscriminators[$className] = $propertyName;
+                $this->run->deferAllOfDiscriminator(className: $className, propertyName: $propertyName);
 
                 return;
             }
@@ -749,8 +831,9 @@ final class SchemaRegistry
             throw new RuntimeException(sprintf('Discriminator mapping must be a non-empty map in %s.', $className));
         }
 
+        // Two tags may name one schema (`dog`, `puppy`): every mode builds the class from either and writes back
+        // the tag the object holds (symfony through `writeOpenApiTag`).
         $normalizedMapping = [];
-        $targetToSource = [];
 
         foreach ($mapping as $mappingKey => $ref) {
             // A numeric key — `{"1": Red}`, valid OpenAPI — is an integer once the document is decoded.
@@ -786,26 +869,13 @@ final class SchemaRegistry
                 );
             }
 
-            if (array_key_exists($targetClass, $targetToSource)) {
-                throw new RuntimeException(
-                    message: sprintf(
-                        'Discriminator mapping in %s has duplicate target "%s" for values "%s" and "%s".',
-                        $className,
-                        $targetClass,
-                        $targetToSource[$targetClass],
-                        $mappingValue,
-                    ),
-                );
-            }
-
-            $targetToSource[$targetClass] = $mappingValue;
             $normalizedMapping[$mappingValue] = $targetClass;
         }
 
-        $this->run->discriminatorSchemas[$className] = [
+        $this->run->registerDiscriminator(className: $className, discriminator: [
             'propertyName' => $propertyName,
             'mapping' => $normalizedMapping,
-        ];
+        ]);
     }
 
     /**
@@ -877,7 +947,7 @@ final class SchemaRegistry
         }
 
         try {
-            $resolved = $this->documents->resolveExternalSchemaPointer($ref, $sourceFile ?? $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+            $resolved = $this->documents->resolveExternalSchemaPointer($ref, $sourceFile ?? $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
             $schemaName = $resolved === null ? null : SchemaNames::externalPointerSchemaName($resolved[1]);
             if ($resolved === null || $schemaName === null) {
                 return null;
@@ -904,7 +974,7 @@ final class SchemaRegistry
      * `person.yml#/…` written in `common/contact.yml` resolved against the root document named a file
      * that does not define it, and stopped generation.
      */
-    private function componentPointer(string $ref): ?string
+    public function componentPointer(string $ref): ?string
     {
         $prefix = '#/components/schemas/';
         if (str_starts_with($ref, $prefix)) {
@@ -916,7 +986,7 @@ final class SchemaRegistry
         }
         $schemaName = SchemaNames::externalPointerSchemaName(substr($ref, $at));
         $className = $schemaName === null ? null : SchemaNames::schemaClassName($schemaName);
-        if ($className !== null && (array_key_exists($className, $this->run->dtoSchemas) || array_key_exists($className, $this->run->enumSchemas))) {
+        if ($className !== null && (array_key_exists($className, $this->run->dtoSchemas()) || array_key_exists($className, $this->run->enumSchemas()))) {
             return $prefix . $schemaName;
         }
 
@@ -957,7 +1027,7 @@ final class SchemaRegistry
         }
         $className = SchemaNames::schemaClassName(substr($ref, strlen($prefix)));
         // The RAW schema: an enum component's registered form keeps its members, not its `nullable`.
-        $definition = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->rawSchemasByClass()[$className] ?? $this->run->dtoSchemas()[$className] ?? null;
 
         return is_array($definition) ? $definition : null;
     }
@@ -1075,10 +1145,10 @@ final class SchemaRegistry
         // A name another document holds is taken too, however alike the schemas: a class belongs to one
         // document (`registerSchema()` stops on a second one).
         while (
-            array_key_exists($candidate, $this->run->dtoSchemas) && $this->run->dtoSchemas[$candidate] !== $stored
-            || array_key_exists($candidate, $this->run->enumSchemas) && !$isEnum
-            || array_key_exists($candidate, $this->run->schemaSourceFiles) && $this->run->schemaSourceFiles[$candidate] !== $sourceFile
-            || array_key_exists($candidate, $this->run->enumSourceFiles) && $this->run->enumSourceFiles[$candidate] !== $sourceFile
+            array_key_exists($candidate, $this->run->dtoSchemas()) && $this->run->dtoSchemas()[$candidate] !== $stored
+            || array_key_exists($candidate, $this->run->enumSchemas()) && !$isEnum
+            || array_key_exists($candidate, $this->run->schemaSourceFiles()) && $this->run->schemaSourceFiles()[$candidate] !== $sourceFile
+            || array_key_exists($candidate, $this->run->enumSourceFiles()) && $this->run->enumSourceFiles()[$candidate] !== $sourceFile
         ) {
             $suffix++;
             $candidate = $className . $suffix;
@@ -1100,10 +1170,10 @@ final class SchemaRegistry
         if (($schemaDefinition['nullable'] ?? null) === true && is_array($schemaDefinition['type'] ?? null) && in_array('null', $schemaDefinition['type'], true)) {
             $schemaDefinition = array_diff_key($schemaDefinition, ['nullable' => true]);
         }
-        if ($this->run->allOfUnionsHoisted) {
+        if ($this->allOfUnionsHoisted) {
             $schemaDefinition = $this->withUnionMembersOfAllOfHoisted(schema: $schemaDefinition, sourceFile: $sourceFile);
         }
-        if ($this->run->referencesNormalized) {
+        if ($this->run->referencesNormalized()) {
             $schemaDefinition = $this->withNormalizedReferences($schemaDefinition, $sourceFile);
         }
 
@@ -1135,7 +1205,7 @@ final class SchemaRegistry
 
         // Registries are keyed by generated class name. A different document is not the same
         // schema, even when its definition happens to look identical or its namespace is mapped.
-        foreach ([$this->run->schemaSourceFiles, $this->run->enumSourceFiles] as $sources) {
+        foreach ([$this->run->schemaSourceFiles(), $this->run->enumSourceFiles()] as $sources) {
             if (array_key_exists($className, $sources) && $sources[$className] !== $sourceFile) {
                 $previousSource = $sources[$className] ?? 'the in-memory document';
                 $nextSource = $sourceFile ?? 'the in-memory document';
@@ -1148,7 +1218,7 @@ final class SchemaRegistry
 
         // Keep the raw definition (including enums, which otherwise return early below) so a
         // referencing property can later read keywords declared on the target, e.g. `default`.
-        $this->run->rawSchemasByClass[$className] = $schemaDefinition;
+        $this->run->recordRawSchema(className: $className, schema: $schemaDefinition);
 
         $this->shapes->assertDeclaredTypesAreKnown($schemaDefinition, $className);
 
@@ -1157,7 +1227,7 @@ final class SchemaRegistry
         // marked deprecated stamps the same keyword onto the schemas it produces, so its request,
         // parameter and response classes carry the notice too.
         if (($schemaDefinition['deprecated'] ?? false) === true) {
-            $this->run->deprecatedByClass[$className] = true;
+            $this->run->markDeprecated(className: $className);
         }
 
         $this->enums->assertEnumMembersMatchDeclaredType($className, $schemaDefinition);
@@ -1177,37 +1247,34 @@ final class SchemaRegistry
             return;
         }
 
-        if (array_key_exists($className, $this->run->enumSchemas)) {
+        if (array_key_exists($className, $this->run->enumSchemas())) {
             throw new RuntimeException(sprintf('Enum/DTO name collision for %s.', $className));
         }
 
         // Once the stored schemas are normalized (`inlineNullSchemaReferences()`), a schema registered
         // later — an inline object met again while rendering, or for the first time — is normalized
         // the same way, so the same schema compares equal and a new one is not left raw.
-        if ($this->run->allOfUnionsHoisted) {
+        if ($this->allOfUnionsHoisted) {
             $schemaDefinition = $this->withUnionMembersOfAllOfHoisted(schema: $schemaDefinition, sourceFile: $sourceFile);
         }
-        if ($this->run->referencesNormalized) {
+        if ($this->run->referencesNormalized()) {
             $schemaDefinition = $this->withNormalizedReferences($schemaDefinition, $sourceFile);
         }
 
-        if (array_key_exists($className, $this->run->dtoSchemas)) {
-            if ($this->run->dtoSchemas[$className] !== $schemaDefinition) {
+        if (array_key_exists($className, $this->run->dtoSchemas())) {
+            if ($this->run->dtoSchemas()[$className] !== $schemaDefinition) {
                 throw new RuntimeException(sprintf('DTO schema name collision for %s.', $className));
             }
 
-            if (($this->run->schemaNamespaces[$className] ?? $namespace) !== $namespace) {
+            if (($this->run->schemaNamespaces()[$className] ?? $namespace) !== $namespace) {
                 throw new RuntimeException(sprintf('DTO schema namespace collision for %s.', $className));
             }
             return;
         }
 
-        $this->run->dtoSchemas[$className] = $schemaDefinition;
-        $this->run->schemaSourceFiles[$className] = $sourceFile;
-        $this->run->schemaNamespaces[$className] = $namespace;
-        $this->run->schemaOutputDirectories[$className] = $outputDirectory;
+        $this->run->registerDto(className: $className, schema: $schemaDefinition, sourceFile: $sourceFile, namespace: $namespace, outputDirectory: $outputDirectory);
         if ($componentName !== null) {
-            $this->run->componentNames[$className] = $componentName;
+            $this->run->recordComponentName(className: $className, componentName: $componentName);
         }
         $this->collectDiscriminatorMetadata(className: $className, schemaDefinition: $schemaDefinition);
     }
@@ -1221,7 +1288,7 @@ final class SchemaRegistry
             // not the root spec. Register it (and its own transitive refs) against the external
             // file so same-file children of a cross-file ref target are emitted too. Local pointers
             // of the root document are already handled by registerDocumentSchemas.
-            if ($currentSourceFile !== null && $currentSourceFile !== $this->run->rootSpecFile) {
+            if ($currentSourceFile !== null && $currentSourceFile !== $this->run->rootSpecFile()) {
                 $schemaName = SchemaNames::externalPointerSchemaName($ref);
                 if ($schemaName !== null) {
                     $this->registerExternalSchema(externalFile: $currentSourceFile, schemaName: $schemaName);
@@ -1256,7 +1323,7 @@ final class SchemaRegistry
     public function registerExternalSchema(string $externalFile, string $schemaName): void
     {
         $reference = $externalFile . '#/components/schemas/' . $schemaName;
-        if (array_key_exists($reference, $this->run->registeredExternalSchemas)) {
+        if (array_key_exists($reference, $this->registeredExternalSchemas)) {
             return;
         }
         $className = SchemaNames::schemaClassName($schemaName);
@@ -1278,7 +1345,7 @@ final class SchemaRegistry
         }
 
         // Mark before walking children so local and cross-document cycles terminate.
-        $this->run->registeredExternalSchemas[$reference] = true;
+        $this->registeredExternalSchemas[$reference] = true;
 
         if ($this->shapes->namesExternalSchemaOfItsOwnName($definition, $schemaName)) {
             $aliasRef = $definition['$ref'];
@@ -1311,7 +1378,7 @@ final class SchemaRegistry
     {
         $prefix = '#/components/schemas/';
         if (!str_starts_with($ref, $prefix)) {
-            $resolvedExternal = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile);
+            $resolvedExternal = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile());
             if ($resolvedExternal === null) {
                 return null;
             }
@@ -1328,7 +1395,7 @@ final class SchemaRegistry
             }
         }
 
-        $definition = $this->run->dtoSchemas[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref))] ?? null;
+        $definition = $this->run->dtoSchemas()[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref))] ?? null;
 
         return is_array($definition) && $this->isScalarAliasSchema($definition) ? $definition : null;
     }
@@ -1397,12 +1464,12 @@ final class SchemaRegistry
     {
         $propertySchema = $this->shapes->canonicalNullableRefContainers($propertySchema);
         $propertySchema = $this->nullableScalarAliasUnion(schema: $propertySchema, sourceFile: $sourceFile);
-        $sourceFileBefore = $this->run->constraintSourceFile;
-        $this->run->constraintSourceFile = $sourceFile ?? $sourceFileBefore;
+        $sourceFileBefore = $this->run->extraction->constraintSourceFile;
+        $this->run->extraction->constraintSourceFile = $sourceFile ?? $sourceFileBefore;
         try {
             $propertySchema = $this->objectReferenceWithItsSiblings($propertySchema);
         } finally {
-            $this->run->constraintSourceFile = $sourceFileBefore;
+            $this->run->extraction->constraintSourceFile = $sourceFileBefore;
         }
         $ref = $propertySchema['$ref'] ?? null;
         // A `$ref` to a component that is itself `nullable: true` (3.0) admits null like the
@@ -1498,15 +1565,15 @@ final class SchemaRegistry
     {
         // A reader that takes no file — `arrayAliasAllowsNull()` — resolves a reference into another
         // document against the one being read, so the schema's own document is the one in effect.
-        $sourceFileBefore = $this->run->constraintSourceFile;
-        $this->run->constraintSourceFile = $sourceFile ?? $sourceFileBefore;
+        $sourceFileBefore = $this->run->extraction->constraintSourceFile;
+        $this->run->extraction->constraintSourceFile = $sourceFile ?? $sourceFileBefore;
         try {
             return $this->withNormalizedMemberProperties(
                 schema: $schema,
                 sourceFile: $sourceFile,
             );
         } finally {
-            $this->run->constraintSourceFile = $sourceFileBefore;
+            $this->run->extraction->constraintSourceFile = $sourceFileBefore;
         }
     }
 
@@ -1528,17 +1595,17 @@ final class SchemaRegistry
      */
     public function hoistUnionMembersOfComponentAllOf(): void
     {
-        foreach ($this->run->dtoSchemas as $className => $schema) {
-            $this->run->dtoSchemas[$className] = $this->withUnionMembersOfAllOfHoisted(
+        foreach ($this->run->dtoSchemas() as $className => $schema) {
+            $this->run->replaceDtoSchema(className: $className, schema: $this->withUnionMembersOfAllOfHoisted(
                 schema: $schema,
                 sourceFile: $this->shapes->getSchemaSourceFile($className),
-            );
+            ));
         }
         // From here on every registration is hoisted on the way in — see `registerSchema()`: an inline
         // object expanded later (`{f: {allOf: [{$ref: One}, {oneOf: […]}]}}`) is the same class as the
         // component written so, and kept its union inside the `allOf` — the keys only its branches
         // name were never declared, dropped on hydration, and the class refused `{"a": 1, "x": 1}`.
-        $this->run->allOfUnionsHoisted = true;
+        $this->allOfUnionsHoisted = true;
     }
 
     /**
@@ -1594,7 +1661,7 @@ final class SchemaRegistry
                 return null;
             }
             $targetClass = $this->schemaRefToClassName(ref: $ref, currentSourceFile: $sourceFile);
-            $target = $this->run->dtoSchemas[$targetClass] ?? null;
+            $target = $this->run->dtoSchemas()[$targetClass] ?? null;
             if (!is_array($target) || !$this->shapes->rendersAsUnion($target) || $this->isScalarAliasSchema($target)) {
                 return null;
             }
@@ -1664,13 +1731,13 @@ final class SchemaRegistry
      */
     public function mergeObjectReferenceSiblings(): void
     {
-        foreach ($this->run->dtoSchemas as $className => $schema) {
+        foreach ($this->run->dtoSchemas() as $className => $schema) {
             // Read against the document that declares the class: a reference into a third document is
             // relative to it, not to the root one (`objectReferenceWithItsSiblings()` resolves it).
-            $this->run->dtoSchemas[$className] = $this->shapes->withConstraintSourceOf(
+            $this->run->replaceDtoSchema(className: $className, schema: $this->shapes->withConstraintSourceOf(
                 className: $className,
                 extraction: fn(): array => $this->componentWithObjectReferenceSiblings($schema),
-            );
+            ));
         }
     }
 
@@ -1874,12 +1941,12 @@ final class SchemaRegistry
      */
     public function localizeExternalValueComponentReferences(): void
     {
-        foreach ($this->run->dtoSchemas as $className => $schema) {
-            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+        foreach ($this->run->dtoSchemas() as $className => $schema) {
+            $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
-                $this->run->dtoSchemas[$className] = $this->withExternalValueComponentsLocalized($schema);
+                $this->run->replaceDtoSchema(className: $className, schema: $this->withExternalValueComponentsLocalized($schema));
             } finally {
-                $this->run->constraintSourceFile = null;
+                $this->run->extraction->constraintSourceFile = null;
             }
         }
     }
@@ -1910,7 +1977,7 @@ final class SchemaRegistry
 
         $localized = [];
         foreach ($node as $key => $value) {
-            if (in_array($key, DocumentLoader::DATA_VALUED_KEYWORDS, true)) {
+            if (in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true)) {
                 $localized[$key] = $value;
             } elseif (in_array($key, ['properties', 'patternProperties', 'dependentSchemas', '$defs'], true) && is_array($value)) {
                 // Keyed by names, which may spell a data keyword: `properties: {default: {$ref: …}}`.
@@ -1963,7 +2030,7 @@ final class SchemaRegistry
      */
     public function foldAllOfWrappedValueUnionComponents(): void
     {
-        foreach ($this->run->dtoSchemas as $className => $schema) {
+        foreach ($this->run->dtoSchemas() as $className => $schema) {
             if (!is_array($schema['allOf'] ?? null)) {
                 continue;
             }
@@ -1972,7 +2039,7 @@ final class SchemaRegistry
                 continue;
             }
             /** @var array<string, mixed> $merged */
-            $this->run->dtoSchemas[$className] = $merged;
+            $this->run->replaceDtoSchema(className: $className, schema: $merged);
         }
     }
 
@@ -1986,7 +2053,7 @@ final class SchemaRegistry
         if ($this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA) {
             return;
         }
-        foreach ($this->run->dtoSchemas as $className => $schema) {
+        foreach ($this->run->dtoSchemas() as $className => $schema) {
             $properties = $schema['properties'] ?? null;
             if (!is_array($properties)) {
                 continue;
@@ -1996,7 +2063,7 @@ final class SchemaRegistry
                 $released[$name] = is_array($propertySchema) ? $this->withHeldContainerItemsReleased($propertySchema) : $propertySchema;
             }
             $schema['properties'] = $released;
-            $this->run->dtoSchemas[$className] = $schema;
+            $this->run->replaceDtoSchema(className: $className, schema: $schema);
         }
     }
 
@@ -2056,10 +2123,10 @@ final class SchemaRegistry
     public function assertEveryLocalReferenceResolved(): void
     {
         $unresolved = [];
-        foreach ($this->run->localSchemaReferences as $className => $ref) {
+        foreach ($this->localSchemaReferences as $className => $ref) {
             if (
-                array_key_exists($className, $this->run->dtoSchemas)
-                || array_key_exists($className, $this->run->enumSchemas)
+                array_key_exists($className, $this->run->dtoSchemas())
+                || array_key_exists($className, $this->run->enumSchemas())
             ) {
                 continue;
             }
@@ -2070,16 +2137,16 @@ final class SchemaRegistry
         // alias is written as no class: one of another document was typed as one, and generation
         // reported success. (A scalar alias is named here by readers that never write the name, and
         // is inlined where a type is written — see `scalarAliasDefinition()`.)
-        foreach ($this->run->externalSchemaReferences as $className => $ref) {
-            $definition = $this->run->dtoSchemas[$className] ?? null;
+        foreach ($this->externalSchemaReferences as $className => $ref) {
+            $definition = $this->run->dtoSchemas()[$className] ?? null;
             if (
-                array_key_exists($className, $this->run->enumSchemas)
+                array_key_exists($className, $this->run->enumSchemas())
                 || (is_array($definition) && !$this->isArrayAliasComponent($definition))
             ) {
                 continue;
             }
 
-            $unresolved[] = sprintf('%s (would name class "%s", which is never written)', $ref, $className);
+            $unresolved[] = sprintf('%s (would name class "%s", which is never written)', $this->documents->writtenReference($ref), $className);
         }
 
         if ($unresolved === []) {

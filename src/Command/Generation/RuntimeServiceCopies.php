@@ -47,6 +47,25 @@ final class RuntimeServiceCopies
         'Service/DtoDeserializer.php',
         'Service/DtoServiceSupport.php',
         'Service/DtoSchemaKeywords.php',
+        'Service/DtoStreamReader.php',
+        'Service/DtoStreamBodySource.php',
+        'Service/DtoVerdict.php',
+        'Service/DtoJudgedObjects.php',
+        'Service/DtoValidationRecord.php',
+        'Service/DtoValidationWalk.php',
+        'Service/DtoCompositionKeywords.php',
+        'Service/DtoObjectKeywords.php',
+        'Service/DtoArrayKeywords.php',
+        'Service/DtoEvaluatedLocations.php',
+        'Service/DtoScalarKeywords.php',
+        'Service/DtoClassRules.php',
+        'Service/DtoWireSchemas.php',
+        'Service/DtoClassMetadata.php',
+        'Service/DtoScalarCasting.php',
+        'Service/DtoRequestReader.php',
+        'Service/DtoUnionSchema.php',
+        'Service/DtoWireJudge.php',
+        'Service/DtoUnionTrial.php',
     ];
 
     /** The least share of an unmarked file's distinctive lines this version's copy must hold for it to be an older copy. */
@@ -95,10 +114,14 @@ final class RuntimeServiceCopies
         if ($existingLines === []) {
             return false;
         }
-        $shared = count(array_intersect_key(
-            $existingLines,
-            self::distinctiveLines($this->copyOf(relativePath: $relativePath, targetNamespace: $targetNamespace)),
-        ));
+        // Measured against every copy this version writes, not the one of the same name: a service split
+        // into several (5.4.0: DtoValidator, DtoDeserializer) keeps an older copy's lines in its new
+        // collaborators, so the older copy is still recognised as ours.
+        $currentLines = [];
+        foreach ([...self::FILES, self::PSR7_FILE] as $file) {
+            $currentLines += self::distinctiveLines($this->copyOf(relativePath: $file, targetNamespace: $targetNamespace));
+        }
+        $shared = count(array_intersect_key($existingLines, $currentLines));
 
         return $shared >= self::LEGACY_SHARED_LINES && $shared / count($existingLines) >= self::LEGACY_SHARE;
     }

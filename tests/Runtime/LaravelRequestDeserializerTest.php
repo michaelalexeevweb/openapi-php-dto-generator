@@ -8,6 +8,7 @@ use Illuminate\Http\Request as LaravelRequest;
 use Illuminate\Routing\Route;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
@@ -31,7 +32,7 @@ final class LaravelRequestDeserializerTest extends TestCase
         }
 
         $this->deserializer = new DtoDeserializer();
-        $this->outputDirectory = __DIR__ . '/output-laravel';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output-laravel');
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
         }

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Schema;
 
-use OpenapiPhpDtoGenerator\Command\Generation\DocumentLoader;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Schema\NullStance;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
@@ -37,6 +37,9 @@ final class WireSchema
         'items', 'prefixItems', 'additionalItems', 'unevaluatedItems', 'contains',
     ];
 
+    /** Keywords that say nothing of a value's containers, for `leavesContainersAsSent()`. */
+    private const array AS_SENT_ANNOTATIONS = ['description', 'title', 'example', 'examples', 'default', 'deprecated', 'readOnly', 'writeOnly', 'nullable', '$comment'];
+
     /** Written into the inlining path where it went one level deeper into the data — see `classTarget()`. */
     private const string DESCENT = "\0descent";
 
@@ -51,8 +54,15 @@ final class WireSchema
     /** The class whose schema `of()` is resolving: where a definition it asks for is written. */
     private string $definitionsOwner = '';
 
+    /**
+     * {@see openObjectKeys()} by class, worked out once a run.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $openObjectKeys = [];
+
     public function __construct(
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly SchemaShapes $shapes,
         private readonly SchemaRegistry $registry,
         private readonly NestedContainerValidation $nested,
@@ -67,10 +77,10 @@ final class WireSchema
      */
     public function judgesTheBodyOf(string $className): bool
     {
-        if (!array_key_exists($className, $this->run->componentNames) || array_key_exists($className, $this->run->parameterPayloadClasses)) {
+        if (!array_key_exists($className, $this->view->componentNames()) || array_key_exists($className, $this->view->parameterPayloadClasses())) {
             return false;
         }
-        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        $properties = $this->view->dtoSchemas()[$className]['properties'] ?? [];
         foreach (is_array($properties) ? $properties : [] as $property) {
             if (is_array($property) && array_key_exists('x-parameter-in', $property)) {
                 return false;
@@ -92,10 +102,10 @@ final class WireSchema
     public function judgesTheRuntimeBodyOf(string $className): bool
     {
         // A class written for an inline schema too: deserializeValue(), a list or a stream of it is judged by it.
-        if (!array_key_exists($className, $this->run->dtoSchemas) || array_key_exists($className, $this->run->parameterPayloadClasses)) {
+        if (!array_key_exists($className, $this->view->dtoSchemas()) || array_key_exists($className, $this->view->parameterPayloadClasses())) {
             return false;
         }
-        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        $properties = $this->view->dtoSchemas()[$className]['properties'] ?? [];
         foreach (is_array($properties) ? $properties : [] as $property) {
             if (is_array($property) && array_key_exists('x-parameter-in', $property)) {
                 return false;
@@ -114,7 +124,7 @@ final class WireSchema
     {
         return $this->judgesTheBodyOf($className)
             || ($this->judgesTheRuntimeBodyOf($className)
-                && !str_contains((string)json_encode($this->run->dtoSchemas[$className]['properties'] ?? []), '"format":"binary"'));
+                && !str_contains((string)json_encode($this->view->dtoSchemas()[$className]['properties'] ?? []), '"format":"binary"'));
     }
 
     /**
@@ -123,7 +133,7 @@ final class WireSchema
      */
     public function isJsonRequestBody(string $className): bool
     {
-        $mediaTypes = $this->run->requestBodyMediaTypes[$className] ?? [];
+        $mediaTypes = $this->view->requestBodyMediaTypes()[$className] ?? [];
 
         return array_filter($mediaTypes, static fn(string $mediaType): bool => str_contains($mediaType, 'json')) !== []
             && $this->judgesTheJsonBodyOf($className);
@@ -146,7 +156,7 @@ final class WireSchema
     public function keyKeywordsOfJsonBodies(): array
     {
         $found = [];
-        foreach (array_keys($this->run->requestBodyMediaTypes) as $className) {
+        foreach (array_keys($this->view->requestBodyMediaTypes()) as $className) {
             if (!$this->isJsonRequestBody($className)) {
                 continue;
             }
@@ -155,7 +165,7 @@ final class WireSchema
             $visited = [];
             while ($pending !== []) {
                 $current = array_shift($pending);
-                if (array_key_exists($current, $visited) || !array_key_exists($current, $this->run->dtoSchemas)) {
+                if (array_key_exists($current, $visited) || !array_key_exists($current, $this->view->dtoSchemas())) {
                     continue;
                 }
                 $visited[$current] = true;
@@ -219,9 +229,9 @@ final class WireSchema
      */
     public function judgesTheUnion(string $className): bool
     {
-        return array_key_exists($className, $this->run->componentNames)
-            && array_key_exists($className, $this->run->dtoSchemas)
-            && !str_contains((string)json_encode($this->run->dtoSchemas[$className]), '"format":"binary"');
+        return array_key_exists($className, $this->view->componentNames())
+            && array_key_exists($className, $this->view->dtoSchemas())
+            && !str_contains((string)json_encode($this->view->dtoSchemas()[$className]), '"format":"binary"');
     }
 
     /**
@@ -232,11 +242,11 @@ final class WireSchema
      */
     public function judgesTheRequestOf(string $className): bool
     {
-        if (!array_key_exists($className, $this->run->dtoSchemas) || $this->judgesTheBodyOf($className)) {
+        if (!array_key_exists($className, $this->view->dtoSchemas()) || $this->judgesTheBodyOf($className)) {
             return false;
         }
-        $readsParameters = array_key_exists($className, $this->run->parameterPayloadClasses);
-        $properties = $this->run->dtoSchemas[$className]['properties'] ?? [];
+        $readsParameters = array_key_exists($className, $this->view->parameterPayloadClasses());
+        $properties = $this->view->dtoSchemas()[$className]['properties'] ?? [];
         foreach (is_array($properties) ? $properties : [] as $property) {
             if (is_array($property) && str_contains((string)json_encode($property), '"format":"binary"')) {
                 return false;
@@ -296,12 +306,12 @@ final class WireSchema
      */
     public function of(string $className): array|bool
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->view->dtoSchemas()[$className] ?? [];
 
         $outerAskedFor = $this->definitionsAskedFor;
         $outerOwner = $this->definitionsOwner;
         $this->definitionsAskedFor = [];
-        $this->definitionsOwner = ltrim(($this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace) . '\\' . $className, '\\');
+        $this->definitionsOwner = ltrim(($this->view->schemaNamespaces()[$className] ?? $this->view->baseNamespace()) . '\\' . $className, '\\');
         try {
             $marked = $this->resolved(node: $schema, sourceFile: $this->shapes->getSchemaSourceFile($className), inlining: [], ownClass: $className);
             // A cycle of schemas no class carries is written once, under `$defs`, and named where it recurs;
@@ -342,8 +352,8 @@ final class WireSchema
      */
     private function definitionOf(string $className, ?string $sourceFile): mixed
     {
-        $raw = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? true;
-        $targetSource = $this->run->schemaSourceFiles[$className] ?? $this->run->enumSourceFiles[$className] ?? $sourceFile;
+        $raw = $this->view->rawSchemasByClass()[$className] ?? $this->view->dtoSchemas()[$className] ?? true;
+        $targetSource = $this->view->schemaSourceFiles()[$className] ?? $this->view->enumSourceFiles()[$className] ?? $sourceFile;
 
         return $this->resolved(node: $raw, sourceFile: $targetSource, inlining: [$className], ownClass: $className);
     }
@@ -366,7 +376,7 @@ final class WireSchema
             if (in_array($keyword, self::BUILDING_MARKS, true)) {
                 continue;
             }
-            $clean[$keyword] = in_array($keyword, DocumentLoader::DATA_VALUED_KEYWORDS, true) ? $value : self::withoutBuildingMarks($value);
+            $clean[$keyword] = in_array($keyword, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) ? $value : self::withoutBuildingMarks($value);
         }
 
         return $clean;
@@ -405,7 +415,7 @@ final class WireSchema
             if ($keyword === '$ref' || $keyword === SchemaNormalizer::HONOURED_NULLABLE) {
                 continue;
             }
-            if (in_array($keyword, DocumentLoader::DATA_VALUED_KEYWORDS, true) || (is_string($keyword) && str_starts_with($keyword, 'x-'))) {
+            if (in_array($keyword, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) || (is_string($keyword) && str_starts_with($keyword, 'x-'))) {
                 $resolved[$keyword] = $value;
             } elseif (in_array($keyword, self::SCHEMA_MAPS, true) && is_array($value)) {
                 $map = [];
@@ -724,10 +734,10 @@ final class WireSchema
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref) && !in_array($ref, $visited, true)) {
             $className = $this->registry->schemaRefToClassName($ref, $sourceFile);
-            $target = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+            $target = $this->view->rawSchemasByClass()[$className] ?? $this->view->dtoSchemas()[$className] ?? null;
             $names = [...$names, ...$this->declaredNames(
                 schema: $target,
-                sourceFile: $this->run->schemaSourceFiles[$className] ?? $sourceFile,
+                sourceFile: $this->view->schemaSourceFiles()[$className] ?? $sourceFile,
                 visited: [...$visited, $ref],
             )];
         }
@@ -754,7 +764,7 @@ final class WireSchema
         if (!is_array($tag) || array_key_exists('enum', $tag) || array_key_exists('const', $tag)) {
             return $base;
         }
-        foreach ($this->run->discriminatorSchemas as $discriminator) {
+        foreach ($this->view->discriminatorSchemas() as $discriminator) {
             if ($discriminator['propertyName'] === $propertyName && in_array($subtype, $discriminator['mapping'], true)) {
                 // A tag naming an enum of exactly the mapping's values is held to them already: a second
                 // enum beside the `$ref` only checked the value twice (5.3.6).
@@ -805,7 +815,7 @@ final class WireSchema
      */
     private function mapsADescendantOf(string $baseClass, string $ancestor): bool
     {
-        foreach ($this->run->discriminatorSchemas[$baseClass]['mapping'] ?? [] as $subtype) {
+        foreach ($this->view->discriminatorSchemas()[$baseClass]['mapping'] ?? [] as $subtype) {
             if ($this->inheritsFrom(className: $subtype, ancestor: $ancestor)) {
                 return true;
             }
@@ -831,9 +841,9 @@ final class WireSchema
             return false;
         }
         $visited[$className] = true;
-        $schema = $this->run->rawSchemasByClass[$className] ?? $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->view->rawSchemasByClass()[$className] ?? $this->view->dtoSchemas()[$className] ?? null;
         $members = is_array($schema) && is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [];
-        $sourceFile = $this->run->schemaSourceFiles[$className] ?? null;
+        $sourceFile = $this->view->schemaSourceFiles()[$className] ?? null;
         foreach ($members as $member) {
             $ref = is_array($member) ? ($member['$ref'] ?? null) : null;
             if (is_string($ref) && $this->inheritsFrom(className: $this->registry->schemaRefToClassName($ref, $sourceFile), ancestor: $ancestor, visited: $visited)) {
@@ -889,7 +899,7 @@ final class WireSchema
             // No mapping written: the subtypes are named by their schema names, as the registry read them.
             $mapping = array_map(
                 callback: static fn(string $memberClass): array => ['x-php-wire-class' => $memberClass],
-                array: $this->run->discriminatorSchemas[$ownClass]['mapping'] ?? [],
+                array: $this->view->discriminatorSchemas()[$ownClass]['mapping'] ?? [],
             );
         }
         if (!is_string($tag) || !is_array($mapping) || $mapping === []) {
@@ -998,7 +1008,7 @@ final class WireSchema
      */
     public function isNamedByItsOwnSchema(string $className): bool
     {
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->view->dtoSchemas()[$className] ?? null;
 
         return is_array($definition)
             && !$this->registry->isAliasComponent($definition)
@@ -1010,14 +1020,14 @@ final class WireSchema
             && $this->judgesTheBodyOf($className)
             // A discriminated base is written as an abstract class some modes give no schema of its own:
             // inlined, with the dispatch its tag makes (`withBaseDispatch()`).
-            && !array_key_exists($className, $this->run->discriminatorSchemas)
+            && !array_key_exists($className, $this->view->discriminatorSchemas())
             && !is_array($definition['discriminator'] ?? null);
     }
 
     /** The class `x-php-schema-of` names: `$className` in the namespace it is written to. */
     public function qualifiedNameOf(string $className): string
     {
-        return ltrim(($this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace) . '\\' . $className, '\\');
+        return ltrim(($this->view->schemaNamespaces()[$className] ?? $this->view->baseNamespace()) . '\\' . $className, '\\');
     }
 
     /**
@@ -1027,13 +1037,13 @@ final class WireSchema
      */
     private function classTarget(string $className, ?string $sourceFile, array $inlining, ?string $parentOf = null): mixed
     {
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->view->dtoSchemas()[$className] ?? null;
         // A discriminated base named as a parent is its schema without the dispatch — see `resolved()`.
         $namedAsParent = $parentOf !== null && is_array($definition) && is_array($definition['discriminator'] ?? null)
-            && ($this->namesSubtype(schema: $definition, sourceFile: $this->run->schemaSourceFiles[$className] ?? $sourceFile, className: $parentOf)
+            && ($this->namesSubtype(schema: $definition, sourceFile: $this->view->schemaSourceFiles()[$className] ?? $sourceFile, className: $parentOf)
                 || $this->mapsADescendantOf(baseClass: $className, ancestor: $parentOf));
         if ($namedAsParent) {
-            $targetSource = $this->run->schemaSourceFiles[$className] ?? $sourceFile;
+            $targetSource = $this->view->schemaSourceFiles()[$className] ?? $sourceFile;
 
             return in_array($className, $inlining, true)
                 ? true
@@ -1052,7 +1062,7 @@ final class WireSchema
             return $reference;
         }
 
-        $raw = $this->run->rawSchemasByClass[$className] ?? $definition;
+        $raw = $this->view->rawSchemasByClass()[$className] ?? $definition;
         if ($raw === null) {
             // Nothing to judge by: the value is let through, as the document's unreadable part always was.
             return true;
@@ -1060,8 +1070,380 @@ final class WireSchema
         if (in_array($className, $inlining, true)) {
             return $this->definitionReference(className: $className, schema: is_array($definition) ? $definition : $raw, inlining: $inlining);
         }
-        $targetSource = $this->run->schemaSourceFiles[$className] ?? $this->run->enumSourceFiles[$className] ?? $sourceFile;
+        $targetSource = $this->view->schemaSourceFiles()[$className] ?? $this->view->enumSourceFiles()[$className] ?? $sourceFile;
 
         return $this->resolved(node: $raw, sourceFile: $targetSource, inlining: [...$inlining, $className], ownClass: $className);
+    }
+
+    /**
+     * The properties of a class whose value may hold, at any depth, a JSON object its wire schema leaves open:
+     * a value of no type, a member no keyword names, a `type: [object, array]`, a union of an object and a
+     * list. Decoded, `{}` there is the `[]` a list is, and only the request body says which was sent — so the
+     * Laravel modes read the body back at these properties, and only at these. Empty for a class whose wire
+     * schema is not written: nothing reads it there. A class held below counts by its own properties, and a
+     * class this one is composed of (`allOf` of a class) by its properties, which this one holds too.
+     *
+     * @return list<string>
+     */
+    public function openObjectKeys(string $className): array
+    {
+        if (!array_key_exists($className, $this->openObjectKeys)) {
+            $this->openObjectKeys = [...$this->openObjectKeys, ...$this->openObjectKeysReachedFrom($className)];
+        }
+
+        return $this->openObjectKeys[$className] ?? [];
+    }
+
+    /**
+     * `openObjectKeys()` of `$className` and of every class it reaches, worked out together over a local worklist:
+     * a class met below itself counts by what the round before found, and a round only adds keys, so the rounds
+     * settle.
+     *
+     * @return array<string, list<string>>
+     */
+    private function openObjectKeysReachedFrom(string $className): array
+    {
+        $found = [];
+        $reached = [$className];
+        $schemas = [];
+        do {
+            $changed = false;
+            for ($index = 0; $index < count($reached); $index++) {
+                $class = $reached[$index];
+                if (!array_key_exists($class, $schemas)) {
+                    $schemas[$class] = $this->judgesTheBodyOf($class) ? $this->of($class) : false;
+                }
+                $keys = $this->openObjectKeysOf(schema: $schemas[$class], found: $found, reached: $reached);
+                if ($keys !== ($found[$class] ?? null)) {
+                    $found[$class] = $keys;
+                    $changed = true;
+                }
+            }
+        } while ($changed);
+
+        return $found;
+    }
+
+    /**
+     * What a class met below holds so far: a class worked out by an earlier call is settled already, and one met
+     * the first time joins the worklist.
+     *
+     * @param array<string, list<string>> $found
+     * @param list<string> $reached
+     * @return list<string>
+     */
+    private function openObjectKeysMet(string $className, array $found, array &$reached): array
+    {
+        if (array_key_exists($className, $this->openObjectKeys)) {
+            return $this->openObjectKeys[$className];
+        }
+        if (!in_array($className, $reached, true)) {
+            $reached[] = $className;
+        }
+
+        return $found[$className] ?? [];
+    }
+
+    /**
+     * The open properties a class's wire schema names: its own, and those of each class it is composed of.
+     *
+     * @param array<string, list<string>> $found
+     * @param list<string> $reached
+     * @return list<string>
+     */
+    private function openObjectKeysOf(mixed $schema, array $found, array &$reached): array
+    {
+        $definitions = is_array($schema) && is_array($schema['$defs'] ?? null) ? $schema['$defs'] : [];
+        $keys = [];
+        foreach (self::partsOf($schema) as $part) {
+            $composedOf = $part['x-php-schema-of'] ?? null;
+            if (is_string($composedOf)) {
+                $keys = [...$keys, ...$this->openObjectKeysMet(className: PhpEmission::shortClassName($composedOf), found: $found, reached: $reached)];
+            }
+            foreach (is_array($part['properties'] ?? null) ? $part['properties'] : [] as $name => $propertySchema) {
+                if ($this->holdsOpenObject(schema: $propertySchema, depth: 0, definitions: $definitions, found: $found, reached: $reached)) {
+                    $keys[] = (string)$name;
+                }
+            }
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * Whether the wire schema of a class's property says anything of what its value holds — a member, an item,
+     * a branch, a class, a definition — so an empty container below it is one the schema decides. A free-form
+     * value (`{}`, `{type: object}`) holds nothing the schema names, and its own emptiness is written by its type.
+     * A property of a class this one is composed of is read by that class's schema.
+     */
+    public function describesBelow(string $className, string $wireName): bool
+    {
+        if (!$this->judgesTheBodyOf($className)) {
+            return false;
+        }
+        $below = ['properties', 'patternProperties', 'prefixItems', 'oneOf', 'anyOf', 'allOf', 'x-php-schema-of', 'x-php-def', 'if', 'then', 'else', 'dependentSchemas', 'contains', '$ref'];
+        foreach ($this->partsOfClass($className, []) as $part) {
+            $schema = is_array($part['properties'] ?? null) ? $part['properties'][$wireName] ?? null : null;
+            if (is_array($schema) && (array_intersect($below, array_keys($schema)) !== [] || is_array($schema['items'] ?? null) || is_array($schema['additionalProperties'] ?? null))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The parts of a class's wire schema (`partsOf()`), and those of each class it is composed of.
+     *
+     * @param list<string> $met the classes read on the way here
+     * @return list<array<array-key, mixed>>
+     */
+    private function partsOfClass(string $className, array $met): array
+    {
+        if (in_array($className, $met, true) || count($met) > 64 || !$this->judgesTheBodyOf($className)) {
+            return [];
+        }
+        $parts = [];
+        foreach (self::partsOf($this->of($className)) as $part) {
+            $parts[] = $part;
+            $composedOf = $part['x-php-schema-of'] ?? null;
+            if (is_string($composedOf)) {
+                $parts = [...$parts, ...$this->partsOfClass(PhpEmission::shortClassName($composedOf), [...$met, $className])];
+            }
+        }
+
+        return $parts;
+    }
+
+    /**
+     * Whether a wire schema leaves a JSON object open at its value or anywhere below it — see
+     * `openObjectKeys()`. Says yes where it cannot tell (a `$ref`, a recursion marker, a deep tree). A definition
+     * (`x-php-def`) is read where the class's `$defs` holds it, once a path.
+     *
+     * @param array<array-key, mixed> $definitions the `$defs` of the class's wire schema
+     * @param array<string, list<string>> $found see `openObjectKeysMet()`
+     * @param list<string> $reached
+     * @param list<string> $definitionsMet
+     */
+    private function holdsOpenObject(mixed $schema, int $depth, array $definitions, array $found, array &$reached, array $definitionsMet = []): bool
+    {
+        if (!is_array($schema)) {
+            return $schema === true;
+        }
+        if ($depth > 64 || array_key_exists('$ref', $schema) || array_key_exists('x-openapi-recurse', $schema)) {
+            return true;
+        }
+        $definition = $schema['x-php-def'] ?? null;
+        if (is_string($definition)) {
+            if (in_array($definition, $definitionsMet, true)) {
+                return false;
+            }
+
+            return !array_key_exists($definition, $definitions) || $this->holdsOpenObject(
+                schema: $definitions[$definition],
+                depth: $depth + 1,
+                definitions: $definitions,
+                found: $found,
+                reached: $reached,
+                definitionsMet: [...$definitionsMet, $definition],
+            );
+        }
+        $below = function (mixed $member) use ($depth, $definitions, $found, &$reached, $definitionsMet): bool {
+            return $this->holdsOpenObject(
+                schema: $member,
+                depth: $depth + 1,
+                definitions: $definitions,
+                found: $found,
+                reached: $reached,
+                definitionsMet: $definitionsMet,
+            );
+        };
+        $class = $schema['x-php-schema-of'] ?? null;
+        if (is_string($class) && $this->openObjectKeysMet(className: PhpEmission::shortClassName($class), found: $found, reached: $reached) !== []) {
+            return true;
+        }
+        $annotations = ['description', 'title', 'example', 'examples', 'default', 'deprecated', 'readOnly', 'writeOnly', 'nullable', '$comment', 'x-php-schema-of'];
+        $shaping = array_diff(array_map('strval', array_keys($schema)), $annotations);
+        if ($shaping === [] && !is_string($class)) {
+            return true;
+        }
+        $types = array_key_exists('type', $schema) ? (array)$schema['type'] : null;
+        if ($types !== null && in_array('object', $types, true) && in_array('array', $types, true)) {
+            return true;
+        }
+        foreach (['allOf', 'oneOf', 'anyOf'] as $keyword) {
+            foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $member) {
+                if ($below($member)) {
+                    return true;
+                }
+            }
+        }
+        foreach (['then', 'else', 'contains', 'unevaluatedProperties', 'unevaluatedItems'] as $keyword) {
+            if (is_array($schema[$keyword] ?? null) && $below($schema[$keyword])) {
+                return true;
+            }
+        }
+        // A condition and a dependent schema judge the value at hand: the members they name are the value's,
+        // and what they leave unnamed the schema around them says.
+        $conditions = [$schema['if'] ?? null, ...(is_array($schema['dependentSchemas'] ?? null) ? array_values($schema['dependentSchemas']) : [])];
+        foreach ($conditions as $condition) {
+            foreach (is_array($condition) ? array_intersect_key($condition, ['properties' => true, 'patternProperties' => true]) : [] as $members) {
+                foreach (is_array($members) ? $members : [] as $member) {
+                    if ($below($member)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        foreach (['oneOf', 'anyOf'] as $keyword) {
+            $branches = is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [];
+            $admitsList = false;
+            $admitsObject = false;
+            foreach ($branches as $branch) {
+                // By what a branch states: one of no type at all is open on its own, and counted above.
+                $branchTypes = is_array($branch) && array_key_exists('type', $branch) ? (array)$branch['type'] : [];
+                $admitsList = $admitsList || in_array('array', $branchTypes, true);
+                $admitsObject = $admitsObject || in_array('object', $branchTypes, true)
+                    || is_array($branch) && array_intersect(['x-php-schema-of', 'properties'], array_keys($branch)) !== [];
+            }
+            if ($admitsList && $admitsObject) {
+                return true;
+            }
+        }
+        $objectLike = $types !== null && in_array('object', $types, true)
+            || array_intersect(['properties', 'additionalProperties', 'patternProperties'], array_keys($schema)) !== [];
+        if ($objectLike && !is_string($class)) {
+            foreach (['properties', 'patternProperties'] as $keyword) {
+                foreach (is_array($schema[$keyword] ?? null) ? $schema[$keyword] : [] as $member) {
+                    if ($below($member)) {
+                        return true;
+                    }
+                }
+            }
+            $values = $schema['additionalProperties'] ?? null;
+            if (is_array($values) ? $below($values) : $values !== false) {
+                return true;
+            }
+        }
+        $listLike = $types !== null && in_array('array', $types, true) || array_intersect(['items', 'prefixItems'], array_keys($schema)) !== [];
+        if ($listLike) {
+            foreach (is_array($schema['prefixItems'] ?? null) ? $schema['prefixItems'] : [] as $item) {
+                if ($below($item)) {
+                    return true;
+                }
+            }
+            $items = $schema['items'] ?? true;
+
+            return is_array($items) ? $below($items) : $items !== false;
+        }
+
+        return false;
+    }
+
+    /**
+     * The definitions under a class's wire schema `$defs` that leave every JSON container of a value as the body
+     * sent it, at any depth: a union of typed branches where one admits an object and another a list, each
+     * holding values of such a schema in turn (`Json: anyOf: [{type: object, additionalProperties: Json}, {type:
+     * array, items: Json}, {type: string}, …]`). The Laravel modes' walks take each object of the body below such
+     * a definition back as sent, and write the value back as it is held, without walking it: an empty container
+     * is the one sent there, as no branch decides it. A definition held in turn counts as holding while the
+     * others do (the largest set that holds).
+     *
+     * @param array<array-key, mixed>|bool $wireSchema the class's wire schema, as `of()` gives it
+     * @return list<string>
+     */
+    public function asSentDefinitions(string $className, array|bool $wireSchema): array
+    {
+        $definitions = is_array($wireSchema) && is_array($wireSchema['$defs'] ?? null) ? $wireSchema['$defs'] : [];
+        $owner = $this->qualifiedNameOf($className);
+        $holding = array_map('strval', array_keys($definitions));
+        do {
+            $before = $holding;
+            $holding = array_values(array_filter(
+                $holding,
+                fn(string $name): bool => self::leavesContainersAsSent(schema: $definitions[$name], owner: $owner, holding: $before),
+            ));
+        } while ($holding !== $before);
+
+        return $holding;
+    }
+
+    /**
+     * Whether a subschema leaves every container of its value as sent — see `asSentDefinitions()`. Nothing else
+     * counts: a branch of no `type`, a class, a `properties`, a `prefixItems`, a branch admitting both kinds,
+     * a union with no list branch or no object branch (it decides an empty container), a keyword the walks read.
+     *
+     * @param list<string> $holding the definitions taken to hold
+     */
+    private static function leavesContainersAsSent(mixed $schema, string $owner, array $holding): bool
+    {
+        if (!is_array($schema)) {
+            return $schema === true;
+        }
+        if (count($schema) === 2 && is_string($schema['x-php-def'] ?? null) && ($schema['x-php-def-of'] ?? null) === $owner) {
+            return in_array($schema['x-php-def'], $holding, true);
+        }
+        $keywords = array_diff(array_map('strval', array_keys($schema)), self::AS_SENT_ANNOTATIONS);
+        if ($keywords === []) {
+            return true;
+        }
+        if ($keywords !== ['anyOf'] && $keywords !== ['oneOf']) {
+            return false;
+        }
+        $branches = $schema[$keywords[0]];
+        $objectBranches = 0;
+        $listBranches = 0;
+        foreach (is_array($branches) ? $branches : [] as $branch) {
+            if (!is_array($branch) || !array_key_exists('type', $branch)) {
+                return false;
+            }
+            $types = (array)$branch['type'];
+            $admitsObject = in_array('object', $types, true);
+            $admitsList = in_array('array', $types, true);
+            if (!$admitsObject && !$admitsList) {
+                // A scalar: no container is it.
+                continue;
+            }
+            [$allowed, $values] = $admitsObject
+                ? [['type', 'additionalProperties', 'minProperties', 'maxProperties', 'propertyNames'], $branch['additionalProperties'] ?? true]
+                : [['type', 'items', 'minItems', 'maxItems', 'uniqueItems', 'contains', 'minContains', 'maxContains'], $branch['items'] ?? true];
+            if (
+                $admitsObject && $admitsList
+                || array_diff(array_map('strval', array_keys($branch)), [...$allowed, ...self::AS_SENT_ANNOTATIONS]) !== []
+                || $values !== false && $values !== ['not' => []] && !self::leavesContainersAsSent(schema: $values, owner: $owner, holding: $holding)
+            ) {
+                return false;
+            }
+            $objectBranches += $admitsObject ? 1 : 0;
+            $listBranches += $admitsList ? 1 : 0;
+        }
+
+        return $objectBranches > 0 && $listBranches > 0;
+    }
+
+    /**
+     * A schema with the `allOf` members, `then` and `else` it holds, at any depth.
+     *
+     * @return list<array<array-key, mixed>>
+     */
+    private static function partsOf(mixed $schema): array
+    {
+        $parts = [];
+        $pending = [$schema];
+        while ($pending !== [] && count($parts) < 64) {
+            $part = array_shift($pending);
+            if (!is_array($part)) {
+                continue;
+            }
+            $parts[] = $part;
+            array_push($pending, ...(is_array($part['allOf'] ?? null) ? array_values($part['allOf']) : []));
+            foreach (['then', 'else'] as $keyword) {
+                if (array_key_exists($keyword, $part)) {
+                    $pending[] = $part[$keyword];
+                }
+            }
+        }
+
+        return $parts;
     }
 }

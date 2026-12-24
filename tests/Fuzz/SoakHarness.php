@@ -85,6 +85,7 @@ final class SoakHarness
         string $openApiVersion,
         array &$findings,
         array $schemas,
+        string $mode = GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME,
     ): array {
         $namespace = $prefix . 'B' . $indexes[0] . 'N' . count($indexes);
         $components = $shared;
@@ -92,7 +93,7 @@ final class SoakHarness
             $components += $componentsBySchema[$index];
         }
         try {
-            $this->generate(components: $components, namespace: $namespace, openApiVersion: $openApiVersion);
+            $this->generate(components: $components, namespace: $namespace, openApiVersion: $openApiVersion, mode: $mode);
 
             return array_fill_keys($indexes, $namespace);
         } catch (Throwable $throwable) {
@@ -111,6 +112,7 @@ final class SoakHarness
                 openApiVersion: $openApiVersion,
                 findings: $findings,
                 schemas: $schemas,
+                mode: $mode,
             ) + $this->generateBisecting(
                 componentsBySchema: $componentsBySchema,
                 shared: $shared,
@@ -119,16 +121,18 @@ final class SoakHarness
                 openApiVersion: $openApiVersion,
                 findings: $findings,
                 schemas: $schemas,
+                mode: $mode,
             );
         }
     }
 
     /**
-     * Generates one runtime document of these components and makes its classes loadable.
+     * Generates one document of these components — runtime unless `$mode` names another — and makes its
+     * classes loadable.
      *
      * @param array<string, mixed> $components
      */
-    public function generate(array $components, string $namespace, string $openApiVersion = '3.1.0'): void
+    public function generate(array $components, string $namespace, string $openApiVersion = '3.1.0', string $mode = GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME): void
     {
         $document = ['openapi' => $openApiVersion, 'info' => ['title' => 'T', 'version' => '1.0.0'], 'paths' => new stdClass(), 'components' => ['schemas' => $components]];
         $target = $this->outputDirectory . '/' . $namespace;
@@ -137,7 +141,7 @@ final class SoakHarness
         }
         ob_start();
         try {
-            (new GenerateDtoCommand())->generateFromArray(json_decode((string)json_encode($document, JSON_PRESERVE_ZERO_FRACTION), true), $target, $namespace, 'runtime');
+            (new GenerateDtoCommand())->generateFromArray(json_decode((string)json_encode($document, JSON_PRESERVE_ZERO_FRACTION), true), $target, $namespace, $mode);
         } finally {
             ob_end_clean();
         }
@@ -179,6 +183,10 @@ final class SoakHarness
                 continue;
             }
             $parent = $target . '/' . $parts[2] . '.php';
+            // A framework's own base class (laravel-data's `Data`) is imported, never written.
+            if (!is_file($parent) && preg_match('/^use [\w\\\]+\\\\' . $parts[2] . ';$/m', (string)file_get_contents($file)) === 1) {
+                continue;
+            }
             if (!is_file($parent)) {
                 throw new RuntimeException(sprintf('generated class %s extends %s, a class never written', $parts[1], $parts[2]));
             }
@@ -196,8 +204,11 @@ final class SoakHarness
     {
         try {
             $dto = $this->deserialize(class: $class, json: $json);
-        } catch (RuntimeException) {
-            return false;
+        } catch (RuntimeException $refusal) {
+            // Every refusal met on the way keeps the shape of its violations (`ViolationShape`).
+            $problems = ViolationShape::problems(refusal: $refusal, class: $class);
+
+            return $problems === [] ? false : 'violation shape: ' . implode('; ', $problems);
         } catch (Throwable $throwable) {
             return $throwable::class . ': ' . $throwable->getMessage();
         }
@@ -208,8 +219,10 @@ final class SoakHarness
         }
         try {
             $readBack = $this->deserialize(class: $class, json: $written);
-        } catch (RuntimeException) {
-            return true;
+        } catch (RuntimeException $refusal) {
+            $problems = ViolationShape::problems(refusal: $refusal, class: $class);
+
+            return $problems === [] ? true : 'round trip, violation shape: ' . implode('; ', $problems);
         } catch (Throwable $throwable) {
             return 'round trip: ' . $throwable::class . ': ' . $throwable->getMessage();
         }

@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
-use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use OpenapiPhpDtoGenerator\Service\DtoClassMetadata;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
+use OpenapiPhpDtoGenerator\Service\DtoScalarCasting;
 use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
 use OpenapiPhpDtoGenerator\Tests\Runtime\LongRunning\LongRunningScenario;
@@ -32,7 +33,8 @@ final class LongRunningProcessTest extends TestCase
     private const int MEMORY_BAND_BYTES = 128 * 1024;
 
     private const array SERVICES_WITH_STATIC_CACHES = [
-        DtoDeserializer::class,
+        DtoClassMetadata::class,
+        DtoScalarCasting::class,
         DtoNormalizer::class,
         DtoValidator::class,
         DtoServiceSupport::class,
@@ -194,7 +196,9 @@ final class LongRunningProcessTest extends TestCase
                 continue;
             }
             foreach ((new ReflectionClass($class))->getStaticProperties() as $name => $value) {
-                if ($value !== false) {
+                // The verdicts of a walk (5.4.0) are at rest when no walk or build runs, none is kept, no work counted, no
+                // depth reached and no subtree accepted.
+                if ($value !== false && !($name === 'openApiWalkVerdicts' && $value === [0, [], 0, 0, 0, []])) {
                     $raised[] = $class . '::$' . $name;
                 }
             }

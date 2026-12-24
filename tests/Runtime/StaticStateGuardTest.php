@@ -24,20 +24,20 @@ final class StaticStateGuardTest extends TestCase
      * `<file>::$<name>` for the runtime sources, `generated::$<name>` for generated code (any class).
      */
     private const array ALLOWED = [
-        'src/Service/DtoDeserializer.php::$reflectionCache' => 'class-keyed ReflectionClass cache, no request data',
-        'src/Service/DtoDeserializer.php::$dtoMetaCache' => 'class-keyed constructor and field metadata, no request data',
-        'src/Service/DtoDeserializer.php::$enumCasesCache' => 'enum-class-keyed list of cases, no request data',
-        'src/Service/DtoDeserializer.php::$constraintsCache' => 'class-keyed copy of the emitted constraint literal, no request data',
-        'src/Service/DtoDeserializer.php::$normalizationMetadataCache' => 'class-keyed copy of the emitted normalization metadata, no request data',
-        'src/Service/DtoDeserializer.php::$fastCastMetaCache' => 'class-keyed hydrator metadata (no closure, no service), no request data',
-        'src/Service/DtoDeserializer.php::$objectConstraintsCache' => 'class-keyed copy of the emitted object-level schema, no request data',
-        'src/Service/DtoDeserializer.php::$aliasesCache' => 'class-keyed wire-name map from the emitted metadata, no request data',
-        'src/Service/DtoDeserializer.php::$declaredWireNamesCache' => 'class-keyed JSON names a class declares, read off its emitted normalization map, no request data',
-        'src/Service/DtoDeserializer.php::$typeKindCache' => 'declared-type-name-keyed cast kind, read from DTO metadata, no request data',
-        'src/Service/DtoDeserializer.php::$fileImportsCache' => 'DTO-source-file-keyed `use` imports, no request data',
+        'src/Service/DtoClassMetadata.php::$reflectionCache' => 'class-keyed ReflectionClass cache, no request data',
+        'src/Service/DtoClassMetadata.php::$dtoMetaCache' => 'class-keyed constructor and field metadata, no request data',
+        'src/Service/DtoScalarCasting.php::$enumCasesCache' => 'enum-class-keyed list of cases, no request data',
+        'src/Service/DtoClassMetadata.php::$constraintsCache' => 'class-keyed copy of the emitted constraint literal, no request data',
+        'src/Service/DtoClassMetadata.php::$normalizationMetadataCache' => 'class-keyed copy of the emitted normalization metadata, no request data',
+        'src/Service/DtoClassMetadata.php::$objectConstraintsCache' => 'class-keyed copy of the emitted object-level schema, no request data',
+        'src/Service/DtoClassMetadata.php::$aliasesCache' => 'class-keyed wire-name map from the emitted metadata, no request data',
+        'src/Service/DtoClassMetadata.php::$declaredWireNamesCache' => 'class-keyed JSON names a class declares, read off its emitted normalization map, no request data',
+        'src/Service/DtoClassMetadata.php::$typeKindCache' => 'declared-type-name-keyed cast kind, read from DTO metadata, no request data',
+        'src/Service/DtoClassMetadata.php::$fileImportsCache' => 'DTO-source-file-keyed `use` imports, no request data',
         'src/Service/DtoNormalizer.php::$classMetaCache' => 'class-keyed getter and field metadata, no request data',
         'src/Service/DtoNormalizer.php::$objectConstraintsCache' => 'class-keyed copy of the emitted object-level schema, no request data',
-        'src/Service/DtoValidator.php::$schemaRegexCache' => 'document-pattern-keyed delimited regex, never a validated value, no request data',
+        'src/Service/DtoVerdict.php::$acceptedVerdict' => 'the one immutable ACCEPTED verdict: no failure, no cause, no request data',
+        'src/Service/DtoVerdict.php::$notAppliedVerdict' => 'the one immutable NOT APPLIED verdict: no failure, no cause, no request data',
         'src/Service/DtoServiceSupport.php::$noteProperties' => 'class-and-member-keyed ReflectionProperty of the note slot, no request data',
         'src/Service/DtoServiceSupport.php::$patterns' => 'the ValidationError cases, longest template first, each with the patterns that read its template back: constants of the enum, no request data',
         'generated::$openApiWireRootClass' => 'the wire validation trait\'s DTO being judged, set only inside one pure-CPU block of validateOpenApiBody() and reset in a finally',
@@ -46,6 +46,8 @@ final class StaticStateGuardTest extends TestCase
         'generated::$openApiScalarsFromStrings' => 'laravel(-data) flag beside it, raised and lowered by openApiJudgeWire() around the same pure-CPU judging, in a finally',
         'generated::$openApiListsAreArrays' => 'the second reading of validateOpenApiNode(): raised around one pure-CPU re-walk of the same value and lowered in a finally',
         'generated::$openApiWireListsAreArrays' => 'the same flag of the wire validator trait\'s DTO, raised and lowered alike',
+        'generated::$openApiWalkVerdicts' => 'verdicts of one pure-CPU walk of validateOpenApiNode() (5.4.0, the N^depth bound), filled only while a depth-0 entry runs and emptied in its finally: never outlives the walk',
+        'generated::$openApiWireWalkVerdicts' => 'the same verdicts of the wire validator trait\'s walk, kept and emptied alike',
     ];
 
     /**

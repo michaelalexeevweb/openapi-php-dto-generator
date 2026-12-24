@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Schema;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 
 /**
@@ -72,7 +72,7 @@ final class TypeSoundness
     private ?array $written = null;
 
     public function __construct(
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly WireSchema $wire,
         private readonly SchemaShapes $shapes,
         private readonly SchemaRegistry $registry,
@@ -98,7 +98,7 @@ final class TypeSoundness
      */
     public function widened(string $className, array $metadata): array
     {
-        if ($metadata['properties'] === [] || array_key_exists($className, $this->run->parameterPayloadClasses)) {
+        if ($metadata['properties'] === [] || array_key_exists($className, $this->view->parameterPayloadClasses())) {
             return $metadata;
         }
         $wire = $this->wireSchemaOf($className);
@@ -277,8 +277,8 @@ final class TypeSoundness
             }
             $name = ltrim($member, '\\');
             $short = self::shortName($name);
-            $definition = $this->run->dtoSchemas[$short] ?? null;
-            if (!is_array($definition) || array_key_exists($short, $this->run->enumSchemas)) {
+            $definition = $this->view->dtoSchemas()[$short] ?? null;
+            if (!is_array($definition) || array_key_exists($short, $this->view->enumSchemas())) {
                 // A bare `array` beside other members holds an object only where the constraints say an
                 // object is one: the deserializer reads it so then, and tries the classes otherwise.
                 if (!$nested && count($members) > 1 && in_array($member, ['array', 'array<mixed>'], true) && !$this->constraintsTakeAnObject) {
@@ -332,11 +332,11 @@ final class TypeSoundness
     private function implementationCount(string $interface, array $seen = []): int
     {
         $count = 0;
-        foreach ($this->run->unionInterfacesByClass as $class => $interfaces) {
+        foreach ($this->view->unionInterfacesByClass() as $class => $interfaces) {
             if (!in_array($interface, $interfaces, true) || $class === $interface || array_key_exists($class, $seen) || !$this->isObjectClass($class)) {
                 continue;
             }
-            $definition = $this->run->dtoSchemas[$class] ?? null;
+            $definition = $this->view->dtoSchemas()[$class] ?? null;
             $count += is_array($definition) && $this->shapes->rendersAsUnion($definition)
                 ? max(1, $this->implementationCount(interface: $class, seen: [...$seen, $interface => true]))
                 : 1;
@@ -362,7 +362,7 @@ final class TypeSoundness
         if (str_contains($name, 'DateTime')) {
             return $strings['dates'];
         }
-        $enum = $this->run->enumSchemas[self::shortName($name)] ?? null;
+        $enum = $this->view->enumSchemas()[self::shortName($name)] ?? null;
         if ($enum === null || $strings['enum'] === null) {
             return false;
         }
@@ -383,7 +383,7 @@ final class TypeSoundness
      */
     private function enumHolds(string $name, string $kind, array $shape): bool
     {
-        $enum = $this->run->enumSchemas[self::shortName($name)] ?? null;
+        $enum = $this->view->enumSchemas()[self::shortName($name)] ?? null;
         $listed = $shape['enum'][$kind] ?? null;
         if ($enum === null || $listed === null) {
             return false;
@@ -401,8 +401,8 @@ final class TypeSoundness
     private function isObjectClass(string $name): bool
     {
         $short = self::shortName($name);
-        $definition = $this->run->dtoSchemas[$short] ?? null;
-        if (!is_array($definition) || array_key_exists($short, $this->run->enumSchemas)) {
+        $definition = $this->view->dtoSchemas()[$short] ?? null;
+        if (!is_array($definition) || array_key_exists($short, $this->view->enumSchemas())) {
             return false;
         }
         if ($this->written !== null && !array_key_exists($short, $this->written)) {
@@ -413,7 +413,7 @@ final class TypeSoundness
         // whose every branch was dropped (no branch named a class) is a type nothing can be built as.
         // A discriminated union builds the member its tag names (`discriminatorSchemas`).
         return !$this->shapes->rendersAsUnion($definition)
-            || array_key_exists($short, $this->run->discriminatorSchemas)
+            || array_key_exists($short, $this->view->discriminatorSchemas())
             || is_array($definition['discriminator'] ?? null)
             || $this->hasImplementation(interface: $short, seen: []) && $this->everyObjectBranchHasAClass(interface: $short, definition: $definition);
     }
@@ -437,7 +437,7 @@ final class TypeSoundness
         }
         // A member counts when it is written, and — a nested union — holds an object itself.
         $implementations = 0;
-        foreach ($this->run->unionInterfacesByClass as $class => $interfaces) {
+        foreach ($this->view->unionInterfacesByClass() as $class => $interfaces) {
             if (in_array($interface, $interfaces, true) && $class !== $interface && $this->isObjectClass($class)) {
                 $implementations++;
             }
@@ -453,11 +453,11 @@ final class TypeSoundness
      */
     private function hasImplementation(string $interface, array $seen): bool
     {
-        foreach ($this->run->unionInterfacesByClass as $class => $interfaces) {
+        foreach ($this->view->unionInterfacesByClass() as $class => $interfaces) {
             if (!in_array($interface, $interfaces, true) || array_key_exists($class, $seen)) {
                 continue;
             }
-            $definition = $this->run->dtoSchemas[$class] ?? null;
+            $definition = $this->view->dtoSchemas()[$class] ?? null;
             if (!is_array($definition) || !$this->shapes->rendersAsUnion($definition)) {
                 return true;
             }
@@ -477,7 +477,7 @@ final class TypeSoundness
         }
         $short = self::shortName($name);
 
-        return !array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas);
+        return !array_key_exists($short, $this->view->dtoSchemas()) && !array_key_exists($short, $this->view->enumSchemas());
     }
 
     /**
@@ -638,8 +638,8 @@ final class TypeSoundness
     {
         if ($this->classNamesByFqcn === null) {
             $this->classNamesByFqcn = [];
-            foreach (array_keys($this->run->dtoSchemas) as $className) {
-                $this->classNamesByFqcn[ltrim(($this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace) . '\\' . $className, '\\')] = $className;
+            foreach (array_keys($this->view->dtoSchemas()) as $className) {
+                $this->classNamesByFqcn[ltrim(($this->view->schemaNamespaces()[$className] ?? $this->view->baseNamespace()) . '\\' . $className, '\\')] = $className;
             }
         }
 

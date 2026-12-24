@@ -6,10 +6,11 @@ namespace OpenapiPhpDtoGenerator\Command\Emit;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistryReads;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 
@@ -49,13 +50,13 @@ final class InterpreterConstraintFilter
     public const string AROUND_NESTED_DTO_MARKER = 'x-php-around-dto';
 
     /** What a property's use-site schema holds when it is nothing but the reference to its built class. */
-    private const array KEYWORDS_OF_A_BARE_CLASS_REFERENCE = ['type', 'nullable', 'x-openapi-recurse'];
+    private const array KEYWORDS_OF_A_BARE_CLASS_REFERENCE = ['type', 'nullable', 'x-openapi-recurse', ConstraintExtractor::FOLD_HELD_BY];
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly SchemaShapes $shapes,
-        private readonly SchemaRegistry $registry,
+        private readonly SchemaRegistryReads $registry,
         private readonly InheritanceModel $inheritance,
         private readonly SchemaClassifier $schemaClassifier,
         private readonly ConstraintExtractor $constraints,
@@ -349,7 +350,7 @@ final class InterpreterConstraintFilter
                 // map twin both came back "must be of type string". It belongs with the other
                 // annotations, which survive whatever `allowScalarKeywords` says.
                 'nullable' => [$key => $value],
-                'x-php-instanceof', 'x-openapi-recurse', 'x-php-raw-object', 'x-php-checked-by-class', ConstraintExtractor::NULL_IS_TYPED, 'x-discriminator-property', 'x-discriminator-php-property', 'x-discriminator-map', 'x-discriminator-branches' => [$key => $value],
+                'x-php-instanceof', 'x-openapi-recurse', ConstraintExtractor::FOLD_HELD_BY, 'x-php-raw-object', 'x-php-checked-by-class', ConstraintExtractor::NULL_IS_TYPED, 'x-discriminator-property', 'x-discriminator-php-property', 'x-discriminator-map', 'x-discriminator-branches' => [$key => $value],
                 default => [],
             }];
         }
@@ -749,7 +750,17 @@ final class InterpreterConstraintFilter
                 continue;
             }
             if (is_array($schema)) {
-                $nested = $this->filterInterpreterConstraints($schema, allowScalarKeywords: true, insideApplicator: $key === 'dependentSchemas');
+                // No class is built for what these judge: a value under a pattern stays the decoded value, and a
+                // dependent schema reads the object it stands on, the property values in it held as they came
+                // (5.4.0). Left to its classes, the `allOf` of `{$ref: Wrap}` under `patternProperties`, `Wrap`
+                // holding an `allOf` child, judged nothing and a child without its required key passed. A value
+                // that is a built class all the same — a declared property a pattern also matches — checks itself.
+                $nested = $this->filterInterpreterConstraints(
+                    constraints: $schema,
+                    allowScalarKeywords: true,
+                    belowContainer: true,
+                    insideApplicator: $key === 'dependentSchemas',
+                );
                 if ($nested !== []) {
                     $kept[$key][$name] = $nested;
                 } elseif ($key === 'patternProperties' && (array_key_exists('additionalProperties', $constraints) || array_key_exists('unevaluatedProperties', $constraints))) {
@@ -901,6 +912,15 @@ final class InterpreterConstraintFilter
         foreach ($properties as $property) {
             $rawSchema = $rawProperties[$property['openApiName']] ?? null;
             $ref = is_array($rawSchema) ? $this->shapes->referenceOrSingleRefAllOf($rawSchema) : null;
+            // A discriminated union with a scalar member, written here or named: no class holds its tag to
+            // the mapping, its dispatch does — judged against the built member's payload, not skipped as
+            // the member's own.
+            $union = $ref === null ? $rawSchema : $this->shapes->localSchemaDefinitionForRef($ref);
+            if (is_array($union) && NestedContainerValidation::isDiscriminatedValueUnion($union)) {
+                $around[$property['openApiName']] = true;
+
+                continue;
+            }
             if ($ref === null) {
                 continue;
             }
@@ -908,7 +928,7 @@ final class InterpreterConstraintFilter
             // A union is no built class: its member is, and the union's own branches are what the
             // enclosing schema judges it by already (`validateOpenApiApplicatorsAroundDto()`).
             if (
-                array_key_exists($referenced, $this->run->dtoSchemas)
+                array_key_exists($referenced, $this->view->dtoSchemas())
                 && !$this->inheritance->rendersAsUnionInterface($referenced)
                 && PhpEmission::shortClassName(ltrim($property['type'], '?')) === $referenced
             ) {

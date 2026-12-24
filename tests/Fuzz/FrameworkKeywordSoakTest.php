@@ -39,6 +39,11 @@ final class FrameworkKeywordSoakTest extends TestCase
      * @var list<array{string, string}>
      */
     private const array REGRESSIONS = [
+        // A discriminated `anyOf` inside an `allOf` beside a `$ref` (5.4.0): written beside the `allOf`, it made the
+        // class a discriminator base whose members implemented a final class — a fatal on load in every framework mode.
+        ['{"allOf":[{"$ref":"#/components/schemas/One"},{"anyOf":[{"$ref":"#/components/schemas/Two"}],"discriminator":{"propertyName":"t"},"format":"uri-template"}]}', '{"t":"Two","x":1}'],
+        ['{"allOf":[{"$ref":"#/components/schemas/One"},{"anyOf":[{"$ref":"#/components/schemas/Two"},{"$ref":"#/components/schemas/Four"}],"discriminator":{"propertyName":"t","mapping":{"two":"#/components/schemas/Two","four":"#/components/schemas/Four"}}}],"type":"object"}', '{"t":"two","x":1,"a":2}'],
+        ['{"allOf":[{"$ref":"#/components/schemas/One"},{"anyOf":[{"$ref":"#/components/schemas/Two"},{"$ref":"#/components/schemas/One"}],"discriminator":{"propertyName":"t"},"format":"uri-template"}]}', '{"t":"Zzz","x":1}'],
         ['{"not":{"type":"object"}}', '["a","b"]'],
         ['{"type":["object","null"],"additionalProperties":false}', 'null'],
         ['{"type":["array","null"],"items":{"type":["object","null"],"additionalProperties":false}}', '[null,null]'],

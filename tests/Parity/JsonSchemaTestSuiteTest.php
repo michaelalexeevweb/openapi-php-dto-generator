@@ -16,6 +16,7 @@ use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Tests\GenerationMode;
 use OpenapiPhpDtoGenerator\Tests\LaravelData\LaravelDataContainer;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use OpenapiPhpDtoGenerator\Tests\Yii3\Yii3Container;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -60,6 +61,8 @@ final class JsonSchemaTestSuiteTest extends TestCase
 {
     private const string FIXTURE_DIRECTORY = __DIR__ . '/../fixtures/json-schema-test-suite';
     private const string EXPECTATIONS_FILE = self::FIXTURE_DIRECTORY . '/expectations.php';
+    /** The suite's optional format tests, below `FIXTURE_DIRECTORY`. */
+    private const string FORMAT_DIRECTORY = 'optional/format';
     /** The column of symfony or yii3 with README's recipe in front (`validateOpenApiBody()`). */
     private const string WITH_RECIPE = ' with recipe';
 
@@ -83,6 +86,9 @@ final class JsonSchemaTestSuiteTest extends TestCase
     private const string STATUS_SKIPPED = 'skipped';
     private const string STATUS_NOT_REPRESENTABLE = 'not-representable';
 
+    /** The reason a record run gives a divergence nobody has explained yet. */
+    private const string UNTRIAGED = '(untriaged)';
+
     /**
      * What a record run observed, per file — written out once every file has been measured.
      *
@@ -99,7 +105,7 @@ final class JsonSchemaTestSuiteTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->outputDirectory = __DIR__ . '/output-jsts';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output-jsts');
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
         }
@@ -166,6 +172,33 @@ final class JsonSchemaTestSuiteTest extends TestCase
         foreach (self::suiteFileNames() as $file) {
             yield $file => [$file];
         }
+    }
+
+    /**
+     * A record run lists a new divergence as `(untriaged)`, and `testFileAgreesWithTheSuite()` compares
+     * statuses only, so such an entry would pass from then on. Every entry needs a reason — a documented
+     * boundary, a deliberate departure, or a known bug — before it is committed.
+     */
+    public function testNoExpectationIsLeftUntriaged(): void
+    {
+        $untriaged = [];
+        foreach (self::expectations() as $file => $entries) {
+            foreach ($entries as $group => $tests) {
+                foreach ($tests as $test => $modes) {
+                    foreach ($modes as $mode => [, $reason]) {
+                        if (str_contains($reason, self::UNTRIAGED)) {
+                            $untriaged[] = sprintf('%s › %s › %s › %s', $file, $group, $test, $mode);
+                        }
+                    }
+                }
+            }
+        }
+
+        $this->assertSame(
+            expected: [],
+            actual: $untriaged,
+            message: 'expectations.php: give each of these a reason (how other entries word theirs), or fix the divergence.',
+        );
     }
 
     /**
@@ -275,9 +308,8 @@ final class JsonSchemaTestSuiteTest extends TestCase
                         }
                         $observed[$group['description']][$test['description']][$column] = [
                             self::STATUS_DIVERGES,
-                            $test['valid']
-                                ? 'refuses data the suite accepts (untriaged)'
-                                : 'accepts data the suite rejects (untriaged)',
+                            ($test['valid'] ? 'refuses data the suite accepts ' : 'accepts data the suite rejects ')
+                                . self::UNTRIAGED,
                         ];
                     }
                 }
@@ -1013,7 +1045,7 @@ final class JsonSchemaTestSuiteTest extends TestCase
     private static function shorten(string $message): string
     {
         $message = str_replace(dirname(__DIR__, 2) . '/', '', $message);
-        $message = (string)preg_replace('~tests/Parity/output-jsts/Jsts[A-Z][a-z][0-9a-f]{12}/~', '', $message);
+        $message = (string)preg_replace('~tests/Parity/output-jsts(?:-thread\d+)?/Jsts[A-Z][a-z][0-9a-f]{12}/~', '', $message);
         $message = (string)preg_replace('/Jsts[A-Z][a-z][0-9a-f]{12}\\\/', '', $message);
         if (strlen($message) > 160) {
             $message = substr($message, 0, 157) . '...';
@@ -1023,14 +1055,23 @@ final class JsonSchemaTestSuiteTest extends TestCase
     }
 
     /**
+     * The required tests, then the suite's `optional/format/` ones (`optional/format/date.json`): every format
+     * the generator asserts is a format the suite judges, so the format tests are an oracle of their own —
+     * where a mode reads a format otherwise, the reason is recorded beside it like any other divergence.
+     *
      * @return list<string>
      */
     private static function suiteFileNames(): array
     {
         $files = array_map(basename(...), glob(self::FIXTURE_DIRECTORY . '/*.json') ?: []);
         sort($files);
+        $formatFiles = array_map(
+            static fn(string $path): string => self::FORMAT_DIRECTORY . '/' . basename($path),
+            glob(self::FIXTURE_DIRECTORY . '/' . self::FORMAT_DIRECTORY . '/*.json') ?: [],
+        );
+        sort($formatFiles);
 
-        return $files;
+        return [...$files, ...$formatFiles];
     }
 
     /**

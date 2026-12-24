@@ -6,11 +6,11 @@ namespace OpenapiPhpDtoGenerator\Command\Emit;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistryReads;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
@@ -33,14 +33,21 @@ use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
  */
 final class LaravelValidationRules
 {
+    /** @var array<string, array<string, true>> */
+    private array $laravelReachableCache = [];
+
+    /** @var array<string, bool> see `laravelWritesListRule()` */
+    private array $laravelListRuleWriters = [];
+
     /**
      * The helpers every Laravel-mode class may call whatever its schema says: the blank-string rule every
      * rule list is wrapped in, the raw-body object restorer and empty-list check, the error key of an
-     * object-level message. Both modes write them into their wire-format trait (`trait.laravel.shared-helpers`),
+     * object-level message, the empty-object writer led by a wire schema. Both modes write them into their wire-format trait (`trait.laravel.shared-helpers`),
      * so a namespace whose classes need no interpreter does not compile one.
      */
     public const array LARAVEL_SHARED_TRAIT_HELPERS = [
         'withOpenApiBlankStrings', 'withOpenApiRawJsonObjects', 'openApiJudgedData', 'assertOpenApiRawEmptyLists', 'openApiObjectErrorKey',
+        'openApiEmptyObjectsBySchema',
     ];
 
     /**
@@ -57,8 +64,64 @@ final class LaravelValidationRules
      */
     private array $laravelRecursiveFolds = [];
 
+    /**
+     * `laravelUnconsumedKeywords()` of each subschema below the one `laravelPruneRuleCoveredKeywords()` prunes,
+     * by path and hop; null outside it. The pruning asks it of a subschema, then prunes that subschema, which
+     * asks it of the subschemas below once more: N objects nested inline were walked N^2 times (5.4.0).
+     *
+     * @var array<string, array<int, string>>|null
+     */
+    private ?array $laravelUnconsumedMemo = null;
+
+    /**
+     * The folds being computed right now, by key: their entry in `$laravelRecursiveFolds` is the placeholder
+     * `[]`, which says nothing yet of whether the fold checks anything.
+     *
+     * @var array<string, true>
+     */
+    private array $laravelFoldsInProgress = [];
+
     /** Whether the interpreter constraints of a class are being collected, folds included (5.3.5). */
     private bool $collectingInterpreterConstraints = false;
+
+    /**
+     * Each shared fold as first computed in the run, with every fold its computation recorded beside it
+     * (`closure`). A shared fold cannot depend on the path that reaches it — that is what lets it be shared —
+     * so it is the same for every class that renders it; computed again for each of them, a chain of N inline
+     * objects folded its whole tail under every class, N^3 work (5.4.0). Only a computation that met no fold
+     * recorded before it began is kept: of such a fold the closure is not known.
+     *
+     * @var array<string, array{fold: array<string, mixed>, closure: array<string, mixed>}>
+     */
+    private array $laravelSharedFoldMemo = [];
+
+    /**
+     * The shared folds being computed, innermost last: where each began (`start`, a fold ordinal), the folds
+     * it recorded or met (`closure`), and those it met that were recorded before it began and are not kept
+     * (`external`).
+     *
+     * @var list<array{start: int, closure: array<string, true>, external: array<string, true>}>
+     */
+    private array $laravelFoldFrames = [];
+
+    /** @var array<string, int> the order each fold was recorded in, see `laravelFoldFrames` */
+    private array $laravelFoldOrdinals = [];
+
+    private int $laravelNextFoldOrdinal = 0;
+
+    /** How many folds were recorded or met so far in the run: a computation that changed it depends on them. */
+    private int $laravelFoldRequests = 0;
+
+    /**
+     * `laravelObjectLevelConstraints()` by class, as first extracted where it met no fold (5.4.0): a fold
+     * written out under every class above it extracted each class of a chain of N inline objects N times.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $laravelObjectLevelMemo = [];
+
+    /** Inside `laravelReachableClasses()`, whose folds are thrown away: nothing is kept or tracked. */
+    private int $laravelFoldTrackingSuspended = 0;
 
     /**
      * Keywords JSON Schema applies to an array instance and to nothing else.
@@ -140,10 +203,10 @@ final class LaravelValidationRules
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly PhpEmission $emission,
         private readonly SchemaShapes $shapes,
-        private readonly SchemaRegistry $registry,
+        private readonly SchemaRegistryReads $references,
         private readonly InheritanceModel $inheritance,
         private readonly UnionModel $unions,
         private readonly NestedContainerValidation $nested,
@@ -153,6 +216,7 @@ final class LaravelValidationRules
         private readonly InterpreterConstraintFilter $constraintFilter,
         private readonly DtoParts $parts,
         private readonly LaravelPropertyRules $propertyRules,
+        private readonly InlineBranchFolds $branchFolds,
     ) {
         // A property's constraints are extracted before its class renders: a class that reaches itself is
         // pointed at there as well, its fold recorded once the class renders (`laravelInterpreterConstraintsOf()`).
@@ -203,7 +267,7 @@ final class LaravelValidationRules
                 // A discriminated union beside a scalar (`string|Scarlet`) is built by the member its tag
                 // names, spelled short: imported only for a property typed by the union alone, a union of
                 // another namespace built `Azure` the holder's namespace has no class of.
-                $builtMembers = [...$builtMembers, ...array_values($this->run->discriminatorSchemas[$namedClass]['mapping'] ?? [])];
+                $builtMembers = [...$builtMembers, ...array_values($this->view->discriminatorSchemas()[$namedClass]['mapping'] ?? [])];
             }
         }
         foreach ([...$this->emission->generatedClassesNamedByType($property['type']), ...$this->unions->laravelUndiscriminatedUnionClasses($property), ...$builtMembers] as $nested) {
@@ -231,12 +295,12 @@ final class LaravelValidationRules
             }
 
             // A discriminated union resolves to one of its members, so those are referenced too.
-            if ($referenced === null || !array_key_exists($referenced, $this->run->discriminatorSchemas)) {
+            if ($referenced === null || !array_key_exists($referenced, $this->view->discriminatorSchemas())) {
                 continue;
             }
 
             $this->emission->importLibraryClass(fqcn: 'InvalidArgumentException', namespace: $namespace, useStatements: $imports);
-            foreach ($this->run->discriminatorSchemas[$referenced]['mapping'] as $targetClass) {
+            foreach ($this->view->discriminatorSchemas()[$referenced]['mapping'] as $targetClass) {
                 $this->emission->appendImportForClass($imports, $targetClass, $namespace, $className);
             }
         }
@@ -339,7 +403,7 @@ final class LaravelValidationRules
             }
 
             $itemType = $itemMatch[1];
-            $enum = $this->run->enumSchemas[PhpEmission::shortClassName($itemType)] ?? null;
+            $enum = $this->view->enumSchemas()[PhpEmission::shortClassName($itemType)] ?? null;
             $kind = match (true) {
                 in_array($itemType, ['int', 'float', 'bool', 'string'], true) => $itemType,
                 $enum !== null => $enum['type'] === 'int' ? 'int' : 'string',
@@ -378,8 +442,10 @@ final class LaravelValidationRules
      * `openApiJudgeWire()` (5.0): the schema as a constant and the two flags the judge raises while it runs.
      *
      * @param array<array-key, mixed>|bool $wireSchema
+     * @param array<string, string> $openObjectKeys see `DtoParts::openObjectKeyFlags()`
+     * @param list<string> $asSentDefinitions see `WireSchema::asSentDefinitions()`
      */
-    public function renderLaravelWireSchemaMembers(array|bool $wireSchema, bool $declaresShapesFlag): string
+    public function renderLaravelWireSchemaMembers(array|bool $wireSchema, bool $declaresShapesFlag, array $openObjectKeys = [], array $asSentDefinitions = []): string
     {
         $wireLiteral = is_array($wireSchema)
             ? $this->interpreter->renderPhpArrayLiteral($this->interpreter->expandBooleanSubschemasForInterpreter($wireSchema), 1)
@@ -388,9 +454,17 @@ final class LaravelValidationRules
         return "\n\n    /**\n     * The schema this class's JSON body is judged by, whole, as the document wrote it: a reference to\n"
             . "     * another generated class is `x-php-schema-of` that class, read off its own constant.\n     */\n"
             . '    public const array|bool OPENAPI_WIRE_SCHEMA = ' . $wireLiteral . ';'
+            . ($openObjectKeys === [] ? '' : "\n\n    /**\n     * The properties whose value may hold a JSON object the wire schema leaves open, `object` where the value\n"
+                . "     * itself may be one, `raw` where it builds no class: only these are read back off the request body, here\n"
+                . "     * and where this class is held.\n     */\n"
+                . '    public const array OPENAPI_OPEN_OBJECT_KEYS = ' . $this->interpreter->renderPhpArrayLiteral($openObjectKeys, 1) . ';')
+            . ($asSentDefinitions === [] ? '' : "\n\n    /**\n     * The definitions under `\$defs` that leave every JSON container as the body sent it: below one, each object\n"
+                . "     * of the request body is read back as sent, and the value is written back as it is held, without a walk.\n     */\n"
+                . '    public const array OPENAPI_AS_SENT_DEFINITIONS = ' . $this->interpreter->renderPhpArrayLiteral($asSentDefinitions, 1) . ';')
             . ($declaresShapesFlag ? '' : "\n\n    /** Whether the JSON objects of the body being judged are `\\stdClass`. Set by `openApiJudgeWire()`. */\n    private static bool \$openApiJsonShapesKnown = false;")
             . "\n\n    /** Whether the body being judged holds its scalars as strings (no raw JSON). Set by `openApiJudgeWire()`. */\n    private static bool \$openApiScalarsFromStrings = false;"
-            . "\n\n    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */\n    private static bool \$openApiListsAreArrays = false;";
+            . "\n\n    /** Whether the walk reads an empty `[]` as the JSON array it was (its second reading). */\n    private static bool \$openApiListsAreArrays = false;"
+            . "\n\n    /** The verdicts of the walk running, emptied when it returns (`openApiWalkVerdicts()`). */\n    private static array \$openApiWalkVerdicts = [0, [], 0, 0, 0, []];";
     }
 
     /**
@@ -398,7 +472,7 @@ final class LaravelValidationRules
      * — `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `contains`, `prefixItems`, `unevaluated*`,
      * `content*`, `propertyNames`, `patternProperties`, `dependentSchemas`, `discriminator`.
      *
-     * There is ONE implementation of it, generated by `SchemaInterpreterRenderer::renderInterpreterMethods()`
+     * There is ONE implementation of it, generated by `InterpreterWalkRenderer::render()`
      * and mode-agnostic in substance: it reads a value, a schema literal and a path, and returns a list of
      * messages. Only the packaging differs —
      *
@@ -413,16 +487,17 @@ final class LaravelValidationRules
      * is not emitted at all here (`payloadIsHydratedObject: false`), because in Laravel the payload IS an
      * array: validation runs before anything is hydrated.
      *
+     * @param string $className the class the constants are written into
      * @param array{fields: array<string, mixed>, object: array<string, mixed>} $constraints
      * @param array<string, mixed> $recursiveSchemas self-referential schemas a marker re-enters
      * @param bool $readsRawBody whether `withValidator()` puts the JSON objects of the raw body back into
      *                           the payload it hands the interpreter (`withOpenApiRawJsonObjects()`)
-     * @return array{consts: string, methods: string, readsRawJsonShapes: bool}
+     * @return array{consts: string, methods: string, readsRawJsonShapes: bool, foldsReadableGuard: string}
      */
-    public function renderLaravelInterpreterBlock(array $constraints, array $recursiveSchemas = [], bool $readsRawBody = false): array
+    public function renderLaravelInterpreterBlock(string $className, array $constraints, array $recursiveSchemas = [], bool $readsRawBody = false): array
     {
         if ($constraints['fields'] === [] && $constraints['object'] === []) {
-            return ['consts' => '', 'methods' => '', 'readsRawJsonShapes' => false];
+            return ['consts' => '', 'methods' => '', 'readsRawJsonShapes' => false, 'foldsReadableGuard' => ''];
         }
 
         // The envelope separates payload names from root assertions. Its slots are storage, not
@@ -443,7 +518,13 @@ final class LaravelValidationRules
             strict: true,
         );
 
-        $consts = $this->interpreter->renderInterpreterConstants(constraints: $constraints, recursiveSchemas: $recursiveSchemas);
+        $qualifiedClassName = ltrim(($this->view->schemaNamespaces()[$className] ?? $this->view->baseNamespace()) . '\\' . $className, '\\');
+        $consts = $this->interpreter->renderInterpreterConstants(
+            constraints: $constraints,
+            recursiveSchemas: $recursiveSchemas,
+            qualifiedClassName: $qualifiedClassName,
+            envelope: true,
+        );
         if ($readsRawJsonShapes) {
             // The DTO's own: the shared trait declares no static state, and reads this one only where a
             // DTO declares it. Set by `withValidator()` on every run.
@@ -462,6 +543,13 @@ PHP;
             'consts' => $consts,
             'methods' => '',
             'readsRawJsonShapes' => $readsRawJsonShapes,
+            // The first line of `withValidator()` where the constants as written name the class holding a fold: a
+            // trait older than those markers lacks the method, and the DTO fails at once (5.4.0).
+            'foldsReadableGuard' => $consts === '' ? '' : $this->interpreter->foldReadingChoice(
+                qualifiedClassName: $qualifiedClassName,
+                reading: '        self::' . SchemaInterpreterRenderer::FOLDS_READABLE_METHOD . "();\n",
+                plain: '',
+            ),
         ];
     }
 
@@ -535,6 +623,7 @@ PHP;
     private function laravelInterpreterConstraintsOf(array $properties, string $ownerClass): array
     {
         $this->laravelRecursiveFolds = [];
+        $this->laravelFoldOrdinals = [];
         $constraints = [];
         foreach ($properties as $property) {
             // The gate is the FOLDED schema, not the property's own: a plain `$ref` carries nothing
@@ -608,6 +697,11 @@ PHP;
             $pending = [...$pending, ...ConstraintExtractor::recursiveMarkersIn($this->laravelRecursiveFolds[$markedClass])];
         }
 
+        // Each inline class branch written once and pointed at, where the tail below it was spelled out again (5.4.0).
+        $factored = $this->branchFolds->factored(ownerClass: $ownerClass, properties: $constraints, entries: $this->laravelRecursiveFolds);
+        $constraints = $factored['properties'];
+        $this->laravelRecursiveFolds += $factored['entries'];
+
         // Root assertions and property assertions occupy separate slots. Every JSON property name
         // is legal here, including the old sentinel and the names of these storage slots themselves.
         return [
@@ -628,7 +722,73 @@ PHP;
      */
     private function laravelObjectLevelConstraints(string $className, bool $folded = false): array
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        // Kept for the run where the extraction met no fold — of one that recorded or met a fold, what it
+        // recorded depends on what was recorded before — and spent no budget of an extraction underway.
+        $memoKey = $this->view->extraction()->extractionsUnderway === 0 && !$this->view->extraction()->constraintRootUnmaterialized
+            ? implode("\0", [$className, $folded ? '1' : '0', $this->collectingInterpreterConstraints ? '1' : '0', $this->view->extraction()->constraintSourceFile ?? ''])
+            : null;
+        if ($memoKey !== null && array_key_exists($memoKey, $this->laravelObjectLevelMemo)) {
+            return $this->laravelObjectLevelMemo[$memoKey];
+        }
+        $requestsBefore = $this->laravelFoldRequests;
+        $objectLevel = $this->laravelObjectLevelConstraintsOf(className: $className, folded: $folded);
+        if ($memoKey !== null && $this->laravelFoldRequests === $requestsBefore) {
+            $this->laravelObjectLevelMemo[$memoKey] = $objectLevel;
+        }
+
+        return $objectLevel;
+    }
+
+    /**
+     * A folded class's schema with every reference it can reach inlined, for its object-level keywords.
+     *
+     * Of its properties, and those of its `allOf` members, only the names are read off the result — the class's
+     * fold spells each property, a class each — so a chain below a property that reaches the inline ceiling here
+     * cuts off nothing that is checked, and warned of rules the fold checks (5.4.0). The walk is the same as
+     * before, folds it meets recorded as before; its ceiling reports are held, and only those the names-only
+     * walk (a part of the same paths) still meets are made.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function laravelFoldedClassInlined(array $schema): array
+    {
+        ['result' => $inlined, 'held' => $held] = $this->nested->withCeilingReportsHeld(
+            fn(): array => $this->nested->inlineNestedContainerValidation(schema: $schema, belowMaterialization: true),
+        );
+        if ($held !== []) {
+            $this->nested->inlineNestedContainerValidation(schema: self::laravelPropertyNamesOnly($schema), belowMaterialization: true);
+        }
+
+        return $inlined;
+    }
+
+    /**
+     * The schema with each property of it and of its `allOf` members, at any depth of `allOf`, an empty schema:
+     * the names the object-level keywords read (`DtoParts::unevaluatedPropertiesEvaluation()`), without the
+     * subschemas the class's fold spells.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function laravelPropertyNamesOnly(array $schema): array
+    {
+        if (is_array($schema['properties'] ?? null)) {
+            $schema['properties'] = array_map(static fn(): array => [], $schema['properties']);
+        }
+        if (is_array($schema['allOf'] ?? null)) {
+            $schema['allOf'] = array_map(static fn(mixed $member): mixed => is_array($member) ? self::laravelPropertyNamesOnly($member) : $member, $schema['allOf']);
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function laravelObjectLevelConstraintsOf(string $className, bool $folded): array
+    {
+        $schema = $this->view->dtoSchemas()[$className] ?? [];
         if ($schema === []) {
             return [];
         }
@@ -636,7 +796,7 @@ PHP;
         $extracted = $this->shapes->withConstraintSourceOf(
             className: $className,
             extraction: fn(): array => $this->constraints->extractValidationConstraints(
-                $folded ? $this->nested->inlineNestedContainerValidation(schema: $schema, belowMaterialization: true) : $schema,
+                $folded ? $this->laravelFoldedClassInlined($schema) : $schema,
             ),
         );
         $objectLevel = [];
@@ -721,7 +881,7 @@ PHP;
      */
     private function laravelAllOfBranchObjectLevel(string $className, array $visitedClasses): array
     {
-        $allOf = $this->run->dtoSchemas[$className]['allOf'] ?? null;
+        $allOf = $this->view->dtoSchemas()[$className]['allOf'] ?? null;
         if (!is_array($allOf)) {
             return [];
         }
@@ -740,8 +900,8 @@ PHP;
                 continue;
             }
 
-            $parentClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
-            $parentSchema = $this->run->dtoSchemas[$parentClass] ?? null;
+            $parentClass = $this->references->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
+            $parentSchema = $this->view->dtoSchemas()[$parentClass] ?? null;
             if (in_array($parentClass, $visitedClasses, true) || !is_array($parentSchema)) {
                 continue;
             }
@@ -794,7 +954,7 @@ PHP;
         }
 
         // A union of classes beside the parent's own `allOf` does judge the parent as a whole.
-        $parentSchema = $this->run->dtoSchemas[$sourceClass] ?? [];
+        $parentSchema = $this->view->dtoSchemas()[$sourceClass] ?? [];
         if ($parentSchema !== $branch || !is_array($parentSchema['allOf'] ?? null) || $parentSchema['allOf'] === []) {
             return $part;
         }
@@ -918,9 +1078,28 @@ PHP;
      * The assertions in a subschema that the rules leave unenforced, at this level or deeper.
      *
      * @param array<string, mixed> $schema
+     * @param string|null $path where the schema sits below the one being pruned, see `laravelUnconsumedMemo`
      * @return array<int, string>
      */
-    private function laravelUnconsumedKeywords(array $schema, int $hop = 0): array
+    private function laravelUnconsumedKeywords(array $schema, int $hop = 0, ?string $path = null): array
+    {
+        $memoKey = $path === null || $this->laravelUnconsumedMemo === null ? null : $path . '#' . $hop;
+        if ($memoKey !== null && array_key_exists($memoKey, $this->laravelUnconsumedMemo ?? [])) {
+            return $this->laravelUnconsumedMemo[$memoKey];
+        }
+        $unconsumed = $this->laravelUnconsumedKeywordsOf(schema: $schema, hop: $hop, path: $memoKey === null ? null : $path);
+        if ($memoKey !== null) {
+            $this->laravelUnconsumedMemo[$memoKey] = $unconsumed;
+        }
+
+        return $unconsumed;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<int, string>
+     */
+    private function laravelUnconsumedKeywordsOf(array $schema, int $hop, ?string $path): array
     {
         // An annotation asserts nothing at any depth. A RULE, on the other hand, only covers what
         // `laravelDeepItemRules()` actually emitted — past its limit there is no dotted path, so
@@ -938,15 +1117,15 @@ PHP;
 
             // A container is unenforced only when its CONTENTS are.
             if ($keyword === 'items' || $keyword === 'additionalProperties') {
-                if ($this->propertyRules->laravelWildcardReaches($schema, $keyword) && $this->laravelUnconsumedKeywords($schema[$keyword], $hop + 1) === []) {
+                if ($this->propertyRules->laravelWildcardReaches($schema, $keyword) && $this->laravelUnconsumedKeywords($schema[$keyword], $hop + 1, self::laravelSubschemaPath($path, $keyword)) === []) {
                     continue;
                 }
             }
 
             if ($keyword === 'properties' && is_array($schema['properties'])) {
                 $nestedUnenforced = false;
-                foreach ($schema['properties'] as $nested) {
-                    if (is_array($nested) && $this->laravelUnconsumedKeywords($nested, $hop) !== []) {
+                foreach ($schema['properties'] as $name => $nested) {
+                    if (is_array($nested) && $this->laravelUnconsumedKeywords($nested, $hop, self::laravelSubschemaPath($path, 'properties', $name)) !== []) {
                         $nestedUnenforced = true;
                         break;
                     }
@@ -975,7 +1154,7 @@ PHP;
         if ($nestedClass === null) {
             return true;
         }
-        $schema = $this->run->dtoSchemas[$nestedClass];
+        $schema = $this->view->dtoSchemas()[$nestedClass];
         $own = is_array($schema['required'] ?? null) ? $schema['required'] : [];
         foreach (is_array($schema['allOf'] ?? null) ? $schema['allOf'] : [] as $part) {
             if (is_array($part) && is_array($part['required'] ?? null)) {
@@ -1008,6 +1187,22 @@ PHP;
      */
     private function laravelPruneRuleCoveredKeywords(array $schema, array $property, bool $patternAsRule): array
     {
+        $memoBefore = $this->laravelUnconsumedMemo;
+        $this->laravelUnconsumedMemo = [];
+        try {
+            return $this->laravelPruneRuleCoveredKeywordsOf(schema: $schema, property: $property, patternAsRule: $patternAsRule);
+        } finally {
+            $this->laravelUnconsumedMemo = $memoBefore;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @param SchemaProperty $property
+     * @return array<string, mixed>
+     */
+    private function laravelPruneRuleCoveredKeywordsOf(array $schema, array $property, bool $patternAsRule): array
+    {
         $ruleConsumed = $this->propertyRules->laravelRuleSpecFor($property, $patternAsRule)['consumed'];
         KeywordCoverage::assertCoverable(mode: KeywordCoverage::LARAVEL, covered: $ruleConsumed);
         // Plus the keywords that assert nothing about this value at all — a format no mode checks, an
@@ -1032,7 +1227,7 @@ PHP;
             // distance from the PROPERTY — that is where the dotted path starts counting.
             $containerCoveredByRules[$containerKey] = !$keysUnmaterialized
                 && $this->propertyRules->laravelWildcardReaches($schema, $containerKey)
-                && $this->laravelUnconsumedKeywords($schema[$containerKey], 1) === [];
+                && $this->laravelUnconsumedKeywords($schema[$containerKey], 1, self::laravelSubschemaPath('', $containerKey)) === [];
         }
 
         $keptProperties = $this->laravelKeptNestedProperties(schema: $schema, keysUnmaterialized: $keysUnmaterialized);
@@ -1061,7 +1256,7 @@ PHP;
                 // Where no `field.*` rule reaches the members, nothing below is covered either.
                 $pruned[$keyword] = $keysUnmaterialized || !$this->propertyRules->laravelWildcardReaches($schema, $keyword)
                     ? $value
-                    : $this->laravelPruneNestedRuleCoveredKeywords($value, 1);
+                    : $this->laravelPruneNestedRuleCoveredKeywords(schema: $value, hop: 1, path: self::laravelSubschemaPath('', $keyword));
                 continue;
             }
 
@@ -1175,8 +1370,8 @@ PHP;
             foreach ($schema['properties'] as $name => $nested) {
                 if ($keysUnmaterialized) {
                     $keptProperties[$name] = $nested;
-                } elseif (is_array($nested) && $this->laravelUnconsumedKeywords($nested) !== []) {
-                    $keptProperties[$name] = $this->laravelPruneNestedRuleCoveredKeywords($nested);
+                } elseif (is_array($nested) && $this->laravelUnconsumedKeywords($nested, 0, self::laravelSubschemaPath('', 'properties', $name)) !== []) {
+                    $keptProperties[$name] = $this->laravelPruneNestedRuleCoveredKeywords(schema: $nested, path: self::laravelSubschemaPath('', 'properties', $name));
                 } elseif ($namesMatter) {
                     $keptProperties[$name] = [];
                 }
@@ -1206,7 +1401,7 @@ PHP;
         }
 
         $branches = [];
-        foreach ($value as $branch) {
+        foreach ($value as $index => $branch) {
             // `false` is the branch no rule covers: it refuses every value, so the whole `allOf`
             // is that one branch. Skipped with `true`, it left a schema that admits nothing
             // admitting everything.
@@ -1220,6 +1415,7 @@ PHP;
 
             $prunedBranch = $this->laravelPruneNestedRuleCoveredKeywords(
                 schema: $branch,
+                path: self::laravelSubschemaPath('', 'allOf', $index),
                 evaluationMatters: $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedProperties')
                     || $this->nested->inPlaceTreeUses(schema: $schema, keyword: 'unevaluatedItems'),
             );
@@ -1243,9 +1439,10 @@ PHP;
      * not an assertion and must survive, or the interpreter would start rejecting a legal null.
      *
      * @param array<string, mixed> $schema
+     * @param string|null $path where the schema sits below the one being pruned, see `laravelUnconsumedMemo`
      * @return array<string, mixed>
      */
-    private function laravelPruneNestedRuleCoveredKeywords(array $schema, int $hop = 0, bool $evaluationMatters = false): array
+    private function laravelPruneNestedRuleCoveredKeywords(array $schema, int $hop = 0, bool $evaluationMatters = false, ?string $path = null): array
     {
         // Same unit and same rule as the coverage test: past the last hop the dotted rules reach, a
         // rule covers nothing, so every assertion from here down has to survive into the interpreter.
@@ -1269,22 +1466,24 @@ PHP;
                     $pruned[$keyword] = $value;
                     continue;
                 }
-                if ($this->laravelUnconsumedKeywords($value, $hop + 1) === []) {
+                $valuePath = self::laravelSubschemaPath($path, $keyword);
+                if ($this->laravelUnconsumedKeywords($value, $hop + 1, $valuePath) === []) {
                     if ($keyword === 'items' && $itemsMatter) {
                         $pruned[$keyword] = [];
                     }
                     continue;
                 }
 
-                $pruned[$keyword] = $this->laravelPruneNestedRuleCoveredKeywords($value, $hop + 1);
+                $pruned[$keyword] = $this->laravelPruneNestedRuleCoveredKeywords(schema: $value, hop: $hop + 1, path: $valuePath);
                 continue;
             }
 
             if ($keyword === 'properties' && is_array($value)) {
                 $kept = [];
                 foreach ($value as $name => $nested) {
-                    if (is_array($nested) && $this->laravelUnconsumedKeywords($nested) !== []) {
-                        $kept[$name] = $this->laravelPruneNestedRuleCoveredKeywords($nested);
+                    $nestedPath = self::laravelSubschemaPath($path, 'properties', $name);
+                    if (is_array($nested) && $this->laravelUnconsumedKeywords($nested, 0, $nestedPath) !== []) {
+                        $kept[$name] = $this->laravelPruneNestedRuleCoveredKeywords(schema: $nested, path: $nestedPath);
                     } elseif ($namesMatter) {
                         $kept[$name] = [];
                     }
@@ -1304,6 +1503,24 @@ PHP;
         }
 
         return $pruned;
+    }
+
+    /**
+     * The path of a subschema below the schema being pruned: a key of `laravelUnconsumedMemo`, null outside a
+     * pruning. Each segment is length-prefixed, so no property name can spell another path.
+     */
+    private static function laravelSubschemaPath(?string $path, string $keyword, int|string|null $name = null): ?string
+    {
+        if ($path === null) {
+            return null;
+        }
+        $path .= '/' . $keyword;
+        if ($name !== null) {
+            $name = (string)$name;
+            $path .= '/' . strlen($name) . ':' . $name;
+        }
+
+        return $path;
     }
 
     /**
@@ -1329,11 +1546,11 @@ PHP;
 
         foreach (explode('|', str_replace('?', '', $phpType)) as $member) {
             $enumName = PhpEmission::shortClassName(trim($member));
-            if (!array_key_exists($enumName, $this->run->enumSchemas)) {
+            if (!array_key_exists($enumName, $this->view->enumSchemas())) {
                 continue;
             }
 
-            $enum = $this->run->enumSchemas[$enumName];
+            $enum = $this->view->enumSchemas()[$enumName];
             $backingType = $enum['type'] === 'int' ? 'integer' : 'string';
             // A `$ref` branch arrives with its members already spelled out; a sibling string branch
             // given them too would stop matching what it was written for.
@@ -1378,13 +1595,13 @@ PHP;
 
         $stringEnums = [];
         foreach ($members as $member) {
-            if (in_array($member, ['DateTimeImmutable', 'int', 'float', 'bool', 'array'], true) || array_key_exists($member, $this->run->dtoSchemas)) {
+            if (in_array($member, ['DateTimeImmutable', 'int', 'float', 'bool', 'array'], true) || array_key_exists($member, $this->view->dtoSchemas())) {
                 continue;
             }
-            if (($this->run->enumSchemas[$member]['type'] ?? null) === 'int') {
+            if (($this->view->enumSchemas()[$member]['type'] ?? null) === 'int') {
                 continue;
             }
-            if (($this->run->enumSchemas[$member]['type'] ?? null) !== 'string') {
+            if (($this->view->enumSchemas()[$member]['type'] ?? null) !== 'string') {
                 // A plain `string` (or anything unknown) beside the date: the string is a legitimate
                 // value of its own, not this shape.
                 return [];
@@ -1414,12 +1631,12 @@ PHP;
         $casts = [];
         foreach ($members as $member) {
             $enumName = PhpEmission::shortClassName(trim($member));
-            if (!array_key_exists($enumName, $this->run->enumSchemas)) {
+            if (!array_key_exists($enumName, $this->view->enumSchemas())) {
                 continue;
             }
             $casts[] = sprintf(
                 '(%s(%s) ? %s::tryFrom(%s) : null)',
-                $this->run->enumSchemas[$enumName]['type'] === 'int' ? 'is_int' : 'is_string',
+                $this->view->enumSchemas()[$enumName]['type'] === 'int' ? 'is_int' : 'is_string',
                 $raw,
                 $enumName,
                 $raw,
@@ -1466,7 +1683,7 @@ PHP;
     {
         $interfaces = $this->parts->implementedUnionInterfaces($className, null);
 
-        foreach ($this->run->discriminatorSchemas as $baseClass => $discriminator) {
+        foreach ($this->view->discriminatorSchemas() as $baseClass => $discriminator) {
             // Only a UNION base is rendered as an interface. A discriminator declared on a plain
             // `type: object` schema is a class (runtime mode gives it children that `extends` it), and
             // declaring `implements` against it is a fatal: "cannot implement … it is not an interface".
@@ -1488,7 +1705,7 @@ PHP;
      */
     public function laravelDiscriminatorBaseIsInterface(string $baseClass): bool
     {
-        $schema = $this->run->dtoSchemas[$baseClass] ?? null;
+        $schema = $this->view->dtoSchemas()[$baseClass] ?? null;
 
         return (is_array($schema) && (array_key_exists('oneOf', $schema) || array_key_exists('anyOf', $schema)))
             || $this->propertyRules->laravelIsAllOfDiscriminatorBase($baseClass);
@@ -1574,10 +1791,11 @@ PHP;
             visitedClasses: $visitedClasses,
             insideRecursiveFold: $insideRecursiveFold,
             local: $local,
+            valueIsClass: $nestedClass !== null,
         );
         if ($shared !== null) {
             return $this->laravelSharedFoldMarker(
-                schema: $schema,
+                schema: $nestedClass !== null ? $shared['local'] : $schema,
                 property: $property,
                 target: $target,
                 shared: $shared,
@@ -1615,7 +1833,7 @@ PHP;
         if (array_key_exists('enum', $schema)) {
             return $schema;
         }
-        $members = array_values($this->run->enumSchemas[$enumClass]['values']);
+        $members = array_values($this->view->enumSchemas()[$enumClass]['values']);
         if ($property['nullable'] && ($property['schemaNullable'] ?? false) === true) {
             $members[] = null;
         }
@@ -1684,7 +1902,7 @@ PHP;
      *
      * @param array<string, mixed> $schema
      * @param SchemaProperty $property
-     * @param array{key: string, fold: array<string, mixed>} $shared
+     * @param array{key: string, fold: array<string, mixed>, local: array<string, mixed>} $shared
      * @param bool $valueIsClass the property holds the class itself rather than a list or map of it
      * @return array<string, mixed>
      */
@@ -1696,7 +1914,11 @@ PHP;
         bool $valueIsClass,
         bool $insideRecursiveFold,
     ): array {
-        if ($shared['fold'] === []) {
+        // An empty fold checks nothing and is left out — but not the placeholder of a fold still being computed,
+        // reached again through a union member's branches: without the marker the member's class was judged by
+        // `{type: object}` alone, so a union picked it for a value its required key was missing from, and
+        // `fromValidated()` failed on the key (a TypeError where runtime refused or built another member).
+        if ($shared['fold'] === [] && !array_key_exists($shared['key'], $this->laravelFoldsInProgress)) {
             return $schema;
         }
         if ($valueIsClass) {
@@ -1798,7 +2020,7 @@ PHP;
      */
     private function laravelFoldItemTyped(array $item, array $property, string $className, bool $insideRecursiveFold): array
     {
-        $definition = $this->run->dtoSchemas[$className] ?? [];
+        $definition = $this->view->dtoSchemas()[$className] ?? [];
         $unionClass = array_key_exists('oneOf', $definition) || array_key_exists('anyOf', $definition);
         if (!$insideRecursiveFold || array_key_exists('type', $item) || $unionClass) {
             return $item;
@@ -1872,9 +2094,9 @@ PHP;
                     nullable: str_starts_with($list[1], '?') || str_contains($list[1], 'null'),
                 ),
             ],
-            array_key_exists($short, $this->run->dtoSchemas)
-                && !array_key_exists('oneOf', $this->run->dtoSchemas[$short])
-                && !array_key_exists('anyOf', $this->run->dtoSchemas[$short]) => ['type' => 'object'],
+            array_key_exists($short, $this->view->dtoSchemas())
+                && !array_key_exists('oneOf', $this->view->dtoSchemas()[$short])
+                && !array_key_exists('anyOf', $this->view->dtoSchemas()[$short]) => ['type' => 'object'],
             default => [],
         };
         if ($pinned === []) {
@@ -1938,7 +2160,7 @@ PHP;
             return $schema;
         }
 
-        $members = array_values($this->run->enumSchemas[$enumClass]['values']);
+        $members = array_values($this->view->enumSchemas()[$enumClass]['values']);
         if ($this->propertyRules->laravelItemsNullable($property)) {
             $members[] = null;
         }
@@ -1992,7 +2214,7 @@ PHP;
      */
     private function laravelNestedValueAdmitsNull(array $property, string $className, bool $insideRecursiveFold = false): bool
     {
-        $definition = $this->run->dtoSchemas[$className] ?? [];
+        $definition = $this->view->dtoSchemas()[$className] ?? [];
         // Inside a fold there is no `array` rule to refuse the null either: only the schema may allow it.
         if ($insideRecursiveFold || array_key_exists('oneOf', $definition) || array_key_exists('anyOf', $definition)) {
             return ($property['schemaNullable'] ?? $property['nullable']) === true;
@@ -2036,9 +2258,9 @@ PHP;
      */
     private function laravelRecursionMarked(string $ref, array $schema, bool $recordsFold = true): ?array
     {
-        $className = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-        $definition = $this->run->dtoSchemas[$className] ?? null;
-        if (!is_array($definition) || array_key_exists($className, $this->run->enumSchemas)) {
+        $className = $this->references->schemaRefToClassName($ref, $this->view->extraction()->constraintSourceFile ?? $this->view->rootSpecFile());
+        $definition = $this->view->dtoSchemas()[$className] ?? null;
+        if (!is_array($definition) || array_key_exists($className, $this->view->enumSchemas())) {
             return null;
         }
         if ($recordsFold) {
@@ -2073,15 +2295,13 @@ PHP;
     private function laravelRecordRecursiveFold(string $className): void
     {
         if (array_key_exists($className, $this->laravelRecursiveFolds)) {
+            $this->laravelFoldMet($className);
+
             return;
         }
 
-        $this->laravelRecursiveFolds[$className] = [];
-        $this->laravelRecursiveFolds[$className] = $this->laravelInterpreterSchemaForClass(
-            className: $className,
-            visitedClasses: [$className],
-            insideRecursiveFold: true,
-        );
+        $this->laravelFoldPlaceholder($className);
+        $this->laravelComputeFold(key: $className, target: $className, insideRecursiveFold: true);
     }
 
     /**
@@ -2102,7 +2322,7 @@ PHP;
      */
     private function laravelDispatchedUnionFold(string $className, array $definition, array $extracted): ?array
     {
-        $mapping = $this->run->discriminatorSchemas[$className]['mapping'] ?? [];
+        $mapping = $this->view->discriminatorSchemas()[$className]['mapping'] ?? [];
         $variants = $definition['oneOf'] ?? null;
         $branches = $extracted['oneOf'] ?? null;
         if ($mapping === [] || !is_array($variants) || !is_array($branches)) {
@@ -2112,7 +2332,7 @@ PHP;
         $dispatched = $this->constraints->laravelDiscriminatorDispatch(
             variants: $variants,
             branchConstraints: array_values($branches),
-            propertyName: $this->run->discriminatorSchemas[$className]['propertyName'],
+            propertyName: $this->view->discriminatorSchemas()[$className]['propertyName'],
             classMap: $mapping,
         );
         if ($dispatched === null) {
@@ -2145,7 +2365,7 @@ PHP;
             return $this->laravelAllOfDiscriminatorConstraints($className, $visitedClasses);
         }
 
-        $definition = $this->run->dtoSchemas[$className] ?? [];
+        $definition = $this->view->dtoSchemas()[$className] ?? [];
         if (array_key_exists('oneOf', $definition) || array_key_exists('anyOf', $definition)) {
             // Dotted rules cannot select a union member. Keep each branch's complete schema,
             // including its enum, required keys and closed-object constraints, in the interpreter.
@@ -2236,7 +2456,7 @@ PHP;
      */
     private function laravelAllOfDiscriminatorConstraints(string $className, array $visitedClasses): array
     {
-        $discriminator = $this->run->discriminatorSchemas[$className];
+        $discriminator = $this->view->discriminatorSchemas()[$className];
         $propertyName = $discriminator['propertyName'];
 
         $branches = [];
@@ -2261,7 +2481,7 @@ PHP;
         }
 
         $schema = $branches === [] ? [] : ['allOf' => $branches];
-        $baseProperty = $this->run->dtoSchemas[$className]['properties'][$propertyName] ?? null;
+        $baseProperty = $this->view->dtoSchemas()[$className]['properties'][$propertyName] ?? null;
         if (!is_array($baseProperty) || !array_key_exists('enum', $baseProperty)) {
             $schema['properties'] = [$propertyName => ['enum' => $this->unions->discriminatorValuesOf(
                 className: $className,
@@ -2448,6 +2668,36 @@ PHP;
     }
 
     /**
+     * The conditions tried before the members of a property's union are by their own schemas: the tag of a
+     * discriminated branch names the class ({@see UnionModel::laravelDiscriminatorTagsByClass()}), and the class
+     * takes the value. An object no tag names is left to {@see laravelUnionMemberMatchCondition()}.
+     *
+     * @param SchemaProperty $property
+     * @param list<string> $classNames
+     * @return array<string, string> class => condition
+     */
+    public function laravelTaggedMemberConditions(array $property, array $classNames, string $valueAccess): array
+    {
+        $tagsByClass = $this->unions->laravelDiscriminatorTagsByClass($property);
+        $conditions = [];
+        foreach ($classNames as $className) {
+            $tagged = $tagsByClass[PhpEmission::shortClassName($className)] ?? null;
+            if ($tagged === null) {
+                continue;
+            }
+            $conditions[$className] = sprintf(
+                '(in_array(%s[%s] ?? null, [%s], true) && %s)',
+                $valueAccess,
+                $this->emission->phpStringLiteral($tagged['propertyName']),
+                implode(', ', array_map($this->emission->phpStringLiteral(...), $tagged['tags'])),
+                $this->laravelUnionMemberMatchCondition($className, $valueAccess),
+            );
+        }
+
+        return $conditions;
+    }
+
+    /**
      * A nested class's fold, stored once in `OPENAPI_RECURSIVE_SCHEMAS` and pointed at, where written
      * out it was repeated under every path that reaches the class — exponentially, for classes that
      * reach one another along several paths. The pointer is the one cycles already use.
@@ -2457,11 +2707,18 @@ PHP;
      * the marker means the same: its local keywords win over the stored ones, a written-out fold won over
      * the local ones, so a keyword in both keeps the written-out form.
      *
+     * Beside a class value that form is said by the marker too (5.4.0): the local keywords the fold also
+     * holds are left to the fold, and the two `required` lists stand joined beside it. Refused instead, the
+     * fold of an inline object was written out under its parent, and that one under its own: a chain of N
+     * inline objects whose leaf keeps a check the rules leave over wrote N^3 bytes, classes too big to load.
+     *
      * @param array<int, string> $visitedClasses
      * @param array<string, mixed> $local the keywords the marker sits beside
-     * @return array{key: string, fold: array<string, mixed>}|null
+     * @param bool $valueIsClass the property holds the class itself rather than a list or map of it
+     * @return array{key: string, fold: array<string, mixed>, local: array<string, mixed>}|null `local`: the
+     *     keywords left beside the marker
      */
-    private function laravelSharedFold(string $target, array $visitedClasses, bool $insideRecursiveFold, array $local): ?array
+    private function laravelSharedFold(string $target, array $visitedClasses, bool $insideRecursiveFold, array $local, bool $valueIsClass): ?array
     {
         if (array_intersect_key(array_flip($visitedClasses), $this->laravelReachableClasses($target)) !== []) {
             return null;
@@ -2469,20 +2726,186 @@ PHP;
 
         // Inside a recursive fold nothing is pruned, which is what a cycle's own fold is: the same entry.
         $key = $insideRecursiveFold ? $target : $target . '@rules';
-        if (!array_key_exists($key, $this->laravelRecursiveFolds)) {
-            $this->laravelRecursiveFolds[$key] = [];
+        if (array_key_exists($key, $this->laravelRecursiveFolds)) {
+            $this->laravelFoldMet($key);
+        } else {
+            $this->laravelComputeSharedFold(key: $key, target: $target, insideRecursiveFold: $insideRecursiveFold);
+        }
+        $fold = $this->laravelRecursiveFolds[$key];
+        if (array_intersect_key($fold, $local) === []) {
+            return ['key' => $key, 'fold' => $fold, 'local' => $local];
+        }
+        if (!$valueIsClass || $fold === []) {
+            return null;
+        }
+
+        // What `laravelMergedFold()` makes of the two, as the keywords the resolved marker lays over the fold.
+        $beside = [];
+        foreach ($local as $keyword => $value) {
+            if ($keyword === 'required' && is_array($value) && is_array($fold['required'] ?? null)) {
+                $beside['required'] = array_values(array_unique([...$value, ...$fold['required']]));
+            } elseif (!array_key_exists($keyword, $fold)) {
+                $beside[$keyword] = $value;
+            }
+        }
+
+        return ['key' => $key, 'fold' => $fold, 'local' => $beside];
+    }
+
+    /**
+     * Records the shared fold `$key`: from the run's memo where its computation was kept, else computed and
+     * kept when it met nothing recorded before it.
+     */
+    private function laravelComputeSharedFold(string $key, string $target, bool $insideRecursiveFold): void
+    {
+        // Only where nothing outside the fold can reach into it: no extraction underway whose budgets it would
+        // spend, no unmaterialized root it would read, and folds being collected for a class. The source file
+        // in force resolves what a class of no file of its own refers to: kept apart per file.
+        $memoizable = $this->collectingInterpreterConstraints
+            && $this->laravelFoldTrackingSuspended === 0
+            && $this->view->extraction()->extractionsUnderway === 0
+            && !$this->view->extraction()->constraintRootUnmaterialized;
+        $memoKey = $this->laravelSharedFoldMemoKey($key);
+        $memo = $memoizable ? $this->laravelSharedFoldMemo[$memoKey] ?? null : null;
+        if ($memo !== null) {
+            foreach ($memo['closure'] as $closureKey => $closureFold) {
+                if (!array_key_exists($closureKey, $this->laravelRecursiveFolds)) {
+                    $this->laravelFoldPlaceholder($closureKey);
+                    $this->laravelRecursiveFolds[$closureKey] = $closureFold;
+                }
+            }
+            $this->laravelFoldPlaceholder($key);
+            $this->laravelRecursiveFolds[$key] = $memo['fold'];
+            $this->laravelFoldFramesNote(array_keys($memo['closure']));
+
+            return;
+        }
+
+        if (!$memoizable) {
+            $this->laravelFoldPlaceholder($key);
+            $this->laravelComputeFold(key: $key, target: $target, insideRecursiveFold: $insideRecursiveFold);
+
+            return;
+        }
+
+        $this->laravelFoldFrames[] = ['start' => $this->laravelNextFoldOrdinal, 'closure' => [], 'external' => []];
+        try {
+            $this->laravelFoldPlaceholder($key);
+            $this->laravelComputeFold(key: $key, target: $target, insideRecursiveFold: $insideRecursiveFold);
+        } finally {
+            $frame = array_pop($this->laravelFoldFrames) ?? ['start' => 0, 'closure' => [], 'external' => [$key => true]];
+        }
+        $this->laravelFoldFrameClosed(frame: $frame, key: $key, memoKey: $memoKey);
+    }
+
+    /**
+     * A computed shared fold kept, where it met nothing recorded before it, and what it recorded or met
+     * handed to the fold around it.
+     *
+     * @param array{start: int, closure: array<string, true>, external: array<string, true>} $frame
+     */
+    private function laravelFoldFrameClosed(array $frame, string $key, string $memoKey): void
+    {
+        $closure = [];
+        foreach (array_keys($frame['closure']) as $closureKey) {
+            if (!array_key_exists($closureKey, $this->laravelRecursiveFolds)) {
+                $frame['external'][$closureKey] = true;
+                continue;
+            }
+            if ($closureKey !== $key) {
+                $closure[$closureKey] = $this->laravelRecursiveFolds[$closureKey];
+            }
+        }
+        if ($frame['external'] === []) {
+            $this->laravelSharedFoldMemo[$memoKey] = ['fold' => $this->laravelRecursiveFolds[$key], 'closure' => $closure];
+        }
+
+        $parent = array_key_last($this->laravelFoldFrames);
+        if ($parent === null) {
+            return;
+        }
+        $this->laravelFoldFrames[$parent]['closure'] += $frame['closure'];
+        foreach (array_keys($frame['external']) as $externalKey) {
+            if (($this->laravelFoldOrdinals[$externalKey] ?? -1) < $this->laravelFoldFrames[$parent]['start']) {
+                $this->laravelFoldFrames[$parent]['external'][$externalKey] = true;
+            }
+        }
+    }
+
+    /**
+     * The fold `$key` computed over its placeholder, marked in progress while it is: reached again through a union
+     * member's branches, the placeholder `[]` is a fold not known yet, never one that checks nothing
+     * (`laravelSharedFoldMarker()`). A fold that meets one in progress above it meets a fold recorded before its
+     * frame began, so it is never kept in `laravelSharedFoldMemo` nor replayed.
+     */
+    private function laravelComputeFold(string $key, string $target, bool $insideRecursiveFold): void
+    {
+        $this->laravelFoldsInProgress[$key] = true;
+        try {
             $this->laravelRecursiveFolds[$key] = $this->laravelInterpreterSchemaForClass(
                 className: $target,
                 visitedClasses: [$target],
                 insideRecursiveFold: $insideRecursiveFold,
             );
+        } finally {
+            $this->laravelFoldsInProgress = array_diff_key($this->laravelFoldsInProgress, [$key => true]);
         }
-        $fold = $this->laravelRecursiveFolds[$key];
-        if (array_intersect_key($fold, $local) !== []) {
-            return null;
-        }
+    }
 
-        return ['key' => $key, 'fold' => $fold];
+    /** A shared fold's key in `laravelSharedFoldMemo`: the source file in force resolves what it refers to. */
+    private function laravelSharedFoldMemoKey(string $key): string
+    {
+        return $key . "\0" . ($this->view->extraction()->constraintSourceFile ?? '');
+    }
+
+    /** A fold about to be computed, recorded first so the computation re-entering it finds it. */
+    private function laravelFoldPlaceholder(string $key): void
+    {
+        $this->laravelFoldRequests++;
+        $this->laravelRecursiveFolds[$key] = [];
+        if ($this->laravelFoldTrackingSuspended > 0) {
+            return;
+        }
+        $this->laravelFoldOrdinals[$key] = $this->laravelNextFoldOrdinal++;
+        $this->laravelFoldFramesNote([$key]);
+    }
+
+    /** A fold met already recorded: the computation around depends on it. */
+    private function laravelFoldMet(string $key): void
+    {
+        $this->laravelFoldRequests++;
+        $top = array_key_last($this->laravelFoldFrames);
+        if ($top === null || $this->laravelFoldTrackingSuspended > 0) {
+            return;
+        }
+        // One still being computed is met as its placeholder, whatever the memo holds for it: a fold around that
+        // marks it so (`laravelSharedFoldMarker()`) depends on the moment, never kept as if it met the memo's fold.
+        $memo = array_key_exists($key, $this->laravelFoldsInProgress)
+            ? null
+            : $this->laravelSharedFoldMemo[$this->laravelSharedFoldMemoKey($key)] ?? null;
+        if ($memo !== null) {
+            $this->laravelFoldFramesNote([$key, ...array_keys($memo['closure'])]);
+
+            return;
+        }
+        $this->laravelFoldFramesNote([$key]);
+        if (($this->laravelFoldOrdinals[$key] ?? -1) < $this->laravelFoldFrames[$top]['start']) {
+            $this->laravelFoldFrames[$top]['external'][$key] = true;
+        }
+    }
+
+    /**
+     * @param list<string> $keys
+     */
+    private function laravelFoldFramesNote(array $keys): void
+    {
+        $top = array_key_last($this->laravelFoldFrames);
+        if ($top === null || $this->laravelFoldTrackingSuspended > 0) {
+            return;
+        }
+        foreach ($keys as $key) {
+            $this->laravelFoldFrames[$top]['closure'][$key] = true;
+        }
     }
 
     /**
@@ -2493,8 +2916,8 @@ PHP;
      */
     public function laravelReachableClasses(string $className): array
     {
-        if (array_key_exists($className, $this->run->laravelReachableCache)) {
-            return $this->run->laravelReachableCache[$className];
+        if (array_key_exists($className, $this->laravelReachableCache)) {
+            return $this->laravelReachableCache[$className];
         }
 
         // A question, not part of the class being rendered: the properties it reads are extracted on the way,
@@ -2502,14 +2925,16 @@ PHP;
         // of the extraction it interrupted. Cached, it did so only for whichever class asked first, and a fold
         // came out one way or the other depending on the order the document lists its components (5.3.9).
         $foldsBefore = $this->laravelRecursiveFolds;
-        $spelledOutBefore = $this->run->spelledOutBranches;
+        $spelledOutBefore = $this->view->extraction()->spelledOutBranches;
+        $this->laravelFoldTrackingSuspended++;
         try {
-            return $this->run->laravelReachableCache[$className] = $this->nested->withInliningCountKept(
+            return $this->laravelReachableCache[$className] = $this->nested->withInliningCountKept(
                 fn(): array => $this->laravelReachableClassesOf($className),
             );
         } finally {
+            $this->laravelFoldTrackingSuspended--;
             $this->laravelRecursiveFolds = $foldsBefore;
-            $this->run->spelledOutBranches = $spelledOutBefore;
+            $this->view->extraction()->spelledOutBranches = $spelledOutBefore;
         }
     }
 
@@ -2524,7 +2949,7 @@ PHP;
             $current = array_pop($queue);
             $next = [];
             if ($this->propertyRules->laravelIsAllOfDiscriminatorBase($current)) {
-                foreach ($this->run->discriminatorSchemas[$current]['mapping'] as $variant) {
+                foreach ($this->view->discriminatorSchemas()[$current]['mapping'] as $variant) {
                     $next[] = $variant;
                 }
             }
@@ -2558,7 +2983,7 @@ PHP;
      */
     public function laravelReadsEmptyContainers(string $className, array $interpreterConstraints, array $recursiveSchemas): bool
     {
-        if (array_key_exists($className, $this->run->parameterPayloadClasses)) {
+        if (array_key_exists($className, $this->view->parameterPayloadClasses())) {
             return false;
         }
 
@@ -2573,20 +2998,33 @@ PHP;
     private function laravelReachesListRule(string $className): bool
     {
         foreach ([$className, ...array_keys($this->laravelReachableClasses($className))] as $class) {
-            foreach ($this->types->getSchemaProperties($class) as $property) {
-                $ruleSets = [
-                    $this->propertyRules->laravelRulesForProperty($property, false),
-                    ...array_values($this->propertyRules->laravelItemRulesForProperty($property)),
-                ];
-                foreach ($ruleSets as $rules) {
-                    if (in_array("'list'", $rules, true)) {
-                        return true;
-                    }
-                }
+            if ($this->laravelWritesListRule($class)) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    /** Whether a list rule is written for a property of the class itself; asked once per class and run. */
+    private function laravelWritesListRule(string $className): bool
+    {
+        if (array_key_exists($className, $this->laravelListRuleWriters)) {
+            return $this->laravelListRuleWriters[$className];
+        }
+        foreach ($this->types->getSchemaProperties($className) as $property) {
+            $ruleSets = [
+                $this->propertyRules->laravelRulesForProperty($property, false),
+                ...array_values($this->propertyRules->laravelItemRulesForProperty($property)),
+            ];
+            foreach ($ruleSets as $rules) {
+                if (in_array("'list'", $rules, true)) {
+                    return $this->laravelListRuleWriters[$className] = true;
+                }
+            }
+        }
+
+        return $this->laravelListRuleWriters[$className] = false;
     }
 
     /**
@@ -2620,14 +3058,14 @@ PHP;
      */
     public function laravelSpelledOutRefBranch(string $ref): array
     {
-        $className = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-        if (array_key_exists($className, $this->run->enumSchemas)) {
+        $className = $this->references->schemaRefToClassName($ref, $this->view->extraction()->constraintSourceFile ?? $this->view->rootSpecFile());
+        if (array_key_exists($className, $this->view->enumSchemas())) {
             return [
-                'type' => $this->run->enumSchemas[$className]['type'] === 'int' ? 'integer' : 'string',
-                'enum' => array_values($this->run->enumSchemas[$className]['values']),
+                'type' => $this->view->enumSchemas()[$className]['type'] === 'int' ? 'integer' : 'string',
+                'enum' => array_values($this->view->enumSchemas()[$className]['values']),
             ];
         }
-        if (!array_key_exists($className, $this->run->dtoSchemas)) {
+        if (!array_key_exists($className, $this->view->dtoSchemas())) {
             return [];
         }
         // A union component as one branch of a wider union (`oneOf: [$ref Shape, string]`) is its fold,
@@ -2666,12 +3104,19 @@ PHP;
         $folds = array_filter($this->laravelRecursiveFolds, static fn(mixed $fold): bool => $fold !== []);
         ksort($folds);
 
-        return $folds;
+        // A boolean subschema spelled as the class's own constraints spell it: the walk skips a `false` that is
+        // not an array under `contains`, `dependentSchemas` or `propertyNames`, so `{trigger: false}` stored here
+        // refused nothing where the same fold written out in the class refused the trigger (5.4.0).
+        return array_map(
+            fn(mixed $fold): mixed => is_array($fold) ? $this->interpreter->expandBooleanSubschemasForInterpreter($fold) : $fold,
+            $folds,
+        );
     }
 
     /** Called before the first class renders: a fold recorded while the classes were analysed is not one of theirs. */
     public function forgetLaravelRecursiveFolds(): void
     {
         $this->laravelRecursiveFolds = [];
+        $this->laravelFoldOrdinals = [];
     }
 }

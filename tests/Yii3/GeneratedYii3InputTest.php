@@ -78,7 +78,8 @@ final class GeneratedYii3InputTest extends TestCase
         $messages = $this->messages($container->validate($invalid));
         self::assertCount(3, $messages, implode(' | ', $messages));
         self::assertStringContainsString('at least 3 characters', $messages['title']);
-        self::assertStringContainsString('not a valid email', $messages['email']);
+        // 5.4: email is judged by the format kernel all modes share, not by yii3's own Email rule.
+        self::assertStringContainsString('must match format email', $messages['email']);
         self::assertStringContainsString('less than', $messages['age']);
     }
 

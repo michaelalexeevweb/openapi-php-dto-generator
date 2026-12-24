@@ -43,6 +43,13 @@ final class PatternPropertiesKeptTest extends TestCase
                             'patternProperties' => ['^x-' => true, '^n-' => ['type' => 'integer']],
                             'additionalProperties' => false,
                         ],
+                        // A pattern that reads as an integer is an int key once decoded: still a pattern.
+                        'DigitTagged' => [
+                            'type' => 'object',
+                            'properties' => ['name' => ['type' => 'string']],
+                            'patternProperties' => ['1' => ['type' => 'integer']],
+                            'additionalProperties' => false,
+                        ],
                         'Holder' => [
                             'type' => 'object',
                             'properties' => ['f' => [
@@ -99,6 +106,7 @@ final class PatternPropertiesKeptTest extends TestCase
     public static function payloads(): iterable
     {
         yield 'pattern keys of every shape' => ['Tagged', '{"name":"q","x-empty":{},"x-list":[],"x-deep":{"k":[{}]},"n-count":3}'];
+        yield 'a key a pattern of digits names' => ['DigitTagged', '{"name":"q","a1":3,"21":4}'];
         yield 'a key a union branch needed' => ['Holder', '{"f":{"a":{"b":""},"x1":1}}'];
     }
 

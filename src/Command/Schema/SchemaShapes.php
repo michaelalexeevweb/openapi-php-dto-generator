@@ -510,7 +510,11 @@ final class SchemaShapes
             }
         }
         // Laravel mode writes a dot as `\.` in a rule key, which Laravel reads as a literal dot. An
-        // asterisk has no such escape, and laravel-data maps a dotted name as a nested path.
+        // asterisk has no such escape. laravel-data reads a mapped name as a nested path wherever it reads one,
+        // with no escape either: `ValidationPath::property()` splits it on the dots, so the rules it infers
+        // for `#[MapName('a.b')]` judge `{"a": {"b": …}}` (and clash with a nested `a`'s own `a.b` rules), and
+        // `ValidatePropertiesDataPipe::removeUnmappedPropertyNames()` drops the value read off the literal key
+        // when no such nested path exists. The `\.` the rules are written with does not reach either.
         $unsafe = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL ? '*' : '.*';
         foreach ($names as $name) {
             if (is_scalar($name) && strpbrk((string)$name, $unsafe) !== false) {
@@ -518,7 +522,8 @@ final class SchemaShapes
                     message: 'Laravel validation cannot safely represent property name "' . $name . '". '
                     . ($unsafe === '*'
                         ? 'Rename properties containing asterisks, or use another generation mode.'
-                        : 'Rename properties containing dots or asterisks, or use another generation mode.'),
+                        : 'laravel-data reads a dot in a property name as a nested path, with no escape (laravel mode writes it as `\.`). '
+                        . 'Rename properties containing dots or asterisks, or use another generation mode.'),
                 );
             }
         }
@@ -625,6 +630,11 @@ final class SchemaShapes
      * `$ref` members can take part — an inline branch has no name to be selected by, and a document
      * mixing the two needs an explicit `mapping` for the inline half.
      *
+     * The `allOf` references count only where there is no `oneOf` / `anyOf`: beside a union they are what
+     * every variant also is, not variants. `allOf: [$ref Cat, {anyOf: [$ref Gear], discriminator: …, format:
+     * …}]` is held as that union beside `allOf: [$ref Cat, …]`, and `Cat` among the members made the class
+     * extend `Cat` while `Cat` extended it — a cycle every mode wrote and none could load.
+     *
      * @param array<mixed> $schemaDefinition
      * @return array<string, string>
      */
@@ -632,7 +642,7 @@ final class SchemaShapes
     {
         $mapping = [];
 
-        foreach (['oneOf', 'anyOf', 'allOf'] as $unionKey) {
+        foreach ($this->hasUnionMembers($schemaDefinition) ? ['oneOf', 'anyOf'] : ['allOf'] as $unionKey) {
             $members = $schemaDefinition[$unionKey] ?? null;
             if (!is_array($members)) {
                 continue;
@@ -652,6 +662,31 @@ final class SchemaShapes
         }
 
         return $mapping;
+    }
+
+    /**
+     * The schema with the implicit mapping of its discriminator written out — each `oneOf` / `anyOf` member
+     * named by the schema its `$ref` names ({@see implicitDiscriminatorMapping()}) — where it has a tag, union
+     * members and no `mapping`; as it was otherwise. For a step that spells the members out: afterwards
+     * they hold no `$ref` to be named by.
+     *
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    public function withImplicitDiscriminatorMapping(array $schema): array
+    {
+        $discriminator = $schema['discriminator'] ?? null;
+        if (
+            !is_array($discriminator)
+            || !is_string($discriminator['propertyName'] ?? null)
+            || array_key_exists('mapping', $discriminator)
+            || !$this->hasUnionMembers($schema)
+        ) {
+            return $schema;
+        }
+        $mapping = $this->implicitDiscriminatorMapping($schema);
+
+        return $mapping === [] ? $schema : [...$schema, 'discriminator' => [...$discriminator, 'mapping' => $mapping]];
     }
 
     /**
@@ -686,6 +721,26 @@ final class SchemaShapes
 
         return (array_key_exists('oneOf', $schemaDefinition) && is_array($schemaDefinition['oneOf']))
             || (array_key_exists('anyOf', $schemaDefinition) && is_array($schemaDefinition['anyOf']));
+    }
+
+    /**
+     * The union keyword whose members a union schema's interface names: `oneOf` where there is one, the
+     * `anyOf` beside an empty `oneOf` (it gives the interface no member). Null for a schema with neither.
+     * What implements the interface is read from the same keyword (`InheritanceModel::detectUnionInterfaces()`).
+     *
+     * @param array<mixed> $schemaDefinition
+     * @return 'oneOf'|'anyOf'|null
+     */
+    public static function interfaceUnionKeyword(array $schemaDefinition): ?string
+    {
+        if (
+            is_array($schemaDefinition['oneOf'] ?? null)
+            && ($schemaDefinition['oneOf'] !== [] || !is_array($schemaDefinition['anyOf'] ?? null))
+        ) {
+            return 'oneOf';
+        }
+
+        return is_array($schemaDefinition['anyOf'] ?? null) ? 'anyOf' : null;
     }
 
     /**
@@ -801,7 +856,7 @@ final class SchemaShapes
             return null;
         }
 
-        $definition = $this->run->dtoSchemas[SchemaNames::schemaClassName($schemaName)] ?? null;
+        $definition = $this->run->dtoSchemas()[SchemaNames::schemaClassName($schemaName)] ?? null;
 
         return is_array($definition) ? $definition : null;
     }
@@ -821,12 +876,12 @@ final class SchemaShapes
      */
     public function withConstraintSourceOf(string $className, callable $extraction): mixed
     {
-        $sourceFileBefore = $this->run->constraintSourceFile;
-        $this->run->constraintSourceFile = $this->getSchemaSourceFile($className) ?? $sourceFileBefore;
+        $sourceFileBefore = $this->run->extraction->constraintSourceFile;
+        $this->run->extraction->constraintSourceFile = $this->getSchemaSourceFile($className) ?? $sourceFileBefore;
         try {
             return $extraction();
         } finally {
-            $this->run->constraintSourceFile = $sourceFileBefore;
+            $this->run->extraction->constraintSourceFile = $sourceFileBefore;
         }
     }
 
@@ -896,7 +951,7 @@ final class SchemaShapes
                     continue;
                 }
                 $className = SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref));
-                $target = $this->run->dtoSchemas[$className] ?? null;
+                $target = $this->run->dtoSchemas()[$className] ?? null;
                 if (!is_array($target) || in_array($className, $seen, true)) {
                     continue;
                 }
@@ -1005,7 +1060,38 @@ final class SchemaShapes
             if (
                 array_key_exists($keyword, $schema)
                 && !in_array($keyword, self::PROPERTY_KEY_CONSTRAINT_KEYWORDS, true)
+                && !(in_array($keyword, ['if', 'then', 'else'], true) && self::namesNoProperty($schema[$keyword]))
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a conditional subschema of an object (`if`, `then`, `else`) says nothing a class could hold: it
+     * names no property, only what every key or value must be (`additionalProperties`, `patternProperties`,
+     * `propertyNames`), which keys there are (`required`, counts) and annotations. The object beside it is the
+     * free-form map it was without it (5.4.0): a map under `then` — `{type: object, if: {maxProperties: 9},
+     * then: {additionalProperties: $ref Self}}` — became a class with no properties, every key dropped where
+     * the value was built and none checked where the built class was judged.
+     */
+    private static function namesNoProperty(mixed $subschema): bool
+    {
+        if (is_bool($subschema)) {
+            return true;
+        }
+        if (!is_array($subschema)) {
+            return false;
+        }
+        foreach ($subschema as $keyword => $value) {
+            $keyless = in_array($keyword, ['additionalProperties', 'patternProperties', 'propertyNames', 'minProperties', 'maxProperties', 'type', 'nullable'], true)
+                || in_array($keyword, self::PROPERTY_KEY_CONSTRAINT_KEYWORDS, true)
+                || in_array($keyword, SchemaBranches::NON_ASSERTING_KEYWORDS, true)
+                || in_array($keyword, SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, true)
+                || (is_string($keyword) && str_starts_with($keyword, 'x-'));
+            if (!$keyless || ($keyword === 'type' && $value !== 'object')) {
                 return false;
             }
         }
@@ -1076,7 +1162,7 @@ final class SchemaShapes
 
     public function getSchemaSourceFile(string $className): ?string
     {
-        return $this->run->schemaSourceFiles[$className] ?? null;
+        return $this->run->schemaSourceFiles()[$className] ?? null;
     }
 
     /**
@@ -1090,13 +1176,19 @@ final class SchemaShapes
         string $propertyName,
         bool $arrayItem = false,
     ): void {
-        $this->run->relatedByClass[$className] = $ownerClassName . '.' . $propertyName . ($arrayItem ? '[]' : '');
+        // Rendering meets a class analysis named already, reached another way at times — the items of `f` as a
+        // property `fItem`, the same class — and the registry, complete, keeps where analysis found it (5.4.0).
+        // Written over while the classes rendered, its `From:` line depended on which rendered first.
+        if ($this->run->registryComplete() && array_key_exists($className, $this->run->relatedByClass())) {
+            return;
+        }
+        $this->run->recordRelated(className: $className, origin: $ownerClassName . '.' . $propertyName . ($arrayItem ? '[]' : ''));
 
         // A synthesised DTO belongs to exactly one operation, so it inherits its owner's endpoint
         // (the `Route:` line). The owner's entry is already set by the time its properties resolve;
         // for deeper nesting the owner is itself a synthesised class that inherited it in turn.
-        if (array_key_exists($ownerClassName, $this->run->endpointByClass)) {
-            $this->run->endpointByClass[$className] = $this->run->endpointByClass[$ownerClassName];
+        if (array_key_exists($ownerClassName, $this->run->endpointByClass())) {
+            $this->run->recordEndpoint(className: $className, endpoint: $this->run->endpointByClass()[$ownerClassName]);
         }
     }
 

@@ -10,8 +10,10 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Command\Mode\ModeEmitter;
+use OpenapiPhpDtoGenerator\Schema\ReservedExtensions;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
+use OpenapiPhpDtoGenerator\Schema\SchemaNormalizer;
 
 /**
  * The validation constraints of a property, extracted from its schema for the emitters and the schema
@@ -28,6 +30,16 @@ use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
  */
 final class ConstraintExtractor
 {
+    /**
+     * The `$ref`s a union branch is spelling out right now (`ConstraintExtractor`): each spell-out
+     * inlines afresh, so a component whose own body holds the same branch spelled it out again
+     * without end — `child: {oneOf: [{allOf: [{$ref: Tree}, {required: [v]}]}, {type: null}]}`
+     * inside `Tree` overflowed the stack (5.3.4).
+     *
+     * @var array<string, true>
+     */
+    private array $refsBeingSpelledOut = [];
+
     /** Marks a `oneOf` branch whose null comes from its `type` list: a match for null, which counts. */
     public const string NULL_IS_TYPED = 'x-null-is-typed';
 
@@ -42,6 +54,24 @@ final class ConstraintExtractor
     public const string UNJUDGED_REFERENCE = 'x-php-unjudged-ref';
 
     /**
+     * Beside `x-openapi-recurse`: the generated DTO whose own `OPENAPI_RECURSIVE_SCHEMAS` holds the fold the
+     * marker names (yii3, 5.4.0), read off that class by the generated trait. Without it, the class walking.
+     */
+    public const string FOLD_HELD_BY = 'x-openapi-fold-of';
+
+    /**
+     * yii3: how large a class's fold is, serialized, before its file holds it for `$ref` union branches to point
+     * at (`holdsItsOwnFold()`). A smaller one is written out at the branch, as in 5.3: held by every class, the
+     * folds made the yii3 corpus a quarter larger, and pointing at a fold of two properties cost a `oneOf` of two
+     * such branches 3% of its validation time. A chain of classes stays linear: written out, a fold grows with the
+     * tail below it until it is held.
+     */
+    private const int FOLD_HELD_FROM_BYTES = 512;
+
+    /** Keywords whose value maps names the document chose to schemas. */
+    private const array SCHEMA_NAME_MAPS = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'];
+
+    /**
      * Marks a node that judges LESS than its schema says: a union dropped for a branch no check can read.
      * Harmless where a looser check only lets more through, it inverts under `not`, `if` and a `oneOf`
      * branch — a branch matching more makes `oneOf` count two — so those drop it in turn (5.3.5). Taken off
@@ -49,7 +79,7 @@ final class ConstraintExtractor
      */
     private const string LOOSENED = 'x-php-loosened';
 
-    private const array ANNOTATION_ONLY_KEYWORDS = [
+    public const array ANNOTATION_ONLY_KEYWORDS = [
         'title',
         'description',
         '$comment',
@@ -92,6 +122,14 @@ final class ConstraintExtractor
      */
     private array $recursiveFolds = [];
 
+    /**
+     * yii3: whether a class's own file holds its fold, for `$ref` union branches to point at
+     * (`x-openapi-fold-of`, 5.4.0), by class — see `holdsItsOwnFold()`.
+     *
+     * @var array<string, bool>
+     */
+    private array $foldsHeldByTheirClass = [];
+
     /** The run's mode, see `useModeEmitter()`. */
     private ?ModeEmitter $modeEmitter = null;
 
@@ -106,6 +144,14 @@ final class ConstraintExtractor
         private readonly NestedContainerValidation $nested,
         private readonly SchemaClassifier $schemaClassifier,
     ) {
+        if ($config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+            // A reference to a class holding its fold is pointed at there wherever nothing materializes.
+            $nested->standHeldFoldTest(function (string $ref): ?array {
+                $className = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
+
+                return $this->holdsItsOwnFold($className) ? $this->recursiveFoldOf($className) : null;
+            });
+        }
     }
 
     /**
@@ -130,7 +176,7 @@ final class ConstraintExtractor
      */
     public function classLevelUnionsBesideAllOf(string $className, array $extracted): array
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->run->dtoSchemas()[$className] ?? [];
         // Or beside the class's own properties, when the arms only name requirements — see
         // `hasClassLevelUnionArmsOnly()`: that schema is a class too.
         if ((!is_array($schema['allOf'] ?? null) || $schema['allOf'] === []) && !$this->shapes->hasClassLevelUnionArmsOnly($schema)) {
@@ -181,25 +227,25 @@ final class ConstraintExtractor
         // peeled one more level off a self-referential component per pass. A recursive report tree
         // exhausted memory before it finished generating. The walk below is recursive on its own, so
         // one pass reaches everything a hundred passes would.
-        $outermost = $this->run->constraintExtractionDepth === 0;
-        if ($this->run->extractionsUnderway === 0) {
-            $this->run->spelledOutBranches = 0;
+        $outermost = $this->run->extraction->constraintExtractionDepth === 0;
+        if ($this->run->extraction->extractionsUnderway === 0) {
+            $this->run->extraction->spelledOutBranches = 0;
             $this->nested->beginExtraction();
         }
-        $this->run->constraintExtractionDepth++;
-        $this->run->extractionsUnderway++;
+        $this->run->extraction->constraintExtractionDepth++;
+        $this->run->extraction->extractionsUnderway++;
 
         try {
             $extracted = $this->extractValidationConstraintsFrom(propertySchema: $propertySchema, mayInline: $outermost, unmaterializedProperties: $unmaterializedProperties);
         } finally {
-            $this->run->constraintExtractionDepth--;
-            $this->run->extractionsUnderway--;
+            $this->run->extraction->constraintExtractionDepth--;
+            $this->run->extraction->extractionsUnderway--;
         }
 
         // Only `nullable` judges nothing either: the reference beside it still has its type to give.
         if (
             !$outermost
-            && array_diff_key($extracted, ['nullable' => true, self::UNJUDGED_REFERENCE => true]) === []
+            && array_diff_key($extracted, ['nullable' => true, 'readOnly' => true, self::UNJUDGED_REFERENCE => true]) === []
             && is_string($propertySchema['$ref'] ?? null)
             && (array_key_exists(self::UNJUDGED_REFERENCE, $propertySchema) || $this->nested->refReachesItself($propertySchema['$ref']))
         ) {
@@ -289,7 +335,7 @@ final class ConstraintExtractor
             // here, beside the `$ref`, they win over the referenced ones when that is inlined.
             $ref = $node['$ref'] ?? null;
             if (is_string($ref) && !array_key_exists('enum', $node) && !array_key_exists('const', $node)) {
-                $referenced = $this->nested->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+                $referenced = $this->nested->nestedScalarRefDefinition($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
                 if (is_array($referenced['enum'] ?? null)) {
                     $node['enum'] = $referenced['enum'];
                 } elseif (is_array($referenced) && array_key_exists('const', $referenced)) {
@@ -406,12 +452,12 @@ final class ConstraintExtractor
         // A union component of another document is the interface its schema is registered as, read by
         // its local pointer (`registeredComponentPointer()`): left as written, the property named the
         // interface alone and `DtoDeserializer` refused every object as "Unsupported type".
-        $ref = str_starts_with($ref, '#/components/schemas/') ? $ref : $this->registry->registeredComponentPointer(ref: $ref, sourceFile: $this->run->constraintSourceFile);
+        $ref = str_starts_with($ref, '#/components/schemas/') ? $ref : $this->registry->registeredComponentPointer(ref: $ref, sourceFile: $this->run->extraction->constraintSourceFile);
         if ($ref === null || !str_starts_with($ref, '#/components/schemas/')) {
             return $propertySchema;
         }
         $interface = SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref));
-        $target = $this->run->dtoSchemas[$interface] ?? null;
+        $target = $this->run->dtoSchemas()[$interface] ?? null;
         if (!is_array($target) || array_key_exists('discriminator', $target) || !$this->shapes->rendersAsUnion($target)) {
             return $propertySchema;
         }
@@ -431,14 +477,14 @@ final class ConstraintExtractor
                 $undeclaredByMember[InheritanceModel::inlineUnionMemberClassName(ownerClassName: $interface, keyword: $unionKeyword, index: $index)] = $names;
             }
             if (is_array($variant) && is_string($variant['$ref'] ?? null) && $this->schemaClassifier->honoursNullable($variant)) {
-                $nullableMembers[] = $this->registry->schemaRefToClassName($variant['$ref'], $this->shapes->getSchemaSourceFile($interface) ?? $this->run->rootSpecFile);
+                $nullableMembers[] = $this->registry->schemaRefToClassName($variant['$ref'], $this->shapes->getSchemaSourceFile($interface) ?? $this->run->rootSpecFile());
             }
         }
         // The members the interface was given — `$ref` branches and the classes written for inline
         // object branches (`AnimalOneOf3`) alike, in declaration order.
         $branches = [];
-        foreach ($this->run->unionInterfacesByClass as $member => $interfaces) {
-            if (in_array($interface, $interfaces, true) && array_key_exists($member, $this->run->dtoSchemas)) {
+        foreach ($this->run->unionInterfacesByClass() as $member => $interfaces) {
+            if (in_array($interface, $interfaces, true) && array_key_exists($member, $this->run->dtoSchemas())) {
                 $branches[] = ['$ref' => '#/components/schemas/' . $member]
                     + (array_key_exists($member, $undeclaredByMember) ? ['required' => $undeclaredByMember[$member]] : [])
                     + (in_array($member, $nullableMembers, true) ? ['nullable' => true] : []);
@@ -557,7 +603,7 @@ final class ConstraintExtractor
         // list item and a map value as much as the property — as the same union written inline: the
         // value is typed by its members, and the tag picks the member to build.
         $propertySchema = $this->unions->inlineSharedMemberUnionRef($propertySchema);
-        if ($mayInline && !$this->run->constraintRootUnmaterialized) {
+        if ($mayInline && !$this->run->extraction->constraintRootUnmaterialized) {
             $propertySchema = $this->runtimeUnionMapValueUnwrapped($propertySchema);
         }
         // Applied HERE rather than where the property schemas are prepared, because that is not the
@@ -569,7 +615,7 @@ final class ConstraintExtractor
             $propertySchema = $this->withUnmaterializedPropertiesInlined(schema: $propertySchema, unmaterialized: $unmaterializedProperties);
             $propertySchema = $this->nested->inlineNestedContainerValidation(
                 schema: $propertySchema,
-                belowMaterialization: $this->run->constraintRootUnmaterialized,
+                belowMaterialization: $this->run->extraction->constraintRootUnmaterialized,
             );
             // On the inlined but not yet normalized schema: `nullable` here is still the KEYWORD, and a
             // 3.1 `type: [x, "null"]` is still a type list, so the two stay apart.
@@ -637,6 +683,18 @@ final class ConstraintExtractor
             // A marker of `recursiveReferenceMarker()`: what it points to is re-entered, and stays so when
             // the extraction runs again over its own output.
             'x-openapi-recurse',
+            self::FOLD_HELD_BY,
+            // The discriminator `withUnionDiscriminator()` leaves for the hydrator, which builds the member
+            // the tag names: run again over its own output — a union inline as a branch of another union —
+            // the extraction dropped it, and laravel built the first member whose schema took the value
+            // (`{"kind": "dog", "bark": 1}` a Cat without `bark`).
+            'x-discriminator-property',
+            'x-discriminator-php-property',
+            'x-discriminator-map',
+            'x-discriminator-branches',
+            // The class a tag names, asked of what symfony built beside a scalar member
+            // (`NestedContainerValidation::discriminatedUnionAsTagDispatch()`), extracted again with the dispatch.
+            'x-php-instanceof',
         ];
 
         // NOTE: property-level enums are usually materialized to PHP backed enums and therefore
@@ -832,7 +890,7 @@ final class ConstraintExtractor
             $besideRef = $this->unions->withPropertyEnumsSpelledOut($besideRef);
         }
         // The references the branch spelled out stay marked while what they hold is extracted,
-        // so the same branch inside it is not spelled out again (`GenerationRun::$refsBeingSpelledOut`).
+        // so the same branch inside it is not spelled out again (`$refsBeingSpelledOut`).
         $extracted = $this->withReferencesBeingSpelledOut(
             refs: $variant === $writtenVariant ? [] : $this->allOfReferenceNames($writtenVariant),
             extraction: fn(): array => $this->extractValidationConstraints(propertySchema: $besideRef),
@@ -864,7 +922,7 @@ final class ConstraintExtractor
         $inlinedMember = $variant['x-php-inlined-member'] ?? null;
         $member = null;
         if ($branchRef !== null || is_string($inlinedMember)) {
-            $member = $branchRef !== null ? $this->registry->schemaRefToClassName($branchRef, $this->run->constraintSourceFile ?? $this->run->rootSpecFile) : $inlinedMember;
+            $member = $branchRef !== null ? $this->registry->schemaRefToClassName($branchRef, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile()) : $inlinedMember;
         }
         // `type: [string, null]` in a `oneOf` branch is a MATCH for null, not 3.0's "or null" the
         // `nullable` it extracts to reads as: null matching it and another branch matches twice.
@@ -919,8 +977,10 @@ final class ConstraintExtractor
         // The runtime builds by the map as well: with the tag alone it built the first member
         // that took the payload, so `{"kind": "Blue", "wing": "x"}` became a Red under `anyOf`
         // — `wing` an extra key there — and passed.
+        // symfony and yii3 judge the members held as the decoded array: without the map the tag routed
+        // nothing, and members that overlap apart from the tag refused every object as matching twice.
         $laravelMode = in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL, GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA], true);
-        if ($mapping === null && ($laravelMode || $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME)) {
+        if ($mapping === null) {
             $mapping = $this->shapes->implicitDiscriminatorMapping(['oneOf' => $variants]);
         }
         // The runtime deserializer tries every class member of a bare `oneOf` and refuses a
@@ -941,6 +1001,13 @@ final class ConstraintExtractor
                     classMap: $classMap,
                 )
                 : null;
+            // Beside an `allOf` the schema is a CLASS (`rendersAsUnion()`) and the union a check of that
+            // object: the dispatch judges it, but the tag names no class to build. Read as one, laravel
+            // built the member (`Two`) for a property typed with the class of the `allOf` — a TypeError
+            // on every valid payload.
+            if ($dispatched !== null && is_array($propertySchema['allOf'] ?? null)) {
+                $dispatched = array_diff_key($dispatched, ['x-discriminator-property' => true, 'x-discriminator-map' => true]);
+            }
             if ($dispatched !== null) {
                 $constraints = [...array_diff_key($constraints, [$unionKey => true]), ...$dispatched];
             } elseif ($classMap !== []) {
@@ -982,7 +1049,7 @@ final class ConstraintExtractor
             if (!is_string($ref)) {
                 continue;
             }
-            $mappedClass = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+            $mappedClass = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
             if ($mappedClass === 'mixed') {
                 continue;
             }
@@ -1159,6 +1226,8 @@ final class ConstraintExtractor
         if (count($references) < 2 && !($judgedInPlace && count($references) === 1)) {
             return $branch;
         }
+        // Pointed at a held fold only where the fragments read nothing of one another (`heldFoldStandsFor()`).
+        $evaluatesInPlace = array_key_exists('unevaluatedProperties', $branch) || array_key_exists('unevaluatedItems', $branch);
         $fragments = [];
         foreach ($allOf as $index => $fragment) {
             if (!array_key_exists($index, $references) || !is_array($fragment)) {
@@ -1168,9 +1237,14 @@ final class ConstraintExtractor
             }
             // A reference whose own body holds this branch again stays unspelled: the branch is unjudgeable there.
             $fragmentRef = $fragment['$ref'] ?? null;
-            $spelled = is_string($fragmentRef) && array_key_exists($fragmentRef, $this->run->refsBeingSpelledOut)
+            $spelled = is_string($fragmentRef) && array_key_exists($fragmentRef, $this->refsBeingSpelledOut)
                 ? $fragment
-                : $this->nested->inlineNestedContainerValidation(schema: $fragment, belowMaterialization: true);
+                : $this->nested->inlineNestedContainerValidation(
+                    schema: $fragment,
+                    belowMaterialization: true,
+                    standsAlone: !$evaluatesInPlace && $this->nested->noOtherMemberClosesTheObject(allOf: $allOf, member: $index),
+                    besideSiblings: count($allOf) > 1,
+                );
             // A class that reaches itself is its fold where the mode folds (5.3.5): returned unjudgeable, the
             // branch took the union with it, and `allOf: [{$ref: Tree}, {required: [v]}]` checked nothing.
             $marked = array_key_exists('$ref', $spelled) ? $this->unjudgedReference($spelled) : $spelled;
@@ -1305,6 +1379,12 @@ final class ConstraintExtractor
         if ($asserting === []) {
             return [...$target, ...$beside];
         }
+        // `unevaluated*` reads what the applicators beside it evaluate: the target stays one of them. Moved into
+        // an `allOf` member of its own, the keyword saw none of the target's keys, and `{allOf: [{$ref: Tree}],
+        // unevaluatedProperties: false}` as a union branch refused every key Tree declares (5.4.0).
+        if (array_key_exists('unevaluatedProperties', $asserting) || array_key_exists('unevaluatedItems', $asserting)) {
+            return [...$beside, 'allOf' => [$target, ...(is_array($beside['allOf'] ?? null) ? $beside['allOf'] : [])]];
+        }
 
         return ['allOf' => [$target, $asserting], ...array_diff_key($beside, $asserting)];
     }
@@ -1427,15 +1507,15 @@ final class ConstraintExtractor
         if ($refs === []) {
             return $extraction();
         }
-        $before = $this->run->refsBeingSpelledOut;
+        $before = $this->refsBeingSpelledOut;
         foreach ($refs as $ref) {
-            $this->run->refsBeingSpelledOut[$ref] = true;
+            $this->refsBeingSpelledOut[$ref] = true;
         }
 
         try {
             return $extraction();
         } finally {
-            $this->run->refsBeingSpelledOut = $before;
+            $this->refsBeingSpelledOut = $before;
         }
     }
 
@@ -1459,7 +1539,7 @@ final class ConstraintExtractor
 
     /**
      * `$spellOut()` with `$ref` marked as being spelled out; `$onCycle` when it already is — the
-     * reference re-entered through its own body (`GenerationRun::$refsBeingSpelledOut`).
+     * reference re-entered through its own body (`$refsBeingSpelledOut`).
      *
      * @template T
      * @param callable(): T $spellOut
@@ -1468,17 +1548,17 @@ final class ConstraintExtractor
      */
     private function spellingOutReference(string $ref, callable $spellOut, mixed $onCycle): mixed
     {
-        if (array_key_exists($ref, $this->run->refsBeingSpelledOut) || $this->run->spelledOutBranches >= self::SPELLED_OUT_BRANCHES_PER_EXTRACTION) {
+        if (array_key_exists($ref, $this->refsBeingSpelledOut) || $this->run->extraction->spelledOutBranches >= self::SPELLED_OUT_BRANCHES_PER_EXTRACTION) {
             return $onCycle;
         }
-        $this->run->spelledOutBranches++;
-        $before = $this->run->refsBeingSpelledOut;
-        $this->run->refsBeingSpelledOut[$ref] = true;
+        $this->run->extraction->spelledOutBranches++;
+        $before = $this->refsBeingSpelledOut;
+        $this->refsBeingSpelledOut[$ref] = true;
 
         try {
             return $spellOut();
         } finally {
-            $this->run->refsBeingSpelledOut = $before;
+            $this->refsBeingSpelledOut = $before;
         }
     }
 
@@ -1529,8 +1609,8 @@ final class ConstraintExtractor
         if (!array_key_exists('$ref', $branch)) {
             return $this->inheritance->unionBranchTypeOfItsOwn($branch, '') === 'class';
         }
-        $refClass = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-        $definition = $this->run->dtoSchemas[$refClass] ?? null;
+        $refClass = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
+        $definition = $this->run->dtoSchemas()[$refClass] ?? null;
 
         // `referencedObjectSharedWithSiblings()`: only an `unevaluatedProperties` beside an object
         // reference merges the two into a class of the branch's own.
@@ -1574,22 +1654,22 @@ final class ConstraintExtractor
     private function unionRefTargetChecks(string $ref, bool $nothingBuildsIt = false): array
     {
         // A branch a cycle or the bound stops keeps the type its target declares.
-        if (array_key_exists($ref, $this->spelledOutUnionRefs) || $this->run->spelledOutBranches >= self::SPELLED_OUT_BRANCHES_PER_EXTRACTION) {
+        if (array_key_exists($ref, $this->spelledOutUnionRefs) || $this->run->extraction->spelledOutBranches >= self::SPELLED_OUT_BRANCHES_PER_EXTRACTION) {
             return $this->unjudgedReference(['$ref' => $ref, self::UNJUDGED_REFERENCE => true]);
         }
-        $this->run->spelledOutBranches++;
+        $this->run->extraction->spelledOutBranches++;
         $spelledOutBefore = $this->spelledOutUnionRefs;
         $this->spelledOutUnionRefs[$ref] = true;
         try {
-            $branchClass = $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
-            $definition = $this->run->dtoSchemas[$branchClass] ?? null;
+            $branchClass = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
+            $definition = $this->run->dtoSchemas()[$branchClass] ?? null;
             if (is_array($definition) && $this->shapes->isFreeFormObjectSchema($definition)) {
                 return $this->extractValidationConstraints($definition);
             }
             // The qualified name in every mode: Symfony's interpreter resolved a short one against its
             // own namespace, so a member of an external document (`--ref`, another namespace) matched
             // nothing — `{"sable": {"robin": false}}` "does not match any oneOf branch".
-            $qualifiedBranchClass = ltrim(($this->run->schemaNamespaces[$branchClass] ?? $this->run->enumNamespaces[$branchClass] ?? $this->run->baseNamespace) . '\\' . $branchClass, '\\');
+            $qualifiedBranchClass = $this->qualifiedClassName($branchClass);
             // Symfony: a class that reaches itself, named where nothing builds it — a union inside an `allOf`
             // member, whose value is the class the `allOf` builds. Any other class is written out there by the
             // inlining; this one is folded instead (5.3.8), and left as "is that class" it matched no built
@@ -1616,13 +1696,19 @@ final class ConstraintExtractor
                 if ($marker !== []) {
                     return $marker;
                 }
+                // Any other class is its fold too, held by the class's own file and pointed at from here: spelled
+                // out, every class of a chain of `$ref` union branches carried the whole tail below it (5.4.0).
+                $marker = $this->foldHeldByItsClass(branchClass: $branchClass, qualifiedBranchClass: $qualifiedBranchClass);
+                if ($marker !== []) {
+                    return $marker;
+                }
                 $inlined = $this->nested->inlineNestedContainerValidation(schema: ['$ref' => $ref], belowMaterialization: true);
 
                 return array_key_exists('$ref', $inlined) ? [] : $this->extractValidationConstraints($inlined);
             }
             // Runtime gets the name only of a class that is emitted: a reference to anything else stays
             // as unjudgeable as before.
-            $isEmittedClass = array_key_exists($branchClass, $this->run->dtoSchemas) || array_key_exists($branchClass, $this->run->enumSchemas);
+            $isEmittedClass = array_key_exists($branchClass, $this->run->dtoSchemas()) || array_key_exists($branchClass, $this->run->enumSchemas());
             if ($branchClass === 'mixed' || (!$isEmittedClass && $this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY)) {
                 return [];
             }
@@ -1659,7 +1745,7 @@ final class ConstraintExtractor
      */
     public function constraintRefClassName(string $ref): ?string
     {
-        return $this->nested->nestedRefClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        return $this->nested->nestedRefClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
     }
 
     /**
@@ -1670,7 +1756,7 @@ final class ConstraintExtractor
      */
     private function constraintRefScalarDefinition(string $ref): ?array
     {
-        return $this->nested->nestedScalarRefDefinition($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile);
+        return $this->nested->nestedScalarRefDefinition($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
     }
 
     /**
@@ -1684,10 +1770,10 @@ final class ConstraintExtractor
             return false;
         }
         $className = $this->nested->nestedRefClassName($ref, $currentSourceFile);
-        $definition = $className === null ? null : $this->run->dtoSchemas[$className] ?? null;
+        $definition = $className === null ? null : $this->run->dtoSchemas()[$className] ?? null;
 
         return $className !== null
-            && array_key_exists($className, $this->run->discriminatorSchemas)
+            && array_key_exists($className, $this->run->discriminatorSchemas())
             && is_array($definition)
             && $this->shapes->rendersAsUnion($definition)
             && !$this->symfonyUnionClassHasMemberWrittenElsewhere($className);
@@ -1702,7 +1788,7 @@ final class ConstraintExtractor
         if (!$this->inheritance->isOneOfDiscriminatorBase($baseClass)) {
             return false;
         }
-        foreach ($this->run->discriminatorSchemas[$baseClass]['mapping'] as $memberClass) {
+        foreach ($this->run->discriminatorSchemas()[$baseClass]['mapping'] as $memberClass) {
             if ($this->inheritance->memberIsWrittenByItsOwnDocument($memberClass, $baseClass)) {
                 return true;
             }
@@ -1865,6 +1951,7 @@ final class ConstraintExtractor
                 !is_string($keyword)
                 || (!in_array($keyword, self::ANNOTATION_ONLY_KEYWORDS, true) && !str_starts_with($keyword, 'x-'))
                 || $keyword === 'x-openapi-recurse'
+                || $keyword === 'x-php-instanceof'
             ) {
                 return false;
             }
@@ -2036,7 +2123,7 @@ final class ConstraintExtractor
         string $propertyName,
         array $propertySchema,
     ): array {
-        $discriminator = $this->run->discriminatorSchemas[$ownerClassName] ?? null;
+        $discriminator = $this->run->discriminatorSchemas()[$ownerClassName] ?? null;
         if ($discriminator === null || $discriminator['propertyName'] !== $propertyName) {
             return $propertySchema;
         }
@@ -2088,7 +2175,7 @@ final class ConstraintExtractor
                 continue;
             }
             $ref = is_array($variant) ? ($variant['$ref'] ?? null) : null;
-            $class = is_string($ref) ? $this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile) : 'mixed';
+            $class = is_string($ref) ? $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile()) : 'mixed';
             if (!is_array($branch) || !in_array($class, $classMap, true)) {
                 return null;
             }
@@ -2157,10 +2244,33 @@ final class ConstraintExtractor
         if (!is_string($ref) || !in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_YII3, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true)) {
             return $typeAlone;
         }
-        $marker = $this->recursiveReferenceMarker($ref);
         $admitsNull = ($schema['nullable'] ?? false) === true || ($type['nullable'] ?? false) === true;
+        // yii3: a class whose own file holds its fold is pointed at there. Folded here instead, the fold came into
+        // this class's constants, and with it every fold it stops at in turn: a chain of classes each holding its
+        // own fold carried the whole chain in every file (5.4.0).
+        $branchClass = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3
+            ? $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile())
+            : null;
+        $marker = $branchClass !== null && $this->holdsItsOwnFold($branchClass)
+            ? $this->foldHeldByItsClass(branchClass: $branchClass, qualifiedBranchClass: $this->qualifiedClassName($branchClass))
+            : $this->recursiveReferenceMarker($ref);
+        if ($marker === []) {
+            return $typeAlone;
+        }
+        // The symfony and yii3 walks read `nullable` beside a `type` only: laid over the fold of a union, which names
+        // none (`oneOf: [$ref PetOrText, {type: null}]` where PetOrText reaches itself), null was refused.
+        $foldedClass = $this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile());
+        if ($admitsNull && !array_key_exists('type', $this->run->dtoSchemas()[$foldedClass] ?? [])) {
+            return ['anyOf' => [$marker, ['type' => 'null']]];
+        }
 
-        return $marker === [] ? $typeAlone : [...$marker, ...($admitsNull ? ['nullable' => true] : [])];
+        return [...$marker, ...($admitsNull ? ['nullable' => true] : [])];
+    }
+
+    /** The class a schema name stands for, with the namespace it is generated in. */
+    private function qualifiedClassName(string $className): string
+    {
+        return ltrim(($this->run->schemaNamespaces()[$className] ?? $this->run->enumNamespaces()[$className] ?? $this->run->baseNamespace()) . '\\' . $className, '\\');
     }
 
     /**
@@ -2175,7 +2285,7 @@ final class ConstraintExtractor
      */
     private function recursiveReferenceMarker(string $ref): array
     {
-        return $this->recursiveFoldMarker($this->registry->schemaRefToClassName($ref, $this->run->constraintSourceFile ?? $this->run->rootSpecFile));
+        return $this->recursiveFoldMarker($this->registry->schemaRefToClassName($ref, $this->run->extraction->constraintSourceFile ?? $this->run->rootSpecFile()));
     }
 
     /**
@@ -2186,35 +2296,244 @@ final class ConstraintExtractor
      */
     public function recursiveFoldMarker(string $className): array
     {
-        if (!array_key_exists($className, $this->run->dtoSchemas)) {
+        if (!array_key_exists($className, $this->run->dtoSchemas())) {
             return [];
         }
         if (!array_key_exists($className, $this->recursiveFolds)) {
             $this->recursiveFolds[$className] = [];
-            $rootUnmaterializedBefore = $this->run->constraintRootUnmaterialized;
-            $extractionDepthBefore = $this->run->constraintExtractionDepth;
-            $refsBeingSpelledOutBefore = $this->run->refsBeingSpelledOut;
+            $rootUnmaterializedBefore = $this->run->extraction->constraintRootUnmaterialized;
+            $extractionDepthBefore = $this->run->extraction->constraintExtractionDepth;
+            $refsBeingSpelledOutBefore = $this->refsBeingSpelledOut;
             $spelledOutUnionRefsBefore = $this->spelledOutUnionRefs;
-            $this->run->constraintRootUnmaterialized = true;
-            $this->run->constraintExtractionDepth = 0;
-            $this->run->refsBeingSpelledOut = [];
+            $this->run->extraction->constraintRootUnmaterialized = true;
+            $this->run->extraction->constraintExtractionDepth = 0;
+            $this->refsBeingSpelledOut = [];
             $this->spelledOutUnionRefs = [];
+            $extraction = fn(): array => $this->shapes->withConstraintSourceOf(
+                className: $className,
+                // The class's own schema, not the reference: the reference is the marker itself.
+                extraction: fn(): array => $this->extractValidationConstraints($this->run->dtoSchemas()[$className]),
+            );
             try {
-                $fold = $this->shapes->withConstraintSourceOf(
-                    className: $className,
-                    // The class's own schema, not the reference: the reference is the marker itself.
-                    extraction: fn(): array => $this->extractValidationConstraints($this->run->dtoSchemas[$className]),
-                );
+                // yii3: a class's file holds its own fold (`holdsItsOwnFold()`), so the fold is the class's alone —
+                // an extraction of its own, with budgets of its own. Made inside another class's extraction, it
+                // spent what was left of that one's, and its bytes hung on which document named it first (5.4.0).
+                $fold = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3
+                    ? $this->asExtractionOfItsOwn($extraction)
+                    : $extraction();
             } finally {
-                $this->run->constraintRootUnmaterialized = $rootUnmaterializedBefore;
-                $this->run->constraintExtractionDepth = $extractionDepthBefore;
-                $this->run->refsBeingSpelledOut = $refsBeingSpelledOutBefore;
+                $this->run->extraction->constraintRootUnmaterialized = $rootUnmaterializedBefore;
+                $this->run->extraction->constraintExtractionDepth = $extractionDepthBefore;
+                $this->refsBeingSpelledOut = $refsBeingSpelledOutBefore;
                 $this->spelledOutUnionRefs = $spelledOutUnionRefsBefore;
             }
             $this->recursiveFolds[$className] = $fold;
         }
 
         return ['x-openapi-recurse' => $className];
+    }
+
+    /**
+     * An extraction run as if nothing else were under way: fresh budgets, and those of the extraction it
+     * interrupts left as they were.
+     *
+     * @param callable(): array<string, mixed> $extraction
+     * @return array<string, mixed>
+     */
+    private function asExtractionOfItsOwn(callable $extraction): array
+    {
+        $underwayBefore = $this->run->extraction->extractionsUnderway;
+        $spelledOutBefore = $this->run->extraction->spelledOutBranches;
+        $this->run->extraction->extractionsUnderway = 0;
+        try {
+            return $this->nested->withInliningCountKept($extraction);
+        } finally {
+            $this->run->extraction->extractionsUnderway = $underwayBefore;
+            $this->run->extraction->spelledOutBranches = $spelledOutBefore;
+        }
+    }
+
+    /**
+     * yii3: `x-openapi-recurse` naming a class with `x-openapi-fold-of` naming where its fold is stored — the
+     * class's own file (5.4.0). The generated trait reads it off that class. `[]` for a class whose file holds
+     * no fold of its own (`holdsItsOwnFold()`): the branch is then spelled out as before.
+     *
+     * @return array<string, mixed>
+     */
+    private function foldHeldByItsClass(string $branchClass, string $qualifiedBranchClass): array
+    {
+        if (!$this->holdsItsOwnFold($branchClass)) {
+            return [];
+        }
+        // The walk reads a union branch as written before it enters it — its `type` picks the branches a value
+        // can match, a list goes to an array branch rather than to an object one — so the branch keeps what it
+        // said written out: the fold's own scalar keywords beside the marker.
+        $said = array_filter(
+            array: $this->recursiveFolds[$branchClass] ?? [],
+            callback: static fn(mixed $value, string|int $keyword): bool => $keyword === 'type' || !is_array($value),
+            mode: ARRAY_FILTER_USE_BOTH,
+        );
+
+        return [...$this->recursiveFoldMarker($branchClass), self::FOLD_HELD_BY => $qualifiedBranchClass, ...$said];
+    }
+
+    /**
+     * @param array<mixed> $allOf
+     * @param array<string, mixed> $discriminatorSchemas
+     * @param string|null $sourceFile the document the `allOf` is written in
+     */
+    private function namesADiscriminatedBase(array $allOf, array $discriminatorSchemas, ?string $sourceFile): bool
+    {
+        foreach ($allOf as $member) {
+            $ref = is_array($member) ? ($member['$ref'] ?? null) : null;
+            if (is_string($ref) && array_key_exists($this->registry->schemaRefToClassName($ref, $sourceFile), $discriminatorSchemas)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * yii3: whether the class's own file holds its fold, for `$ref` union branches anywhere that point at it.
+     * Decided by the class's own schema alone, never by what names it: a class shared through `--ref` is one
+     * file for every document, and held only where the document at hand named it as a branch, its bytes
+     * changed with the document — a mask run refused it, and a second run wrote the fold away from under the
+     * first document's DTOs (5.4.0).
+     *
+     * Only a component holds one: what a `$ref` can name. An object written inline inside another is part of
+     * that one's fold already, and a fold of its own beside it restated the tail below it in every class of an
+     * inline chain. Only a class yii3 writes as a DTO of its own: a union, a discriminated base or one of its
+     * `allOf` variants is an interface, or extends one, and an interface holds no constant to read. A class that
+     * reaches itself is folded where it is named (`recursiveReferenceMarker()`). And a fold that says its type
+     * only through `allOf` or a union of its own would read as saying nothing beside the marker: such a class is
+     * spelled out where it is named, as before. So is a small one (`FOLD_HELD_FROM_BYTES`).
+     */
+    public function holdsItsOwnFold(string $className): bool
+    {
+        if ($this->config->mode !== GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
+            return false;
+        }
+        if (!array_key_exists($className, $this->foldsHeldByTheirClass)) {
+            $this->foldsHeldByTheirClass[$className] = $this->foldFitsItsClass($className);
+        }
+
+        return $this->foldsHeldByTheirClass[$className];
+    }
+
+    private function foldFitsItsClass(string $className): bool
+    {
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
+        if (
+            !is_array($definition)
+            || !array_key_exists($className, $this->run->componentNames())
+            || array_intersect(['oneOf', 'anyOf', 'discriminator'], array_keys($definition)) !== []
+            || array_key_exists($className, $this->run->discriminatorSchemas())
+            || (is_array($definition['allOf'] ?? null) && $this->namesADiscriminatedBase(
+                allOf: $definition['allOf'],
+                discriminatorSchemas: $this->run->discriminatorSchemas(),
+                sourceFile: $this->shapes->getSchemaSourceFile($className) ?? $this->run->rootSpecFile(),
+            ))
+            || $this->nested->classReachesItself($className)
+            || $this->recursiveFoldMarker($className) === []
+        ) {
+            return false;
+        }
+        $fold = $this->recursiveFolds[$className] ?? [];
+
+        return array_key_exists('type', $fold)
+            && array_intersect(['allOf', 'oneOf', 'anyOf'], array_keys($fold)) === []
+            && strlen(serialize($fold)) >= self::FOLD_HELD_FROM_BYTES;
+    }
+
+    /**
+     * The folds a class holds for others (`holdsItsOwnFold()`): its own and those it reaches, every marker in
+     * them naming the class that stores its fold, so the trait finds it from any class that enters them.
+     *
+     * @return array<string, mixed>
+     */
+    public function foldsHeldForOthers(string $className, string $qualifiedClassName): array
+    {
+        if (!$this->holdsItsOwnFold($className)) {
+            return [];
+        }
+        $this->recursiveFoldMarker($className);
+
+        return array_map(
+            static fn(mixed $fold): mixed => self::withMarkersQualified($fold, $qualifiedClassName),
+            $this->recursiveFoldsReachedFrom(['x-openapi-recurse' => $className]),
+        );
+    }
+
+    /**
+     * Every `x-openapi-recurse` marker that names no class holding its fold made to name `$qualifiedClassName`
+     * — at schema positions only. A value is data, whatever keys it has: `const: {"x-openapi-recurse": "Cat"}`
+     * got the class's name written into it, and the body that sent exactly that constant was refused (5.4.0).
+     * So is the value of an extension the document wrote (`x-*`, not one the generator reserves).
+     */
+    private static function withMarkersQualified(mixed $node, string $qualifiedClassName, bool $inNameMap = false): mixed
+    {
+        if (!is_array($node)) {
+            return $node;
+        }
+        if (!$inNameMap && is_string($node['x-openapi-recurse'] ?? null) && !array_key_exists(self::FOLD_HELD_BY, $node)) {
+            $node[self::FOLD_HELD_BY] = $qualifiedClassName;
+        }
+        foreach ($node as $key => $value) {
+            $holds = self::whatTheValueHolds(key: $key, inNameMap: $inNameMap);
+            if (is_array($value) && $holds !== null) {
+                $node[$key] = self::withMarkersQualified(node: $value, qualifiedClassName: $qualifiedClassName, inNameMap: $holds);
+            }
+        }
+
+        return $node;
+    }
+
+    /**
+     * yii3: whether a class's constants hold a marker naming the class that holds its fold
+     * (`x-openapi-fold-of`) — read only by a validation trait that knows those markers.
+     *
+     * @param array<string, mixed> $constraints
+     * @param array<string, mixed> $recursiveSchemas the folds by class
+     */
+    public static function pointsAtFoldsHeldByClasses(array $constraints, array $recursiveSchemas): bool
+    {
+        return self::foldHolderNamedIn($constraints) || self::foldHolderNamedIn(node: $recursiveSchemas, inNameMap: true);
+    }
+
+    private static function foldHolderNamedIn(mixed $node, bool $inNameMap = false): bool
+    {
+        if (!is_array($node)) {
+            return false;
+        }
+        if (!$inNameMap && is_string($node['x-openapi-recurse'] ?? null) && array_key_exists(self::FOLD_HELD_BY, $node)) {
+            return true;
+        }
+        foreach ($node as $key => $value) {
+            $holds = self::whatTheValueHolds(key: $key, inNameMap: $inNameMap);
+            if ($holds !== null && self::foldHolderNamedIn(node: $value, inNameMap: $holds)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What the value under a key of a schema node is: null for data, true for a map of names to schemas,
+     * false for a schema or a list of them. Under a map of names (`$inNameMap`) every value is a schema.
+     */
+    public static function whatTheValueHolds(int|string $key, bool $inNameMap): ?bool
+    {
+        if ($inNameMap || is_int($key)) {
+            return false;
+        }
+        // An extension of the document's own is a value; one of the generator's (`x-php-raw-object`) a schema.
+        if (in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) || (str_starts_with($key, 'x-') && !ReservedExtensions::isReserved($key))) {
+            return null;
+        }
+
+        return in_array($key, self::SCHEMA_NAME_MAPS, true);
     }
 
     /**
@@ -2236,7 +2555,7 @@ final class ConstraintExtractor
     public function recursiveFoldsReachedFrom(array $constraints): array
     {
         $reached = [];
-        $pending = self::recursiveMarkersIn($constraints);
+        $pending = self::markersAtSchemaPositions($constraints);
         while ($pending !== []) {
             $className = array_pop($pending);
             $fold = $this->recursiveFolds[$className] ?? [];
@@ -2244,11 +2563,33 @@ final class ConstraintExtractor
                 continue;
             }
             $reached[$className] = $fold;
-            $pending = [...$pending, ...self::recursiveMarkersIn($fold)];
+            $pending = [...$pending, ...self::markersAtSchemaPositions($fold)];
         }
         ksort($reached);
 
         return $reached;
+    }
+
+    /**
+     * `recursiveMarkersIn()` at schema positions only: a `const` or an `enum` that holds such a key is data, and
+     * it carried a fold into the class that happened to be made in the same run (5.4.0).
+     *
+     * @return list<string>
+     */
+    private static function markersAtSchemaPositions(mixed $node, bool $inNameMap = false): array
+    {
+        if (!is_array($node)) {
+            return [];
+        }
+        $markers = !$inNameMap && is_string($node['x-openapi-recurse'] ?? null) && !array_key_exists(self::FOLD_HELD_BY, $node) ? [$node['x-openapi-recurse']] : [];
+        foreach ($node as $key => $value) {
+            $holds = self::whatTheValueHolds(key: $key, inNameMap: $inNameMap);
+            if (is_array($value) && $holds !== null) {
+                $markers = [...$markers, ...self::markersAtSchemaPositions(node: $value, inNameMap: $holds)];
+            }
+        }
+
+        return $markers;
     }
 
     /**
@@ -2259,7 +2600,8 @@ final class ConstraintExtractor
         if (!is_array($node)) {
             return [];
         }
-        $markers = is_string($node['x-openapi-recurse'] ?? null) ? [$node['x-openapi-recurse']] : [];
+        // A marker naming the class that holds its fold points into that class's file, not this one (5.4.0).
+        $markers = is_string($node['x-openapi-recurse'] ?? null) && !array_key_exists(self::FOLD_HELD_BY, $node) ? [$node['x-openapi-recurse']] : [];
         foreach ($node as $value) {
             if (is_array($value)) {
                 $markers = [...$markers, ...self::recursiveMarkersIn($value)];

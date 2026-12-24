@@ -384,9 +384,9 @@ final class OperationSchemas
                         operation: $operation,
                     );
                     $parameterOwners[$pathSchemaName] = $ownerKey;
-                    $this->run->endpointByClass[SchemaNames::schemaClassName($pathSchemaName)] = $ownerKey;
-                    $this->run->requestPayloadClasses[SchemaNames::schemaClassName($pathSchemaName)] = true;
-                    $this->run->parameterPayloadClasses[SchemaNames::schemaClassName($pathSchemaName)] = true;
+                    $this->run->recordEndpoint(className: SchemaNames::schemaClassName($pathSchemaName), endpoint: $ownerKey);
+                    $this->run->markRequestPayload(className: SchemaNames::schemaClassName($pathSchemaName));
+                    $this->run->markParameterPayload(className: SchemaNames::schemaClassName($pathSchemaName));
                 }
 
                 if ($pathAndQueryParameters === []) {
@@ -404,14 +404,14 @@ final class OperationSchemas
                     operation: $operation,
                 );
                 $parameterOwners[$schemaName] = $ownerKey;
-                $this->run->endpointByClass[SchemaNames::schemaClassName($schemaName)] = $ownerKey;
-                $this->run->parameterSummaryByClass[SchemaNames::schemaClassName($schemaName)] = $this->parameterSummary(
+                $this->run->recordEndpoint(className: SchemaNames::schemaClassName($schemaName), endpoint: $ownerKey);
+                $this->run->recordParameterSummary(className: SchemaNames::schemaClassName($schemaName), summary: $this->parameterSummary(
                     ownerKey: $ownerKey,
                     heldParameters: $pathAndQueryParameters,
                     allParameters: $resolvedParameters,
-                );
-                $this->run->requestPayloadClasses[SchemaNames::schemaClassName($schemaName)] = true;
-                $this->run->parameterPayloadClasses[SchemaNames::schemaClassName($schemaName)] = true;
+                ));
+                $this->run->markRequestPayload(className: SchemaNames::schemaClassName($schemaName));
+                $this->run->markParameterPayload(className: SchemaNames::schemaClassName($schemaName));
             }
         }
 
@@ -1092,7 +1092,7 @@ final class OperationSchemas
                         );
                         $inlineSchemas[$schemaName] = $this->markSchemaDeprecatedByOperation($schema, $operation);
                         $inlineOwners[$schemaName] = $ownerKey;
-                        $this->run->endpointByClass[SchemaNames::schemaClassName($schemaName)] = $ownerKey;
+                        $this->run->recordEndpoint(className: SchemaNames::schemaClassName($schemaName), endpoint: $ownerKey);
                     }
                 }
             }
@@ -1253,7 +1253,7 @@ final class OperationSchemas
 
         $inlineSchemas = [];
         $inlineOwners = [];
-        $this->run->requestBodyComponents = $this->documents->extractSchemas($openApi);
+        $this->run->useRequestBodyComponents(components: $this->documents->extractSchemas($openApi));
 
         foreach ($paths as $path => $pathItem) {
             foreach ($pathItem as $method => $operation) {
@@ -1311,14 +1311,14 @@ final class OperationSchemas
     private function operationRequestBody(array $operation, array $openApi): ?array
     {
         $requestBody = $this->resolveComponentRef($operation['requestBody'] ?? null, 'requestBodies', $openApi);
-        $bodySourceFile = $this->run->rootSpecFile;
+        $bodySourceFile = $this->run->rootSpecFile();
         $attributionOnly = false;
         if (!is_array($requestBody)) {
             $reached = $this->documents->resolveComponentAcrossFiles(
                 node: $operation['requestBody'] ?? null,
                 section: 'requestBodies',
                 openApi: $openApi,
-                sourceFile: $this->run->rootSpecFile,
+                sourceFile: $this->run->rootSpecFile(),
             );
             if ($reached === null) {
                 return null;
@@ -1388,7 +1388,7 @@ final class OperationSchemas
         if (is_string($bodyRef)) {
             $referencedSchema = SchemaNames::externalPointerSchemaName($bodyRef);
             if ($referencedSchema !== null) {
-                $this->run->requestPayloadClasses[SchemaNames::schemaClassName($referencedSchema)] = true;
+                $this->run->markRequestPayload(className: SchemaNames::schemaClassName($referencedSchema));
             }
         }
 
@@ -1404,7 +1404,7 @@ final class OperationSchemas
         // which are what a payload is built as.
         $isInlineUnion = !is_string($bodyRef) && $this->isInlineUnionOfReferences($schema);
         if (!$isInlineUnion && (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object')) {
-            $this->run->valueRequestBodies[] = ['operation' => strtoupper($method) . ' ' . $path, 'schema' => $schema];
+            $this->run->recordValueRequestBody(body: ['operation' => strtoupper($method) . ' ' . $path, 'schema' => $schema]);
         }
         if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
             if (!is_string($bodyRef) && !$isInlineUnion) {
@@ -1419,14 +1419,16 @@ final class OperationSchemas
                 );
             }
             if (is_string($mediaType) && $mediaType !== '') {
-                $this->run->referencedRequestBodies[] = [
-                    'schema' => $schema,
-                    'mediaType' => $mediaType,
-                    'sourceFile' => $this->run->rootSpecFile,
-                    'operation' => strtoupper($method) . ' ' . $path,
-                    'document' => $this->run->rootSpecFile,
-                    'namesPayload' => true,
-                ];
+                $this->run->recordReferencedRequestBody(
+                    body: [
+                        'schema' => $schema,
+                        'mediaType' => $mediaType,
+                        'sourceFile' => $this->run->rootSpecFile(),
+                        'operation' => strtoupper($method) . ' ' . $path,
+                        'document' => $this->run->rootSpecFile(),
+                        'namesPayload' => true,
+                    ],
+                );
             }
             if (!$isInlineUnion) {
                 return;
@@ -1446,8 +1448,8 @@ final class OperationSchemas
         );
         $inlineSchemas[$schemaName] = $schema;
         $inlineOwners[$schemaName] = $ownerKey;
-        $this->run->endpointByClass[SchemaNames::schemaClassName($schemaName)] = $ownerKey;
-        $this->run->requestPayloadClasses[SchemaNames::schemaClassName($schemaName)] = true;
+        $this->run->recordEndpoint(className: SchemaNames::schemaClassName($schemaName), endpoint: $ownerKey);
+        $this->run->markRequestPayload(className: SchemaNames::schemaClassName($schemaName));
         if (!$isInlineUnion) {
             $this->recordRequestBodyMediaType(className: SchemaNames::schemaClassName($schemaName), mediaType: $mediaType);
         }
@@ -1497,14 +1499,16 @@ final class OperationSchemas
             && is_string($mediaType)
             && $mediaType !== ''
         ) {
-            $this->run->referencedRequestBodies[] = [
-                'schema' => $schema,
-                'mediaType' => $mediaType,
-                'sourceFile' => $sourceFile,
-                'operation' => $operation,
-                'document' => $this->run->rootSpecFile,
-                'namesPayload' => false,
-            ];
+            $this->run->recordReferencedRequestBody(
+                body: [
+                    'schema' => $schema,
+                    'mediaType' => $mediaType,
+                    'sourceFile' => $sourceFile,
+                    'operation' => $operation,
+                    'document' => $this->run->rootSpecFile(),
+                    'namesPayload' => false,
+                ],
+            );
         }
     }
 
@@ -1543,7 +1547,7 @@ final class OperationSchemas
             }
             $inlineSchemas[$itemName] = $this->markSchemaDeprecatedByOperation($items, $operation);
             $inlineOwners[$itemName] = $ownerKey;
-            $this->run->endpointByClass[SchemaNames::schemaClassName($itemName)] = $ownerKey;
+            $this->run->recordEndpoint(className: SchemaNames::schemaClassName($itemName), endpoint: $ownerKey);
         }
     }
 
@@ -1594,11 +1598,11 @@ final class OperationSchemas
             return;
         }
 
-        $known = $this->run->requestBodyMediaTypes[$className] ?? [];
+        $known = $this->run->requestBodyMediaTypes()[$className] ?? [];
         if (!in_array($mediaType, $known, true)) {
             $known[] = $mediaType;
         }
-        $this->run->requestBodyMediaTypes[$className] = $known;
+        $this->run->recordRequestBodyMediaTypes(className: $className, mediaTypes: $known);
     }
 
     /**

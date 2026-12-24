@@ -195,11 +195,18 @@ final class GenerateDtoCommandHelpersCoverageTest extends TestCase
         // Known enum but value absent → null; present → the case name.
         // The registry lives on the generator's run; the public property is a copy made after a run.
         $run = $this->generator()->run();
-        $run->enumSchemas['Color'] = [
-            'type' => 'string',
-            'values' => ['red', 'green'],
-            'caseNames' => ['RED', 'GREEN'],
-        ];
+        $run->registerEnum(
+            enumName: 'Color',
+            enum: [
+                'type' => 'string',
+                'values' => ['red', 'green'],
+                'caseNames' => ['RED', 'GREEN'],
+                'descriptions' => [null, null],
+            ],
+            sourceFile: null,
+            namespace: 'App',
+            outputDirectory: '',
+        );
         $this->assertNull($this->call('resolveEnumCaseNameForValue', 'Color', 'blue'));
         $this->assertSame('GREEN', $this->call('resolveEnumCaseNameForValue', 'Color', 'green'));
     }

@@ -6,12 +6,13 @@ namespace OpenapiPhpDtoGenerator\Command\Emit;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistryReads;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use OpenapiPhpDtoGenerator\Schema\SchemaKinds;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
 use RuntimeException;
 
@@ -30,6 +31,28 @@ use RuntimeException;
  */
 final class LaravelPropertyRules
 {
+    /**
+     * The classes a property hands its validation to, see `laravelComposedTargets()`; null until asked,
+     * new with every run.
+     *
+     * @var array<string, true>|null
+     */
+    private ?array $laravelComposedTargetCache = null;
+
+    /** @var array<string, bool> */
+    private array $laravelNestedPathsCache = [];
+
+    /**
+     * Each class's `laravelNestedValidationPlan()`, built once per run: the reachability walks ask it of
+     * every class below every class, and rebuilt each time a chain of N inline objects cost N^4 (5.4.0).
+     *
+     * @var array<string, array{rules: list<array{suffix: string, rules: string}>, objectPaths: list<string>, scalarPaths: array<string, string>, freeFormPaths: list<string>, children: list<array{class: string, suffix: string}>}>
+     */
+    private array $laravelNestedPlanCache = [];
+
+    /** @var array<string, bool> see `laravelPlanReachesItself()` */
+    private array $laravelPlanReachesItselfCache = [];
+
     /**
      * The deepest `.*` HOP the dotted rules reach: `field.*` is hop 1, `field.*.*` is hop 2.
      *
@@ -76,9 +99,9 @@ final class LaravelPropertyRules
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly PhpEmission $emission,
-        private readonly SchemaRegistry $registry,
+        private readonly SchemaRegistryReads $registry,
         private readonly UnionModel $unions,
         private readonly PropertyDetails $details,
         private readonly TypeResolver $types,
@@ -883,7 +906,7 @@ final class LaravelPropertyRules
      */
     private function laravelEnumIsIntBacked(string $enumClass): bool
     {
-        return ($this->run->enumSchemas[PhpEmission::shortClassName($enumClass)]['type'] ?? null) === 'int';
+        return ($this->view->enumSchemas()[PhpEmission::shortClassName($enumClass)]['type'] ?? null) === 'int';
     }
 
     /**
@@ -919,7 +942,7 @@ final class LaravelPropertyRules
     private function laravelEnumFqcn(string $enumClass): string
     {
         $short = PhpEmission::shortClassName($enumClass);
-        $namespace = $this->run->enumNamespaces[$short] ?? $this->run->baseNamespace;
+        $namespace = $this->view->enumNamespaces()[$short] ?? $this->view->baseNamespace();
 
         return ltrim($namespace . '\\' . $short, '\\');
     }
@@ -928,7 +951,7 @@ final class LaravelPropertyRules
     {
         $base = $this->unions->laravelBaseTypeName($phpType);
 
-        return $base !== null && array_key_exists($base, $this->run->dtoSchemas) && !$this->unions->laravelIsEnumClass($base);
+        return $base !== null && array_key_exists($base, $this->view->dtoSchemas()) && !$this->unions->laravelIsEnumClass($base);
     }
 
     /**
@@ -937,7 +960,7 @@ final class LaravelPropertyRules
      */
     private function laravelIsUnionOfObjects(string $phpType): bool
     {
-        $schema = $this->run->dtoSchemas[$this->unions->laravelBaseTypeName($phpType) ?? ''] ?? [];
+        $schema = $this->view->dtoSchemas()[$this->unions->laravelBaseTypeName($phpType) ?? ''] ?? [];
         $branches = $schema['oneOf'] ?? $schema['anyOf'] ?? null;
         if (!is_array($branches) || $branches === [] || array_key_exists('properties', $schema)) {
             return false;
@@ -964,7 +987,7 @@ final class LaravelPropertyRules
         $base = $this->unions->laravelBaseTypeName($phpType);
 
         return $base !== null
-            && (array_key_exists($base, $this->run->dtoSchemas) || $this->unions->laravelIsEnumClass($base));
+            && (array_key_exists($base, $this->view->dtoSchemas()) || $this->unions->laravelIsEnumClass($base));
     }
 
     /**
@@ -1306,10 +1329,10 @@ final class LaravelPropertyRules
         $mapping = $constraints['x-discriminator-map'] ?? null;
         $propertyName = $constraints['x-discriminator-property'] ?? null;
         if ($mapping === null && $nestedClass !== null) {
-            $definition = $this->run->dtoSchemas[$nestedClass] ?? [];
+            $definition = $this->view->dtoSchemas()[$nestedClass] ?? [];
             $isUnion = array_key_exists('oneOf', $definition) || array_key_exists('anyOf', $definition);
-            $mapping = $isUnion ? ($this->run->discriminatorSchemas[$nestedClass]['mapping'] ?? null) : null;
-            $propertyName = $isUnion ? ($this->run->discriminatorSchemas[$nestedClass]['propertyName'] ?? null) : null;
+            $mapping = $isUnion ? ($this->view->discriminatorSchemas()[$nestedClass]['mapping'] ?? null) : null;
+            $propertyName = $isUnion ? ($this->view->discriminatorSchemas()[$nestedClass]['propertyName'] ?? null) : null;
         }
         if (!is_string($propertyName) || !is_array($mapping)) {
             return null;
@@ -1317,7 +1340,7 @@ final class LaravelPropertyRules
         $members = [];
         foreach ($mapping as $tagValue => $class) {
             $short = PhpEmission::shortClassName((string)$class);
-            if (array_key_exists($short, $this->run->dtoSchemas)) {
+            if (array_key_exists($short, $this->view->dtoSchemas())) {
                 // A numeric tag ("1") turns into an int key here, which the guard casts back.
                 $members[$tagValue] = $short;
             }
@@ -1494,7 +1517,7 @@ final class LaravelPropertyRules
 
     public function laravelIsIntBackedEnum(?string $className): bool
     {
-        return $className !== null && $this->unions->laravelIsEnumClass($className) && $this->run->enumSchemas[$className]['type'] === 'int';
+        return $className !== null && $this->unions->laravelIsEnumClass($className) && $this->view->enumSchemas()[$className]['type'] === 'int';
     }
 
     /**
@@ -1534,7 +1557,7 @@ final class LaravelPropertyRules
      */
     private function laravelComposesNested(string $className): bool
     {
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->view->dtoSchemas()[$className] ?? null;
 
         return is_array($schema)
             && !array_key_exists('oneOf', $schema)
@@ -1584,18 +1607,18 @@ final class LaravelPropertyRules
      */
     private function laravelComposedTargets(): array
     {
-        if ($this->run->laravelComposedTargetCache !== null) {
-            return $this->run->laravelComposedTargetCache;
+        if ($this->laravelComposedTargetCache !== null) {
+            return $this->laravelComposedTargetCache;
         }
 
         $targets = [];
-        foreach (array_keys($this->run->dtoSchemas) as $className) {
+        foreach (array_keys($this->view->dtoSchemas()) as $className) {
             if ($this->laravelComposesNested($className)) {
                 $targets[$className] = true;
             }
         }
 
-        return $this->run->laravelComposedTargetCache = $targets;
+        return $this->laravelComposedTargetCache = $targets;
     }
 
     /**
@@ -1607,6 +1630,18 @@ final class LaravelPropertyRules
      * @return array{rules: list<array{suffix: string, rules: string}>, objectPaths: list<string>, scalarPaths: array<string, string>, freeFormPaths: list<string>, children: list<array{class: string, suffix: string}>}
      */
     public function laravelNestedValidationPlan(string $className): array
+    {
+        if (array_key_exists($className, $this->laravelNestedPlanCache)) {
+            return $this->laravelNestedPlanCache[$className];
+        }
+
+        return $this->laravelNestedPlanCache[$className] = $this->laravelNestedValidationPlanBuilt($className);
+    }
+
+    /**
+     * @return array{rules: list<array{suffix: string, rules: string}>, objectPaths: list<string>, scalarPaths: array<string, string>, freeFormPaths: list<string>, children: list<array{class: string, suffix: string}>}
+     */
+    private function laravelNestedValidationPlanBuilt(string $className): array
     {
         $rules = [];
         $objectPaths = [];
@@ -1679,8 +1714,8 @@ final class LaravelPropertyRules
     private function laravelNestedHasPathsBelow(string $className, string $kind, array $visited, bool &$cutShort): bool
     {
         $key = $kind . ':' . $className;
-        if (array_key_exists($key, $this->run->laravelNestedPathsCache)) {
-            return $this->run->laravelNestedPathsCache[$key];
+        if (array_key_exists($key, $this->laravelNestedPathsCache)) {
+            return $this->laravelNestedPathsCache[$key];
         }
         if (in_array($className, $visited, true)) {
             $cutShort = true;
@@ -1712,7 +1747,7 @@ final class LaravelPropertyRules
             return false;
         }
 
-        return $this->run->laravelNestedPathsCache[$key] = $has;
+        return $this->laravelNestedPathsCache[$key] = $has;
     }
 
     /**
@@ -1775,7 +1810,7 @@ final class LaravelPropertyRules
      */
     private function laravelMapValueClasses(string $className): array
     {
-        $schema = $this->run->dtoSchemas[$className] ?? null;
+        $schema = $this->view->dtoSchemas()[$className] ?? null;
         if (!is_array($schema)) {
             return [];
         }
@@ -1790,12 +1825,41 @@ final class LaravelPropertyRules
                 continue;
             }
             $class = $this->registry->schemaRefToClassName($ref);
-            if (array_key_exists($class, $this->run->dtoSchemas) && !$this->unions->laravelIsEnumClass($class)) {
+            if (array_key_exists($class, $this->view->dtoSchemas()) && !$this->unions->laravelIsEnumClass($class)) {
                 $classes[] = $class;
             }
         }
 
         return $classes;
+    }
+
+    /**
+     * The class schema a bare `{$ref: …}` (or its recursion marker) names, or null for anything else — an enum, a schema with keywords
+     * beside the reference other than `type: object`. Whether a class is written for it is the caller's to ask.
+     *
+     * @param array<array-key, mixed> $schema
+     */
+    public function laravelReferencedClass(array $schema): ?string
+    {
+        $ref = $schema['$ref'] ?? null;
+        // A recursive reference is folded into the marker naming its class (`LaravelValidationRules`).
+        $recursion = $schema['x-openapi-recurse'] ?? null;
+        // `type: object` beside it says nothing the class does not.
+        $besides = array_diff_key($schema, ['$ref' => true, 'x-openapi-recurse' => true]);
+        if ($besides !== [] && $besides !== ['type' => 'object'] || is_string($ref) === is_string($recursion)) {
+            return null;
+        }
+        $class = is_string($ref) ? $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->view->constraintSourceFile()) : $recursion;
+        $definition = $this->view->dtoSchemas()[$class] ?? null;
+
+        // An object class only: a list component (`Tree: {type: array, items: {$ref: Tree}}`) has a name and a
+        // recursion marker but no class.
+        $isObjectClass = is_array($definition)
+            && !$this->unions->laravelIsEnumClass($class)
+            && in_array('object', SchemaKinds::admitted($definition), true)
+            && !in_array('array', (array)($definition['type'] ?? []), true);
+
+        return $isObjectClass ? $class : null;
     }
 
     /**
@@ -1805,7 +1869,7 @@ final class LaravelPropertyRules
     {
         $short = PhpEmission::shortClassName($className);
 
-        return '\\' . ltrim(($this->run->schemaNamespaces[$short] ?? $this->run->baseNamespace) . '\\' . $short, '\\');
+        return '\\' . ltrim(($this->view->schemaNamespaces()[$short] ?? $this->view->baseNamespace()) . '\\' . $short, '\\');
     }
 
     /**
@@ -1918,13 +1982,25 @@ final class LaravelPropertyRules
             }
             $seen[$next] = true;
             $grandChildren = array_column($this->laravelNestedValidationPlan($next)['children'], 'class');
-            if ($this->laravelReachesItself(className: $next, children: $grandChildren)) {
+            if ($this->laravelPlanReachesItself($next)) {
                 return true;
             }
             array_push($pending, ...$grandChildren);
         }
 
         return false;
+    }
+
+    /**
+     * `laravelReachesItself()` of a class below its nested-validation children, once per class and run: asked
+     * of every class below every class, a chain of N inline objects walked its tail N^2 times (5.4.0).
+     */
+    private function laravelPlanReachesItself(string $className): bool
+    {
+        return $this->laravelPlanReachesItselfCache[$className] ??= $this->laravelReachesItself(
+            className: $className,
+            children: array_column($this->laravelNestedValidationPlan($className)['children'], 'class'),
+        );
     }
 
     /**

@@ -5,7 +5,7 @@ info:
 paths: { }
 components:
   schemas:
-    # Both dog and dogAlias map to the same target DogAnimal – must throw RuntimeException.
+    # Both dog and dogAlias map to the same target DogAnimal: either tag builds it.
     BaseAnimal:
       type: object
       properties:

@@ -407,11 +407,21 @@ final class SymfonyControllerCallbackValidationTest extends TestCase
         $this->assertCount(1, $matched);
     }
 
+    /**
+     * A date-time item reaches the callback as the `DateTimeImmutable` the serializer built, which no longer
+     * tells how the client spelled it (`Z` or `+00:00`, how many fraction digits): its `pattern` is judged on
+     * the string as sent, by `validateOpenApiBody()`, and the callback judges the rest of the list (5.4.0).
+     * Judged on the built value, `pattern: 'Z$'` refused `2026-01-01T00:00:00Z`.
+     */
     public function testCallbackAcceptsDateTimeItemsAfterSerializerDenormalization(): void
     {
         $spec = [
             'openapi' => '3.1.0',
             'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => ['/api/test/dates' => ['post' => [
+                'requestBody' => ['content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/DateHolder']]]],
+                'responses' => ['204' => ['description' => 'ok']],
+            ]]],
             'components' => [
                 'schemas' => [
                     'DateHolder' => [
@@ -422,7 +432,7 @@ final class SymfonyControllerCallbackValidationTest extends TestCase
                                 'type' => 'array',
                                 'minItems' => 1,
                                 'uniqueItems' => true,
-                                'items' => ['type' => 'string', 'format' => 'date-time', 'pattern' => '^2026'],
+                                'items' => ['type' => 'string', 'format' => 'date-time', 'pattern' => '^2026.*Z$'],
                             ],
                         ],
                     ],
@@ -430,20 +440,21 @@ final class SymfonyControllerCallbackValidationTest extends TestCase
             ],
         ];
 
+        $this->generator->withWireValidation();
         $fqcn = $this->generateFromSpec($spec, 'SymCtrlDateItems', 'DateHolder');
-        $violations = $this->handleRequest(self::jsonRequest('{"f":["2026-01-01T00:00:00Z"]}'), $fqcn);
+        $valid = '{"f":["2026-01-01T00:00:00Z"]}';
+        $this->assertSame([], [$fqcn, 'validateOpenApiBody']($valid));
+        $violations = $this->handleRequest(self::jsonRequest($valid), $fqcn);
         $this->assertCount(0, $violations, (string)$violations);
 
-        $invalid = $this->handleRequest(self::jsonRequest('{"f":["2025-01-01T00:00:00Z"]}'), $fqcn);
-        $messages = [];
-        foreach ($invalid as $violation) {
-            $messages[] = (string)$violation->getMessage();
+        foreach (['{"f":["2025-01-01T00:00:00Z"]}', '{"f":["2026-01-01T00:00:00+01:00"]}'] as $invalid) {
+            $wireMessages = array_column([$fqcn, 'validateOpenApiBody']($invalid), 'message');
+            $this->assertSame(['field "f"[0] must match pattern ^2026.*Z$.'], $wireMessages, $invalid);
         }
-        $matched = array_values(array_filter(
-            array: $messages,
-            callback: static fn(string $message): bool => str_contains($message, 'field "f"[0] must match pattern ^2026'),
-        ));
-        $this->assertCount(1, $matched);
+
+        // The callback still judges what the built list tells: two equal dates break `uniqueItems`.
+        $duplicates = $this->handleRequest(self::jsonRequest('{"f":["2026-01-01T00:00:00Z","2026-01-01T00:00:00Z"]}'), $fqcn);
+        $this->assertNotCount(0, $duplicates);
     }
 
     public function testRequiredInThenSubschemaIsEnforced(): void

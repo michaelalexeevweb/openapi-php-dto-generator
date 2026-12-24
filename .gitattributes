@@ -15,6 +15,7 @@
 /.phpcs.xml           export-ignore
 /Makefile             export-ignore
 /composer.lock        export-ignore
+/infection.json5      export-ignore
 /phpstan-baseline.neon export-ignore
 /phpstan.neon.dist    export-ignore
 /phpunit.xml          export-ignore

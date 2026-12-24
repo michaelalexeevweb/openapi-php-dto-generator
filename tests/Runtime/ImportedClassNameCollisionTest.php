@@ -20,7 +20,7 @@ use RuntimeException;
  * import now has its warning; a name nothing collides with still has none.
  *
  * A warning is the fallback, not the fix. Every mode now names its library classes in full, or through
- * `libraryClassRef()` / `yii3Lib()`, and the rendered file imports a class under its short name only when
+ * `libraryClassRef()` / `Yii3FileScope::lib()`, and the rendered file imports a class under its short name only when
  * no class generated into that namespace owns it — otherwise under an alias, or not at all. So a
  * colliding name loads, which is asserted by loading it: a warning that is no longer printed proves
  * nothing about the file. Symfony and Laravel were the last to join; their attributes, `Validator`,

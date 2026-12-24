@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command;
 
 use Closure;
-use ParseError;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationPlan;
+use OpenapiPhpDtoGenerator\Command\Generation\GenerationPlanCheck;
+use OpenapiPhpDtoGenerator\Command\Generation\OutputPaths;
 use RuntimeException;
 use Throwable;
 
-/** Stages every output before replacing any existing generation. */
+/**
+ * The one executor of a generation plan: stages every output, then replaces the previous generation,
+ * the files outside it and the files the plan removes in one transaction — a failure at any step puts
+ * every one of them back. What may be done is decided before, by {@see GenerationPlanCheck}.
+ *
+ * @internal
+ */
 final class GeneratedFilePublisher
 {
-    /** The note every generated DTO and enum carries; a file without it was written by hand. */
-    private const string GENERATED_NOTE = 'auto-generated from an OpenAPI schema';
-
     /**
      * The most bytes one run may write. The largest public specifications generate a few megabytes;
      * a document that makes the generator write more than this is almost certainly made to — a 600-byte
@@ -25,20 +30,21 @@ final class GeneratedFilePublisher
 
     /**
      * @param (Closure(string, string): bool)|null $rename the one filesystem move every step goes
-     *        through; a test passes one that fails where the filesystem would, to reach the rollback
+     *        through — installing, backing up, removing a planned deletion, rolling back; a test passes
+     *        one that fails where the filesystem would, to reach the rollback
      * @param int $maxOutputBytes the cap on the run's output; a test lowers it to reach it cheaply
+     * @param (Closure(string, string): bool)|null $write the one write of a staged file's bytes (path,
+     *        contents); a test passes one that fails, as `$rename`
      */
     public function __construct(
         private readonly ?Closure $rename = null,
         private readonly int $maxOutputBytes = self::MAX_OUTPUT_BYTES,
+        private readonly ?Closure $write = null,
     ) {
     }
 
     /**
-     * Owned directories get entirely new CONTENTS; the directory itself stays — its inode, its
-     * permissions, a mount point — and its parent need not be writable, because the staging and the
-     * backup both live inside it. Files outside them (explicit ref mappings) are replaced
-     * individually, preserving unrelated files. Backups survive until every rename succeeds.
+     * Bytes handed over as they are: a plan of them, checked and carried out as any other.
      *
      * @param array<string, string> $files
      * @param list<string> $ownedDirectories
@@ -48,32 +54,40 @@ final class GeneratedFilePublisher
      */
     public function publish(array $files, array $ownedDirectories, array $inputFiles = [], bool $checksParse = true): void
     {
-        $this->assertWithinOutputCap($files);
-        if ($checksParse) {
-            $this->assertGeneratedPhpParses($files);
-        }
+        $this->publishPlan(
+            plan: GenerationPlan::ofFiles(files: $files, ownedDirectories: $ownedDirectories, inputDocuments: $inputFiles),
+            checksParse: $checksParse,
+        );
+    }
 
-        $normalizedFiles = [];
-        foreach ($files as $path => $content) {
-            $normalizedFiles[$this->absolutePath($path)] = $content;
-        }
-        $roots = array_values(array_unique(array_map($this->absolutePath(...), $ownedDirectories)));
-        usort($roots, static fn(string $a, string $b): int => strlen($a) <=> strlen($b));
-        $owned = [];
-        foreach ($roots as $root) {
-            if (dirname($root) === $root || is_link($root) || (file_exists($root) && !is_dir($root))) {
-                throw new RuntimeException(sprintf('Output must be a real directory, not a file or symlink: %s', $root));
-            }
-            $this->assertNotForeignDirectory(root: $root, inputFiles: $inputFiles);
-            if ($this->containingRoot($root, $owned) === null) {
-                $owned[] = $root;
-            }
-        }
+    /**
+     * Only the check: what `publishPlan()` would refuse, refused, and nothing written — the plan-only run.
+     */
+    public function checkPlan(GenerationPlan $plan, bool $checksParse = true): void
+    {
+        (new GenerationPlanCheck(maxOutputBytes: $this->maxOutputBytes, checksParse: $checksParse))->validated($plan);
+    }
+
+    /**
+     * Checks the plan ({@see GenerationPlanCheck}), then carries it out.
+     *
+     * Owned directories get entirely new CONTENTS; the directory itself stays — its inode, its
+     * permissions, a mount point — and its parent need not be writable, because the staging and the
+     * backup both live inside it. Files outside them (explicit ref mappings, a shared services or traits
+     * directory) are replaced individually, preserving unrelated files; a planned deletion is moved
+     * aside the same way. Backups survive until every step succeeds.
+     */
+    public function publishPlan(GenerationPlan $plan, bool $checksParse = true): void
+    {
+        $plan = (new GenerationPlanCheck(maxOutputBytes: $this->maxOutputBytes, checksParse: $checksParse))->validated($plan);
+        $owned = $plan->ownedDirectories;
 
         /** @var array<string, array{stage: string, backup: string|null, installed: bool}> $operations */
         $operations = [];
         /** @var array<string, array{stage: string, backup: string, retired: list<string>, installed: list<string>}> $rootOperations */
         $rootOperations = [];
+        /** @var array<string, string> $removed path => where it was moved aside */
+        $removed = [];
         /** @var list<string> $createdDirectories */
         $createdDirectories = [];
         try {
@@ -90,25 +104,18 @@ final class GeneratedFilePublisher
                     'installed' => [],
                 ];
             }
-            foreach ($normalizedFiles as $path => $content) {
-                $root = $this->containingRoot($path, $owned);
+            foreach ($plan->contents() as $path => $content) {
+                $root = OutputPaths::containingRoot($path, $owned);
                 if ($root !== null) {
-                    if ($path === $root) {
-                        throw new RuntimeException(sprintf('Output file collides with an output directory: %s', $path));
-                    }
                     $stage = $rootOperations[$root]['stage'] . substr($path, strlen($root));
                     $this->ensureDirectory(dirname($stage), $createdDirectories);
                 } else {
-                    // Never follow a mapped output directory symlink or overwrite a directory as a file.
-                    if (is_link(dirname($path)) || (is_dir($path) && !is_link($path))) {
-                        throw new RuntimeException(sprintf('Invalid output file destination: %s', $path));
-                    }
-                    $this->assertNotHandWritten(path: $path, content: $content);
                     $this->ensureDirectory(dirname($path), $createdDirectories);
                     $stage = $this->temporaryPath($path);
                     $operations[$path] = ['stage' => $stage, 'backup' => null, 'installed' => false];
                 }
-                if (@file_put_contents($stage, $content) !== strlen($content)) {
+                $written = $this->write !== null ? ($this->write)($stage, $content) : @file_put_contents($stage, $content) === strlen($content);
+                if (!$written) {
                     throw new RuntimeException(sprintf('Cannot write generated file: %s', $path));
                 }
             }
@@ -126,6 +133,15 @@ final class GeneratedFilePublisher
                     $rootOperations[$root]['installed'][] = $entry;
                 }
             }
+            // A file inside an owned directory went with the directory's old contents already.
+            foreach (array_keys($plan->deletions) as $path) {
+                if (OutputPaths::containingRoot($path, $owned) !== null || !is_file($path)) {
+                    continue;
+                }
+                $aside = $this->temporaryPath($path);
+                $this->move($path, $aside);
+                $removed[$path] = $aside;
+            }
             foreach ($operations as $target => $operation) {
                 if (file_exists($target) || is_link($target)) {
                     $backup = $this->temporaryPath($target);
@@ -137,6 +153,13 @@ final class GeneratedFilePublisher
             }
         } catch (Throwable $error) {
             $rollbackErrors = [];
+            foreach (array_reverse($removed, true) as $path => $aside) {
+                try {
+                    $this->move($aside, $path);
+                } catch (RuntimeException $rollbackError) {
+                    $rollbackErrors[] = $rollbackError->getMessage();
+                }
+            }
             foreach (array_reverse($rootOperations, true) as $root => $operation) {
                 try {
                     foreach ($operation['installed'] as $entry) {
@@ -178,164 +201,21 @@ final class GeneratedFilePublisher
 
         // Publication is complete. A cleanup failure must not turn it into a failed generation after
         // some backups have already been removed; retain the remaining backup and report its location.
+        $leftovers = array_values($removed);
         foreach ($rootOperations as $operation) {
-            foreach ([$operation['backup'], $operation['stage']] as $leftover) {
-                try {
-                    $this->remove($leftover);
-                } catch (RuntimeException $error) {
-                    error_log($error->getMessage());
-                }
-            }
+            $leftovers[] = $operation['backup'];
+            $leftovers[] = $operation['stage'];
         }
         foreach ($operations as $operation) {
-            if ($operation['backup'] === null) {
-                continue;
+            if ($operation['backup'] !== null) {
+                $leftovers[] = $operation['backup'];
             }
+        }
+        foreach ($leftovers as $leftover) {
             try {
-                $this->remove($operation['backup']);
+                $this->remove($leftover);
             } catch (RuntimeException $error) {
                 error_log($error->getMessage());
-            }
-        }
-    }
-
-    /**
-     * An owned directory loses everything in it, so it must be one that holds nothing but generated
-     * code. `--directory=.` once took a whole project with it and reported success. Refused: the
-     * working directory or a directory above it, a project root (`.git`, `composer.json`), and a
-     * directory that holds the document being read.
-     *
-     * @param list<string> $inputFiles
-     */
-    private function assertNotForeignDirectory(string $root, array $inputFiles): void
-    {
-        $resolved = realpath($root);
-        if ($resolved === false) {
-            return; // not there yet: nothing in it to lose
-        }
-        $cwd = getcwd();
-        if ($cwd !== false && $this->isWithin(path: $cwd, directory: $resolved)) {
-            throw new RuntimeException(sprintf(
-                'Output directory %s contains the working directory; regenerating it would delete everything in it. Give the generated code a directory of its own.',
-                $root,
-            ));
-        }
-        foreach (['.git', 'composer.json'] as $marker) {
-            if (file_exists($resolved . DIRECTORY_SEPARATOR . $marker)) {
-                throw new RuntimeException(sprintf(
-                    'Output directory %s looks like a project root (it has %s); regenerating it would delete everything in it. Give the generated code a directory of its own.',
-                    $root,
-                    $marker,
-                ));
-            }
-        }
-        foreach ($inputFiles as $inputFile) {
-            $resolvedInput = realpath($inputFile);
-            if ($resolvedInput !== false && $this->isWithin(path: $resolvedInput, directory: $resolved)) {
-                throw new RuntimeException(sprintf(
-                    'Output directory %s contains the input document %s; regenerating it would delete it. Give the generated code a directory of its own.',
-                    $root,
-                    $inputFile,
-                ));
-            }
-        }
-    }
-
-    /**
-     * A file outside every owned directory — the `common` convention, a `--ref` mapping — replaces
-     * only itself, and the document picks its name: a schema `Kernel` once replaced a hand-written
-     * `Common/Kernel.php` without a word. A generated class may replace an earlier generated one,
-     * never a file that lacks the generator's note.
-     */
-    private function assertNotHandWritten(string $path, string $content): void
-    {
-        if (!str_contains($content, self::GENERATED_NOTE) || is_link($path) || !is_file($path)) {
-            return;
-        }
-        $existing = file_get_contents($path);
-        if ($existing === false || $existing === $content || str_contains($existing, self::GENERATED_NOTE)) {
-            return;
-        }
-        throw new RuntimeException(sprintf(
-            'Refusing to replace %s: it was not generated (it lacks the "%s" note). Move it, or map the referenced document elsewhere with --ref.',
-            $path,
-            self::GENERATED_NOTE,
-        ));
-    }
-
-    /**
-     * `realpath()` keeps the case it was given, so on a case-insensitive filesystem `API` and `api`
-     * — one directory — compared as two and the guard let the wrong one through. Each directory on
-     * the way up from `$path` is compared by device and inode instead; the string comparison stays
-     * for a filesystem that reports no inode.
-     */
-    public function isWithin(string $path, string $directory): bool
-    {
-        if ($path === $directory || str_starts_with($path, rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
-            return true;
-        }
-        $target = @stat($directory);
-        if ($target === false || $target['ino'] === 0) {
-            return false;
-        }
-        for ($current = $path;; $current = $parent) {
-            $stat = @stat($current);
-            if ($stat !== false && $stat['dev'] === $target['dev'] && $stat['ino'] === $target['ino']) {
-                return true;
-            }
-            $parent = dirname($current);
-            if ($parent === $current) {
-                return false;
-            }
-        }
-    }
-
-    /**
-     * @param array<string, string> $files
-     */
-    private function assertWithinOutputCap(array $files): void
-    {
-        $total = array_sum(array_map(strlen(...), $files));
-        if ($total > $this->maxOutputBytes) {
-            throw new RuntimeException(message: sprintf(
-                'The generated output totals %.1f MB, over the limit of %.1f MB — does the document expand to far more than it says? Nothing was written.',
-                $total / 1048576,
-                $this->maxOutputBytes / 1048576,
-            ));
-        }
-    }
-
-    /**
-     * Every generated PHP file must parse before anything on disk changes.
-     *
-     * The same check as `php -l`, in process: `TOKEN_PARSE` runs the real parser and throws the real
-     * ParseError. A broken file means a generator bug — a schema description once closed a docblock
-     * and turned into code — and publishing it would replace working classes with ones that fatal
-     * on the next autoload. Loading the classes is left out on purpose: the generator often runs
-     * where the target framework is not installed.
-     *
-     * @param array<string, string> $files
-     */
-    private function assertGeneratedPhpParses(array $files): void
-    {
-        foreach ($files as $path => $content) {
-            if (!str_ends_with($path, '.php')) {
-                continue;
-            }
-            try {
-                if (token_get_all($content, TOKEN_PARSE) === []) {
-                    continue; // an empty file: nothing to parse
-                }
-            } catch (ParseError $error) {
-                throw new RuntimeException(
-                    message: sprintf(
-                        'Generated file %s is not valid PHP (%s on line %d). Nothing was written. This is a generator bug — please report it with a minimal document.',
-                        $path,
-                        $error->getMessage(),
-                        $error->getLine(),
-                    ),
-                    previous: $error,
-                );
             }
         }
     }
@@ -371,17 +251,6 @@ final class GeneratedFilePublisher
     private function temporaryPath(string $target): string
     {
         return dirname($target) . '/.openapi-' . bin2hex(random_bytes(12));
-    }
-
-    /** @param list<string> $roots */
-    private function containingRoot(string $path, array $roots): ?string
-    {
-        foreach ($roots as $root) {
-            if ($path === $root || str_starts_with($path, $root . DIRECTORY_SEPARATOR)) {
-                return $root;
-            }
-        }
-        return null;
     }
 
     /** @param list<string> $created */
@@ -424,65 +293,5 @@ final class GeneratedFilePublisher
         if (!@rmdir($path)) {
             throw new RuntimeException(sprintf('Cannot remove output backup directory: %s', $path));
         }
-    }
-
-    private function absolutePath(string $path): string
-    {
-        $windows = DIRECTORY_SEPARATOR === '\\';
-        if ($windows) {
-            $path = str_replace('\\', '/', $path);
-        }
-        if (!str_starts_with($path, '/') && (!$windows || preg_match('~^[a-zA-Z]:/~', $path) !== 1)) {
-            if ($windows && preg_match('~^[a-zA-Z]:~', $path) === 1) {
-                throw new RuntimeException('Drive-relative output paths are not supported; use an absolute path.');
-            }
-            $cwd = getcwd();
-            if ($cwd === false) {
-                throw new RuntimeException('Cannot resolve the working directory.');
-            }
-            $path = ($windows ? str_replace('\\', '/', $cwd) : $cwd) . '/' . $path;
-        }
-        $prefix = '/';
-        if ($windows) {
-            if (preg_match('~^([a-zA-Z]:/|//[^/]+/[^/]+(?:/|$))~', $path, $match) === 1) {
-                $prefix = rtrim($match[1], '/') . '/';
-                $path = substr($path, strlen($match[1]));
-            } else {
-                $cwd = getcwd();
-                if ($cwd === false || preg_match('~^[a-zA-Z]:~', $cwd) !== 1) {
-                    throw new RuntimeException('Cannot resolve the output drive; use an absolute path.');
-                }
-                $prefix = substr($cwd, 0, 2) . '/';
-            }
-        }
-        // `..` after a symlink means the link TARGET's parent, as the OS reads it — not the
-        // directory the link sits in. Resolve the existing part up to the last `..`; what follows
-        // either does not exist yet or is the output itself, which is never resolved, so a linked
-        // output root is still refused.
-        $segments = explode('/', $path);
-        $lastParent = array_search('..', array_reverse($segments, true), true);
-        if ($lastParent !== false) {
-            $resolved = realpath($prefix . implode('/', array_slice($segments, 0, $lastParent + 1)));
-            if ($resolved !== false) {
-                $resolved = $windows ? str_replace('\\', '/', $resolved) : $resolved;
-                $prefix = '/';
-                if ($windows && preg_match('~^([a-zA-Z]:/)~', $resolved, $match) === 1) {
-                    $prefix = $match[1];
-                    $resolved = substr($resolved, strlen($match[1]));
-                }
-                $segments = [...explode('/', $resolved), ...array_slice($segments, $lastParent + 1)];
-            }
-        }
-        $parts = [];
-        foreach ($segments as $part) {
-            if ($part === '..') {
-                array_pop($parts);
-            } elseif ($part !== '' && $part !== '.') {
-                $parts[] = $part;
-            }
-        }
-        $normalized = $prefix . implode('/', $parts);
-
-        return $windows ? str_replace('/', DIRECTORY_SEPARATOR, $normalized) : $normalized;
     }
 }

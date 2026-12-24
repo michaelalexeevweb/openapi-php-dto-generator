@@ -1834,3 +1834,28 @@ components:
       properties:
         width:
           type: integer
+    # Symfony: a required property with no schema of its own (`tint: {}`) is `mixed`, and `mixed` admits
+    # null — typed so in the constructor, the serializer passed null for a missing key. It is left untyped,
+    # as a required nullable one is, so a missing `tint` is named.
+    Palette:
+      type: object
+      required:
+        - tint
+      properties:
+        tint: {}
+        label:
+          type: string
+    # `allOf` of a single `$ref` to an array alias is the list, as a bare `$ref` to it is — Symfony typed
+    # `rows` as `PegHead`, a class no run writes.
+    Pegboard:
+      type: object
+      properties:
+        rows:
+          $ref: '#/components/schemas/PegRow'
+    PegRow:
+      allOf:
+        - $ref: '#/components/schemas/PegHead'
+      items:
+        type: integer
+    PegHead:
+      type: array

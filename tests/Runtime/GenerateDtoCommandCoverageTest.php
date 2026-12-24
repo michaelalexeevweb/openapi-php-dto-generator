@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
@@ -21,7 +22,7 @@ final class GenerateDtoCommandCoverageTest extends TestCase
     protected function setUp(): void
     {
         $this->generator = new GenerateDtoCommand();
-        $this->outputDirectory = __DIR__ . '/output-gencov';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output-gencov');
 
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);

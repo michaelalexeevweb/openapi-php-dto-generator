@@ -195,6 +195,11 @@ flowchart LR
 | `FrameworkCompositionSoakTest` | the same compositions in all five modes, runtime the reference: each must generate, and answer each body as runtime does (since 5.3.4) |
 | `FrameworkKeywordSoakTest` | every keyword in all five modes, as a property and as a list item, judged against runtime (since 5.3.4) |
 | `ParameterSoakTest` | query, path, header and cookie parameters in every mode against runtime (since 5.3.3) |
+| `OddShapeSoakTest` | OpenAPI oddities (`OddSchemaGrammar`: discriminators over scalars and `null`, mapping variants, `$ref` to what is no schema, keywords on the wrong type or of the wrong type, 3.0 and 3.1 spellings mixed) in every place a schema stands, all five modes: refused cleanly, or every class lints and loads; runtime's judge a few bodies without crashing (since 5.4) |
+| `ResponseSoakTest` | runtime DTOs built by hand with any value their PHP types permit: writing and judging them throws only what is documented, and `validate()` agrees with the deserializer on what `toJson()` wrote (since 5.4) |
+
+Every refusal a soak meets keeps the shape of its violations (`ViolationShape`): one per message line, a known
+code, a subject that is a path, `message()` the line it stands beside (since 5.4).
 
 Each soak takes `SOAK_SCHEMAS` (how many schemas) and `SOAK_SEED` (which ones), and fails on any
 finding that is not a documented reading (`SOAK_STRICT=1`). A release needs several 100 000-schema runs

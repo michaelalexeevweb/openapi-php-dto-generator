@@ -98,7 +98,8 @@ final class ReferenceSharingItsObjectWithItselfParityTest extends TestCase
                 'Moss.php', 'MossPatch.php',
                 'Reed.php',
                 'Rush.php', 'RushStalksItem.php',
-                'Sedge.php', 'SedgeTuft.php', 'SedgeTuftInner.php', 'SedgeTuftInnerTuft.php',
+                // Sedge's `tuft` met again inside SedgeTuftInner is the same inline object: SedgeTuft (5.4.0).
+                'Sedge.php', 'SedgeTuft.php', 'SedgeTuftInner.php',
             ],
             $classes,
         );

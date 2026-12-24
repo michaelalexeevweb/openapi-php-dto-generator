@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Service\DtoClassMetadata;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use OpenapiPhpDtoGenerator\Service\DtoRequestReader;
+use OpenapiPhpDtoGenerator\Service\DtoScalarCasting;
+use OpenapiPhpDtoGenerator\Service\DtoValidator;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
@@ -20,7 +25,7 @@ final class DtoDeserializerParameterStyleTest extends TestCase
     protected function setUp(): void
     {
         $this->deserializer = new DtoDeserializer();
-        $this->outputDirectory = __DIR__ . '/output-param-style';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output-param-style');
 
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
@@ -514,10 +519,13 @@ final class DtoDeserializerParameterStyleTest extends TestCase
     #[DataProvider('rawQueryShapeProvider')]
     public function testRawQueryParsingMatchesTheDefaultQueryShape(string $queryString): void
     {
-        $parse = new ReflectionMethod(DtoDeserializer::class, 'getRawQueryData');
+        $parse = new ReflectionMethod(DtoRequestReader::class, 'getRawQueryData');
+        $validator = new DtoValidator();
+        $metadata = new DtoClassMetadata();
+        $reader = new DtoRequestReader(constraintValidator: $validator, metadata: $metadata, scalars: new DtoScalarCasting());
 
         /** @var array<array-key, mixed> $actual */
-        $actual = $parse->invoke($this->deserializer, Request::create('/?' . $queryString, 'GET'));
+        $actual = $parse->invoke($reader, Request::create('/?' . $queryString, 'GET'));
 
         parse_str($queryString, $expected);
         $this->assertSame($expected, $actual, $queryString);

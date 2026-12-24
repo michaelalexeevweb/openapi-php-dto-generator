@@ -193,6 +193,15 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 {{ interpreterConstsBlock|raw }}
 
 {% endif %}
+{% set judgesMembers = hydrators|filter(hydrator => 'self::validateOpenApiNode(' in hydrator.expression)|length > 0 %}
+{% if judgesMembers and not judgesWire|default(false) %}
+    {#- A class judged by its wire schema declares it beside the schema. Without it, the build of a member written
+        inline (`TreeOneOf2` of a recursive `oneOf`) kept nothing between its walks, and every level walked the
+        whole subtree below it again, twice per member tried. #}
+    /** The verdicts of the walk running, emptied when it returns (`openApiWalkVerdicts()`). */
+    private static array $openApiWalkVerdicts = [0, [], 0, 0, 0, []];
+
+{% endif %}
 {% if optionalParams is not empty %}
     /**
      * The payload keys that were actually sent, which is what `isXxxProvided()` — and so `toArray()` —
@@ -449,7 +458,7 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
      */
     public static function withValidator(\Illuminate\Validation\Validator $validator, ?string $rawJson = null): void
     {
-        // `validated()` otherwise rebuilds every container that has rules below it out of the leaves
+{{ foldsReadableGuard|default('') }}        // `validated()` otherwise rebuilds every container that has rules below it out of the leaves
         // those rules reach: a list came back reordered when an empty item sat between non-empty ones,
         // and an item no leaf rule reached (`{}`) was dropped. Kept whole, the container is what was
         // sent; `fromValidated()` reads only the properties it declares.
@@ -459,9 +468,10 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
         $validator->addCustomValues([self::openApiJudgedByHookKey() => true]);
 {% endif %}
 {% set readsEmptyContainers = readsEmptyContainers|default(false) %}
-{% set restoresFreeForm = freeFormPaths|default([]) is not empty or recursiveFreeForm|default(false) %}
+{# The walk by the wire schema (`readsHeldRawObjects`) puts back every free-form object too: read twice, it cost a request as much again. #}
+{% set restoresFreeForm = (freeFormPaths|default([]) is not empty or recursiveFreeForm|default(false)) and not readsHeldRawObjects|default(false) %}
 {% set restoresListOrMap = listOrMapPaths|default([]) is not empty %}
-{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm or restoresListOrMap %}
+{% if usesInterpreter|default(false) or checksObjectPaths or checksScalarPaths or rootIsObject|default(false) or readsEmptyContainers or restoresFreeForm or restoresListOrMap or readsHeldRawObjects|default(false) %}
 
         $validator->after(static function (\Illuminate\Validation\Validator $validator) use ($rawJson): void {
 {% if judgesWire|default(false) %}
@@ -473,9 +483,19 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             $payload = (fn(): array => $this->replacePlaceholders($this->getData()))->call($validator);
             // A JSON body says which arrays were objects; a body that is not (a form, nothing at all) leaves the
             // validator's data as it is, its scalars read as the strings they arrived as.
+{# Decoded once: the steps below (`Last, once nothing failed`) read it and change nothing in it. #}
             $raw = $rawJson !== null && $rawJson !== '' ? json_decode($rawJson, false) : null;
             $rawKnown = is_array($raw) || is_object($raw);
-            foreach (self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown) as [$key, $message]) {
+            // A JSON string, number, boolean or `null` for a body reaches the validator as the array PHP casts it
+            // to (`["x"]`, `[]`), the query merged in: refused, as runtime refuses it — the body is what a DTO is
+            // built from, and no object is none, whatever else the root schema admits (`type: [object, 'null']`).
+            // A body nested deeper than `json_decode()` reads reaches it as no data: refused, not built empty.
+            $judged = match (true) {
+                !$rawKnown && $rawJson !== null && $rawJson !== '' && json_last_error() === JSON_ERROR_DEPTH => [['payload', 'payload exceeds maximum validation depth.']],
+                !$rawKnown && $rawJson !== null && ($raw !== null || strtolower(trim($rawJson)) === 'null') => [['payload', 'payload must be of type object.']],
+                default => self::openApiJudgeWire($rawKnown ? self::openApiJudgedData($payload, $raw) : $payload, $rawKnown),
+            };
+            foreach ($judged as [$key, $message]) {
                 $validator->errors()->add($key, $message);
             }
 {% else %}
@@ -600,7 +620,11 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             // Last, once nothing failed: what `validated()` hands `fromValidated()` keeps the JSON objects
             // of a free-form value as objects, which the decoded payload wrote as PHP arrays.
             if ($rawJson !== null && $rawJson !== '' && $validator->errors()->isEmpty()) {
+{% if judgesWire|default(false) %}
+                self::withRawFreeFormObjects($validator, $raw);
+{% else %}
                 self::withRawFreeFormObjects($validator, json_decode($rawJson, false));
+{% endif %}
             }
 {% endif %}
 {% if restoresListOrMap %}
@@ -610,7 +634,23 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             // Last, once nothing failed: a list-or-map value the body sent as a JSON object reaches
             // `fromValidated()` as the object, which the decoded payload wrote as a PHP list.
             if ($rawJson !== null && $rawJson !== '' && $validator->errors()->isEmpty()) {
+{% if judgesWire|default(false) %}
+                self::withRawListOrMapObjects($validator, $raw);
+{% else %}
                 self::withRawListOrMapObjects($validator, json_decode($rawJson, false));
+{% endif %}
+            }
+{% endif %}
+{% if readsHeldRawObjects|default(false) %}
+
+            // Last, once nothing failed: each JSON object of the body the wire schema leaves open — a free-form
+            // value, an object-or-list — reaches `fromValidated()` as the object, at any depth.
+            if ($rawJson !== null && $rawJson !== '' && $validator->errors()->isEmpty()) {
+{% if judgesWire|default(false) %}
+                self::withOpenApiRawObjectsBySchema($validator, $raw, self::class);
+{% else %}
+                self::withOpenApiRawObjectsBySchema($validator, json_decode($rawJson, false), self::class);
+{% endif %}
             }
 {% endif %}
         });
@@ -870,11 +910,29 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
             }
         }
 {% endif %}
+{% if arrayLevels|default([]) is not empty %}
+        $data = self::openApiArraysAt($data, [{% for name, level in arrayLevels %}'{{ name|php_string }}' => {{ level }}{{ loop.last ? '' : ', ' }}{% endfor %}]);
+{% endif %}
+{% if judgesMembers %}
+        // A member of a union of classes is built as the first class whose schema accepts it, asked with a walk of its
+        // own: the walks of this build keep the subtrees they accepted, so a recursive union walks each level once.
+        self::openApiBuildScope(true);
+        try {
+            $dto = new self(
+{% for hydrator in hydrators %}
+                {{ hydrator.name }}: {{ hydrator.expression|raw }},
+{% endfor %}
+            );
+        } finally {
+            self::openApiBuildScope(false);
+        }
+{% else %}
         $dto = new self(
 {% for hydrator in hydrators %}
             {{ hydrator.name }}: {{ hydrator.expression|raw }},
 {% endfor %}
         );
+{% endif %}
 {% if listOrMapKeys|default([]) is not empty %}
         $dto->receivedJsonObjectKeys = $receivedJsonObjectKeys;
 {% endif %}
@@ -1068,8 +1126,33 @@ final class {{ className }}{% if implementedInterfaces is not empty %} implement
 
 {% endif %}
 {% endfor %}
+{% if heldContainersLiteral|default(null) is not null %}
+
+        // Each empty container a property holds as the decoded array, as the wire schema says, at any depth:
+        // `{}` for an object, `[]` for a list. A class the property holds wrote itself.
+        foreach ({{ heldContainersLiteral|raw }} as $wireName => $property) {
+            if (array_key_exists($wireName, $result) && !self::openApiBuiltThrough($this->{$property})) {
+{% if listOrMapKeys|default([]) is not empty %}
+                // A list-or-map the body sent as an object is that object, whatever its keys.
+                if (in_array($wireName, $this->receivedJsonObjectKeys, true) && is_array($result[$wireName]) && array_is_list($result[$wireName])) {
+                    $result[$wireName] = (object)$result[$wireName];
+                }
+{% endif %}
+                $written = self::openApiEmptyObjectsBySchema(
+                    value: [$wireName => $result[$wireName]],
+                    schema: ['x-php-schema-of' => self::class],
+                    depth: 0,
+                    held: [$wireName => $this->{$property}],
+                );
+                $result[$wireName] = is_array($written) ? $written[$wireName] : $result[$wireName];
+            }
+        }
 
         return $result;
+{% else %}
+
+        return $result;
+{% endif %}
     }
 
 }

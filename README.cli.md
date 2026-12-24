@@ -428,6 +428,16 @@ coerced into another type, and a schema that contradicts itself has no reading:
   `pattern` valid in ECMA-262 that PCRE cannot compile (an unbounded lookbehind: it matches no value);
 - what is skipped: a parameter with neither `schema` nor `content`, a parameter whose `in` is no
   OpenAPI 3 location (`in: body`), a request body with no JSON or form media type (it stays empty);
+- a loose spelling, read as the warning says (5.4): a blank keyword — YAML `description:`, `format:`,
+  `items:`, `properties:`, `required:`, `anyOf:`, `discriminator.mapping:` or JSON `null` — read as absent;
+  a blank property (`a:`) read as `{}`, a property of any value; a number or a boolean as a `description` or
+  `title` (`description: 404`, `title: 2.0`, an unquoted YAML date) read as the string; the strings
+  `'true'` / `'false'` as `nullable`, `readOnly`, `writeOnly` or `deprecated` read as the boolean they spell
+  (any other value of those three is an error); YAML's unquoted `type: null` (also in a list,
+  `[string, null]`) read as the type `"null"`; Swagger 2's `discriminator: kind` ignored (the union is tried
+  member by member — write `discriminator: {propertyName: kind}`); a local `$ref` with white space around
+  it read without it. A `$ref` to a schema under an extension (`#/components/x-schemas/Tile`) is a schema;
+  one to example data (`#/components/examples/E/value`) or to a parameter, a response, … is an error;
 - a `discriminator.propertyName` the members do not declare: it is required on input and written back
   on output;
 - symfony and yii3: JSON request bodies whose schemas use a keyword that judges the keys the client sent
@@ -454,6 +464,53 @@ Run out anyway and the generator says so — the document, its size, the limit, 
 and writes nothing. Two limits stop a document that is built to be expensive rather than big: a YAML file
 whose aliases expand far beyond its own size is refused before generation, and so is a run whose output
 would pass 64 MB.
+
+## Calling the generator from PHP
+
+`GenerateDtoCommand` is also a PHP API: `generateFromFile()` for a document on disk, `generateFromArray()`
+for one already parsed. Settings the CLI takes as options are methods here — `useSharedTraits()` for
+`--traits-directory` / `--traits-namespace`, `setExternalRefMappings()` for `--ref`, `withWireValidation()`,
+`withGeneratorVersion(false)`, `withBacktrackingPatternsAllowed()`. `getGenerationWarnings()` returns what the command would print as warnings.
+
+**One call, one transaction (5.4.0).** Give the runtime services' placement as named arguments and the
+call writes the DTOs, the shared traits and the runtime service copies as ONE plan: checked once before
+anything on disk changes — a service copy that would replace a hand-written file is refused before a
+single DTO is written — and published in one transaction, so a failure at any write leaves the tree as it
+was. The files are exactly those the command writes for the same options:
+
+```php
+use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+
+$generator = new GenerateDtoCommand();
+$generator->generateFromFile(
+    filePath: 'openapi.yaml',
+    outputDirectory: 'src/Generated/Dto',
+    namespace: 'App\Generated\Dto',
+    mode: GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME,
+    runtimeServicesDirectory: 'src/Generated/Runtime', // --runtime-services-directory=src/Generated/Runtime
+    runtimeServicesNamespace: 'App\Generated\Runtime', // --runtime-services-namespace=App\Generated\Runtime
+    withPsr7: false,                                   // --with-psr7
+);
+```
+
+The arguments read as the options do: `runtimeServicesDirectory: 'Common'` is the option without a value
+(`<output>/Common`, namespace `<namespace>\Common`); another relative directory is taken from the working
+directory, and without `runtimeServicesNamespace` its namespace is derived from it. As on the command
+line, the DTOs then import `GeneratedDtoInterface` and `UnsetValue` from the copied services. A framework
+mode has no use for the services: the arguments are ignored there, with a warning. `generateFromArray()`
+takes the same three arguments.
+
+**Two calls are still supported.** Without those arguments `generateFromFile()` / `generateFromArray()`
+write the DTOs alone, byte for byte as before, and `copyCommonServices()` after them copies the services —
+as a second publication with a plan and a rollback of its own: a failure in it leaves the DTOs of the
+first call in place.
+
+```php
+$generator->generateFromFile(filePath: 'openapi.yaml', outputDirectory: 'src/Generated/Dto', namespace: 'App\Generated\Dto');
+$generator->copyCommonServices(outputDirectory: 'src/Generated/Dto', namespace: 'App\Generated\Dto');
+```
+
+A mask (`specs/*/api.yml`), `--only` and `--exclude` exist on the command line only.
 
 ## Requirements
 

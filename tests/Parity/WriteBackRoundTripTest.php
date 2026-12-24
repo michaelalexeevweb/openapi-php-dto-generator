@@ -114,13 +114,12 @@ final class WriteBackRoundTripTest extends TestCase
      */
     private const array DIVERGES = [
         'symfony' => [...self::UNTYPED_DECODED, ...self::LIST_OR_MAP_DECODED, ...self::NESTED_LIST_OR_MAP_DECODED],
-        'laravel-data' => self::NESTED_LIST_OR_MAP_DECODED,
         'yii3' => [...self::UNTYPED_DECODED, ...self::LIST_OR_MAP_DECODED, ...self::NESTED_LIST_OR_MAP_DECODED],
     ];
 
     /**
-     * The same one class down. laravel-data builds a nested class from the decoded array, with no request
-     * to read the raw body off (README.laravel-data, "Divergences").
+     * The same one class down. laravel-data built a nested class from the decoded array, with no request to
+     * read the raw body off, until 5.4.0: the request class now hands it the objects of the body.
      */
     private const array NESTED_LIST_OR_MAP_DECODED = [
         '{"plain":"a","bag":{"inner":{}},"bagOrNull":{"inner":{}}}' => '{"plain":"a","bag":{"inner":[]},"bagOrNull":{"inner":[]}}',

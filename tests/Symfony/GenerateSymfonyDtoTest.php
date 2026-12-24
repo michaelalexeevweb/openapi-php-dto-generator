@@ -514,8 +514,11 @@ final class GenerateSymfonyDtoTest extends TestCase
         $this->assertStringNotContainsString('\DateTimeInterface', $trait);
         $this->assertStringNotContainsString('\DateTimeInterface', $content);
 
-        // Nested DTO values are read through their own public payload method, not via reflection.
-        $this->assertStringNotContainsString('Reflection', $trait);
+        // Nested DTO values are read through their own public payload method, not via reflection (a fold another
+        // class holds is read off its constant, `ReflectionClassConstant`, 5.4.0).
+        $this->assertStringNotContainsString('ReflectionProperty', $trait);
+        $this->assertStringNotContainsString('ReflectionClass;', $trait);
+        $this->assertStringNotContainsString('ReflectionObject', $trait);
         // The method is the wire-format trait's; the DTO carries the data it reads.
         $this->assertStringContainsString('private const array OPENAPI_PAYLOAD = [', $content);
         $this->assertStringContainsString('use OpenApiSymfonyWireFormat;', $content);

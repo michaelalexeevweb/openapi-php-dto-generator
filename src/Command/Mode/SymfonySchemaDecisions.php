@@ -10,14 +10,14 @@ use OpenapiPhpDtoGenerator\Command\Emit\KeywordCoverage;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Schema\ConstraintExtractor;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
 use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
+use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistryReads;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaShapes;
 use OpenapiPhpDtoGenerator\Command\Schema\TypeResolver;
 use OpenapiPhpDtoGenerator\Command\Schema\UnionModel;
@@ -40,6 +40,9 @@ use OpenapiPhpDtoGenerator\Service\DtoValidator;
  */
 final class SymfonySchemaDecisions
 {
+    /** The formats a Symfony constraint would judge by its own rules, which the kernel judges on every other path. */
+    private const array KERNEL_FORMATS = ['email', 'idn-email', 'hostname', 'idn-hostname', 'ipv4', 'ipv6', 'uuid', 'uri', 'uri-reference', 'iri', 'iri-reference', 'url'];
+
     /**
      * Container keywords an `Assert\AtLeastOneOf` branch has no spelling for — see
      * `anyOfBranchOutgrowsItsAttribute()`.
@@ -74,10 +77,10 @@ final class SymfonySchemaDecisions
     ];
 
     public function __construct(
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly PhpEmission $emission,
         private readonly SchemaShapes $shapes,
-        private readonly SchemaRegistry $registry,
+        private readonly SchemaRegistryReads $registry,
         private readonly InheritanceModel $inheritance,
         private readonly UnionModel $unions,
         private readonly NestedContainerValidation $nested,
@@ -112,7 +115,7 @@ final class SymfonySchemaDecisions
      */
     public function symfonyWithFreeFormObjectUnionsHeldAsArray(string $className, array $properties): array
     {
-        $schemaProperties = $this->run->dtoSchemas[$className]['properties'] ?? null;
+        $schemaProperties = $this->view->dtoSchemas()[$className]['properties'] ?? null;
         if (!is_array($schemaProperties)) {
             return $properties;
         }
@@ -134,7 +137,7 @@ final class SymfonySchemaDecisions
             $droppedAClass = false;
             foreach ($members as $member) {
                 $short = PhpEmission::shortClassName($member);
-                if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas)) {
+                if (array_key_exists($short, $this->view->dtoSchemas()) && !array_key_exists($short, $this->view->enumSchemas())) {
                     $droppedAClass = true;
 
                     continue;
@@ -173,13 +176,13 @@ final class SymfonySchemaDecisions
         $classes = [];
         foreach ($this->unions->unionMembersBesideNull($phpType) as $member) {
             $short = PhpEmission::shortClassName($member);
-            if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas) && !$this->shapes->rendersAsUnion($this->run->dtoSchemas[$short])) {
+            if (array_key_exists($short, $this->view->dtoSchemas()) && !array_key_exists($short, $this->view->enumSchemas()) && !$this->shapes->rendersAsUnion($this->view->dtoSchemas()[$short])) {
                 $classes[] = $short;
             }
         }
 
         return count($classes) >= 2
-            || (count($classes) === 1 && $this->details->allOfRequiredNames($this->run->dtoSchemas[$classes[0]]) !== []);
+            || (count($classes) === 1 && $this->details->allOfRequiredNames($this->view->dtoSchemas()[$classes[0]]) !== []);
     }
 
     /**
@@ -198,10 +201,11 @@ final class SymfonySchemaDecisions
     public function symfonyUnionHasMemberWrittenElsewhere(array $schema): bool
     {
         $ref = $this->unions->unionReferenceTheSchemaConsistsOf($schema)['ref'] ?? null;
+        // A reference into another document's components counts as well: the union of a `--ref`
+        // document whose members live in a third one was typed with its interface, and refused every member.
+        $baseClass = $ref === null ? null : $this->unions->componentClassOfReference($ref);
 
-        return $ref !== null
-            && str_starts_with($ref, '#/components/schemas/')
-            && $this->constraints->symfonyUnionClassHasMemberWrittenElsewhere(SchemaNames::schemaClassName(substr($ref, strlen('#/components/schemas/'))));
+        return $baseClass !== null && $this->constraints->symfonyUnionClassHasMemberWrittenElsewhere($baseClass);
     }
 
     /**
@@ -310,7 +314,7 @@ final class SymfonySchemaDecisions
      */
     public function symfonyUndiscriminatedUnionsHeldDecoded(string $className, array $properties): array
     {
-        $schemaProperties = $this->run->dtoSchemas[$className]['properties'] ?? null;
+        $schemaProperties = $this->view->dtoSchemas()[$className]['properties'] ?? null;
         $held = [];
         foreach ($properties as $property) {
             $schema = is_array($schemaProperties) ? ($schemaProperties[$property['openApiName']] ?? null) : null;
@@ -469,10 +473,10 @@ final class SymfonySchemaDecisions
         if ($this->unions->isUnhydratableUnionClass($refClass) || $this->constraints->symfonyUnionClassHasMemberWrittenElsewhere($refClass)) {
             return true;
         }
-        $definition = $this->run->dtoSchemas[$refClass] ?? null;
+        $definition = $this->view->dtoSchemas()[$refClass] ?? null;
 
         return $unbuilt
-            && array_key_exists($refClass, $this->run->discriminatorSchemas)
+            && array_key_exists($refClass, $this->view->discriminatorSchemas())
             && is_array($definition)
             && $this->shapes->rendersAsUnion($definition);
     }
@@ -498,7 +502,7 @@ final class SymfonySchemaDecisions
                 }
                 $ref = $this->constraints->splitBranchReference($branch)[0];
                 $definition = is_string($ref)
-                    ? $this->run->dtoSchemas[$this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className))] ?? null
+                    ? $this->view->dtoSchemas()[$this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className))] ?? null
                     : null;
                 if (is_array($definition) && $this->shapes->rendersAsUnion($definition)) {
                     $hasUnionComponent = true;
@@ -560,7 +564,7 @@ final class SymfonySchemaDecisions
      */
     private function symfonyUnionHoldsOnlyObjects(string $class, int $depth = 0): bool
     {
-        $schema = $this->run->dtoSchemas[$class] ?? null;
+        $schema = $this->view->dtoSchemas()[$class] ?? null;
         if (!is_array($schema) || $depth >= 8 || $this->schemaClassifier->honoursNullable($schema)) {
             return false;
         }
@@ -589,10 +593,10 @@ final class SymfonySchemaDecisions
             $ref = $branch['$ref'] ?? null;
             if (is_string($ref)) {
                 $target = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($sourceClass));
-                $definition = $this->run->dtoSchemas[$target] ?? null;
+                $definition = $this->view->dtoSchemas()[$target] ?? null;
                 if (
                     !is_array($definition)
-                    || array_key_exists($target, $this->run->enumSchemas)
+                    || array_key_exists($target, $this->view->enumSchemas())
                     || $this->registry->isScalarAliasSchema($definition)
                     || $this->schemaClassifier->honoursNullable($definition)
                 ) {
@@ -655,10 +659,10 @@ final class SymfonySchemaDecisions
                 continue;
             }
             $target = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($sourceClass));
-            $definition = $this->run->dtoSchemas[$target] ?? null;
+            $definition = $this->view->dtoSchemas()[$target] ?? null;
             if (
                 is_array($definition)
-                && !array_key_exists($target, $this->run->enumSchemas)
+                && !array_key_exists($target, $this->view->enumSchemas())
                 && !$this->registry->isScalarAliasSchema($definition)
                 && !$this->shapes->rendersAsUnion($definition)
                 && !$this->schemaClassifier->componentAdmitsNull($definition)
@@ -688,7 +692,7 @@ final class SymfonySchemaDecisions
      */
     public function symfonyWithUnionListsTyped(string $className, array $properties): array
     {
-        $schemaProperties = $this->run->dtoSchemas[$className]['properties'] ?? null;
+        $schemaProperties = $this->view->dtoSchemas()[$className]['properties'] ?? null;
         if (!is_array($schemaProperties)) {
             return $properties;
         }
@@ -745,7 +749,7 @@ final class SymfonySchemaDecisions
                     return null;
                 }
                 $itemClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
-                $definition = $this->run->dtoSchemas[$itemClass] ?? null;
+                $definition = $this->view->dtoSchemas()[$itemClass] ?? null;
                 // A union of SCALARS (`Spoke: oneOf: [string, integer]`) is no class: typed
                 // `array<Spoke>`, the serializer refused every list as one of a class never written.
                 if (
@@ -835,7 +839,7 @@ final class SymfonySchemaDecisions
             className: $className,
             extraction: function () use ($className, $ref): ?array {
                 $referenced = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
-                if (!array_key_exists($referenced, $this->run->dtoSchemas)) {
+                if (!array_key_exists($referenced, $this->view->dtoSchemas())) {
                     return null;
                 }
                 // A class that reaches itself is not written out in place: cycles are folded (5.3.8), and the
@@ -886,12 +890,12 @@ final class SymfonySchemaDecisions
         $ref = $schema['$ref'] ?? null;
         if ($depth >= 2 && is_string($ref) && count($schema) === 1) {
             $refClass = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className));
-            $definition = $this->run->dtoSchemas[$refClass] ?? null;
+            $definition = $this->view->dtoSchemas()[$refClass] ?? null;
             if (
                 is_array($definition)
                 && !in_array($refClass, $visiting, true)
                 && !$this->shapes->rendersAsUnion($definition)
-                && !array_key_exists($refClass, $this->run->discriminatorSchemas)
+                && !array_key_exists($refClass, $this->view->discriminatorSchemas())
             ) {
                 return $this->symfonyNestedClassRefsSpelledOut(
                     schema: $this->parts->classSchemaWithInlineAllOfMerged(schemaDefinition: $definition, className: $refClass),
@@ -1106,7 +1110,7 @@ final class SymfonySchemaDecisions
     {
         foreach ($typeMembers as $member) {
             $short = PhpEmission::shortClassName($member);
-            if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas)) {
+            if (array_key_exists($short, $this->view->dtoSchemas()) && !array_key_exists($short, $this->view->enumSchemas())) {
                 return false;
             }
         }
@@ -1268,7 +1272,7 @@ final class SymfonySchemaDecisions
             return $this->symfonyInlineClassUnionOwnKeywords($propertySchema);
         }
         $targetClass = SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref));
-        $target = $this->run->dtoSchemas[$targetClass] ?? null;
+        $target = $this->view->dtoSchemas()[$targetClass] ?? null;
         if (!is_array($target) || !is_array($target['discriminator'] ?? null) || !is_array($target['discriminator']['mapping'] ?? null)) {
             return $propertySchema;
         }
@@ -1317,7 +1321,7 @@ final class SymfonySchemaDecisions
             $member = SchemaBranches::isAnnotatedReference($this->schemaClassifier, $branch)
                 ? $this->registry->schemaRefToClassName($branch['$ref'])
                 : null;
-            if ($member === null || !array_key_exists($member, $this->run->dtoSchemas)) {
+            if ($member === null || !array_key_exists($member, $this->view->dtoSchemas())) {
                 return $propertySchema;
             }
             $members[] = $member;
@@ -1366,7 +1370,7 @@ final class SymfonySchemaDecisions
         foreach (is_array($own['required'] ?? null) ? $own['required'] : [] as $name) {
             $everyMemberDeclares = $members !== [];
             foreach ($members as $member) {
-                $everyMemberDeclares = $everyMemberDeclares && is_array($this->run->dtoSchemas[$member]['properties'][$name] ?? null);
+                $everyMemberDeclares = $everyMemberDeclares && is_array($this->view->dtoSchemas()[$member]['properties'][$name] ?? null);
             }
             if (is_string($name) && $everyMemberDeclares) {
                 $required[] = $name;
@@ -1392,7 +1396,7 @@ final class SymfonySchemaDecisions
      */
     public function symfonyUnionRefMembers(string $className): array
     {
-        $schema = $this->run->dtoSchemas[$className] ?? [];
+        $schema = $this->view->dtoSchemas()[$className] ?? [];
         $members = [];
         foreach (['oneOf', 'anyOf'] as $unionKey) {
             foreach (is_array($schema[$unionKey] ?? null) ? $schema[$unionKey] : [] as $branch) {
@@ -1401,7 +1405,7 @@ final class SymfonySchemaDecisions
                     continue;
                 }
                 $member = $this->registry->schemaRefToClassName($ref);
-                if (array_key_exists($member, $this->run->dtoSchemas)) {
+                if (array_key_exists($member, $this->view->dtoSchemas())) {
                     $members[] = $member;
                 }
             }
@@ -1442,7 +1446,7 @@ final class SymfonySchemaDecisions
 
         $baseType = ltrim($property['type'], '?');
         $short = PhpEmission::shortClassName($baseType);
-        if (array_key_exists($short, $this->run->enumSchemas)) {
+        if (array_key_exists($short, $this->view->enumSchemas())) {
             return true;
         }
 
@@ -1576,7 +1580,7 @@ final class SymfonySchemaDecisions
         ) {
             $format = null;
         }
-        $formatSpecs = $this->formatConstraintSpecs($format, $inAnyOfBranch);
+        $formatSpecs = $this->formatConstraintSpecs($format);
         foreach ($formatSpecs as $spec) {
             $specs[] = $spec;
         }
@@ -1601,31 +1605,10 @@ final class SymfonySchemaDecisions
      *
      * @return array<int, array{name: string, args: string}>
      */
-    private function formatConstraintSpecs(mixed $format, bool $inAnyOfBranch = false): array
+    private function formatConstraintSpecs(mixed $format): array
     {
         if (!is_string($format)) {
             return [];
-        }
-
-        // A branch of `Assert\AtLeastOneOf` is checked by Symfony alone — the callback has no say in
-        // which branch matched — so there the format keeps its constraint, worded as Symfony words it.
-        if ($inAnyOfBranch) {
-            $branchSpec = match ($format) {
-                // The shape only, as the callback checks a uuid everywhere else: `Assert\Uuid` pins the
-                // version and variant, and refused here what a `oneOf` branch accepted.
-                'uuid' => [
-                    'name' => 'Regex',
-                    'args' => "pattern: '/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/D', message: 'This is not a valid UUID.'",
-                ],
-                // No TLD asked: a single label (`abc`, `12`) is a hostname (RFC 1123), as the callback reads it.
-                'hostname' => ['name' => 'Hostname', 'args' => 'requireTld: false'],
-                'ipv4' => ['name' => 'Ip', 'args' => "version: '4'"],
-                'ipv6' => ['name' => 'Ip', 'args' => "version: '6'"],
-                default => null,
-            };
-            if ($branchSpec !== null) {
-                return [$branchSpec];
-            }
         }
 
         // `uuid`, `email`, `hostname` and the IP formats are the callback's: it checks them on a list
@@ -1660,7 +1643,7 @@ final class SymfonySchemaDecisions
 
         foreach (explode('|', $property['type']) as $typeMember) {
             $short = PhpEmission::shortClassName(ltrim(trim($typeMember), '?'));
-            $values = $this->run->enumSchemas[$short]['values'] ?? null;
+            $values = $this->view->enumSchemas()[$short]['values'] ?? null;
             if (is_array($values) && array_values($values) === $members) {
                 return $short;
             }
@@ -1689,7 +1672,7 @@ final class SymfonySchemaDecisions
         // enum IS the member check. Left out, the branch had no expression, the whole `AtLeastOneOf`
         // was dropped with it, and the scalar branch beside it — `minimum: 5` — checked nothing.
         $branchClass = is_string($schema['x-php-instanceof'] ?? null) ? PhpEmission::shortClassName($schema['x-php-instanceof']) : null;
-        if (is_string($branchClass) && (array_key_exists($branchClass, $this->run->dtoSchemas) || array_key_exists($branchClass, $this->run->enumSchemas))) {
+        if (is_string($branchClass) && (array_key_exists($branchClass, $this->view->dtoSchemas()) || array_key_exists($branchClass, $this->view->enumSchemas()))) {
             return ['new Assert\Type(' . $branchClass . '::class)'];
         }
 
@@ -1845,7 +1828,7 @@ final class SymfonySchemaDecisions
     private function symfonyMembersNameAClass(array $members): bool
     {
         foreach ($members as $member) {
-            if (array_key_exists(PhpEmission::shortClassName($member), $this->run->dtoSchemas)) {
+            if (array_key_exists(PhpEmission::shortClassName($member), $this->view->dtoSchemas())) {
                 return true;
             }
         }
@@ -2004,7 +1987,7 @@ final class SymfonySchemaDecisions
         // may no longer carry, and checked against it a valid payload was refused.
         if (
             is_array($constraints['anyOf'] ?? null)
-            && !array_key_exists(PhpEmission::shortClassName(ltrim($property['type'], '?')), $this->run->dtoSchemas)
+            && !array_key_exists(PhpEmission::shortClassName(ltrim($property['type'], '?')), $this->view->dtoSchemas())
             && $this->symfonyAtLeastOneOf(property: $property, constraints: $this->symfonyAttributeConstraints($property)) === null
         ) {
             return true;
@@ -2123,7 +2106,7 @@ final class SymfonySchemaDecisions
             !is_array($anyOf)
             || count($anyOf) < 2
             || $this->anyOfBranchCarriesPattern($anyOf)
-            || $this->anyOfBranchCarriesEmail($anyOf)
+            || $this->anyOfBranchCarriesKernelFormat($anyOf)
             || $this->symfonyAnyOfObjectBranchHeldDecoded(property: $property, branches: $anyOf)
             || $this->anyOfBranchOutgrowsItsAttribute($anyOf)
             || $this->anyOfBranchCarriesUnspelledEnum(property: $property, branches: $anyOf)
@@ -2239,7 +2222,7 @@ final class SymfonySchemaDecisions
         $inline = [];
         foreach ($this->unions->unionMembersBesideNull($phpType) as $member) {
             $short = PhpEmission::shortClassName($member);
-            if (array_key_exists($short, $this->run->dtoSchemas) && !array_key_exists($short, $this->run->enumSchemas) && !in_array($short, $referenced, true)) {
+            if (array_key_exists($short, $this->view->dtoSchemas()) && !array_key_exists($short, $this->view->enumSchemas()) && !in_array($short, $referenced, true)) {
                 $inline[] = $short;
             }
         }
@@ -2359,7 +2342,7 @@ final class SymfonySchemaDecisions
         $held = array_map(PhpEmission::shortClassName(...), $this->unions->unionMembersBesideNull($property['type']));
         $holdsAClass = array_filter(
             array: $held,
-            callback: fn(string $member): bool => array_key_exists($member, $this->run->dtoSchemas) && !array_key_exists($member, $this->run->enumSchemas),
+            callback: fn(string $member): bool => array_key_exists($member, $this->view->dtoSchemas()) && !array_key_exists($member, $this->view->enumSchemas()),
         ) !== [];
         foreach ($branches as $branch) {
             if (!is_array($branch)) {
@@ -2367,7 +2350,7 @@ final class SymfonySchemaDecisions
             }
             $branchClass = is_string($branch['x-php-instanceof'] ?? null) ? PhpEmission::shortClassName($branch['x-php-instanceof']) : null;
             if (is_string($branchClass)) {
-                if (array_key_exists($branchClass, $this->run->dtoSchemas) && !array_key_exists($branchClass, $this->run->enumSchemas) && !in_array($branchClass, $held, true)) {
+                if (array_key_exists($branchClass, $this->view->dtoSchemas()) && !array_key_exists($branchClass, $this->view->enumSchemas()) && !in_array($branchClass, $held, true)) {
                     return true;
                 }
 
@@ -2382,20 +2365,21 @@ final class SymfonySchemaDecisions
     }
 
     /**
-     * Whether a property-level `anyOf` has a branch, or the items of a list branch, of `format: email`
-     * or `idn-email`. Such an `anyOf` is the callback's: `Assert\Email` checks the HTML5 pattern, which
-     * takes `a.@example.com` and `a..b@example.com` — refused on a plain property, where the callback
-     * asks `filter_var()` as every other mode does — and refuses the international domain of an
-     * `idn-email`.
+     * Whether a property-level `anyOf` has a branch, or the items of a list branch, of a format the kernel judges
+     * (`email`, `hostname`, the IP formats, `uuid`, …). Such an `anyOf` is the callback's: a Symfony constraint
+     * there judged by its own rules where every other path asks the kernel — `Assert\Email` checks the HTML5
+     * pattern (`a.@example.com` taken), and `Assert\Hostname` refused `r3---sn-abc.googlevideo.com` and the
+     * A-label `xn--ls8h.la` and took `example.com.`, which the kernel's RFC 1123 reading does the other way round
+     * (5.4.0).
      *
      * @param array<mixed> $branches
      */
-    private function anyOfBranchCarriesEmail(array $branches): bool
+    private function anyOfBranchCarriesKernelFormat(array $branches): bool
     {
         foreach ($branches as $branch) {
             $items = is_array($branch) ? $branch['items'] ?? null : null;
             foreach ([$branch, $items] as $schema) {
-                if (is_array($schema) && in_array($schema['format'] ?? null, ['email', 'idn-email'], true)) {
+                if (is_array($schema) && in_array($schema['format'] ?? null, self::KERNEL_FORMATS, true)) {
                     return true;
                 }
             }
@@ -2536,7 +2520,7 @@ final class SymfonySchemaDecisions
         }
         $short = PhpEmission::shortClassName($members[0]);
 
-        return array_key_exists($short, $this->run->dtoSchemas) ? $short : null;
+        return array_key_exists($short, $this->view->dtoSchemas()) ? $short : null;
     }
 
     /**
@@ -2688,7 +2672,7 @@ final class SymfonySchemaDecisions
             // enum case arrives as: `string`, or `int` for an integer enum.
             $backing = $matches[2] === 'DateTimeImmutable'
                 ? 'string'
-                : $this->run->enumSchemas[PhpEmission::shortClassName($matches[2])]['type'] ?? null;
+                : $this->view->enumSchemas()[PhpEmission::shortClassName($matches[2])]['type'] ?? null;
             if (!in_array($backing, ['string', 'int'], true)) {
                 continue;
             }

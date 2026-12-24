@@ -48,7 +48,9 @@ final class KeywordCoverage
         'type' => [self::LARAVEL => 'string|integer|numeric|boolean|array', self::YII3 => 'StringValue|Integer|Number|BooleanValue'],
         'nullable' => [self::LARAVEL => 'nullable'],
         'required' => [self::LARAVEL => 'present|sometimes'],
-        'enum' => [self::SYMFONY => 'Choice', self::LARAVEL => 'Rule::in|Rule::enum'],
+        // yii3: the raw `In` of a property held as a date, judged as the string it was sent.
+        'enum' => [self::SYMFONY => 'Choice', self::LARAVEL => 'Rule::in|Rule::enum', self::YII3 => 'In'],
+        'const' => [self::YII3 => 'In'],
         'format' => [self::SYMFONY => 'Email|Uuid|Date|DateTime|Time|Url|Ip|Hostname', self::LARAVEL => 'email|uuid|ipv4|ipv6|date', self::YII3 => 'Email|Ip|Url|Date|DateTime|Time'],
         'pattern' => [self::SYMFONY => 'Regex', self::LARAVEL => 'regex', self::YII3 => 'Regex'],
         'minLength' => [self::SYMFONY => 'Length', self::LARAVEL => 'min', self::YII3 => 'Length'],

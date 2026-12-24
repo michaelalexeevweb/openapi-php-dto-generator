@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace OpenapiPhpDtoGenerator\Command\Generation;
 
+use Closure;
 use FilesystemIterator;
 use LogicException;
 use OpenapiPhpDtoGenerator\Command\Emit\DtoParts;
 use OpenapiPhpDtoGenerator\Command\Emit\EmittedTextSafety;
+use OpenapiPhpDtoGenerator\Command\Emit\InlineBranchFolds;
 use OpenapiPhpDtoGenerator\Command\Emit\InterpreterConstraintFilter;
 use OpenapiPhpDtoGenerator\Command\Emit\LaravelPropertyRules;
 use OpenapiPhpDtoGenerator\Command\Emit\LaravelValidationRules;
 use OpenapiPhpDtoGenerator\Command\Emit\PhpEmission;
 use OpenapiPhpDtoGenerator\Command\Emit\SchemaInterpreterRenderer;
 use OpenapiPhpDtoGenerator\Command\GeneratedClassFilter;
+use OpenapiPhpDtoGenerator\Command\GeneratedClassReferences;
 use OpenapiPhpDtoGenerator\Command\GeneratedFilePublisher;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\MemoryExhaustionReport;
@@ -30,7 +33,6 @@ use OpenapiPhpDtoGenerator\Command\Schema\EnumRegistry;
 use OpenapiPhpDtoGenerator\Command\Schema\InheritanceModel;
 use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
 use OpenapiPhpDtoGenerator\Command\Schema\PropertyDetails;
-use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaRegistry;
@@ -42,8 +44,8 @@ use OpenapiPhpDtoGenerator\Command\Schema\WireSchema;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
 use OpenapiPhpDtoGenerator\Command\Target\Capabilities;
 use OpenapiPhpDtoGenerator\Command\Target\Version;
-use OpenapiPhpDtoGenerator\Schema\ConfusableNames;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
+use PhpToken;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
@@ -57,8 +59,9 @@ use Twig\Environment;
  * The generator builds the run's services (`beginRun()`, bottom up, the mode's emitter last), reads the
  * document into the registry, completes the registry (`finalizeGeneration()`), renders every class into
  * memory and only then publishes. The run-level checks — the warnings about the document as a whole,
- * the request-body attribution, the `required`-names check — live here too: they read several services
- * and belong to no one mode.
+ * the `required`-names check (`RunChecks`) — and the request-body attribution (`RequestBodyAttribution`)
+ * are per-run services of their own: they read several services and belong to no one mode; the generator
+ * calls each at its point of the run.
  *
  * @phpstan-import-type SchemaProperty from GenerateDtoCommand
  * @phpstan-import-type SchemaMetadata from GenerateDtoCommand
@@ -67,18 +70,6 @@ use Twig\Environment;
  */
 final class DtoGenerator
 {
-    /** The traits the framework modes write next to their DTOs — see `interpreterTraitName()`, `wireFormatTraitName()`. */
-    private const array GENERATED_TRAIT_NAMES = [
-        'OpenApiSymfonyValidation', 'OpenApiLaravelValidation', 'OpenApiYii3Validation',
-        // the validation trait's two parts (5.3.11, `SchemaInterpreterRenderer::interpreterFamilyTraitNames()`)
-        'OpenApiSymfonyKeywordChecks', 'OpenApiLaravelKeywordChecks', 'OpenApiYii3KeywordChecks',
-        'OpenApiSymfonyFormatChecks', 'OpenApiLaravelFormatChecks', 'OpenApiYii3FormatChecks',
-        'OpenApiSymfonyWireFormat', 'OpenApiLaravelWireFormat', 'OpenApiLaravelDataWireFormat', 'OpenApiYii3WireFormat',
-        'OpenApiWireValidation',
-        // the wire validation up to 5.1, a class: a copy left behind is still one of these files
-        'OpenApiWireValidator',
-    ];
-
     /** A PHP namespace name: identifier segments joined by single backslashes. */
     private const string NAMESPACE_NAME_PATTERN = '/^[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*(?:\\\[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)*$/D';
 
@@ -93,6 +84,9 @@ final class DtoGenerator
 
     /** The longest file name the common file systems take (ext4, APFS, NTFS). */
     private const int MAX_FILE_NAME_BYTES = 255;
+
+    /** The bytes rendered so far, see `queueGeneratedClass()`. */
+    private int $renderedBytes = 0;
 
     /** Reads a schema node of the normalized document (`.local` 3.0 plan: one classifier for every spelling question). */
     private readonly SchemaClassifier $schemaClassifier;
@@ -145,17 +139,50 @@ final class DtoGenerator
 
     private SchemaInterpreterRenderer $interpreter;
 
+    /** The run-level checks: the warnings about the document, the `required`-names check. */
+    private RunChecks $checks;
+
+    /** Which class each request body arrives as. */
+    private RequestBodyAttribution $requestBodies;
+
+    /**
+     * What the run plans to write, as rendered so far: path => file. {@see plan()} makes the run's
+     * {@see GenerationPlan} of it.
+     *
+     * @var array<string, PlannedFile>
+     */
+    private array $plannedFiles = [];
+
+    /**
+     * The directories the run replaces whole: the output directory, the default services directory.
+     *
+     * @var list<string>
+     */
+    private array $ownedOutputDirectories = [];
+
+    /**
+     * Copies an earlier run wrote and this one no longer does, each with the proof it is this package's:
+     * removed in the same transaction as the writes.
+     *
+     * @var array<string, PlannedDeletion>
+     */
+    private array $plannedDeletions = [];
+
     /**
      * @param Capabilities $capabilities what the target turned on; read where the output is checked rather than written
-     * @param bool $deferOutputPublication queue the files in the run instead of writing them: a CLI run publishes every document at once
+     * @param bool $deferOutputPublication keep the run's plan instead of publishing it ({@see plan()}): a CLI run merges every
+     *                                     document's plan and publishes them at once, a plan-only test reads it
      * @param bool $renderInReverseOrder render the analysed classes last to first — only a test sets it, to prove the
      *                                   output does not depend on the order classes are rendered in (`finalizeGeneration()`)
+     * @param GeneratedFilePublisher|null $publisher the executor of the run's plan; null: a default one. A test passes
+     *                                               one whose filesystem step fails, to reach the rollback
      */
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly Capabilities $capabilities,
         private readonly bool $deferOutputPublication = false,
         private readonly bool $renderInReverseOrder = false,
+        private readonly ?GeneratedFilePublisher $publisher = null,
     ) {
         // `nullable: true` is read in every version here, as the generator has always read it; the
         // resolver reads a component as the generator registered it.
@@ -167,6 +194,16 @@ final class DtoGenerator
     public function run(): GenerationRun
     {
         return $this->run;
+    }
+
+    /**
+     * The schemas of every other document the run read, see {@see DocumentLoader::externalDocSchemas()}.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function externalDocSchemas(): array
+    {
+        return $this->documents->externalDocSchemas();
     }
 
     /** The Twig environment, if a template was rendered this run. */
@@ -320,13 +357,16 @@ final class DtoGenerator
     /**
      * Every document of a CLI run, each on a generator of its own — the generation state (the schema
      * registry, the render caches, the warnings) belongs to one run, and nothing of one document may
-     * reach the next, so a mask run gives exactly what one run per document would — then published at
-     * once. `$config` carries what every document shares; the services' imports, the output roots and
-     * the traits placement are set per document.
+     * reach the next, so a mask run gives exactly what one run per document would. Each document's plan
+     * is filtered (`--only`, `--exclude`) and merged into one, which is checked and published at once.
+     * `$config` carries what every document shares; the services' imports, the output roots and the
+     * traits placement are set per document.
      *
      * @param list<array{file: string, directory: string, namespace: string}> $documents
      * @param array{directory: string, namespace: string}|null $traitsPlacement
-     * @return array{count: int, warnings: list<string>}
+     * @param bool $planOnly compute and check the plan, write nothing — for tests; there is no option for it
+     * @param GeneratedFilePublisher|null $publisher the executor of the merged plan; null: a default one
+     * @return array{count: int, warnings: list<string>, plan: GenerationPlan}
      */
     public static function generateDocuments(
         GenerationConfig $config,
@@ -338,14 +378,10 @@ final class DtoGenerator
         ?string $dtoGeneratorNamespace,
         bool $withPsr7,
         ?array $traitsPlacement,
+        bool $planOnly = false,
+        ?GeneratedFilePublisher $publisher = null,
     ): array {
-        $files = [];
-        /** @var array<string, string> $classFiles lower-cased fully qualified class name => the file declaring it */
-        $classFiles = [];
-        $ownedDirectories = [];
-        $staleFiles = [];
-        $warnings = [];
-        $readFiles = array_column($documents, 'file');
+        $plan = new GenerationPlan(inputDocuments: array_column($documents, 'file'), files: [], ownedDirectories: []);
         $count = 0;
         try {
             foreach ($documents as $document) {
@@ -370,68 +406,79 @@ final class DtoGenerator
                         previous: $exception,
                     );
                 }
-
-                // Two documents may emit the same file — a --ref'd document both of them use, the
-                // services of a shared --runtime-services-directory — and the same bytes twice are one
-                // file. Different bytes at one path would leave whichever came last.
-                foreach ($generated['files'] as $path => $content) {
-                    if (array_key_exists($path, $files) && $files[$path] !== $content) {
-                        throw new RuntimeException(sprintf(
-                            '%s: generates %s differently from a document before it.',
-                            $document['file'],
-                            $path,
-                        ));
-                    }
-                    $files[$path] = $content;
-                }
-                foreach ($generated['classes'] as $path => $fqcn) {
-                    // PHP names a class case-insensitively: `Review\Widget` and `review\widget` are one.
-                    $declaredBy = $classFiles[strtolower($fqcn)] ?? $path;
-                    if ($declaredBy !== $path) {
-                        throw new RuntimeException(sprintf(
-                            '%s is declared by both %s and %s — the documents write one namespace into different '
-                            . 'directories, and PHP loads only one class of a name. Give each document a namespace '
-                            . 'of its own: put the placeholder of --directory into --namespace too (e.g. {1}).',
-                            $fqcn,
-                            $declaredBy,
-                            $path,
-                        ));
-                    }
-                    $classFiles[strtolower($fqcn)] = $path;
-                }
-                $ownedDirectories = [...$ownedDirectories, ...$generated['ownedDirectories']];
-                $staleFiles = [...$staleFiles, ...$generated['staleFiles']];
-                $warnings = [...$warnings, ...$generated['warnings']];
-                $readFiles = [...$readFiles, ...$generated['readFiles']];
+                $plan = $plan->merge(next: $generated['plan'], nextDocument: $document['file']);
                 $count += $generated['count'];
             }
             MemoryExhaustionReport::stopWatching();
             $filter->assertEveryMaskMatched();
 
-            (new GeneratedFilePublisher())->publish(
-                files: $files,
-                ownedDirectories: $ownedDirectories,
-                inputFiles: $readFiles,
-                checksParse: self::parsesTheOutput($capabilities),
-            );
-            // A file another document of this run writes is not stale.
-            self::removeStaleOutputFiles(array_values(array_filter(
-                array: array_unique($staleFiles),
-                callback: static fn(string $path): bool => !array_key_exists($path, $files),
-            )));
+            $publisher ??= new GeneratedFilePublisher();
+            if ($planOnly) {
+                $publisher->checkPlan(plan: $plan, checksParse: self::parsesTheOutput($capabilities));
+            } else {
+                $publisher->publishPlan(plan: $plan, checksParse: self::parsesTheOutput($capabilities));
+            }
         } finally {
             MemoryExhaustionReport::stopWatching();
         }
 
-        return ['count' => $count, 'warnings' => $warnings];
+        return ['count' => $count, 'warnings' => $plan->warnings, 'plan' => $plan];
     }
 
     /**
-     * One document of `generateDocuments()`, on a fresh generator.
+     * The PHP API's one-call run — `generateFromFile()` / `generateFromArray()` given the runtime services'
+     * placement: the document planned exactly as one document of a CLI run is ({@see generateDocument()}), the
+     * DTOs, the traits and the service copies in ONE plan, checked once and published in one transaction.
+     * Unlike {@see generateDocuments()} nothing watches the memory: a library caller owns its process.
+     *
+     * @param array{file: string, directory: string, namespace: string} $document `file` is '' with `$openApi`
+     * @param array<mixed>|null $openApi the document itself, for `generateFromArray()`; null: read `file`
+     * @param array{directory: string, namespace: string}|null $traitsPlacement
+     * @param Closure(self): void $started told the run's generator before it starts, so the caller can read
+     *                                     the run — its registry, its warnings — even when it fails
+     * @return int how many classes the run generated
+     */
+    public static function generateDocumentWithServices(
+        GenerationConfig $config,
+        Capabilities $capabilities,
+        array $document,
+        ?array $openApi,
+        ?string $dtoGeneratorDirectory,
+        ?string $dtoGeneratorNamespace,
+        bool $withPsr7,
+        ?array $traitsPlacement,
+        Closure $started,
+        ?GeneratedFilePublisher $publisher,
+    ): int {
+        $generated = self::generateDocument(
+            config: $config,
+            capabilities: $capabilities,
+            document: $document,
+            filter: new GeneratedClassFilter(only: [], exclude: []),
+            dtoGeneratorDirectory: $dtoGeneratorDirectory,
+            dtoGeneratorNamespace: $dtoGeneratorNamespace,
+            withPsr7: $withPsr7,
+            traitsPlacement: $traitsPlacement,
+            openApi: $openApi,
+            started: $started,
+        );
+        // Built as `generateDocuments()` builds it for one document, so the check reads the same plan.
+        $plan = (new GenerationPlan(inputDocuments: $openApi === null ? [$document['file']] : [], files: [], ownedDirectories: []))
+            ->merge(next: $generated['plan'], nextDocument: $document['file']);
+        ($publisher ?? new GeneratedFilePublisher())->publishPlan(plan: $plan, checksParse: self::parsesTheOutput($capabilities));
+
+        return $generated['count'];
+    }
+
+    /**
+     * One document of `generateDocuments()` (and of `generateDocumentWithServices()`), on a fresh generator.
      *
      * @param array{file: string, directory: string, namespace: string} $document
      * @param array{directory: string, namespace: string}|null $traitsPlacement
-     * @return array{files: array<string, string>, classes: array<string, string>, ownedDirectories: list<string>, staleFiles: list<string>, warnings: list<string>, count: int, readFiles: list<string>}
+     * @param array<mixed>|null $openApi the document handed over as an array; null: read `$document['file']`
+     * @param (Closure(self): void)|null $started told the generator before the run starts
+     * @return array{plan: GenerationPlan, count: int} the document's plan as `--only` / `--exclude` leave it,
+     *         and how many classes that leaves
      */
     private static function generateDocument(
         GenerationConfig $config,
@@ -442,6 +489,8 @@ final class DtoGenerator
         ?string $dtoGeneratorNamespace,
         bool $withPsr7,
         ?array $traitsPlacement,
+        ?array $openApi = null,
+        ?Closure $started = null,
     ): array {
         $outputDirectory = SchemaPlacement::resolveOutputDirectory($document['directory']);
         $runtime = $config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME;
@@ -484,19 +533,21 @@ final class DtoGenerator
             capabilities: $capabilities,
             deferOutputPublication: true,
         );
+        if ($started !== null) {
+            $started($generator);
+        }
 
-        $count = $generator->generateFromFile(
-            filePath: $document['file'],
-            outputDirectory: $outputDirectory,
-            namespace: $document['namespace'],
-        );
-        $generatedFiles = count($generator->run->pendingOutputFiles);
-        $generator->run->pendingOutputFiles = $filter->filter(
-            files: $generator->run->pendingOutputFiles,
-            companions: $generator->run->companionClasses,
-        );
-        $count -= $generatedFiles - count($generator->run->pendingOutputFiles);
-
+        $count = $openApi === null
+            ? $generator->generateFromFile(
+                filePath: $document['file'],
+                outputDirectory: $outputDirectory,
+                namespace: $document['namespace'],
+            )
+            : $generator->generateFromArray(
+                openApi: $openApi,
+                outputDirectory: $outputDirectory,
+                namespace: $document['namespace'],
+            );
         if ($dtoGeneratorDirectory !== null && $runtime) {
             $generator->copyCommonServices(
                 outputDirectory: $outputDirectory,
@@ -506,17 +557,12 @@ final class DtoGenerator
                 withPsr7: $withPsr7,
             );
         }
+        $plan = $generator->plan();
+        $filtered = $filter->filter($plan);
 
         return [
-            'files' => $generator->run->pendingOutputFiles,
-            'classes' => array_intersect_key($generator->run->declaredClassFiles, $generator->run->pendingOutputFiles),
-            'ownedDirectories' => $generator->run->ownedOutputDirectories,
-            'staleFiles' => $generator->run->staleOutputFiles,
-            'warnings' => $generator->run->warnings(),
-            'count' => $count,
-            // The root and every document a `$ref` led to, so an output directory holding one is
-            // refused — the same list the PHP API's immediate publication checks.
-            'readFiles' => $generator->run->inputDocuments(),
+            'plan' => $filtered,
+            'count' => $count - (count($plan->files) - count($filtered->files)),
         ];
     }
 
@@ -547,7 +593,7 @@ final class DtoGenerator
         // reference has to be resolved against the document as written.
         $data = (new SchemaResourceResolver())->resolve(document: $data, documentBase: $this->documents->fileUri($realFilePath));
         $rootOpenApiVersion = is_string($data['openapi'] ?? null) ? $data['openapi'] : null;
-        $this->run->rootOpenApiVersion = $rootOpenApiVersion;
+        $this->run->useRootOpenApiVersion(version: $rootOpenApiVersion);
         $warningsBeforePreparation = count($this->run->warnings());
         $data = $this->documents->preparedDocument(document: $data, sourceFile: $realFilePath);
         $data = $this->withYii3NestedPayloadTwins($data);
@@ -556,6 +602,7 @@ final class DtoGenerator
         // warnings a document handed over as an array got.
         $preparationWarnings = array_slice($this->run->warnings(), $warningsBeforePreparation);
         $specWarnings = $this->documents->specWarnings();
+        $rootedFileParts = $this->documents->rootedFileParts();
 
         $this->initializeGeneration(
             outputDirectory: $outputDirectory,
@@ -566,17 +613,20 @@ final class DtoGenerator
             $this->run->warnOnce($warning);
         }
         $this->documents->keepSpecWarnings($specWarnings);
+        $this->documents->keepRootedFileParts($rootedFileParts);
         // The run proper reads the documents a `$ref` leads to with the root's version too.
-        $this->run->rootOpenApiVersion = $rootOpenApiVersion;
+        $this->run->useRootOpenApiVersion(version: $rootOpenApiVersion);
         // After initializeGeneration: it resets the per-run document state this reads into.
         $this->readDocumentLevelFields($data);
-        $this->run->preparedDocuments[$realFilePath] = $data;
-        $this->run->preparedDocuments[$this->run->rootSpecFile ?? $realFilePath] = $data;
-        $data = $this->documents->rewriteSchemaPointers(document: $data, sourceFile: $this->run->rootSpecFile, isRootDocument: true);
+        $this->run->recordPreparedDocument(file: $realFilePath, document: $data);
+        $this->run->recordPreparedDocument(file: $this->run->rootSpecFile() ?? $realFilePath, document: $data);
+        $data = $this->documents->rewriteSchemaPointers(document: $data, sourceFile: $this->run->rootSpecFile(), isRootDocument: true);
         $this->registerDocumentSchemas(openApi: $data, sourceFile: $realFilePath, includeInlineSchemas: true);
         $this->registry->scanExternalSchemaRefs(node: $data, currentSourceFile: $realFilePath);
+        $count = $this->finalizeGeneration();
+        $this->publishPlanned();
 
-        return $this->finalizeGeneration();
+        return $count;
     }
 
     /**
@@ -591,9 +641,9 @@ final class DtoGenerator
         $this->initializeGeneration(outputDirectory: $outputDirectory, namespace: $namespace, rootSpecFile: null);
         $this->readDocumentLevelFields($openApi);
         $openApi = (new SchemaResourceResolver())->resolve(document: $openApi, documentBase: SchemaResourceResolver::ARRAY_DOCUMENT_BASE);
-        $this->run->rootOpenApiVersion = is_string($openApi['openapi'] ?? null) ? $openApi['openapi'] : null;
+        $this->run->useRootOpenApiVersion(version: is_string($openApi['openapi'] ?? null) ? $openApi['openapi'] : null);
         $openApi = $this->withYii3NestedPayloadTwins($this->documents->preparedDocument($openApi));
-        $this->run->preparedDocuments[''] = $openApi;
+        $this->run->recordPreparedDocument(file: '', document: $openApi);
         $openApi = $this->documents->rewriteSchemaPointers(document: $openApi, sourceFile: null, isRootDocument: true);
         $schemas = $this->documents->extractSchemas($openApi);
         foreach ($this->operations->extractInlineResponseSchemas($openApi) as $name => $schema) {
@@ -624,8 +674,10 @@ final class DtoGenerator
                 componentName: $schemaName,
             );
         }
+        $count = $this->finalizeGeneration();
+        $this->publishPlanned();
 
-        return $this->finalizeGeneration();
+        return $count;
     }
 
     /**
@@ -787,24 +839,24 @@ final class DtoGenerator
             dtoGeneratorDirectory: $dtoGeneratorDirectory,
             dtoGeneratorNamespace: $dtoGeneratorNamespace,
         );
-        $copies = new RuntimeServiceCopies();
-        $pendingFiles = [];
-        foreach ($copies->render(targetNamespace: $targetNamespace, withPsr7: $withPsr7) as $fileName => $content) {
-            $pendingFiles[$commonDir . '/' . $fileName] = $content;
-            $this->run->declaredClassFiles[$commonDir . '/' . $fileName] = $targetNamespace . '\\' . basename($fileName, '.php');
-        }
         // The default `<output>/Common` is the generator's own and is regenerated whole. A directory
         // the user names is shared, not owned: it may hold the consumer's own classes, or be the
         // project itself (`--runtime-services-directory=.`), so each service file replaces only itself,
-        // and only a copy this package wrote — anything else there is refused before a byte is written.
+        // and only a copy this package wrote — the plan's check refuses anything else before a byte is written.
         $owned = $dtoGeneratorDirectory === 'Common';
-        if (!$owned) {
-            $this->assertServiceFilesReplaceable(files: $pendingFiles, copies: $copies, targetNamespace: $targetNamespace);
+        $copies = new RuntimeServiceCopies();
+        $planned = [];
+        foreach ($copies->render(targetNamespace: $targetNamespace, withPsr7: $withPsr7) as $fileName => $content) {
+            $planned[] = new PlannedFile(
+                path: $commonDir . '/' . $fileName,
+                content: $content,
+                kind: PlannedFileKind::ServiceCopy,
+                fqcn: $targetNamespace . '\\' . basename($fileName, '.php'),
+                owner: PlannedFile::PACKAGE_OWNER,
+                replaces: $owned ? OwnershipProof::GeneratedNote : OwnershipProof::PackageCopy,
+            );
         }
-        $this->publishGeneratedFiles(
-            files: $pendingFiles,
-            ownedDirectories: $owned ? [$commonDir] : [],
-        );
+        $this->planFiles(files: $planned, ownedDirectories: $owned ? [$commonDir] : []);
 
         // …and a service file this version no longer copies goes only when it is provably this package's
         // copy for that namespace: left behind, it names classes that are gone. A file that only looks like
@@ -813,14 +865,18 @@ final class DtoGenerator
         if (!$withPsr7) {
             $retired[] = basename(RuntimeServiceCopies::PSR7_FILE);
         }
-        $stale = [];
         foreach ($owned ? [] : $retired as $fileName) {
             $path = $commonDir . '/' . $fileName;
-            if (array_key_exists($path, $pendingFiles) || !is_file($path)) {
+            if (array_key_exists($path, $this->plannedFiles) || !is_file($path)) {
                 continue;
             }
             if ($copies->isPackageCopy(path: $path, targetNamespace: $targetNamespace)) {
-                $stale[] = $path;
+                $this->plannedDeletions[$path] = new PlannedDeletion(
+                    path: $path,
+                    reason: 'a runtime service this version no longer copies',
+                    proof: OwnershipProof::PackageCopy,
+                    namespace: $targetNamespace,
+                );
             } elseif ($this->isVendoredServiceCopy(path: $path, targetNamespace: $targetNamespace)) {
                 $this->run->warn(sprintf(
                     '%s stays: this run copies no %s, and the file cannot be proven a copy this package wrote. '
@@ -830,12 +886,7 @@ final class DtoGenerator
                 ));
             }
         }
-        if ($this->deferOutputPublication) {
-            $this->run->staleOutputFiles = [...$this->run->staleOutputFiles, ...$stale];
-
-            return;
-        }
-        self::removeStaleOutputFiles($stale);
+        $this->publishPlanned();
     }
 
     /**
@@ -851,7 +902,7 @@ final class DtoGenerator
      * DTOs of another run there may use the file — it stays, and the run names it.
      *
      * @param array<string, array<string, string>> $traitPlacements trait name => namespace => directory
-     * @return list<string>
+     * @return array<string, string> path => the namespace the copy declares its class in
      */
     private function retiredWireValidatorCopies(array $traitPlacements): array
     {
@@ -894,11 +945,11 @@ final class DtoGenerator
                     ));
                     continue;
                 }
-                $stale[$path] = true;
+                $stale[$path] = trim($namespace, '\\');
             }
         }
 
-        return array_keys($stale);
+        return $stale;
     }
 
     /**
@@ -910,51 +961,6 @@ final class DtoGenerator
         $content = is_file($path) ? file_get_contents($path) : false;
 
         return is_string($content) && RuntimeServiceCopies::declaresIn(content: $content, className: basename($path, '.php'), namespace: $targetNamespace);
-    }
-
-    /**
-     * A named `--runtime-services-directory` is shared with the application: a file there of a service's
-     * name is replaced only when it is that service's copy this package wrote (or already the bytes it
-     * writes). Anything else — a class of the application's own — refuses the run, before a byte is written.
-     *
-     * @param array<string, string> $files path => the copy this run writes there
-     */
-    private function assertServiceFilesReplaceable(array $files, RuntimeServiceCopies $copies, string $targetNamespace): void
-    {
-        $foreign = [];
-        foreach ($files as $path => $content) {
-            if (!file_exists($path) && !is_link($path)) {
-                continue;
-            }
-            if (is_file($path) && (file_get_contents($path) === $content || $copies->isPackageCopy(path: $path, targetNamespace: $targetNamespace))) {
-                continue;
-            }
-            $foreign[] = $path;
-        }
-        if ($foreign === []) {
-            return;
-        }
-        throw new RuntimeException(sprintf(
-            'Refusing to replace %s in the runtime services directory: %s not a copy of this package\'s runtime '
-            . 'services for namespace %s. Move %s, or give the services a directory or namespace of their own '
-            . '(--runtime-services-directory, --runtime-services-namespace).',
-            implode(', ', $foreign),
-            count($foreign) === 1 ? 'it is' : 'they are',
-            $targetNamespace,
-            count($foreign) === 1 ? 'it' : 'them',
-        ));
-    }
-
-    /**
-     * @param list<string> $paths
-     */
-    private static function removeStaleOutputFiles(array $paths): void
-    {
-        foreach ($paths as $path) {
-            if (is_file($path) && !unlink($path)) {
-                throw new RuntimeException(sprintf('Cannot remove a service file this version no longer copies: %s', $path));
-            }
-        }
     }
 
     /**
@@ -991,33 +997,39 @@ final class DtoGenerator
     private function beginRun(): void
     {
         $this->run = new GenerationRun();
+        $view = new SchemaRegistryView($this->run);
+        $this->plannedFiles = [];
+        $this->ownedOutputDirectories = [];
+        $this->plannedDeletions = [];
         $this->documents = new DocumentLoader(config: $this->config, run: $this->run, schemaClassifier: $this->schemaClassifier);
         $this->operations = new OperationSchemas(config: $this->config, run: $this->run, documents: $this->documents, schemaClassifier: $this->schemaClassifier);
         $this->placement = new SchemaPlacement(config: $this->config, run: $this->run, documents: $this->documents);
-        $this->emission = new PhpEmission(config: $this->config, run: $this->run, placement: $this->placement);
+        $this->emission = new PhpEmission(config: $this->config, view: $view, placement: $this->placement);
         $this->enums = new EnumRegistry(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, schemaClassifier: $this->schemaClassifier);
         $this->shapes = new SchemaShapes(config: $this->config, run: $this->run, documents: $this->documents, schemaClassifier: $this->schemaClassifier);
         $this->registry = new SchemaRegistry(config: $this->config, run: $this->run, documents: $this->documents, placement: $this->placement, enums: $this->enums, shapes: $this->shapes, schemaClassifier: $this->schemaClassifier);
-        $this->inheritance = new InheritanceModel(config: $this->config, run: $this->run, placement: $this->placement, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, schemaClassifier: $this->schemaClassifier);
+        $this->inheritance = new InheritanceModel(config: $this->config, run: $this->run, placement: $this->placement, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, schemaClassifier: $this->schemaClassifier, documents: $this->documents);
         $this->unions = new UnionModel(config: $this->config, run: $this->run, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier);
         $this->nested = new NestedContainerValidation(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, schemaClassifier: $this->schemaClassifier);
         $this->constraints = new ConstraintExtractor(config: $this->config, run: $this->run, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
         $this->details = new PropertyDetails(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, schemaClassifier: $this->schemaClassifier);
         $this->types = new TypeResolver(config: $this->config, run: $this->run, documents: $this->documents, enums: $this->enums, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, constraints: $this->constraints, details: $this->details, schemaClassifier: $this->schemaClassifier);
-        $constraintFilter = new InterpreterConstraintFilter(config: $this->config, run: $this->run, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier, constraints: $this->constraints);
+        $constraintFilter = new InterpreterConstraintFilter(config: $this->config, view: $view, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, schemaClassifier: $this->schemaClassifier, constraints: $this->constraints);
         $this->interpreter = new SchemaInterpreterRenderer(config: $this->config, emission: $this->emission);
-        $this->parts = new DtoParts(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types);
-        $this->propertyRules = new LaravelPropertyRules(config: $this->config, run: $this->run, emission: $this->emission, registry: $this->registry, unions: $this->unions, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts);
-        $this->laravelRules = new LaravelValidationRules(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, types: $this->types, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts, propertyRules: $this->propertyRules);
+        $this->parts = new DtoParts(config: $this->config, view: $view, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types);
+        $this->propertyRules = new LaravelPropertyRules(config: $this->config, view: $view, emission: $this->emission, registry: $this->registry, unions: $this->unions, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts);
+        $this->laravelRules = new LaravelValidationRules(config: $this->config, view: $view, emission: $this->emission, shapes: $this->shapes, references: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, types: $this->types, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts, propertyRules: $this->propertyRules, branchFolds: new InlineBranchFolds(view: $view));
         // The schema a class's JSON is judged by before anything is built — one for every mode that judges it.
-        $wire = new WireSchema(run: $this->run, shapes: $this->shapes, registry: $this->registry, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
-        $this->soundness = new TypeSoundness(run: $this->run, wire: $wire, shapes: $this->shapes, registry: $this->registry);
+        $wire = new WireSchema(view: $view, shapes: $this->shapes, registry: $this->registry, nested: $this->nested, schemaClassifier: $this->schemaClassifier);
+        $this->soundness = new TypeSoundness(view: $view, wire: $wire, shapes: $this->shapes, registry: $this->registry);
+        $this->checks = new RunChecks(config: $this->config, run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, types: $this->types, parts: $this->parts);
+        $this->requestBodies = new RequestBodyAttribution(config: $this->config, run: $this->run, documents: $this->documents, operations: $this->operations, placement: $this->placement, shapes: $this->shapes, registry: $this->registry, schemaClassifier: $this->schemaClassifier);
         $this->modeEmitter = match ($this->config->mode) {
-            GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => new RuntimeEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts, wire: $wire),
-            GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => new SymfonyEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, wire: $wire, parts: $this->parts, decisions: new SymfonySchemaDecisions(run: $this->run, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts), rawBranches: new SymfonyRawBranches(nested: $this->nested, constraints: $this->constraints)),
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => new LaravelEmitter(config: $this->config, run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules, wire: $wire),
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => new LaravelDataEmitter(run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, inheritance: $this->inheritance, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules, wire: $wire),
-            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => new Yii3Emitter(run: $this->run, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, wire: $wire, parts: $this->parts),
+            GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => new RuntimeEmitter(config: $this->config, view: $view, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, parts: $this->parts, wire: $wire),
+            GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => new SymfonyEmitter(config: $this->config, view: $view, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, wire: $wire, parts: $this->parts, decisions: new SymfonySchemaDecisions(view: $view, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, parts: $this->parts), rawBranches: new SymfonyRawBranches(nested: $this->nested, constraints: $this->constraints)),
+            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => new LaravelEmitter(config: $this->config, view: $view, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules, wire: $wire),
+            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => new LaravelDataEmitter(view: $view, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, inheritance: $this->inheritance, unions: $this->unions, details: $this->details, types: $this->types, interpreter: $this->interpreter, parts: $this->parts, laravelRules: $this->laravelRules, propertyRules: $this->propertyRules, wire: $wire),
+            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => new Yii3Emitter(view: $view, placement: $this->placement, emission: $this->emission, shapes: $this->shapes, registry: $this->registry, inheritance: $this->inheritance, unions: $this->unions, nested: $this->nested, constraints: $this->constraints, details: $this->details, types: $this->types, schemaClassifier: $this->schemaClassifier, interpreter: $this->interpreter, constraintFilter: $constraintFilter, wire: $wire, parts: $this->parts),
             default => throw new LogicException(sprintf('No emitter for mode %s.', $this->config->mode)),
         };
         $this->constraints->useModeEmitter($this->modeEmitter);
@@ -1026,9 +1038,11 @@ final class DtoGenerator
     private function initializeGeneration(string $outputDirectory, string $namespace, ?string $rootSpecFile): void
     {
         $this->beginRun();
-        $this->run->rootSpecFile = $rootSpecFile === null ? null : $this->documents->canonicalSourceFile($rootSpecFile);
-        $this->run->baseOutputDirectory = $outputDirectory;
-        $this->run->baseNamespace = $namespace;
+        $this->run->startAt(
+            rootSpecFile: $rootSpecFile === null ? null : $this->documents->canonicalSourceFile($rootSpecFile),
+            baseOutputDirectory: $outputDirectory,
+            baseNamespace: $namespace,
+        );
     }
 
     private static function resolveDtoGeneratorTargetNamespace(
@@ -1066,11 +1080,11 @@ final class DtoGenerator
      */
     private function inlineNullSchemaReferences(): void
     {
-        foreach ($this->run->dtoSchemas as $className => $schema) {
-            $this->run->dtoSchemas[$className] = $this->registry->withNormalizedReferences($schema, $this->shapes->getSchemaSourceFile($className));
+        foreach ($this->run->dtoSchemas() as $className => $schema) {
+            $this->run->replaceDtoSchema(className: $className, schema: $this->registry->withNormalizedReferences($schema, $this->shapes->getSchemaSourceFile($className)));
         }
         // From here on every registration is normalized on the way in — see `registerSchema()`.
-        $this->run->referencesNormalized = true;
+        $this->run->markReferencesNormalized();
     }
 
     private function finalizeGeneration(): int
@@ -1078,7 +1092,7 @@ final class DtoGenerator
         $this->registry->releaseLaravelDataHeldContainerItems();
         $this->registry->localizeExternalValueComponentReferences();
         $this->registry->foldAllOfWrappedValueUnionComponents();
-        $this->attributeReferencedRequestBodies();
+        $this->requestBodies->attributeReferencedRequestBodies();
         $this->registry->mergeObjectReferenceSiblings();
         $this->registry->hoistUnionMembersOfComponentAllOf();
         $this->types->expandNestedSchemas();
@@ -1094,13 +1108,13 @@ final class DtoGenerator
         // `final`, a fatal the moment the member class loads.
         $this->inheritance->detectParentClasses();
         $this->inheritance->declareUndeclaredDiscriminatorProperties();
-        $this->assertRequiredNamesAreDeclared();
+        $this->checks->assertRequiredNamesAreDeclared();
 
         // Every schema is registered by now (including nested and external ones), which is what
         // makes the document-wide decision below reliable.
         $this->modeEmitter->beginRendering();
 
-        $this->refuseClassNamesTheEmittedCodeAlsoUses();
+        $this->checks->refuseClassNamesTheEmittedCodeAlsoUses();
 
         // Render everything into memory BEFORE touching the output directory. A document can only
         // be proven fully renderable once every synthesised schema is registered, and that happens
@@ -1110,10 +1124,10 @@ final class DtoGenerator
         // was never emitted, which fatals on the next request. Buffering makes a failed generation
         // leave the previous output exactly as it was.
         //
-        // The publisher stages these bytes, then replaces the output with rollback on failure.
+        // The plan's executor stages these bytes, then replaces the output with rollback on failure.
         // Multiple output roots still require an inactive build directory during publication.
-        /** @var array<string, string> $pendingFiles absolute path => file contents */
-        $pendingFiles = [];
+        /** @var array<string, PlannedFile> $plannedFiles absolute path => the file */
+        $plannedFiles = [];
         /** @var array<string, true> $generatedClasses */
         $generatedClasses = [];
 
@@ -1123,14 +1137,35 @@ final class DtoGenerator
         }
         ['count' => $generatedCount, 'traitPlacements' => $traitPlacements] = $this->queueDtoClasses(
             analysedClasses: $analysedClasses,
-            files: $pendingFiles,
+            files: $plannedFiles,
             classes: $generatedClasses,
         );
-        $this->warnAboutValueUnionBodies();
-        $this->warnAboutHydratedReadOnlyProperties();
+        // Every class has rendered: which subschemas each holds and where the others point is decided, and their
+        // interpreter constants are written (`SharedSchemaFolds`, 5.4.0). A class points only along what its code
+        // names already, and a fold its code reads stays in it.
+        $renderedClasses = [];
+        foreach ($plannedFiles as $file) {
+            if ($file->fqcn !== null && $file->kind !== PlannedFileKind::ServiceCopy) {
+                $renderedClasses[$file->fqcn] = true;
+            }
+        }
+        foreach ($plannedFiles as $file) {
+            if (array_key_exists((string)$file->fqcn, $renderedClasses)) {
+                $this->interpreter->noteRenderedClass(
+                    qualifiedClassName: (string)$file->fqcn,
+                    code: $file->content,
+                    referencedClasses: GeneratedClassReferences::in(tokens: PhpToken::tokenize($file->content), classes: $renderedClasses)['all'],
+                );
+            }
+        }
+        foreach ($plannedFiles as $path => $file) {
+            $plannedFiles[$path] = $file->withContent($this->interpreter->withSharedFoldsWritten($file->content));
+        }
+        $this->checks->warnAboutValueUnionBodies();
+        $this->checks->warnAboutHydratedReadOnlyProperties();
 
-        $generatedCount += $this->queueEnums(files: $pendingFiles, classes: $generatedClasses);
-        $retired = $this->queueTraits(traitPlacements: $traitPlacements, files: $pendingFiles, classes: $generatedClasses);
+        $generatedCount += $this->queueEnums(files: $plannedFiles, classes: $generatedClasses);
+        $retired = $this->queueTraits(traitPlacements: $traitPlacements, files: $plannedFiles, classes: $generatedClasses);
 
         // Last, when every schema — declared, extracted and synthesised — is registered, and still
         // before a single byte has been written.
@@ -1138,20 +1173,53 @@ final class DtoGenerator
         foreach ($this->documents->specWarnings() as $warning) {
             $this->run->warnOnce($warning);
         }
-        $this->warnAboutImportsShadowingGeneratedClasses($pendingFiles);
-        $this->warnAboutStaleTraitCopies($pendingFiles);
+        $pendingFiles = array_map(static fn(PlannedFile $file): string => $file->content, $plannedFiles);
+        $this->checks->warnAboutImportsShadowingGeneratedClasses($pendingFiles);
+        $this->checks->warnAboutStaleTraitCopies($pendingFiles);
         foreach ($this->modeEmitter->endRendering() as $warning) {
             $this->run->warn($warning);
         }
 
-        $this->publishGeneratedFiles($this->withGeneratorVersion($pendingFiles), [$this->run->baseOutputDirectory]);
-        if ($this->deferOutputPublication) {
-            $this->run->staleOutputFiles = [...$this->run->staleOutputFiles, ...$retired];
-        } else {
-            self::removeStaleOutputFiles($retired);
+        $this->planFiles(files: $this->withGeneratorVersion($plannedFiles), ownedDirectories: [$this->run->baseOutputDirectory()]);
+        foreach ($retired as $path => $namespace) {
+            $this->plannedDeletions[$path] = new PlannedDeletion(
+                path: $path,
+                reason: 'a wire validation file this run no longer writes',
+                proof: OwnershipProof::GeneratedNote,
+                namespace: $namespace,
+            );
         }
 
         return $generatedCount;
+    }
+
+    /**
+     * The run's plan: what it read, writes, replaces whole and removes, and what it warned about.
+     */
+    public function plan(): GenerationPlan
+    {
+        return new GenerationPlan(
+            inputDocuments: $this->documents->inputDocuments(),
+            files: $this->plannedFiles,
+            ownedDirectories: $this->ownedOutputDirectories,
+            deletions: $this->plannedDeletions,
+            warnings: $this->run->warnings(),
+        );
+    }
+
+    /**
+     * The PHP API publishes each call's plan when the call ends — through the same check and executor as
+     * the CLI, which keeps every document's plan (`deferOutputPublication`) and publishes them merged.
+     */
+    private function publishPlanned(): void
+    {
+        if ($this->deferOutputPublication) {
+            return;
+        }
+        ($this->publisher ?? new GeneratedFilePublisher())->publishPlan(plan: $this->plan(), checksParse: self::parsesTheOutput($this->capabilities));
+        $this->plannedFiles = [];
+        $this->ownedOutputDirectories = [];
+        $this->plannedDeletions = [];
     }
 
     /**
@@ -1167,9 +1235,21 @@ final class DtoGenerator
         // classes exist). Analysed class by class between renders, the classes rendered first saw a
         // smaller registry than those rendered last; complete up front, no class's output depends on
         // the order of rendering. From here on the registry takes no new class (`registryComplete`).
+        // A discriminated union that is a value — a scalar member beside its classes — writes no class, so its
+        // members extend or implement nothing: kept, each member was written `extends Top`, and no `Top`.
+        foreach (array_keys($this->run->discriminatorSchemas()) as $baseClass) {
+            $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($baseClass);
+            try {
+                if (!$this->registry->writesAClass($baseClass)) {
+                    $this->run->withdrawDiscriminator($baseClass);
+                }
+            } finally {
+                $this->run->extraction->constraintSourceFile = null;
+            }
+        }
         /** @var array<string, SchemaMetadata> $analysedClasses */
         $analysedClasses = [];
-        foreach ($this->run->dtoSchemas as $className => $schemaDefinition) {
+        foreach ($this->run->dtoSchemas() as $className => $schemaDefinition) {
             // A component schema whose top-level type is `array` is a type alias (a list), not an
             // object — references to it resolve to the aliased array type, so no empty DTO class
             // file is emitted for it.
@@ -1180,26 +1260,33 @@ final class DtoGenerator
             // deleting it would take away a type the application may reference.
             // Everything read while this class is analysed and rendered resolves its references
             // against the document that declares it — whether it is an alias at all included.
-            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+            $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
                 if (!$this->registry->writesAClass($className)) {
                     continue;
                 }
+                self::assertFileNameFits($className . '.php');
                 $analysedClasses[$className] = $this->types->analyzeSchema(className: $className, schemaDefinition: $schemaDefinition);
             } finally {
-                $this->run->constraintSourceFile = null;
+                $this->run->extraction->constraintSourceFile = null;
             }
         }
-        $this->run->registryComplete = true;
+        $this->recordInlineUnionBranchClasses($analysedClasses);
+        $this->run->completeRegistry();
+        // Every class and enum file name is known now: one too long is refused before anything renders — after
+        // rendering, a chain of 300 inline objects was refused only once hours of laravel rules were spent (5.4.0).
+        foreach ([...array_keys($analysedClasses), ...array_keys($this->run->enumSchemas())] as $writtenName) {
+            self::assertFileNameFits($writtenName . '.php');
+        }
         // A type may be wider than its schema, never narrower: the wire schema judged the value before it is
         // built, so a value it admits must land in the type (`TypeSoundness`).
         $this->soundness->writes(array_map(strval(...), array_keys($analysedClasses)));
         foreach ($analysedClasses as $className => $schemaMetadata) {
-            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+            $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
                 $analysedClasses[$className] = $this->soundness->widened(className: $className, metadata: $schemaMetadata);
             } finally {
-                $this->run->constraintSourceFile = null;
+                $this->run->extraction->constraintSourceFile = null;
             }
         }
 
@@ -1207,10 +1294,45 @@ final class DtoGenerator
     }
 
     /**
+     * The union branches written in place as an object a class was written for, by owner and property: read off
+     * the analysed types while the registry still takes writes, for the framework modes to write such a branch once
+     * per class file and point at it (`InlineBranchFolds`).
+     *
+     * @param array<string, SchemaMetadata> $analysedClasses
+     */
+    private function recordInlineUnionBranchClasses(array $analysedClasses): void
+    {
+        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
+            return;
+        }
+        foreach ($analysedClasses as $className => $metadata) {
+            $propertySchemas = $this->run->dtoSchemas()[$className]['properties'] ?? null;
+            if (!is_array($propertySchemas)) {
+                continue;
+            }
+            $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+            try {
+                foreach ($metadata['properties'] as $property) {
+                    $propertySchema = $propertySchemas[$property['openApiName']] ?? null;
+                    if (!is_array($propertySchema) || !str_contains($property['type'], '|')) {
+                        continue;
+                    }
+                    $byKeyword = $this->unions->inlineUnionBranchClasses(propertySchema: $propertySchema, type: $property['type'], ownerClassName: $className);
+                    if ($byKeyword !== []) {
+                        $this->run->recordInlineUnionBranchClasses(ownerClassName: $className, propertyName: $property['openApiName'], byKeyword: $byKeyword);
+                    }
+                }
+            } finally {
+                $this->run->extraction->constraintSourceFile = null;
+            }
+        }
+    }
+
+    /**
      * Renders every analysed class, with the classes its mode writes beside it, into the pending files.
      *
      * @param array<string, SchemaMetadata> $analysedClasses in rendering order
-     * @param array<string, string> $files absolute path => file contents
+     * @param array<string, PlannedFile> $files absolute path => the file
      * @param array<string, true> $classes
      * @return array{count: int, traitPlacements: array<string, array<string, string>>} the files queued, and trait => namespace => output directory of a DTO using it
      */
@@ -1220,11 +1342,12 @@ final class DtoGenerator
         /** @var array<string, array<string, string>> $traitPlacements trait => namespace => output directory of a DTO using it */
         $traitPlacements = [];
         foreach ($analysedClasses as $className => $schemaMetadata) {
-            $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+            $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
             try {
-                $this->warnAboutUnhydratableUnionProperties($className, $schemaMetadata['properties']);
-                $namespace = $this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace;
-                $outputDirectory = $this->run->schemaOutputDirectories[$className] ?? $this->run->baseOutputDirectory;
+                $this->checks->warnAboutUnhydratableUnionProperties($className, $schemaMetadata['properties']);
+                $this->checks->warnAboutUndeclaredKeysCounted($className, $schemaMetadata);
+                $namespace = $this->run->schemaNamespaces()[$className] ?? $this->run->baseNamespace();
+                $outputDirectory = $this->run->schemaOutputDirectories()[$className] ?? $this->run->baseOutputDirectory();
                 $renderedClass = $this->modeEmitter->renderDto(
                     namespace: $namespace,
                     className: $className,
@@ -1244,14 +1367,22 @@ final class DtoGenerator
                     $this->run->warnOnce($warning);
                 }
             } finally {
-                $this->run->constraintSourceFile = null;
+                $this->run->extraction->constraintSourceFile = null;
             }
             $filePath = rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $className . '.php';
+            $sourceDocument = $this->shapes->getSchemaSourceFile($className);
+            // A union renders an interface where a class would be; the mode decides when, and says so in the
+            // declaration line it writes.
+            $isInterface = preg_match('/^interface ' . preg_quote($className, '/') . '\b/m', $classCode) === 1;
             $this->queueGeneratedClass(
-                namespace: $namespace,
-                className: $className,
-                filePath: $filePath,
-                content: $classCode,
+                file: new PlannedFile(
+                    path: $filePath,
+                    content: $classCode,
+                    kind: $isInterface ? PlannedFileKind::Interface : PlannedFileKind::Dto,
+                    fqcn: self::qualified(namespace: $namespace, className: $className),
+                    sourceDocument: $sourceDocument,
+                    traits: $renderedClass->traits,
+                ),
                 files: $files,
                 classes: $classes,
             );
@@ -1261,35 +1392,38 @@ final class DtoGenerator
             // point for an INCOMING payload, so the application type-hints it and gets a validated,
             // typed object without writing anything.
             foreach ($this->modeEmitter->companions($namespace, $className) as $companionName => $companionCode) {
-                $this->run->companionClasses[ltrim(trim($namespace, '\\') . '\\' . $companionName, '\\')] = ltrim(trim($namespace, '\\') . '\\' . $className, '\\');
                 $this->queueGeneratedClass(
-                    namespace: $namespace,
-                    className: $companionName,
-                    filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $companionName . '.php',
-                    content: $companionCode,
+                    file: new PlannedFile(
+                        path: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $companionName . '.php',
+                        content: $companionCode,
+                        kind: PlannedFileKind::Companion,
+                        fqcn: self::qualified(namespace: $namespace, className: $companionName),
+                        sourceDocument: $sourceDocument,
+                        owner: self::qualified(namespace: $namespace, className: $className),
+                    ),
                     files: $files,
                     classes: $classes,
                 );
                 $generatedCount++;
             }
 
-            $this->warnAboutUnionBodyWithoutEntryPoint($className);
+            $this->checks->warnAboutUnionBodyWithoutEntryPoint($className);
         }
 
         return ['count' => $generatedCount, 'traitPlacements' => $traitPlacements];
     }
 
     /**
-     * @param array<string, string> $files absolute path => file contents
+     * @param array<string, PlannedFile> $files absolute path => the file
      * @param array<string, true> $classes
      * @return int the files queued
      */
     private function queueEnums(array &$files, array &$classes): int
     {
         $generatedCount = 0;
-        foreach ($this->run->enumSchemas as $enumName => $enumDefinition) {
-            $namespace = $this->run->enumNamespaces[$enumName] ?? $this->run->baseNamespace;
-            $outputDirectory = $this->run->enumOutputDirectories[$enumName] ?? $this->run->baseOutputDirectory;
+        foreach ($this->run->enumSchemas() as $enumName => $enumDefinition) {
+            $namespace = $this->run->enumNamespaces()[$enumName] ?? $this->run->baseNamespace();
+            $outputDirectory = $this->run->enumOutputDirectories()[$enumName] ?? $this->run->baseOutputDirectory();
             $enumCode = $this->enums->renderEnum(
                 namespace: $namespace,
                 enumName: $enumName,
@@ -1298,12 +1432,14 @@ final class DtoGenerator
                 caseNames: $enumDefinition['caseNames'],
                 descriptions: $enumDefinition['descriptions'],
             );
-            $filePath = rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $enumName . '.php';
             $this->queueGeneratedClass(
-                namespace: $namespace,
-                className: $enumName,
-                filePath: $filePath,
-                content: $enumCode,
+                file: new PlannedFile(
+                    path: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $enumName . '.php',
+                    content: $enumCode,
+                    kind: PlannedFileKind::Enum,
+                    fqcn: self::qualified(namespace: $namespace, className: $enumName),
+                    sourceDocument: $this->run->enumSourceFiles()[$enumName] ?? null,
+                ),
                 files: $files,
                 classes: $classes,
             );
@@ -1319,9 +1455,9 @@ final class DtoGenerator
      * class of the same name is already known.
      *
      * @param array<string, array<string, string>> $traitPlacements trait => namespace => output directory of a DTO using it
-     * @param array<string, string> $files absolute path => file contents
+     * @param array<string, PlannedFile> $files absolute path => the file
      * @param array<string, true> $classes
-     * @return list<string> the wire validator copies this run retires
+     * @return array<string, string> the wire validator copies this run retires: path => their namespace
      */
     private function queueTraits(array $traitPlacements, array &$files, array &$classes): array
     {
@@ -1334,7 +1470,7 @@ final class DtoGenerator
         $retired = $this->retiredWireValidatorCopies($traitPlacements);
         foreach ($traitPlacements as $traitName => $placements) {
             foreach ($placements as $namespace => $outputDirectory) {
-                $fqcn = strtolower(trim($namespace, '\\') . '\\' . $traitName);
+                $fqcn = strtolower(self::qualified(namespace: $namespace, className: $traitName));
                 if (array_key_exists($fqcn, $classes)) {
                     throw new RuntimeException(sprintf(
                         'A generated class is named %s in namespace %s, which is the name of the %s '
@@ -1350,10 +1486,12 @@ final class DtoGenerator
                     ));
                 }
                 $this->queueGeneratedClass(
-                    namespace: $namespace,
-                    className: $traitName,
-                    filePath: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $traitName . '.php',
-                    content: $this->modeEmitter->renderTrait(traitName: $traitName, namespace: $namespace),
+                    file: new PlannedFile(
+                        path: rtrim($outputDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $traitName . '.php',
+                        content: $this->modeEmitter->renderTrait(traitName: $traitName, namespace: $namespace),
+                        kind: PlannedFileKind::Trait,
+                        fqcn: self::qualified(namespace: $namespace, className: $traitName),
+                    ),
                     files: $files,
                     classes: $classes,
                 );
@@ -1364,34 +1502,56 @@ final class DtoGenerator
     }
 
     /**
-     * @param array<string, string> $files
-     * @param array<string, true> $classes
+     * @param array<string, PlannedFile> $files
+     * @param array<string, true> $classes lower-cased fully qualified names queued so far
      */
-    private function queueGeneratedClass(
-        string $namespace,
-        string $className,
-        string $filePath,
-        string $content,
-        array &$files,
-        array &$classes,
-    ): void {
-        // A file name has 255 bytes on every common file system. A longer class name — a long path, schema
-        // or operationId — failed only when written, as "Cannot write generated file", naming no cause.
-        if (strlen(basename($filePath)) > self::MAX_FILE_NAME_BYTES) {
+    private function queueGeneratedClass(PlannedFile $file, array &$files, array &$classes): void
+    {
+        $filePath = $file->path;
+        $className = basename($filePath, '.php');
+        self::assertFileNameFits(basename($filePath));
+        // The cap the publisher holds the whole output to, held while rendering too: a document whose output
+        // grows faster than it does — a chain of inline objects each restating the checks below it — rendered
+        // for minutes before the cap refused it (5.4.0).
+        $this->renderedBytes += strlen($file->content);
+        if ($this->renderedBytes > GeneratedFilePublisher::MAX_OUTPUT_BYTES) {
             throw new RuntimeException(sprintf(
-                'Class name %s… (%d characters) is too long for a file name: the limit is %d bytes with ".php". It comes from a schema name, an operationId or a path of the document; shorten it, or give the operation a shorter operationId.',
-                substr($className, 0, 60),
-                strlen($className),
-                self::MAX_FILE_NAME_BYTES,
+                'The generated output passes %.1f MB, over the limit of %.1f MB — does the document expand to far more than it says? Nothing was written.',
+                $this->renderedBytes / 1048576,
+                GeneratedFilePublisher::MAX_OUTPUT_BYTES / 1048576,
             ));
         }
-        $fqcn = strtolower(trim($namespace, '\\') . '\\' . $className);
+        $fqcn = strtolower((string)$file->fqcn);
         if (array_key_exists($filePath, $files) || array_key_exists($fqcn, $classes)) {
             throw new RuntimeException(sprintf('Generated class/output collision for %s at %s.', $className, $filePath));
         }
         $classes[$fqcn] = true;
-        $files[$filePath] = $content;
-        $this->run->declaredClassFiles[$filePath] = ltrim(trim($namespace, '\\') . '\\' . $className, '\\');
+        $files[$filePath] = $file;
+    }
+
+    /**
+     * A file name has 255 bytes on every common file system. A longer class name — a long path, schema or
+     * operationId — failed only when written, as "Cannot write generated file", naming no cause.
+     */
+    private static function assertFileNameFits(string $fileName): void
+    {
+        if (strlen($fileName) <= self::MAX_FILE_NAME_BYTES) {
+            return;
+        }
+        $className = basename($fileName, '.php');
+
+        throw new RuntimeException(sprintf(
+            'Class name %s… (%d characters) is too long for a file name: the limit is %d bytes with ".php". It comes from a schema name, an operationId or a path of the document; shorten it, or give the operation a shorter operationId.',
+            substr($className, 0, 60),
+            strlen($className),
+            self::MAX_FILE_NAME_BYTES,
+        ));
+    }
+
+    /** `Name\Space` and `Widget` as one fully qualified name, with no leading separator. */
+    private static function qualified(string $namespace, string $className): string
+    {
+        return ltrim(trim($namespace, '\\') . '\\' . $className, '\\');
     }
 
     /**
@@ -1441,113 +1601,12 @@ final class DtoGenerator
     }
 
     /**
-     * Reports a directory whose DTOs were generated in another mode and are about to be replaced.
-     *
-     * Schemas shared through `--ref` land in one directory for every spec that references them, so
-     * generating one spec in a new mode rewrote them under the specs still generated in the old one,
-     * and those broke at runtime (a runtime DTO passing `UnsetValue` to a Symfony one) with nothing
-     * said at generation time. The modes cannot share such a directory; this names the clash.
-     *
-     * @param array<string, string> $files
-     */
-    private function warnAboutReplacedModes(array $files): void
-    {
-        $reported = [];
-        foreach ($files as $path => $content) {
-            $directory = dirname($path);
-            if (array_key_exists($directory, $reported) || !is_file($path)) {
-                continue;
-            }
-            $existing = file_get_contents($path);
-            $previousMode = is_string($existing) ? self::generatedModeOf($existing) : null;
-            $nextMode = self::generatedModeOf($content);
-            if ($previousMode === null || $nextMode === null || $previousMode === $nextMode) {
-                continue;
-            }
-            $reported[$directory] = true;
-            $this->run->warn(sprintf(
-                '%s holds DTOs generated with --mode=%s; they are being replaced by %s ones. '
-                . 'Every spec that shares this directory (e.g. through --ref) must be generated in one mode.',
-                $directory,
-                $previousMode,
-                $nextMode,
-            ));
-        }
-    }
-
-    /**
-     * The mode a generated DTO class was emitted in, read from what only that mode imports; null for
-     * a file that says nothing mode-specific, an enum for instance.
-     */
-    private static function generatedModeOf(string $source): ?string
-    {
-        if (!str_contains($source, 'auto-generated from an OpenAPI schema')) {
-            return null;
-        }
-
-        return match (true) {
-            str_contains($source, 'GeneratedDtoInterface;') => GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME,
-            str_contains($source, 'use Spatie\LaravelData\\') => GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA,
-            str_contains($source, 'use Illuminate\\') => GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL,
-            str_contains($source, 'use Yiisoft\\') => GenerateDtoCommand::ATTRIBUTE_MODE_YII3,
-            // A prefix, not the alias: beside a schema named `Assert` the constraints are imported one by one.
-            str_contains($source, 'use Symfony\Component\Validator\Constraints') => GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY,
-            default => null,
-        };
-    }
-
-    /**
-     * With `--traits-directory`, the DTOs import the traits from there — but a run without it wrote a copy
-     * next to the DTOs of every namespace, and the copies in a `--ref` target stay behind: only
-     * `--directory` is regenerated whole. Unused, they still declare the trait in the namespace, and read
-     * like code that runs. Named here, for the application to delete.
-     *
-     * @param array<string, string> $files
-     */
-    private function warnAboutStaleTraitCopies(array $files): void
-    {
-        if ($this->config->traitsPlacement === null) {
-            return;
-        }
-        $publisher = new GeneratedFilePublisher();
-        $directories = [];
-        foreach (array_keys($files) as $path) {
-            $directory = dirname($path);
-            // Asked only of directories that exist: `isWithin()` stats the directory, and a missing one warns.
-            $within = static fn(string $root): bool => is_dir($root) && $publisher->isWithin(path: $directory, directory: $root);
-            if (is_dir($directory) && !$within($this->run->baseOutputDirectory) && !$within($this->config->traitsPlacement['directory'])) {
-                $directories[$directory] = true;
-            }
-        }
-        foreach (array_keys($directories) as $directory) {
-            $copies = [glob($directory . '/OpenApi*Validation.php'), glob($directory . '/OpenApi*WireFormat.php')];
-            foreach (array_merge(...array_filter($copies, is_array(...))) as $copy) {
-                $source = file_get_contents($copy);
-                if (
-                    array_key_exists($copy, $files)
-                    || !is_string($source)
-                    || !str_contains($source, 'auto-generated from an OpenAPI schema')
-                    || preg_match('/^trait OpenApi\w+$/m', $source) !== 1
-                ) {
-                    continue;
-                }
-                $this->run->warn(sprintf(
-                    '%s is a copy of a shared trait left by a run without --traits-directory: the DTOs next to it '
-                    . 'use the one in %s now. Delete the copy.',
-                    $copy,
-                    $this->config->traitsPlacement['directory'],
-                ));
-            }
-        }
-    }
-
-    /**
      * Every generated file — class, enum, interface, trait, FormRequest — with the generator's version in
      * its header, unless `--no-generator-version` asked for none. One place for all of them, after the last
      * one is rendered: a file kind added later carries the line without knowing of it.
      *
-     * @param array<string, string> $files
-     * @return array<string, string>
+     * @param array<string, PlannedFile> $files
+     * @return array<string, PlannedFile>
      */
     private function withGeneratorVersion(array $files): array
     {
@@ -1556,39 +1615,33 @@ final class DtoGenerator
             return $files;
         }
 
-        return array_map($version->stamp(...), $files);
+        return array_map(static fn(PlannedFile $file): PlannedFile => $file->withContent($version->stamp($file->content)), $files);
     }
 
     /**
-     * @param array<string, string> $files
+     * Adds files to the run's plan, as they are written: document text made safe to show.
+     *
+     * @param array<array-key, PlannedFile> $files
      * @param list<string> $ownedDirectories
      */
-    private function publishGeneratedFiles(array $files, array $ownedDirectories): void
+    private function planFiles(array $files, array $ownedDirectories): void
     {
-        $this->warnAboutReplacedModes($files);
-        // Document text in a literal or a comment keeps its value, never a character that changes
-        // what a reviewer of the file sees (a bidirectional control, a NUL that makes git call it binary).
-        foreach ($files as $path => $content) {
-            if (str_ends_with($path, '.php')) {
-                $files[$path] = EmittedTextSafety::apply($content);
+        $contents = [];
+        foreach ($files as $file) {
+            $contents[$file->path] = $file->content;
+        }
+        $this->checks->warnAboutReplacedModes($contents);
+        foreach ($files as $file) {
+            if (array_key_exists($file->path, $this->plannedFiles)) {
+                throw new RuntimeException(sprintf('Generated output file collision: %s', $file->path));
             }
+            // Document text in a literal or a comment keeps its value, never a character that changes
+            // what a reviewer of the file sees (a bidirectional control, a NUL that makes git call it binary).
+            $this->plannedFiles[$file->path] = str_ends_with($file->path, '.php')
+                ? $file->withContent(EmittedTextSafety::apply($file->content))
+                : $file;
         }
-        if (!$this->deferOutputPublication) {
-            (new GeneratedFilePublisher())->publish(
-                files: $files,
-                ownedDirectories: $ownedDirectories,
-                inputFiles: $this->run->inputDocuments(),
-                checksParse: self::parsesTheOutput($this->capabilities),
-            );
-            return;
-        }
-        foreach ($files as $path => $content) {
-            if (array_key_exists($path, $this->run->pendingOutputFiles)) {
-                throw new RuntimeException(sprintf('Generated output file collision: %s', $path));
-            }
-            $this->run->pendingOutputFiles[$path] = $content;
-        }
-        $this->run->ownedOutputDirectories = [...$this->run->ownedOutputDirectories, ...$ownedDirectories];
+        $this->ownedOutputDirectories = [...$this->ownedOutputDirectories, ...$ownedDirectories];
     }
 
     /**
@@ -1638,7 +1691,7 @@ final class DtoGenerator
         $this->assertSupportedSpecVersion($openApi);
 
         $self = $openApi['$self'] ?? null;
-        $this->run->documentSelfUri = is_string($self) && $self !== '' ? rtrim($self, '#') : null;
+        $this->run->useDocumentSelfUri(uri: is_string($self) && $self !== '' ? rtrim($self, '#') : null);
 
         $dialect = $openApi['jsonSchemaDialect'] ?? null;
         if (!is_string($dialect) || $dialect === '') {
@@ -1657,974 +1710,6 @@ final class DtoGenerator
                 'Unknown jsonSchemaDialect "%s": schemas are interpreted with the OAS 3.1 dialect (JSON Schema 2020-12).',
                 $dialect,
             ));
-        }
-    }
-
-    /**
-     * Reports a schema whose CLASS NAME is one the emitted code already uses for a library class.
-     *
-     * The generator carries a PHP type as a short name — `UploadedFile` is what `format: binary`
-     * resolves to, `DateTimeImmutable` what `format: date-time` does — so a component schema of that
-     * name is, from there on, indistinguishable from the library class. What the emitted file then does
-     * depends on where the name lands, and none of it is what the document asked for:
-     *
-     *     the file DECLARING it     `use X;` beside `class X` is a fatal — the file never loads
-     *     any SIBLING file          the import wins over the same-namespace class, so the property is
-     *                               typed with the library's class and its payload is a TypeError
-     *     a resolved TYPE           `format: binary` and a `$ref` to a schema named UploadedFile
-     *                               produce the same string, so the property is treated as an upload
-     *
-     * Only the first two are fixable from the import list, and laravel-data mode does exactly that
-     * (`libraryClassRef()`). The third is not: it would take a type representation that keeps a
-     * class's namespace all the way through, which this generator does not have. So the collision
-     * stops generation at BUILD time (a warning until 5.3.14, over files that never loaded) instead of
-     * surfacing as a fatal or a wrong type at request time.
-     */
-    private function refuseClassNamesTheEmittedCodeAlsoUses(): void
-    {
-        // Looked up case-insensitively, as PHP resolves class names: the schema `stdClass` is generated
-        // as class `StdClass`, which a case-sensitive lookup never matched against `use stdClass;`.
-        $reserved = array_change_key_case($this->classNamesTheEmittedCodeAlsoUses());
-
-        foreach ([...array_keys($this->run->dtoSchemas), ...array_keys($this->run->enumSchemas)] as $generatedClass) {
-            $usedFor = $reserved[strtolower($generatedClass)] ?? null;
-            if ($usedFor === null) {
-                continue;
-            }
-
-            // Refused since 5.3.14, warned before: no spelling saves such a file — the class that declares
-            // the name beside its import never loads, and a property typed by it is the library's class.
-            throw new RuntimeException(sprintf(
-                'Schema "%s" is generated as class %s, which is also %s in %s mode. The emitted code '
-                    . 'cannot tell the two apart — rename the schema, or move it to a namespace of its '
-                    . 'own with --ref-namespace. Nothing was generated.',
-                $generatedClass,
-                $generatedClass,
-                $usedFor,
-                $this->config->mode,
-            ));
-        }
-    }
-
-    /**
-     * The short names {@see refuseClassNamesTheEmittedCodeAlsoUses()} knows in advance, with what the
-     * emitted code uses each for. What a mode's file imports beyond these is found in the rendered files
-     * themselves, by {@see warnAboutImportsShadowingGeneratedClasses()}.
-     *
-     * @return array<string, string>
-     */
-    private function classNamesTheEmittedCodeAlsoUses(): array
-    {
-        // Keyed by the short name a document must not take, valued by what the emitted code uses it for.
-        // Two are shared by every mode because they are what a schema KEYWORD resolves to; the rest are
-        // the classes a mode's own emitted file imports.
-        $reserved = [
-            'DateTimeImmutable' => 'the type `format: date-time` and `format: date` resolve to',
-            'UploadedFile' => 'the type `format: binary` resolves to',
-        ];
-
-        $byMode = [
-            // runtime resolves its own imports against the document (`libraryClassRef()`), so a
-            // schema named `GeneratedDtoInterface`, `JsonException`, `Stringable`, `Closure` or
-            // `RuntimeException` is spelled `\Foo` in the emitted file and needs no warning.
-            //
-            // `UnsetValue` is the exception, and not because of the emitter: DtoDeserializer
-            // recognises the sentinel by SHORT name (`str_ends_with($typeName, '\UnsetValue')`),
-            // deliberately, so that a sentinel copied into the user's own namespace by
-            // `--runtime-services-namespace` is still recognised. A document schema of that name falls
-            // under the same test and is skipped instead of hydrated, whatever the emitted file says.
-            GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => [
-                'UnsetValue' => 'the sentinel every optional property defaults to, which the '
-                    . 'deserializer recognises by short name',
-            ],
-            // Symfony writes every library class out in full, and the rendered file imports it only under a
-            // name no class of the document owns — the `Assert` alias included, whose constraints are then
-            // imported one by one. So a schema named `Context` or `Assert` loads, as in runtime mode.
-            GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => [],
-            // Laravel names every library class in full as well — `Rule`, `stdClass`, the `Validator`
-            // withValidator() takes, the `FormRequest` base — and imports each only when the document
-            // owns no class of that name, so such a schema loads.
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => [],
-            // laravel-data resolves its own imports against the document (`libraryClassRef()`),
-            // so only the two shared type names are left to warn about there.
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => [],
-            // yii3 resolves its own imports against the document too, since 2.15.2: every framework
-            // short name its renderer writes goes through `yii3Lib()`, and `yii3SortedImports()` drops
-            // the import the document's class would collide with. Both ask `namespaceDeclaresClass()`,
-            // so the body and the import list cannot disagree.
-            //
-            // `DateTimeImmutable` is not in reach of that and stays in the shared list above: the type
-            // a `format: date-time` resolves to is produced by the mode-neutral type mapper, which does
-            // not know the namespace, so a schema of that name silently TYPES the property as its own
-            // class. Runtime mode has the same gap for the same reason.
-            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => [],
-        ];
-
-        return [...$reserved, ...$byMode[$this->config->mode] ?? []];
-    }
-
-    /**
-     * Reports a generated class whose short name a generated file imports from somewhere else.
-     *
-     * The list in {@see classNamesTheEmittedCodeAlsoUses()} is kept by hand, and it fell behind what
-     * the modes actually import — `Context` for a date-time in Symfony, `JsonSerializable` in Laravel,
-     * `stdClass` and `Rule` in laravel-data and yii3. Each of those was a file that fatals on load
-     * behind a run that reported success. Read from the rendered files, the check cannot fall behind:
-     * an import whose short name is a class generated into the same namespace is either the class's own
-     * file, a fatal, or a sibling whose type silently becomes the library's class.
-     *
-     * @param array<string, string> $files absolute path => contents, as about to be published
-     */
-    private function warnAboutImportsShadowingGeneratedClasses(array $files): void
-    {
-        $generated = [];
-        foreach (array_keys($this->run->dtoSchemas) as $className) {
-            $generated[strtolower(trim(($this->run->schemaNamespaces[$className] ?? $this->run->baseNamespace) . '\\' . $className, '\\'))] = $className;
-        }
-        foreach (array_keys($this->run->enumSchemas) as $enumName) {
-            $generated[strtolower(trim(($this->run->enumNamespaces[$enumName] ?? $this->run->baseNamespace) . '\\' . $enumName, '\\'))] = $enumName;
-        }
-        $alreadyListed = array_change_key_case($this->classNamesTheEmittedCodeAlsoUses());
-
-        $reported = [];
-        foreach ($files as $path => $contents) {
-            if (preg_match('/^namespace ([^;\s]+);$/m', $contents, $namespaceMatch) !== 1) {
-                continue;
-            }
-            // A generated trait names no class of the document, so its imports shadow nothing it means.
-            if (in_array(basename($path, '.php'), self::GENERATED_TRAIT_NAMES, true)) {
-                continue;
-            }
-            preg_match_all('/^use ([A-Za-z0-9_\\\]+)(?: as ([A-Za-z0-9_]+))?;$/m', $contents, $imports, PREG_SET_ORDER);
-            foreach ($imports as $import) {
-                $imported = ltrim($import[1], '\\');
-                $alias = ($import[2] ?? '') !== '' ? $import[2] : substr((string)strrchr('\\' . $imported, '\\'), 1);
-                $shadowed = strtolower($namespaceMatch[1] . '\\' . $alias);
-                $className = $generated[$shadowed] ?? null;
-                if (
-                    $className === null
-                    || strtolower($imported) === $shadowed
-                    || array_key_exists(strtolower($className), $alreadyListed)
-                    || array_key_exists($shadowed, $reported)
-                ) {
-                    continue;
-                }
-                $reported[$shadowed] = true;
-
-                $this->run->warn(sprintf(
-                    'Schema "%s" is generated as class %s, which %s also imports as %s in %s mode. The '
-                        . 'emitted code cannot tell the two apart — rename the schema, or move it to a '
-                        . 'namespace of its own with --ref-namespace.',
-                    $this->run->componentNames[$className] ?? $className,
-                    $className,
-                    basename($path),
-                    $imported,
-                    $this->config->mode,
-                ));
-            }
-        }
-    }
-
-    /**
-     * Reports a request body that is an undiscriminated union with no entry point in this mode. Runtime
-     * reaches such a body through the union's `OPENAPI_UNION_CONSTRAINTS`, laravel through the generated
-     * `<Union>FormRequest` (`laravelUnionBodyMembers()`); the other framework modes generate DTOs only,
-     * and the README recipe each gives ("A body that is a union …") tries the payload against the
-     * members the interface names in `OPENAPI_UNION_MEMBERS`. Neither exists when a member
-     * is not a plain class (`oneOf: [$ref Circle, $ref Pet]`, `Pet` itself a discriminated union): the
-     * interface is all there is, and nothing validates or builds the payload.
-     *
-     * Symfony is told even with the member list: the serializer cannot build an interface, so under
-     * `#[MapRequestPayload]` every payload is a 500 until the application tries the members itself.
-     */
-    private function warnAboutUnionBodyWithoutEntryPoint(string $className): void
-    {
-        if (!array_key_exists($className, $this->run->requestPayloadClasses) || !$this->inheritance->rendersAsUnionInterface($className)) {
-            return;
-        }
-
-        // Runtime always has one since 5.0: the interface names every class the value can be built as
-        // (`RuntimeEmitter::runtimeUnionInterfaceBuildableMembers()`) where it names no plain member list.
-        $hasMemberList = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME
-            || $this->parts->undiscriminatedUnionMemberList($className, $this->parts->unionInterfaceMembers($className)) !== null;
-        $recipe = match ($this->config->mode) {
-            GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => null,
-            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => 'README.yii3.md, "A body that is a union"',
-            // Reached only with --no-laravel-form-request: the generated FormRequest is the entry point otherwise.
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => 'README.laravel.md, "One FormRequest base class instead of the generated ones"',
-            default => sprintf('README.%s.md, "A body that is a union without a discriminator"', $this->config->mode),
-        };
-
-        $warning = null;
-        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL && $this->config->laravelFormRequest) {
-            if ($this->unions->laravelUnionBodyMembers($className) === null) {
-                $warning = sprintf(
-                    'The request body %s is an undiscriminated union whose members are not all plain classes: %s mode '
-                        . 'generates no entry point for it (no %sFormRequest), so nothing validates or builds the payload. '
-                        . 'Add a discriminator, or make every member an object schema.',
-                    $className,
-                    $this->config->mode,
-                    $className,
-                );
-            }
-        } elseif (!$hasMemberList) {
-            $warning = sprintf(
-                'The request body %s is an undiscriminated union whose members are not all plain classes: %s mode '
-                    . 'generates no entry point for it (no %s), so nothing validates or builds the payload%s. '
-                    . 'Add a discriminator, or make every member an object schema.',
-                $className,
-                $this->config->mode,
-                $recipe === null ? 'OPENAPI_UNION_CONSTRAINTS' : 'OPENAPI_UNION_MEMBERS',
-                $recipe === null ? '' : ' — the recipe (' . $recipe . ') has no members to try',
-            );
-        } elseif ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY) {
-            $warning = sprintf(
-                'The request body %s is an undiscriminated union: the Symfony serializer cannot build the '
-                    . 'interface, so #[MapRequestPayload] answers every payload with a 500. Try the members in '
-                    . '%s::OPENAPI_UNION_MEMBERS yourself (%s), or add a discriminator.',
-                $className,
-                $className,
-                $recipe,
-            );
-        }
-        if ($warning !== null) {
-            $this->run->warnOnce($warning);
-        }
-    }
-
-    /**
-     * laravel-data and the yii3 hydrator fill every declared property from a request, a `readOnly` one
-     * included, so a client can set `id` or `role` there. The class stays one class — it is the response
-     * too — and the fix is the application's: drop `OPENAPI_READ_ONLY` before hydration (README recipe).
-     * Named for every class a request payload reaches, nested ones included.
-     */
-    private function warnAboutHydratedReadOnlyProperties(): void
-    {
-        $readme = match ($this->config->mode) {
-            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => 'README.laravel-data.md',
-            GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => 'README.yii3.md',
-            default => null,
-        };
-        if ($readme === null) {
-            return;
-        }
-
-        $queue = array_keys($this->run->requestPayloadClasses);
-        $seen = array_fill_keys($queue, true);
-        while ($queue !== []) {
-            $className = array_pop($queue);
-            $readOnly = [];
-            foreach ($this->types->getSchemaProperties($className) as $property) {
-                if (($property['readOnly'] ?? false) === true) {
-                    $readOnly[] = $property['openApiName'];
-                }
-                foreach ($this->emission->generatedClassesNamedByType($property['type']) as $nested) {
-                    if (!array_key_exists($nested, $seen) && array_key_exists($nested, $this->run->dtoSchemas)) {
-                        $seen[$nested] = true;
-                        $queue[] = $nested;
-                    }
-                }
-            }
-            if ($readOnly !== []) {
-                $this->run->warnOnce(sprintf(
-                    '%s reaches a request, and its readOnly %s %s still filled from the client there; drop %s::OPENAPI_READ_ONLY before hydration (%s, "readOnly fields in a request").',
-                    $className,
-                    count($readOnly) === 1 ? 'property' : 'properties',
-                    implode(', ', array_map(static fn(string $name): string => '"' . $name . '"', $readOnly)) . (count($readOnly) === 1 ? ' is' : ' are'),
-                    $className,
-                    $readme,
-                ));
-            }
-        }
-    }
-
-    /**
-     * Reports a request body that is a union of a class and a value — `oneOf: [$ref Circle, {type:
-     * string}]`, written in the body or as a component it `$ref`s. Such a union is a value alias: no
-     * class stands for it in any mode, so there is no payload class, input class or DTO to
-     * type-hint, and generation used to report success with only `Circle` written. A union of classes
-     * gets an interface instead (`warnAboutUnionBodyWithoutEntryPoint()`), and a plain value body — a
-     * string, a list — is not a union of a class and a value.
-     */
-    private function warnAboutValueUnionBodies(): void
-    {
-        $prefix = '#/components/schemas/';
-        foreach ($this->run->valueRequestBodies as $body) {
-            $schema = $body['schema'];
-            $component = null;
-            $bodyRef = $schema['$ref'] ?? null;
-            if (is_string($bodyRef)) {
-                if (!str_starts_with($bodyRef, $prefix)) {
-                    continue;
-                }
-                $component = SchemaNames::schemaClassName(substr($bodyRef, strlen($prefix)));
-                $schema = $this->run->dtoSchemas[$component] ?? null;
-                if (!is_array($schema) || !$this->registry->isScalarAliasSchema($schema)) {
-                    continue;
-                }
-            }
-            $members = $this->valueUnionBodyMembers($schema);
-            if ($members === null) {
-                continue;
-            }
-
-            $entryPoint = match ($this->config->mode) {
-                GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => $this->config->laravelFormRequest ? 'FormRequest' : 'DTO',
-                GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL_DATA => 'DTO',
-                GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => 'payload class',
-                GenerateDtoCommand::ATTRIBUTE_MODE_YII3 => 'input class',
-                default => 'DTO',
-            };
-            $warning = sprintf(
-                'The request body of %s%s is a union of a class and a value (%s): %s mode generates no %s for it, '
-                    . 'so nothing validates or builds the payload%s. Make the body an object schema, or wrap the '
-                    . 'value in a property.',
-                $body['operation'],
-                $component === null ? '' : ' (' . $component . ')',
-                implode('|', $members),
-                $this->config->mode,
-                $entryPoint,
-                $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME
-                    ? ' — DtoDeserializer::deserializeValue() over the decoded body with the PHP union type checks the member types only'
-                    : '',
-            );
-            $this->run->warnOnce($warning);
-        }
-    }
-
-    /**
-     * The members of a `oneOf` / `anyOf` body that holds a class beside a value — the class names and the
-     * value types, in document order — or null for any other body.
-     *
-     * @param array<mixed> $schema
-     * @return list<string>|null
-     */
-    private function valueUnionBodyMembers(array $schema): ?array
-    {
-        $keywords = array_values(array_intersect(['oneOf', 'anyOf'], array_keys($schema)));
-        $branches = count($keywords) === 1 ? $schema[$keywords[0]] : null;
-        if (!is_array($branches) || $branches === []) {
-            return null;
-        }
-        $prefix = '#/components/schemas/';
-        $members = [];
-        $classes = 0;
-        foreach ($branches as $branch) {
-            if (!is_array($branch)) {
-                return null;
-            }
-            $ref = $branch['$ref'] ?? null;
-            if (is_string($ref) && str_starts_with($ref, $prefix)) {
-                $class = SchemaNames::schemaClassName(substr($ref, strlen($prefix)));
-                $target = $this->run->dtoSchemas[$class] ?? null;
-                if (is_array($target) && !$this->registry->isScalarAliasSchema($target) && !$this->registry->isArrayAliasComponent($target)) {
-                    $classes++;
-                }
-                $members[] = $class;
-                continue;
-            }
-            $type = $branch['type'] ?? null;
-            if ($type === 'object' && is_array($branch['properties'] ?? null) && $branch['properties'] !== []) {
-                $classes++;
-                $members[] = 'object';
-                continue;
-            }
-            $members[] = is_string($type) ? $type : (is_array($type) ? implode('|', array_map(strval(...), $type)) : 'value');
-        }
-
-        return $classes > 0 && $classes < count($branches) ? $members : null;
-    }
-
-    /**
-     * Reports a property whose schema is a union of OBJECTS with no `discriminator`.
-     *
-     * Such a union is emitted as an interface its members implement, and the framework modes cannot turn a
-     * payload back into one of them: the document does not say which member a given object is, and their
-     * hydrators build a DECLARED type, which an interface is not. Each of them fails on a payload the
-     * document allows, differently and late — measured:
-     *
-     *     symfony       NotNormalizableValueException: … must be one of "Shape" ("array" given)
-     *     laravel       Error: Call to undefined method Shape::fromValidated()
-     *     laravel-data  TypeError: Argument #1 ($shape) must be of type Shape, array given
-     *
-     * Runtime mode is not warned: the owner's `getConstraints()` names the members as branches, and
-     * `DtoDeserializer` builds the payload into the member it matches, as it does for an inline
-     * `Olive|Teal` — the first under `anyOf`, the only one under `oneOf`. It used to refuse every payload
-     * with `Unsupported type: Shape`. Nor is symfony mode since 2.15.155: it holds such a property, list
-     * item or map value as the decoded object, checked against the members by the callback
-     * (`SymfonyEmitter::symfonyWithUndiscriminatedUnionsHeldDecoded()`).
-     *
-     * A 500 at request time for a shape the generator could see at build time is the actual defect, so it
-     * is named here instead. Generation still succeeds: the interface and its members are useful as types,
-     * and a document may reference the union only in a response, which never gets hydrated.
-     *
-     * The remedy is in the document — add a `discriminator` — and then every mode resolves it: runtime and
-     * laravel switch on the mapping in generated hydration, Symfony uses the serializer's discriminator
-     * map, and laravel-data gets an abstract `Data` base with `morph()`.
-     *
-     * @param array<int, SchemaProperty> $properties
-     */
-    private function warnAboutUnhydratableUnionProperties(string $className, array $properties): void
-    {
-        if (in_array($this->config->mode, [GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME, GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY], true)) {
-            return;
-        }
-        foreach ($properties as $property) {
-            $target = $this->unions->undiscriminatedUnionTypeOf($property);
-            if ($target === null) {
-                continue;
-            }
-
-            $warning = sprintf(
-                'Property "%s" of %s refers to %s, an undiscriminated %s union: this mode cannot hydrate a '
-                    . 'payload into it (runtime mode can). Add a discriminator to %s, or type the property as one member.',
-                $property['openApiName'],
-                $className,
-                $target['class'],
-                $target['keyword'],
-                $target['class'],
-            );
-
-            $this->run->warnOnce($warning);
-        }
-    }
-
-    /**
-     * Gives each request body that names no class of its own to the class actually generated for it:
-     * a `$ref` followed through alias components (a chain of them, one in another file, one that
-     * points back), and a single-reference `allOf` / `oneOf` / `anyOf` unwrapped.
-     *
-     * A body declared under a form or multipart type that cannot be pinned to ONE class — a union of
-     * several, a reference that leads nowhere generated — takes the JSON-only mark off every class it
-     * may arrive as, and when even those are unknown, off every class of its document: wrongly refusing
-     * a request the document allows breaks valid traffic, while a missing mark only keeps the permissive
-     * lookup every class had before the mark existed. A JSON body needs no such care: it adds only a JSON
-     * type, which cannot make a class look JSON-only that is not.
-     *
-     * A body naming a union component arrives as one of its members, never as the abstract base or
-     * the interface generated for the union itself, which nothing can deserialize — so the members
-     * are what its media type is attributed to.
-     *
-     * A body `$ref` into another file names that class as the operation's payload, as a local one does
-     * — when this run owns the class. A class generated into a place several documents share — a
-     * `--ref` target, the `common` convention — is written by every run that reaches it, so what it is
-     * as a payload (a FormRequest, `#[FromBody]`, the root-array check, the media-type mark) is decided
-     * by its OWN document's operations alone, read off that document (`ownRequestBodiesOf()`), in
-     * every run: the run of its document and a run that references it write the same file. An operation
-     * of this document posting such a class uses it as its own document reads it, and is reported when
-     * that document never receives it as a body, or not under this media type.
-     */
-    private function attributeReferencedRequestBodies(): void
-    {
-        $sharedDocuments = [];
-        foreach (array_keys($this->run->dtoSchemas) as $className) {
-            $sourceFile = $this->run->schemaSourceFiles[$className] ?? null;
-            if ($sourceFile !== null && $this->placement->isGeneratedIntoASharedPlace($className)) {
-                $sharedDocuments[$sourceFile] = true;
-            }
-        }
-
-        $payloads = [];
-        foreach (array_keys($this->run->requestPayloadClasses) as $className) {
-            if ($this->requestBodyOwnerDocument($className) === $this->run->rootSpecFile) {
-                $payloads[$className] = true;
-            }
-        }
-        $bodies = $this->run->referencedRequestBodies;
-        foreach (array_keys($sharedDocuments) as $document) {
-            $own = $this->ownRequestBodiesOf($document);
-            foreach ($own['payloads'] as $className) {
-                if ($this->requestBodyOwnerDocument($className) === $document) {
-                    $payloads[$className] = true;
-                }
-            }
-            $bodies = [...$bodies, ...$own['bodies']];
-        }
-
-        $uncertain = [];
-        $unmarkedDocuments = [];
-        $foreignBodies = [];
-        foreach ($bodies as $body) {
-            $mediaType = $body['mediaType'];
-            $document = $body['document'];
-            $wrapped = $this->singleReferenceOfBody($body['schema']);
-            $classNames = $wrapped === null
-                ? null
-                : $this->requestBodyArrivalClasses(ref: $wrapped, sourceFile: $body['sourceFile']);
-            if ($classNames !== null) {
-                foreach ($classNames as $className) {
-                    if ($this->requestBodyOwnerDocument($className) === $document) {
-                        $this->operations->recordRequestBodyMediaType(className: $className, mediaType: $mediaType);
-                    }
-                }
-                $directRef = $body['schema']['$ref'] ?? null;
-                if ($body['namesPayload'] && is_string($directRef) && !str_starts_with($this->documents->stripDocumentSelfPrefix($directRef), '#')) {
-                    $named = $classNames[0];
-                    if ($this->requestBodyOwnerDocument($named) === $document) {
-                        $payloads[$named] = true;
-                    } else {
-                        $foreignBodies[] = ['operation' => $body['operation'], 'className' => $named, 'mediaType' => $mediaType];
-                    }
-                }
-                continue;
-            }
-            if (OperationSchemas::isJsonMediaTypeName($mediaType)) {
-                continue;
-            }
-            foreach ($this->composedReferencesOfBody($body['schema']) as $reference) {
-                $candidates = $this->requestBodyArrivalClasses(ref: $reference, sourceFile: $body['sourceFile']);
-                if ($candidates === null) {
-                    $unmarkedDocuments[(string)$document] = true;
-
-                    break;
-                }
-                foreach ($candidates as $candidate) {
-                    if ($this->requestBodyOwnerDocument($candidate) === $document) {
-                        $uncertain[$candidate] = true;
-                    }
-                }
-            }
-        }
-
-        $attributed = [];
-        foreach ($this->run->requestBodyMediaTypes as $className => $mediaTypes) {
-            $owner = (string)$this->requestBodyOwnerDocument($className);
-            if (!array_key_exists($className, $uncertain) && !array_key_exists($owner, $unmarkedDocuments)) {
-                $attributed[$className] = $mediaTypes;
-            }
-        }
-        $this->run->requestBodyMediaTypes = $attributed;
-        $this->run->requestPayloadClasses = $payloads;
-
-        foreach ($foreignBodies as $foreign) {
-            $this->warnAboutForeignRequestBody(
-                operation: $foreign['operation'],
-                className: $foreign['className'],
-                mediaType: $foreign['mediaType'],
-            );
-        }
-    }
-
-    /**
-     * Reports an operation whose body is a class of another document that its own document does not
-     * receive as a body under this media type: the class is written as that document reads it, so
-     * nothing makes it this operation's payload (no FormRequest, no `#[FromBody]`, no media-type mark).
-     */
-    private function warnAboutForeignRequestBody(string $operation, string $className, string $mediaType): void
-    {
-        $mediaTypes = $this->run->requestBodyMediaTypes[$className] ?? [];
-        $isPayload = array_key_exists($className, $this->run->requestPayloadClasses);
-        if ($isPayload && ($mediaTypes === [] || in_array($mediaType, $mediaTypes, true))) {
-            return;
-        }
-
-        $document = basename((string)$this->requestBodyOwnerDocument($className));
-        $warning = sprintf(
-            'The request body of %s is %s, a class of %s that %s: the class is shared, and is written as its '
-                . 'own document reads it, so %s mode treats it as no request payload of %s. Declare the body '
-                . 'in %s too, or give the operation a schema of its own.',
-            $operation,
-            $className,
-            $document,
-            $isPayload
-                ? sprintf('its operations receive as %s only, not as %s', implode(', ', $mediaTypes), $mediaType)
-                : 'no operation of that document receives as a body',
-            $this->config->mode,
-            $operation,
-            $document,
-        );
-        $this->run->warnOnce($warning);
-    }
-
-    /**
-     * The document whose operations decide what a class is as a request body: its own document when
-     * it is generated into a place other runs write too, this run's root document otherwise.
-     */
-    private function requestBodyOwnerDocument(string $className): ?string
-    {
-        return $this->placement->isGeneratedIntoASharedPlace($className)
-            ? $this->run->schemaSourceFiles[$className] ?? null
-            : $this->run->rootSpecFile;
-    }
-
-    /**
-     * The request bodies a document's OWN operations receive, read off the document as written — what
-     * the run of that document records for them in `extractInlineRequestSchemas()`: each class a body
-     * `$ref`s locally as a payload, and each body that names no class of its own with its media type,
-     * for `attributeReferencedRequestBodies()` to attribute. An inline object body is a class of that
-     * run alone, and is left out.
-     *
-     * @return array{payloads: list<string>, bodies: list<array{schema: array<mixed>, mediaType: string, sourceFile: string|null, operation: string, document: string|null, namesPayload: bool}>}
-     */
-    private function ownRequestBodiesOf(string $document): array
-    {
-        $openApi = $this->run->preparedDocuments[$document] ?? null;
-        if (!is_array($openApi)) {
-            return ['payloads' => [], 'bodies' => []];
-        }
-
-        $payloads = [];
-        $bodies = [];
-        foreach ($this->operations->collectPathItems($openApi) as $path => $pathItem) {
-            foreach ($pathItem as $method => $operation) {
-                if (!is_string($method) || !OperationSchemas::isHttpMethod($method) || !is_array($operation)) {
-                    continue;
-                }
-
-                $requestBody = $this->operations->resolveComponentRef($operation['requestBody'] ?? null, 'requestBodies', $openApi);
-                $bodySourceFile = $document;
-                $attributionOnly = false;
-                if (!is_array($requestBody)) {
-                    $reached = $this->documents->resolveComponentAcrossFiles(
-                        node: $operation['requestBody'] ?? null,
-                        section: 'requestBodies',
-                        openApi: $openApi,
-                        sourceFile: $document,
-                    );
-                    if ($reached === null) {
-                        continue;
-                    }
-                    [$requestBody, $bodySourceFile] = $reached;
-                    $attributionOnly = true;
-                }
-                $content = is_array($requestBody['content'] ?? null) ? $requestBody['content'] : [];
-
-                foreach ($content as $mediaType => $mediaTypeObject) {
-                    $schemaSourceFile = $bodySourceFile;
-                    $mediaTypeAttributionOnly = $attributionOnly;
-                    $resolvedMediaType = $attributionOnly ? null : $this->operations->resolveComponentRef($mediaTypeObject, 'mediaTypes', $openApi);
-                    if (!is_array($resolvedMediaType)) {
-                        $reached = $this->documents->resolveComponentAcrossFiles(
-                            node: $mediaTypeObject,
-                            section: 'mediaTypes',
-                            openApi: $openApi,
-                            sourceFile: $bodySourceFile,
-                        );
-                        if ($reached === null) {
-                            continue;
-                        }
-                        [$resolvedMediaType, $schemaSourceFile] = $reached;
-                        $mediaTypeAttributionOnly = true;
-                    }
-                    $schema = $resolvedMediaType['schema'] ?? null;
-                    if (!is_array($schema) || !is_string($mediaType) || $mediaType === '') {
-                        continue;
-                    }
-
-                    $bodyRef = $schema['$ref'] ?? null;
-                    $localName = is_string($bodyRef) ? SchemaNames::externalPointerSchemaName($bodyRef) : null;
-                    if (!$mediaTypeAttributionOnly && $localName !== null) {
-                        $payloads[] = SchemaNames::schemaClassName($localName);
-                    }
-                    if (is_string($bodyRef) || ($schema['type'] ?? null) !== 'object') {
-                        $bodies[] = [
-                            'schema' => $schema,
-                            'mediaType' => $mediaType,
-                            'sourceFile' => $schemaSourceFile,
-                            'operation' => strtoupper($method) . ' ' . $path,
-                            'document' => $document,
-                            // Its own run names a payload by a local `$ref` alone, collected above.
-                            'namesPayload' => false,
-                        ];
-                    }
-                }
-            }
-        }
-
-        return ['payloads' => $payloads, 'bodies' => $bodies];
-    }
-
-    /**
-     * Every generated class a body `$ref` may arrive as: the class it names, and when that class is a
-     * union (`oneOf` / `anyOf` with no properties of its own), each class its members name, at any
-     * depth. Null when any of them cannot be found.
-     *
-     * @return list<string>|null
-     */
-    private function requestBodyArrivalClasses(string $ref, ?string $sourceFile): ?array
-    {
-        $classNames = [];
-        $pending = [[$ref, $sourceFile]];
-        while ($pending !== []) {
-            [$nextRef, $nextSourceFile] = array_shift($pending);
-            $target = $this->requestBodyTarget(ref: $nextRef, sourceFile: $nextSourceFile);
-            if ($target === null) {
-                return null;
-            }
-            if (in_array($target['className'], $classNames, true)) {
-                continue;
-            }
-            $classNames[] = $target['className'];
-
-            $definition = $target['definition'];
-            if (array_key_exists('properties', $definition) || array_key_exists('allOf', $definition)) {
-                continue;
-            }
-            foreach (['oneOf', 'anyOf'] as $keyword) {
-                $members = $definition[$keyword] ?? null;
-                if (!is_array($members)) {
-                    continue;
-                }
-                foreach ($members as $member) {
-                    $memberRef = is_array($member) ? ($member['$ref'] ?? null) : null;
-                    if (is_string($memberRef)) {
-                        $pending[] = [$memberRef, $target['sourceFile']];
-                    }
-                }
-            }
-        }
-
-        return $classNames;
-    }
-
-    /**
-     * The one `$ref` a body consists of: plain (whatever stands beside it, the class is still the one
-     * it names), or wrapped in a single-member `allOf` / `oneOf` / `anyOf` with nothing but annotations
-     * beside the wrapper. Null for any other shape.
-     *
-     * @param array<mixed> $schema
-     */
-    private function singleReferenceOfBody(array $schema): ?string
-    {
-        $ref = $schema['$ref'] ?? null;
-        if (is_string($ref)) {
-            return $ref;
-        }
-
-        $wrapper = null;
-        foreach (array_keys($schema) as $keyword) {
-            if (in_array($keyword, ['allOf', 'oneOf', 'anyOf'], true) && $wrapper === null) {
-                $wrapper = $keyword;
-                continue;
-            }
-            if (!in_array($keyword, SchemaBranches::ALIAS_ANNOTATION_KEYWORDS, true) && !str_starts_with((string)$keyword, 'x-')) {
-                return null;
-            }
-        }
-        $members = $wrapper === null ? null : $schema[$wrapper];
-        if (!is_array($members) || count($members) !== 1 || !is_array($members[0] ?? null)) {
-            return null;
-        }
-
-        return $this->singleReferenceOfBody($members[0]);
-    }
-
-    /**
-     * Every `$ref` a body may arrive as: its own, and those of its `allOf` / `oneOf` / `anyOf` members
-     * at any depth. A reference under a property names a nested value, not the body's class.
-     *
-     * @param array<mixed> $schema
-     * @return list<string>
-     */
-    private function composedReferencesOfBody(array $schema): array
-    {
-        $references = [];
-        $ref = $schema['$ref'] ?? null;
-        if (is_string($ref)) {
-            $references[] = $ref;
-        }
-        foreach (['allOf', 'oneOf', 'anyOf'] as $keyword) {
-            $members = $schema[$keyword] ?? null;
-            if (!is_array($members)) {
-                continue;
-            }
-            foreach ($members as $member) {
-                if (is_array($member)) {
-                    $references = [...$references, ...$this->composedReferencesOfBody($member)];
-                }
-            }
-        }
-
-        return $references;
-    }
-
-    /**
-     * The generated class a body `$ref` arrives as, followed through every alias that gets no class
-     * of its own: a local one (`isAliasComponent()`) and one that only points into another
-     * file — with the definition it was generated from and the file that declares it, against which
-     * that definition's own `$ref`s resolve. `$sourceFile` is the document the `$ref` is written in.
-     * Null when the chain ends anywhere but at a registered component.
-     *
-     * @return array{className: string, definition: array<mixed>, sourceFile: string|null}|null
-     */
-    private function requestBodyTarget(string $ref, ?string $sourceFile): ?array
-    {
-        $prefix = '#/components/schemas/';
-        // Bounded: a chain of aliases that loops back on itself names no class.
-        for ($hop = 0; $hop < 64; ++$hop) {
-            $ref = $this->documents->stripDocumentSelfPrefix($ref);
-            if (!str_starts_with($ref, $prefix)) {
-                $resolved = $this->documents->resolveExternalSchemaPointer(ref: $ref, currentSourceFile: $sourceFile);
-                if ($resolved === null) {
-                    return null;
-                }
-                [$sourceFile, $ref] = $resolved;
-            }
-            $schemaName = SchemaNames::externalPointerSchemaName($ref);
-            if ($schemaName === null) {
-                return null;
-            }
-            $definition = $sourceFile === null || $sourceFile === $this->run->rootSpecFile
-                ? ($this->run->requestBodyComponents[$schemaName] ?? null)
-                : ($this->documents->externalSchemasOf($sourceFile)[$schemaName] ?? null);
-            if (!is_array($definition)) {
-                return null;
-            }
-
-            $className = SchemaNames::schemaClassName($schemaName);
-            $next = null;
-            if ($this->shapes->isPureExternalSchemaAlias($definition)) {
-                $next = $definition['$ref'];
-            } elseif ($this->registry->isAliasComponent($definition)) {
-                $next = $this->schemaClassifier->aliasTarget($definition);
-            }
-            if (!is_string($next)) {
-                return array_key_exists($className, $this->run->dtoSchemas) || array_key_exists($className, $this->run->enumSchemas)
-                    ? ['className' => $className, 'definition' => $definition, 'sourceFile' => $sourceFile]
-                    : null;
-            }
-            $ref = $next;
-        }
-
-        return null;
-    }
-
-    /**
-     * Refuses a class whose `required` names a property the class does not declare — its own list and
-     * those of the `allOf` members it is built from, against the properties all of them declare.
-     *
-     * The class is generated without such a key, so it can never hold it: `toArray()` / the payload
-     * view never writes it, and a response built from the class failed `field "x" is required` in every
-     * mode that checks the built object, while the modes that read the raw body demanded it of every
-     * request. Such a document is a mistake — usually a renamed or removed property — and generating
-     * from it produced classes that could not satisfy their own schema. Until 2.15.167 it was a warning.
-     *
-     * Only a CLASS's own requirement counts. A `required` inside a union branch, an `if` / `then` /
-     * `else` or a `dependentSchemas` subschema narrows which declared keys must be present; a union
-     * class judges itself branch by branch and is not asked here, and a member may require what its
-     * sibling members or the class around the union declare. An object that declares no property at
-     * all is held whole, and keeps every key it requires.
-     */
-    private function assertRequiredNamesAreDeclared(): void
-    {
-        $declaredBesideMember = [];
-        foreach ($this->run->dtoSchemas as $className => $schema) {
-            $this->collectNamesDeclaredBesideUnionMembers(node: $schema, ownerClass: $className, declared: $declaredBesideMember, depth: 0);
-        }
-        $problems = [];
-        foreach ($this->run->dtoSchemas as $className => $schema) {
-            // An object that declares no property at all — `{type: object, required: [kind]}` — holds the
-            // value whole, as a free-form object does, so the keys it requires are kept.
-            $declared = $this->parts->requiredAndDeclaredNamesOfClass(schema: $schema, sourceClass: $className, depth: 0)['declared'];
-            if ($declared === []) {
-                continue;
-            }
-            $names = array_values(array_diff(
-                $this->parts->undeclaredRequiredNamesOfClass(schema: $schema, sourceClass: $className),
-                $declaredBesideMember[$className] ?? [],
-                $declaredBesideMember[$this->requiredDeclaredSignature(schema: $schema, sourceClass: $className)] ?? [],
-            ));
-            if ($names === []) {
-                continue;
-            }
-            $problems[] = sprintf(
-                '- schema "%s" (class %s) in %s: %s',
-                $this->run->componentNames[$className] ?? $className,
-                $className,
-                $this->shapes->getSchemaSourceFile($className) ?? 'the in-memory document',
-                implode(separator: ', ', array: array_map(
-                    // A name spelled with a lookalike letter of a declared one is said to be that: the
-                    // message alone shows two identical words.
-                    callback: static function (string $name) use ($declared): string {
-                        $like = ConfusableNames::lookalikeOf($name, $declared);
-                        if ($like === null) {
-                            return '"' . $name . '"';
-                        }
-                        $letters = ConfusableNames::lookalikeLetters($name) !== '' ? ConfusableNames::lookalikeLetters($name) : ConfusableNames::lookalikeLetters($like);
-
-                        return sprintf('"%s" (reads like the declared "%s"%s)', $name, $like, $letters === '' ? '' : ': ' . $letters);
-                    },
-                    array: $names,
-                )),
-            );
-        }
-        if ($problems === []) {
-            return;
-        }
-
-        throw new RuntimeException(sprintf(
-            'A schema lists in `required` a name that neither it nor the `allOf` members it is built from '
-            . 'declares in `properties`. The class would be generated without that key and could never '
-            . 'satisfy its own schema. Declare the property in `properties`, or remove the name from '
-            . "`required`:\n%s",
-            implode("\n", $problems),
-        ));
-    }
-
-    /**
-     * What a schema requires and declares, through its `allOf`, as one string: how an inline union
-     * branch is told apart from the class later registered for it.
-     *
-     * @param array<array-key, mixed> $schema
-     */
-    private function requiredDeclaredSignature(array $schema, string $sourceClass): string
-    {
-        $names = $this->parts->requiredAndDeclaredNamesOfClass(schema: $schema, sourceClass: $sourceClass, depth: 0);
-        $required = array_values(array_unique($names['required']));
-        $declared = array_values(array_unique($names['declared']));
-        sort($required);
-        sort($declared);
-
-        return 'inline:' . json_encode([$required, $declared], JSON_THROW_ON_ERROR);
-    }
-
-    /**
-     * The names a union member may require without declaring them: those its sibling members declare,
-     * and those of the class the union sits in. `oneOf: [{properties: {a}}, {properties: {b}, required:
-     * [a]}]` names a key of the union, and an object with `properties: {a, b}` whose arms only say which
-     * one is required is one class — neither is a class requiring what nothing declares.
-     *
-     * @param array<array-key, mixed> $node
-     * @param array<string, list<string>> $declared member class, or an inline member's
-     *                                              `requiredDeclaredSignature()`, => names
-     */
-    private function collectNamesDeclaredBesideUnionMembers(array $node, string $ownerClass, array &$declared, int $depth): void
-    {
-        if ($depth > 32) {
-            return;
-        }
-        foreach (['oneOf', 'anyOf'] as $keyword) {
-            $branches = $node[$keyword] ?? null;
-            if (!is_array($branches)) {
-                continue;
-            }
-            $names = is_array($node['properties'] ?? null) ? array_map('strval', array_keys($node['properties'])) : [];
-            $members = [];
-            foreach ($branches as $branch) {
-                if (!is_array($branch)) {
-                    continue;
-                }
-                $ref = $branch['$ref'] ?? null;
-                $member = is_string($ref)
-                    ? $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClass))
-                    : null;
-                $memberSchema = $member === null ? $branch : ($this->run->dtoSchemas[$member] ?? []);
-                $names = [
-                    ...$names,
-                    ...$this->parts->requiredAndDeclaredNamesOfClass(schema: $memberSchema, sourceClass: $member ?? $ownerClass, depth: 0)['declared'],
-                ];
-                // An inline branch is registered as a class of its own, under a name this walk does not
-                // rebuild; it is known by what it requires and declares instead.
-                $members[] = $member ?? $this->requiredDeclaredSignature(schema: $branch, sourceClass: $ownerClass);
-            }
-            foreach ($members as $member) {
-                $declared[$member] = array_values(array_unique([...($declared[$member] ?? []), ...$names]));
-            }
-        }
-        foreach ($node as $value) {
-            if (is_array($value)) {
-                $this->collectNamesDeclaredBesideUnionMembers(node: $value, ownerClass: $ownerClass, declared: $declared, depth: $depth + 1);
-            }
         }
     }
 

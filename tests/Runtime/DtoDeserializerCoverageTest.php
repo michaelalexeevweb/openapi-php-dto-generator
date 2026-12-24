@@ -6,7 +6,9 @@ namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
 use ArrayObject;
 use DateTimeImmutable;
+use OpenapiPhpDtoGenerator\Service\DtoClassMetadata;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
+use OpenapiPhpDtoGenerator\Service\DtoScalarCasting;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionMethod;
@@ -196,8 +198,8 @@ final class DtoDeserializerCoverageTest extends TestCase
         // array<mixed>: resolveArrayItemType whitelists 'mixed'; castArrayItemValue must accept
         // it (pass through) rather than throwing "unknown type" (resolver/caster parity).
         $method = new ReflectionMethod($this->deserializer, 'castArrayItemValue');
-        $this->assertSame('x', $method->invoke($this->deserializer, 'x', 'mixed', 'p.0', 'json'));
-        $this->assertSame(42, $method->invoke($this->deserializer, 42, 'mixed', 'p.1', 'json'));
+        $this->assertSame('x', $method->invoke($this->deserializer, 'x', 'mixed', 'p.0', 'json', false));
+        $this->assertSame(42, $method->invoke($this->deserializer, 42, 'mixed', 'p.1', 'json', false));
     }
 
     public function testDateArrayItemsWithFormatDateAreDeserializedCorrectly(): void
@@ -824,79 +826,79 @@ final class DtoDeserializerCoverageTest extends TestCase
      */
     public function testANestedUnionBranchNamesTheTypesOfItsBranches(): void
     {
-        $declared = new ReflectionMethod($this->deserializer, 'declaredBranchTypes');
-        $associative = new ReflectionMethod($this->deserializer, 'allowsAssociativeArray');
+        $declared = new ReflectionMethod(DtoClassMetadata::class, 'declaredBranchTypes');
+        $associative = new ReflectionMethod(DtoClassMetadata::class, 'allowsAssociativeArray');
         $object = ['type' => 'object', 'required' => ['gibbon']];
         $scarlet = ['x-php-instanceof' => self::class];
 
-        $this->assertSame(['object', 'class'], $declared->invoke($this->deserializer, ['oneOf' => [$object, $scarlet]]));
-        $this->assertSame(['class', 'array'], $declared->invoke($this->deserializer, ['anyOf' => [['oneOf' => [$scarlet]], ['type' => 'array']]]));
+        $this->assertSame(['object', 'class'], $declared->invoke(new DtoClassMetadata(), ['oneOf' => [$object, $scarlet]]));
+        $this->assertSame(['class', 'array'], $declared->invoke(new DtoClassMetadata(), ['anyOf' => [['oneOf' => [$scarlet]], ['type' => 'array']]]));
         // A branch naming no type admits anything: the union names nothing.
-        $this->assertSame([], $declared->invoke($this->deserializer, ['oneOf' => [$object, ['minLength' => 1]]]));
+        $this->assertSame([], $declared->invoke(new DtoClassMetadata(), ['oneOf' => [$object, ['minLength' => 1]]]));
 
-        $this->assertTrue($associative->invoke($this->deserializer, ['allOf' => [['oneOf' => [$object, ['type' => 'integer']]]]]));
-        $this->assertFalse($associative->invoke($this->deserializer, ['allOf' => [['oneOf' => [['type' => 'string'], ['type' => 'integer']]], ['type' => 'object']]]));
+        $this->assertTrue($associative->invoke(new DtoClassMetadata(), ['allOf' => [['oneOf' => [$object, ['type' => 'integer']]]]]));
+        $this->assertFalse($associative->invoke(new DtoClassMetadata(), ['allOf' => [['oneOf' => [['type' => 'string'], ['type' => 'integer']]], ['type' => 'object']]]));
         // Unchanged: a nested union beside a list member.
-        $this->assertTrue($associative->invoke($this->deserializer, ['oneOf' => [['oneOf' => [$object, $scarlet]], ['type' => 'array']]]));
+        $this->assertTrue($associative->invoke(new DtoClassMetadata(), ['oneOf' => [['oneOf' => [$object, $scarlet]], ['type' => 'array']]]));
     }
 
     public function testIntStringInRangeBoundaries(): void
     {
-        $inRange = new ReflectionMethod($this->deserializer, 'intStringInRange');
+        $inRange = new ReflectionMethod(DtoScalarCasting::class, 'intStringInRange');
 
         // PHP_INT_MAX / PHP_INT_MIN are in range; one past each magnitude is not.
-        $this->assertTrue($inRange->invoke($this->deserializer, '9223372036854775807'));
-        $this->assertFalse($inRange->invoke($this->deserializer, '9223372036854775808'));
-        $this->assertTrue($inRange->invoke($this->deserializer, '-9223372036854775808'));
-        $this->assertFalse($inRange->invoke($this->deserializer, '-9223372036854775809'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '9223372036854775807'));
+        $this->assertFalse($inRange->invoke(new DtoScalarCasting(), '9223372036854775808'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '-9223372036854775808'));
+        $this->assertFalse($inRange->invoke(new DtoScalarCasting(), '-9223372036854775809'));
 
         // Zero in any sign/leading-zero spelling.
-        $this->assertTrue($inRange->invoke($this->deserializer, '0'));
-        $this->assertTrue($inRange->invoke($this->deserializer, '-0'));
-        $this->assertTrue($inRange->invoke($this->deserializer, '0000'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '0'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '-0'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '0000'));
 
         // Leading zeros before an in-range magnitude are stripped before the comparison.
-        $this->assertTrue($inRange->invoke($this->deserializer, '000000009223372036854775807'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '000000009223372036854775807'));
 
         // Fewer digits than the bound is always in range; strictly more is always out.
-        $this->assertTrue($inRange->invoke($this->deserializer, '123'));
-        $this->assertFalse($inRange->invoke($this->deserializer, '99999999999999999999'));
+        $this->assertTrue($inRange->invoke(new DtoScalarCasting(), '123'));
+        $this->assertFalse($inRange->invoke(new DtoScalarCasting(), '99999999999999999999'));
     }
 
     public function testCastToEnumCoercesStringToIntBackedEnumForNonJsonSource(): void
     {
-        $castToEnum = new ReflectionMethod($this->deserializer, 'castToEnum');
+        $castToEnum = new ReflectionMethod(DtoScalarCasting::class, 'castToEnum');
 
         // query/path/form deliver ints as strings, so "1" must match the int-backed case value 1.
         $this->assertSame(
             expected: CovIntPriority::LOW,
-            actual: $castToEnum->invoke($this->deserializer, '1', CovIntPriority::class, 'p', 'query'),
+            actual: $castToEnum->invoke(new DtoScalarCasting(), '1', CovIntPriority::class, 'p', 'query'),
         );
         $this->assertSame(
             expected: CovIntPriority::HIGH,
-            actual: $castToEnum->invoke($this->deserializer, '2', CovIntPriority::class, 'p', 'form'),
+            actual: $castToEnum->invoke(new DtoScalarCasting(), '2', CovIntPriority::class, 'p', 'form'),
         );
         // The int itself still matches from any source.
         $this->assertSame(
             expected: CovIntPriority::LOW,
-            actual: $castToEnum->invoke($this->deserializer, 1, CovIntPriority::class, 'p', 'json'),
+            actual: $castToEnum->invoke(new DtoScalarCasting(), 1, CovIntPriority::class, 'p', 'json'),
         );
     }
 
     public function testCastToEnumJsonSourceRejectsStringForIntBackedEnum(): void
     {
-        $castToEnum = new ReflectionMethod($this->deserializer, 'castToEnum');
+        $castToEnum = new ReflectionMethod(DtoScalarCasting::class, 'castToEnum');
 
         // JSON is strict: the string "1" does not equal the int-backed value 1.
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('must be one of: ');
-        $castToEnum->invoke($this->deserializer, '1', CovIntPriority::class, 'p', 'json');
+        $castToEnum->invoke(new DtoScalarCasting(), '1', CovIntPriority::class, 'p', 'json');
     }
 
     public function testResolveFileImportsParsesPlainAliasedAndGlobalUses(): void
     {
-        $resolve = new ReflectionMethod($this->deserializer, 'resolveFileImports');
-        $imports = $resolve->invoke($this->deserializer, new ReflectionClass(FileImportsSample::class));
+        $resolve = new ReflectionMethod(DtoClassMetadata::class, 'resolveFileImports');
+        $imports = $resolve->invoke(new DtoClassMetadata(), new ReflectionClass(FileImportsSample::class));
 
         // Plain import: keyed by short name.
         $this->assertSame(DtoDeserializer::class, $imports['DtoDeserializer'] ?? null);
@@ -909,25 +911,25 @@ final class DtoDeserializerCoverageTest extends TestCase
     public function testResolveFileImportsReturnsEmptyForInternalClass(): void
     {
         // An internal (PHP core) class has no source file → getFileName() is false → [].
-        $resolve = new ReflectionMethod($this->deserializer, 'resolveFileImports');
-        $this->assertSame([], $resolve->invoke($this->deserializer, new ReflectionClass(ArrayObject::class)));
+        $resolve = new ReflectionMethod(DtoClassMetadata::class, 'resolveFileImports');
+        $this->assertSame([], $resolve->invoke(new DtoClassMetadata(), new ReflectionClass(ArrayObject::class)));
     }
 
     public function testCastToEnumThrowsForNonEnumClass(): void
     {
-        $castToEnum = new ReflectionMethod($this->deserializer, 'castToEnum');
+        $castToEnum = new ReflectionMethod(DtoScalarCasting::class, 'castToEnum');
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Unsupported type');
-        $castToEnum->invoke($this->deserializer, 'x', stdClass::class, 'p', 'json');
+        $castToEnum->invoke(new DtoScalarCasting(), 'x', stdClass::class, 'p', 'json');
     }
 
     public function testCastToEnumInvalidValueWithoutParamPath(): void
     {
         // No paramPath → the terminal "Invalid enum value" throw (not the paramPath variant).
-        $castToEnum = new ReflectionMethod($this->deserializer, 'castToEnum');
+        $castToEnum = new ReflectionMethod(DtoScalarCasting::class, 'castToEnum');
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Invalid enum value');
-        $castToEnum->invoke($this->deserializer, 'nope', CovIntPriority::class, null, 'json');
+        $castToEnum->invoke(new DtoScalarCasting(), 'nope', CovIntPriority::class, null, 'json');
     }
 
     public function testCastValueRejectsNonArrayForArrayType(): void
@@ -940,6 +942,7 @@ final class DtoDeserializerCoverageTest extends TestCase
             'typeName' => 'array',
             'allowsNull' => false,
             'source' => 'json',
+            'judged' => false,
             'arrayItemType' => 'string',
         ]);
     }
@@ -954,6 +957,7 @@ final class DtoDeserializerCoverageTest extends TestCase
             'typeName' => 'array',
             'allowsNull' => false,
             'source' => 'json',
+            'judged' => false,
             'arrayItemType' => 'string',
             'allowsAssociativeArray' => false,
         ]);
@@ -964,14 +968,14 @@ final class DtoDeserializerCoverageTest extends TestCase
         $cast = new ReflectionMethod($this->deserializer, 'castArrayItemValue');
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('date string');
-        $cast->invoke($this->deserializer, 123, 'DateTimeImmutable', 'p.0', 'json');
+        $cast->invoke($this->deserializer, 123, 'DateTimeImmutable', 'p.0', 'json', false);
     }
 
     public function testCastArrayItemDtoRejectsNonArray(): void
     {
         $cast = new ReflectionMethod($this->deserializer, 'castArrayItemValue');
         $this->expectException(RuntimeException::class);
-        $cast->invoke($this->deserializer, 5, CovIntEnumDto::class, 'p.0', 'json');
+        $cast->invoke($this->deserializer, 5, CovIntEnumDto::class, 'p.0', 'json', false);
     }
 
     /**
@@ -979,8 +983,8 @@ final class DtoDeserializerCoverageTest extends TestCase
      */
     public function testIsStrictFloatValueForms(mixed $value, bool $expected): void
     {
-        $m = new ReflectionMethod($this->deserializer, 'isStrictFloatValue');
-        $this->assertSame($expected, $m->invoke($this->deserializer, $value));
+        $m = new ReflectionMethod(DtoScalarCasting::class, 'isStrictFloatValue');
+        $this->assertSame($expected, $m->invoke(new DtoScalarCasting(), $value));
     }
 
     /** @return array<string, array{mixed, bool}> */
@@ -1009,8 +1013,8 @@ final class DtoDeserializerCoverageTest extends TestCase
      */
     public function testIsStrictIntValueForms(mixed $value, bool $expected): void
     {
-        $m = new ReflectionMethod($this->deserializer, 'isStrictIntValue');
-        $this->assertSame($expected, $m->invoke($this->deserializer, $value));
+        $m = new ReflectionMethod(DtoScalarCasting::class, 'isStrictIntValue');
+        $this->assertSame($expected, $m->invoke(new DtoScalarCasting(), $value));
     }
 
     /** @return array<string, array{mixed, bool}> */

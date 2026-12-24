@@ -106,6 +106,8 @@ final class InjectionCorpus
             'schema $comment' => $set([...$item, '$comment']),
             'schema $id' => $set([...$item, '$id']),
             'property name' => $set([...$props, '%payload%', 'type'], 'string'),
+            // A list of classes: laravel-data writes its wire name into `transform()` for hand-built stray items.
+            'list-of-classes property name' => $set([...$props, '%payload%'], ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Cat']]),
             'required property name' => static fn(array $spec, string $payload): array => self::with(
                 spec: self::with($spec, [...$props, $payload, 'type'], 'string'),
                 path: [...$item, 'required', 1],

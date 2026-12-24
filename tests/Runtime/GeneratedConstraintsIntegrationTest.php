@@ -10,9 +10,12 @@ use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Contract\DtoDeserializerInterface;
 use OpenapiPhpDtoGenerator\Contract\DtoValidatorInterface;
 use OpenapiPhpDtoGenerator\Contract\GeneratedDtoInterface;
+use OpenapiPhpDtoGenerator\Contract\ValidationFailedException;
+use OpenapiPhpDtoGenerator\Service\DtoClassMetadata;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use OpenapiPhpDtoGenerator\Service\DtoValidator;
+use OpenapiPhpDtoGenerator\Tests\OutputDirectory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
@@ -44,7 +47,7 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->outputDirectory = __DIR__ . '/output-gap1';
+        $this->outputDirectory = OutputDirectory::of(__DIR__ . '/output-gap1');
         if (!is_dir($this->outputDirectory)) {
             mkdir($this->outputDirectory, 0o755, true);
         }
@@ -1794,10 +1797,10 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
         // first character. The bug produced 'ateTimeImmutable' => 'DateTimeImmutable'.
         $this->generateEventModel('GapImports');
 
-        $deserializer = new DtoDeserializer();
-        $method = new ReflectionMethod($deserializer, 'resolveFileImports');
+        $metadata = new DtoClassMetadata();
+        $method = new ReflectionMethod($metadata, 'resolveFileImports');
         /** @var array<string, string> $imports */
-        $imports = $method->invoke($deserializer, new ReflectionClass('\GapImports\EventModel'));
+        $imports = $method->invoke($metadata, new ReflectionClass('\GapImports\EventModel'));
 
         $this->assertArrayHasKey('DateTimeImmutable', $imports);
         $this->assertSame('DateTimeImmutable', $imports['DateTimeImmutable']);
@@ -2910,6 +2913,154 @@ final class GeneratedConstraintsIntegrationTest extends TestCase
 
         // writeOnly is unaffected and still dropped on the way out.
         $this->assertStringNotContainsString('secret', $normalizer->toJson(new $fqcn(title: 'T', secret: 's')));
+    }
+
+    /**
+     * The same of a required `readOnly` LIST or MAP: such a property lives in a field of its own, which was
+     * declared `array` while the constructor put null in it for a left-out argument — `Cannot assign null to
+     * property … of type array` on every request (the readOnly value is never taken from one) and on `new`
+     * without it, and `array_values(null)` when written (5.4, found by `tests/Fuzz/ResponseSoakTest`).
+     */
+    public function testARequiredReadOnlyListOrMapIsLeftOutOfARequestAndStillRequiredOfAResponse(): void
+    {
+        $fqcn = $this->generateFromInlineSpec(
+            [
+                'openapi' => '3.1.0',
+                'info' => ['title' => 'T', 'version' => '1.0.0'],
+                'components' => ['schemas' => [
+                    'ReadOnlyLists' => [
+                        'type' => 'object',
+                        'required' => ['tags', 'sizes', 'title'],
+                        'properties' => [
+                            'tags' => ['type' => 'array', 'items' => ['type' => 'string'], 'readOnly' => true],
+                            'sizes' => ['type' => 'object', 'additionalProperties' => ['type' => 'integer'], 'readOnly' => true],
+                            'title' => ['type' => 'string'],
+                        ],
+                    ],
+                ]],
+            ],
+            'ReadOnlyListsNs',
+            'ReadOnlyLists',
+        );
+        $deserializer = new DtoDeserializer();
+        $normalizer = new DtoNormalizer();
+
+        /** @var GeneratedDtoInterface&object{getTags: callable, getTitle: callable} $read */
+        $read = $deserializer->deserialize($this->jsonPostRequest('{"title":"T","tags":["a"]}'), $fqcn);
+        $this->assertSame('T', $read->getTitle());
+        $this->assertNull($read->getTags(), 'a readOnly value from the client is not accepted');
+        $this->assertSame('{"tags":null,"sizes":null,"title":"T"}', $normalizer->toJson($read));
+        $this->assertNotEmpty($normalizer->validate($read), 'a response that never set them is refused');
+
+        /** @var GeneratedDtoInterface $filled */
+        $filled = new $fqcn(title: 'T', tags: ['a'], sizes: ['s' => 1]);
+        $this->assertSame('{"tags":["a"],"sizes":{"s":1},"title":"T"}', $normalizer->toJson($filled));
+        $this->assertSame([], $normalizer->validate($filled));
+    }
+
+    /**
+     * A discriminated union whose tag maps to a class, beside an inline object branch that accepts the same
+     * body: the deserializer builds the mapped class, so `validate()` asks the body of that class as well.
+     * Before 5.4 the built `Feline` with `purrs: null` passed `validate()` by the inline branch, and the
+     * `{"kind":"f","purrs":null}` it was written as was refused as a request.
+     */
+    public function testADiscriminatedUnionAsksTheMappedMemberBesideABranchThatAcceptsTheSameBody(): void
+    {
+        $fqcn = $this->generateFromInlineSpec(
+            [
+                'openapi' => '3.1.0',
+                'info' => ['title' => 'T', 'version' => '1.0.0'],
+                'components' => ['schemas' => [
+                    'Feline' => [
+                        'type' => 'object',
+                        'required' => ['kind'],
+                        'properties' => ['kind' => ['type' => 'string'], 'purrs' => ['type' => 'boolean']],
+                    ],
+                    'Enclosure' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'animal' => [
+                                'anyOf' => [
+                                    ['$ref' => '#/components/schemas/Feline'],
+                                    ['type' => 'object', 'required' => ['kind'], 'properties' => ['kind' => ['type' => 'string']]],
+                                ],
+                                'discriminator' => ['propertyName' => 'kind', 'mapping' => ['f' => '#/components/schemas/Feline']],
+                            ],
+                        ],
+                    ],
+                ]],
+            ],
+            'DiscriminatedSiblingNs',
+            'Enclosure',
+        );
+        $felineClass = 'DiscriminatedSiblingNs\Feline';
+        $normalizer = new DtoNormalizer();
+
+        /** @var GeneratedDtoInterface $built */
+        $built = new $fqcn(animal: new $felineClass(kind: 'f', purrs: null));
+        $this->assertSame('{"animal":{"kind":"f","purrs":null}}', $normalizer->toJson($built));
+        $this->assertSame(['field "animal".purrs must be of type boolean.'], $normalizer->validate($built));
+        $this->assertNotNull($this->deserializationFailure($fqcn, '{"animal":{"kind":"f","purrs":null}}'));
+
+        /** @var GeneratedDtoInterface $valid */
+        $valid = new $fqcn(animal: new $felineClass(kind: 'f', purrs: true));
+        $this->assertSame([], $normalizer->validate($valid));
+        $this->assertNull($this->deserializationFailure($fqcn, '{"animal":{"kind":"f","purrs":true}}'));
+        $this->assertNull($this->deserializationFailure($fqcn, '{"animal":{"kind":"other","purrs":null}}'), 'an unmapped tag keeps the anyOf reading');
+    }
+
+    /**
+     * The same, the mapped class a member of a union branch (`oneOf: [$ref Pet, $ref Gear]`, `Pet` a union
+     * of `Feline`): the deserializer builds `Feline` among every member, nested ones too, so `validate()`
+     * asks it as well. Before 5.4 the body passed `validate()` as a `Gear` and was refused as a request.
+     */
+    public function testADiscriminatedUnionAsksTheMappedMemberOfANestedUnion(): void
+    {
+        $fqcn = $this->generateFromInlineSpec(
+            [
+                'openapi' => '3.1.0',
+                'info' => ['title' => 'T', 'version' => '1.0.0'],
+                'components' => ['schemas' => [
+                    'Feline' => [
+                        'type' => 'object',
+                        'required' => ['kind'],
+                        'properties' => ['kind' => ['type' => 'string'], 'purrs' => ['type' => 'boolean']],
+                    ],
+                    'Pet' => ['oneOf' => [['$ref' => '#/components/schemas/Feline'], ['type' => 'string']], 'discriminator' => ['propertyName' => 'kind']],
+                    'Gear' => ['type' => 'object', 'properties' => ['size' => ['type' => 'integer']]],
+                    'Enclosure' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'animal' => [
+                                'oneOf' => [['$ref' => '#/components/schemas/Pet'], ['$ref' => '#/components/schemas/Gear']],
+                                'discriminator' => ['propertyName' => 'kind', 'mapping' => ['f' => 'Feline']],
+                            ],
+                        ],
+                    ],
+                ]],
+            ],
+            'DiscriminatedNestedNs',
+            'Enclosure',
+        );
+        $felineClass = 'DiscriminatedNestedNs\Feline';
+        $normalizer = new DtoNormalizer();
+
+        /** @var GeneratedDtoInterface $built */
+        $built = new $fqcn(animal: new $felineClass(kind: 'f', purrs: null));
+        $this->assertSame('{"animal":{"kind":"f","purrs":null}}', $normalizer->toJson($built));
+        $this->assertSame(['field "animal".purrs must be of type boolean.'], $normalizer->validate($built));
+        $this->assertNotNull($this->deserializationFailure($fqcn, '{"animal":{"kind":"f","purrs":null}}'));
+    }
+
+    private function deserializationFailure(string $fqcn, string $json): ?string
+    {
+        try {
+            (new DtoDeserializer())->deserialize($this->jsonPostRequest($json), $fqcn);
+        } catch (ValidationFailedException $exception) {
+            return $exception->getMessage();
+        }
+
+        return null;
     }
 
     /**

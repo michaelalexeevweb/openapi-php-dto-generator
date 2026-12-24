@@ -5,7 +5,7 @@ This directory contains PHPUnit tests for the OpenAPI DTO Generator. One directo
 all five modes — the source of [the support matrix](../README.support-matrix.md)), `Golden` (the emitted
 corpus, snapshotted), `Target` (`--php` / `--mode=<mode>:<version>` profiles), `Cli`, `Schema` (the
 document normalization that runs before generation), `Docs` (the READMEs held to the code), `Recipe` (the
-README recipes, run), and `Fuzz`.
+README recipes, run), `Fuzz`, and `Differential` (this checkout against a release).
 
 ## Running Tests
 
@@ -103,6 +103,46 @@ To accept a deliberate change, regenerate the snapshots and read the diff before
 UPDATE_GOLDEN_CORPUS=1 php vendor/bin/phpunit --filter GoldenCorpus   # or: make golden
 git diff tests/Golden/snapshots
 ```
+
+## Release Differential
+
+`make differential BASE=<tag>` compares this checkout with a release (default: the latest tag): the
+generated code of a seeded fuzz corpus in all five modes, the runtime verdicts on it, and copies of the two
+versions' DTOs and services mixed. Every difference must be a reviewed entry of
+`tests/Differential/allowed.php`; anything else fails it. It is a release gate, not part of `make test`
+(only its fast cross-version part, `CrossVersionCopyTest`, is). See
+[tests/Differential/README.md](Differential/README.md).
+
+## Nightly Soak
+
+The soaks in `tests/Fuzz/*SoakTest.php` run a small budget in every CI job. `.github/workflows/soak.yml`
+runs them every night at 40-50 times that budget, in shards, each shard on a seed of its own: the base seed
+is the date (`YYYYMMDD`, or the `seed` input of a manual run) and shard `n` runs `SOAK_SEED = base * 10 + n`.
+A failed shard prints its replay command and uploads its findings (`SOAK_REPORT`) as an artifact:
+
+```bash
+SOAK_SEED=202612220 SOAK_SCHEMAS=5000 vendor/bin/phpunit tests/Fuzz/CompositionSoakTest.php
+```
+
+The knobs: `SOAK_SEED`, `SOAK_SCHEMAS` (schemas in all), `SOAK_BATCH` (schemas per generated document and
+process), `SOAK_REPORT` (a file every finding is appended to). The failing batch's name, `seed S, schemas
+A-B`, says which slice of the run to look at.
+
+## Mutation Testing
+
+`infection.json5` mutates the runtime services the validator and the deserializer are built from (the
+keyword services, `DtoVerdict`, `DtoValidationRecord`, `DtoStreamReader`, `DtoScalarCasting`,
+`DtoUnionSchema`, `DtoClassRules`) against `tests/Mutation/phpunit.xml` — `tests/Runtime` (but its three
+slowest generation tests) and `tests/Schema`. `.github/workflows/mutation.yml` runs it weekly;
+`minCoveredMsi` is a ratchet, raised when new tests kill more mutants. Locally (pcov or Xdebug needed):
+
+```bash
+php -d memory_limit=2G -d pcov.enabled=1 vendor/bin/infection --threads=max
+php -d memory_limit=2G -d pcov.enabled=1 vendor/bin/infection --threads=max --filter=src/Service/DtoVerdict.php --show-mutations
+```
+
+The workers run in parallel, so a test that generates into a fixed directory beside itself names it through
+`Tests\OutputDirectory::of()`, which gives each worker its own.
 
 ## Test Fixtures
 

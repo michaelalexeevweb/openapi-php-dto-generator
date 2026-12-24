@@ -103,9 +103,21 @@ A few behaviours worth knowing when validating against the schema:
   the hundred is never passed. The limit is a
   constant (`DtoValidator::MAX_REPORTED_ERRORS`, `OPENAPI_MAX_VALIDATION_ERRORS` in the generated traits),
   not an option.
-- **Nesting is refused past a depth, with one failure.** A class that reaches itself (`child: $ref Node`)
-  is followed 128 objects deep in runtime and the Laravel modes and 256 in symfony and yii3; a body
-  nested further is refused once, where the limit is met, not once per level.
+- **Nesting is refused past a depth, with one failure.** Every mode refuses at 256 levels
+  (`DtoValidator::MAX_VALIDATION_DEPTH`, `OPENAPI_MAX_VALIDATION_DEPTH`), but the modes count
+  differently. runtime, laravel and laravel-data count one walk from the body's root: every schema level,
+  the last scalar included. symfony and yii3 validate each nested DTO on its own: between DTOs they count
+  the object's path, and schema levels only inside one DTO's own walk. So the first refused depth of a
+  valid body can differ by one level of data between the two groups: a class that holds itself
+  (`next: $ref Node`) is refused at 254 nested objects in runtime and the Laravel modes and at 255 in
+  symfony and yii3; a map of itself at 127 vs 128; a list of a `oneOf` + `allOf` union of itself at 63
+  vs 64. A body nested past the limit is refused once, where the limit is met, not once per level.
+- **Known cost (laravel, laravel-data): a recursive `oneOf` of several `allOf` members told apart by `not`.**
+  A schema like `Tree: oneOf [allOf [$ref Node, {required: [x1]}], allOf [$ref Node, {not: {required: [x1]}}], …]`
+  with `Node.kids: [Tree]` is judged in milliseconds, but building the DTO from a valid body grows with
+  the body faster than linearly: a 6.6 KB body takes seconds with four members (5.3.15 did not finish a
+  1.5 KB one). The other three modes take a fraction of a second. Cap the body size in front of such an
+  endpoint; a linear build is planned for 6.0.
 - **`multipleOf` is decimal.** `0.3` is a multiple of `0.1` and `1e-12` is not: both numbers are read
   at their shortest decimal spelling and divided exactly. A float computed in PHP (`3 * 1e-8`, one ulp
   off) still passes when its ratio is a whole, non-zero number within `1e-9`.
@@ -173,4 +185,4 @@ A few behaviours worth knowing when validating against the schema:
   generated class gated the same keys on `is_array()` a second time — so fixing the filter alone
   changed no verdict at all.
 - **An empty schema matches everything.** `items: {}`, `contains: {}` and `additionalProperties: {}` apply — and, importantly, mark their targets as evaluated, so a neighbouring `unevaluatedItems: false` or `unevaluatedProperties: false` does not reject a valid payload.
-- **How far `uri-reference`/`iri-reference` go.** A reference may be relative, so most of what looks wrong is legal: `not_a_uri` and `###` are valid relative references and are accepted, as any conforming validator accepts them. The check is deliberately no stricter than whitespace and control characters, which means a broken percent-escape (`%zz`) or a malformed host (`http://[`) passes here while the stricter `uri`/`iri` refuse both. Full RFC 3986 grammar is not worth the emitted code; if a field must be an absolute, well-formed URI, declare `format: uri`.
+- **How far `uri-reference`/`iri-reference` go.** RFC 3986's grammar (RFC 3987's for the `iri-` forms, which add every character from U+00A0 on), relative forms included: `not_a_uri`, `#frag` and `../a?b` are valid references and accepted; `###` (two fragments), a broken percent-escape (`%zz`), a malformed host (`http://[`), a space, a `"` or a colon in the first segment of a relative path (`1:b`, which reads as a scheme) are refused (5.4; before, only whitespace and control characters were). Read as browsers and PHP read it, not to the letter of the RFC: `[` `]` `{` `}` `|` `^` and a backtick are taken in a path, a query or a fragment (`/users/{id}`, `?ids[]=1`, `?q=a|b`), brackets in a host only around an IP literal — the same for `uri` and `iri` (owner decision 5.4.0). `format: hostname` is RFC 1123 (letters, digits, hyphens; a hyphen pair anywhere; an A-label as any label); `idn-hostname` keeps IDNA2008.

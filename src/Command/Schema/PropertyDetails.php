@@ -14,7 +14,6 @@ use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
 use OpenapiPhpDtoGenerator\Schema\SchemaClassifier;
 use OpenapiPhpDtoGenerator\Service\DtoSchemaKeywords;
-use OpenapiPhpDtoGenerator\Service\DtoServiceSupport;
 use RuntimeException;
 use stdClass;
 
@@ -123,13 +122,20 @@ final class PropertyDetails
         $propertySchema = $this->unions->withoutNullTheReferenceRefuses($propertySchema);
         $propertySchema = $this->unions->inlineFreeFormObjectRef($propertySchema);
         $propertySchema = $this->unions->inlineSharedMemberUnionRef($propertySchema);
+        // The alias the property names is on the path its branches are inlined along: one naming itself
+        // further down stays the reference there.
+        $aliasPath = [];
+        $ref = $this->shapes->referenceOrSingleRefAllOf($propertySchema);
         $propertySchema = $this->unions->inlineScalarAliasRef($propertySchema, $ownerClassName);
+        if ($ref !== null && !array_key_exists('$ref', $propertySchema)) {
+            $aliasPath[] = $ref;
+        }
         if (is_array($propertySchema['items'] ?? null)) {
             // An `items: {$ref: Alias}` names the same alias one level down.
             $propertySchema['items'] = $this->unions->inlineScalarAliasRef($propertySchema['items'], $ownerClassName);
         }
 
-        return $this->unions->inlineScalarAliasBranches($propertySchema, $ownerClassName);
+        return $this->unions->inlineScalarAliasBranches(propertySchema: $propertySchema, ownerClassName: $ownerClassName, aliasPath: $aliasPath);
     }
 
     /**
@@ -187,7 +193,7 @@ final class PropertyDetails
 
     public function resolveSingleParentClassName(string $className): ?string
     {
-        $schemaDefinition = $this->run->dtoSchemas[$className] ?? null;
+        $schemaDefinition = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($schemaDefinition)) {
             return null;
         }
@@ -313,7 +319,7 @@ final class PropertyDetails
         // a map of them through a map component declared the value non-null and refused `{"ka": null}`.
         $ref = $schema['$ref'] ?? null;
         $referenced = is_string($ref) && str_starts_with($ref, '#/components/schemas/')
-            ? $this->run->dtoSchemas[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref))] ?? null
+            ? $this->run->dtoSchemas()[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($ref))] ?? null
             : null;
 
         return $this->composePhpTypeHint(
@@ -343,7 +349,7 @@ final class PropertyDetails
         // the payload carried, measured.
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref)) {
-            $definition = $this->nested->nestedScalarRefDefinition($ref, $currentSourceFile ?? $this->run->rootSpecFile);
+            $definition = $this->nested->nestedScalarRefDefinition($ref, $currentSourceFile ?? $this->run->rootSpecFile());
             if ($definition !== null) {
                 return $this->nestedScalarDocType($definition['type'] ?? null);
             }
@@ -712,7 +718,7 @@ final class PropertyDetails
         }
 
         $className = SchemaNames::schemaClassName($schemaName);
-        $definition = $this->run->dtoSchemas[$className] ?? $this->run->rawSchemasByClass[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? $this->run->rawSchemasByClass()[$className] ?? null;
         if (!is_array($definition)) {
             return null;
         }
@@ -763,7 +769,7 @@ final class PropertyDetails
     {
         $prefix = '#/components/schemas/';
         if (!str_starts_with($ref, $prefix)) {
-            $resolvedExternal = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile);
+            $resolvedExternal = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile());
             if ($resolvedExternal === null) {
                 return null;
             }
@@ -782,7 +788,7 @@ final class PropertyDetails
         }
 
         $className = SchemaNames::schemaClassName($schemaName);
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($definition)) {
             return null;
         }
@@ -798,7 +804,7 @@ final class PropertyDetails
     {
         $prefix = '#/components/schemas/';
         if (!str_starts_with($ref, $prefix)) {
-            $resolvedExternal = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile);
+            $resolvedExternal = $this->documents->resolveExternalSchemaPointer($ref, $currentSourceFile ?? $this->run->rootSpecFile());
             if ($resolvedExternal === null) {
                 return null;
             }
@@ -817,7 +823,7 @@ final class PropertyDetails
         }
 
         $className = SchemaNames::schemaClassName($schemaName);
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($definition)) {
             return null;
         }
@@ -994,10 +1000,10 @@ final class PropertyDetails
         if ($earlier === 'mixed') {
             return $later;
         }
-        if (($this->run->enumSchemas[$earlier]['type'] ?? null) === $later) {
+        if (($this->run->enumSchemas()[$earlier]['type'] ?? null) === $later) {
             return $earlier;
         }
-        if (($this->run->enumSchemas[$later]['type'] ?? null) === $earlier) {
+        if (($this->run->enumSchemas()[$later]['type'] ?? null) === $earlier) {
             return $later;
         }
         // A class restated as one that `allOf`-includes it — `items: WidgetRead` over `items: Widget`, where
@@ -1040,10 +1046,10 @@ final class PropertyDetails
      */
     private function dtoIncludes(string $class, string $included, int $depth): bool
     {
-        if ($depth > 16 || !array_key_exists($class, $this->run->dtoSchemas) || !array_key_exists($included, $this->run->dtoSchemas)) {
+        if ($depth > 16 || !array_key_exists($class, $this->run->dtoSchemas()) || !array_key_exists($included, $this->run->dtoSchemas())) {
             return false;
         }
-        $allOf = $this->run->dtoSchemas[$class]['allOf'] ?? null;
+        $allOf = $this->run->dtoSchemas()[$class]['allOf'] ?? null;
         foreach (is_array($allOf) ? $allOf : [] as $member) {
             $ref = is_array($member) ? ($member['$ref'] ?? null) : null;
             if (!is_string($ref)) {
@@ -1169,7 +1175,7 @@ final class PropertyDetails
         $ref = $branch['$ref'] ?? null;
         $schemas = [$branch];
         if (is_string($ref)) {
-            $target = $this->run->dtoSchemas[$this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className))] ?? null;
+            $target = $this->run->dtoSchemas()[$this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($className))] ?? null;
             $schemas = is_array($target) && !$this->shapes->rendersAsUnion($target) ? [$target] : [];
             foreach (is_array($target['allOf'] ?? null) ? $target['allOf'] : [] as $member) {
                 if (is_array($member) && !array_key_exists('$ref', $member)) {
@@ -1302,30 +1308,19 @@ final class PropertyDetails
 
     /**
      * The names the emitted class takes for itself beside the document's properties: `$this`, which
-     * no parameter may be called; runtime's bag of undeclared keys, its notes of the body it was sent
-     * and its `<property>Provided` flags; Laravel's presence bookkeeping; yii3's kept wire form;
-     * Symfony's `<property>Provided` flag for each property. A document property spelled like one of them generated a class PHP refused
-     * to compile — "Cannot redeclare", "Cannot use $this as parameter".
+     * no parameter may be called; the members of `ReservedMemberNames` — runtime's bag of undeclared
+     * keys and its notes of the body it was sent, Laravel's presence bookkeeping, yii3's kept wire form,
+     * the interpreter's static flags, and the names whose getter is one of the class's own methods
+     * (`constraints` for runtime's `getConstraints()`); the members each property brings
+     * (`memberNamesOfProperty()`). A document property spelled like one of them generated a class PHP
+     * refused to compile — "Cannot redeclare", "Cannot use $this as parameter".
      *
      * @param list<string> $propertyNames the PHP names of the class's properties
      * @return array<string, true> lower-cased
      */
     public function generatedMemberNames(array $propertyNames): array
     {
-        $reserved = ['this' => true];
-        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
-            $reserved['undeclaredproperties'] = true;
-            $reserved[strtolower(DtoServiceSupport::RECEIVED_UNDECLARED_KEYS)] = true;
-            $reserved[strtolower(DtoServiceSupport::RECEIVED_JSON_OBJECTS)] = true;
-        }
-        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL) {
-            $reserved['providedopenapikeys'] = true;
-            $reserved['omitsunsetnulls'] = true;
-        }
-        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_YII3) {
-            // The wire form kept for the length of one validation (the wire-format trait's own property).
-            $reserved['openapivalidationmemo'] = true;
-        }
+        $reserved = ['this' => true, ...ReservedMemberNames::propertyNames($this->config->mode)];
         foreach ($propertyNames as $propertyName) {
             foreach ($this->memberNamesOfProperty($propertyName) as $memberName) {
                 $reserved[$memberName] = true;
@@ -1337,7 +1332,7 @@ final class PropertyDetails
 
     /**
      * The members the emitted class declares for ONE property beside the property itself: the
-     * `<property>Provided` flag of runtime and Symfony mode.
+     * `<property>Provided` flag of runtime and Symfony mode, Laravel's `get<Property>AsDateTime()`.
      *
      * @return list<string> lower-cased
      */
@@ -1346,6 +1341,10 @@ final class PropertyDetails
         return match ($this->config->mode) {
             GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME => [strtolower($this->normalizeTrackingFlagName($propertyName, 'Provided'))],
             GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY => [strtolower($propertyName . 'Provided')],
+            // `get<Name>AsDateTime()` of a date property: a property `<name>AsDateTime` beside it would
+            // declare the same getter. Reserved for every property — the name list does not say which
+            // are dates — so the rename does not hang on the type.
+            GenerateDtoCommand::ATTRIBUTE_MODE_LARAVEL => [strtolower($propertyName . 'AsDateTime')],
             default => [],
         };
     }
@@ -1577,7 +1576,7 @@ final class PropertyDetails
             }
 
             $className = SchemaNames::schemaClassName($schemaName);
-            $node = $this->run->rawSchemasByClass[$className] ?? null;
+            $node = $this->run->rawSchemasByClass()[$className] ?? null;
 
             return is_array($node) ? [$node, $this->shapes->getSchemaSourceFile($className)] : null;
         }

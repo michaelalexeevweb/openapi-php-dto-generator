@@ -37,6 +37,7 @@
         </testsuite>
         <testsuite name="core">
             <directory>tests/Cli</directory>
+            <directory>tests/Differential</directory>
             <directory>tests/Docs</directory>
             <directory>tests/Fuzz</directory>
             <directory>tests/Golden</directory>

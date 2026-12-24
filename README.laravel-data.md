@@ -520,24 +520,30 @@ All measured and pinned; the full table with reasons is in
 - checks the extra keys `additionalProperties: {schema}` admits but does not keep them: the `Data` class
   holds declared properties only, so a valid extra key is not in `toArray()`;
 - keeps the PHP array where runtime casts a map to `stdClass`; an EMPTY map is written `{}` by the
-  class's own `transform()` (on its own, inside a nested object, as a map value and as a list item), a
-  map with keys stays the array, so one keyed `"0"`, `"1"`, … encodes as a list. An empty generated
-  OBJECT is written `{}` too: the class overrides `transform()` for a nested one (and a list or map of them), and
-  `toJson()` / `toResponse()` where the class itself may be empty. `json_encode($dto)` of an empty root
-  still gives `[]` — laravel-data declares `jsonSerialize(): array`;
+  class's own `transform()` (on its own, inside a nested object, as a map value and as a list item), and
+  so is one keyed `"0"`, `"1"`, … — a list once decoded — since 5.4.0 (it was written as a list). An empty
+  generated OBJECT is written `{}` too, and one whose properties are named `0`, `1`, …: the class overrides
+  `transform()` for a nested one (and a list or map of them), `toJson()` where the class itself may be one,
+  and `toResponse()` where it is empty. `json_encode($dto)` of such a root still gives `[]` — laravel-data
+  declares `jsonSerialize(): array`;
 - writes a `format: date-time` with the microseconds it holds (`.123456`), and without a fraction when it has
   none — laravel-data's transformer takes one format, so the class's own `transform()` writes the fraction;
   a `format: date` beside an enum or another scalar goes out as `Y-m-d` the same way. The emitted
   `#[WithCast]` accepts all four patterns on the way in;
 - holds a free-form value — a property with no type, the members of a `type: object` that names none —
   as the request body spells it, each object in it a `\stdClass` (as Laravel mode does), so `{}` is written
-  back as `{}` at any depth. Only `from($request)` has that body: a class built from an array, or nested
-  inside another class, holds the decoded arrays, and an empty object there is written `[]`;
+  back as `{}` at any depth — below a nested class, a union branch, a list of classes, a class composed by
+  `allOf` of a class and an inline object, a union of a class and a free object too: the request class walks
+  the body by its wire schema and hands each nested class the objects (5.4.0). The walk costs as much as the
+  body: a recursive alias that leaves every container as sent (a JSON value: a map of itself, a list of
+  itself, scalars) is not walked at all, and a union met again at a place below another union's branches is
+  walked once. Only `from($request)` has that body: a class built from an array holds the decoded arrays, and
+  an empty object there is written `[]`;
 - writes a union of a list and an object held as one `array` (`anyOf: [{type: array}, {type: object}]`)
   back as the object it was sent — `{}` and `{"0": 1}`, which decoded are the lists `[]` and `[1]` — since
   3.0: the pipeline notes the property off the request body (an `openApiJsonObjects` constructor argument,
-  as `openApiAbsentDefaults`), and `transform()` writes it as one. The same limit: built from an array or
-  nested inside another class, `{}` is written `[]` and `{"0": 1}` `[1]`;
+  as `openApiAbsentDefaults`), and `transform()` writes it as one — nested inside another class too since
+  5.4.0. The same limit: built from an array, `{}` is written `[]` and `{"0": 1}` `[1]`;
 - holds STRINGS in a container of dates, and declares `array<string>` rather than
   `array<DateTimeImmutable>`. `#[WithCast]` casts the PROPERTY, never its items — measured against the
   package, `['2026-03-10']` comes back unchanged — and `#[DataCollectionOf]` wants a `Data` class, which
@@ -586,11 +592,31 @@ All measured and pinned; the full table with reasons is in
 - refuses a `null` item in a nullable list of DTOs: `#[DataCollectionOf]` builds a class out of every
   element and has no null case. A list whose item is a reference or null — `{$ref: Tag, nullable: true}` in
   3.0, `anyOf: [{$ref: Tag}, {type: 'null'}]` in 3.1 — is held as the decoded arrays instead, checked by
-  the interpreter, and takes the `null`; build `Tag::from($item)` where you need the object.
+  the interpreter, and takes the `null`; build `Tag::from($item)` where you need the object;
+- builds a union of a discriminated union and another class (`anyOf: [$ref PetOrWord, $ref Other]`, typed
+  `Kitten|Hound|string|Other`) as the member its tag names, when that member takes it, and an object whose tag names
+  none, or that has no tag, as the first member whose own schema it matches:
+  `{"name": "x", "kind": "Parrot"}`, which only `Other` admits, is built as the `Kitten` whose own schema takes it too,
+  `name` lost (5.4.0; one validation tree in 6.0). Asked for its tag, a class that is a member of its own too
+  (`anyOf: [$ref PetOrWord, $ref Kitten, …]`) refused an untagged object it takes — a 500;
+- does not support a union of a discriminated union and one of its own classes with no other class beside them
+  (`anyOf: [$ref PetOrWord, $ref Kitten]`, 5.4.0; one validation tree in 6.0): the tag alone picks the class, though
+  the plain `$ref Kitten` asks for none. A body only that member admits passes the rules and fails when built, a 500:
+  `{"kind": "Hound", "meow": 1}`, a tag no class answers to, or no tag at all (`{"meow": 1}`). Leave the extra
+  `$ref Kitten` out: such a body is then refused;
+- judges `validateAndCreate($array)` called while a request whose JSON body is nested deeper than 512 levels
+  is bound as that request when `$array` is empty or equals the request's input, and refuses it for its depth.
 
 Apart from the verdicts listed above, the validation vocabulary is identical to the other four modes,
 including `additionalProperties: false` on a DTO-shaped schema, which the two hydrating modes cannot
 see at all.
+
+### Large bodies cost a little more than in 5.3
+
+Since 5.4.0 a body is written back with its empty containers and open objects as the schema reads them
+(`{}` stays `{}`, `[]` stays `[]`, a free-form object keeps its keys at any depth). That takes one more
+walk over the value: a large body (tens of kilobytes, many nested objects) is about 4–10 % slower than
+with 5.3.15, a small or recursive one is as fast or faster. Laravel mode does not pay it.
 
 
 ## readOnly fields in a request

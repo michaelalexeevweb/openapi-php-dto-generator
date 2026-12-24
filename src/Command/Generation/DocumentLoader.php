@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Command\Generation;
 
 use JsonException;
-use OpenapiPhpDtoGenerator\Command\GeneratedFilePublisher;
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Command\Schema\NestedContainerValidation;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaBranches;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaNames;
 use OpenapiPhpDtoGenerator\Command\SchemaResourceResolver;
@@ -27,7 +27,8 @@ use Symfony\Component\Yaml\Yaml;
  * every schema pointer rewritten to the component it names, and `--ref` placement masks.
  *
  * Made per run with the run's config and state (`DtoGenerator::beginRun()`); what it reads is
- * kept in the run (`preparedDocuments`, `externalDocuments`, …).
+ * kept here (`externalDocuments`, `externalDocSchemas`, …) or, for what other services read, in the run
+ * (`preparedDocuments`).
  *
  * @internal
  */
@@ -71,13 +72,6 @@ final class DocumentLoader
      */
     private const array NAME_KEYED_KEYWORDS = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions', 'schemas', 'responses'];
 
-    /**
-     * Keywords whose value is data, never a schema — see `rewriteDefsRefs()`.
-     *
-     * @var list<string>
-     */
-    public const array DATA_VALUED_KEYWORDS = ['enum', 'const', 'default', 'example', 'examples'];
-
     /** How many `$ref`/applicator hops `shapesAnObject()` follows before it keeps the class. */
     public const int SHAPE_PROBE_DEPTH = 16;
 
@@ -118,6 +112,83 @@ final class DocumentLoader
      */
     private array $countedDocuments = [];
 
+    /**
+     * Cache of parsed external documents: canonical file path => [schemaName => schemaDefinition].
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $externalDocSchemas = [];
+
+    /**
+     * The same external documents whole, for the `requestBodies` and `mediaTypes` components a body
+     * may point at in another file; filled beside {@see $externalDocSchemas}, so every file read is
+     * still listed there.
+     *
+     * @var array<string, array<mixed>>
+     */
+    private array $externalDocuments = [];
+
+    /**
+     * The component each schema `$ref` that addresses a file whole, or a place outside its
+     * `components.schemas`, was given: canonical file path => pointer ('' for the whole file) =>
+     * component name. See `pointedSchemaComponent()`.
+     *
+     * @var array<string, array<string, string>>
+     */
+    private array $pointedSchemaComponents = [];
+
+    /**
+     * The schemas `rewriteSchemaPointers()` lifted out of the document it is rewriting, by the
+     * pointer they were found at; merged into that document's `components.schemas` when it is done. A
+     * null schema: the pointed schema only named the component `name`, and nothing was lifted.
+     *
+     * @var array<string, array{name: string, schema: mixed}>
+     */
+    private array $localPointedSchemas = [];
+
+    /**
+     * The file each ROOTED spelling stands for — see `rootedFilePart()` — with the file part as it was
+     * written, for a message; `false` for a file that is not there.
+     *
+     * @var array<string, array{file: string|false, written: string}>
+     */
+    private array $rootedFileParts = [];
+
+    /**
+     * The first spelling seen for each FILE, keyed by device and inode. `realpath()` keeps the case it
+     * was given, so on a case-insensitive filesystem `items.json` and `ITEMS.json` — one file — came
+     * back as two, and their schemas collided with themselves. A hard link is the same question.
+     *
+     * @var array<string, string>
+     */
+    private array $canonicalSourceFiles = [];
+
+    /**
+     * Every document the run read — the root and each file a `$ref` led to. No output directory the run
+     * replaces may hold one, whichever way the output is published.
+     *
+     * @return list<string>
+     */
+    public function inputDocuments(): array
+    {
+        $documents = array_map(strval(...), array_keys($this->externalDocSchemas));
+        if ($this->run->rootSpecFile() !== null && $this->run->rootSpecFile() !== '') {
+            array_unshift($documents, $this->run->rootSpecFile());
+        }
+
+        return array_values(array_unique($documents));
+    }
+
+    /**
+     * The schemas of every other document the run read: canonical file path => schema name => schema.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function externalDocSchemas(): array
+    {
+        return $this->externalDocSchemas;
+    }
+
     public function __construct(
         private readonly GenerationConfig $config,
         private readonly GenerationRun $run,
@@ -138,7 +209,7 @@ final class DocumentLoader
     public function preparedDocument(array $document, ?string $sourceFile = null): array
     {
         $this->assertValidUtf8(node: $document, pointer: '#', sourceFile: $sourceFile);
-        $this->diagnose(document: $document, sourceFile: $sourceFile);
+        $document = $this->diagnose(document: $document, sourceFile: $sourceFile);
         [$document, $reserved] = ReservedExtensions::stripped($document);
         foreach ($reserved as $keyword => $pointer) {
             $this->specWarnings[sprintf(
@@ -207,18 +278,43 @@ final class DocumentLoader
     }
 
     /**
+     * The rooted spellings this loader gave (`rootedFileParts()`), for the run that reads what it prepared.
+     *
+     * @return array<string, array{file: string|false, written: string}>
+     */
+    public function rootedFileParts(): array
+    {
+        return $this->rootedFileParts;
+    }
+
+    /**
+     * Takes over the rooted spellings of the loader a document was prepared with before the run began: the
+     * prepared document holds them — an alias into another document is followed while it is prepared, and
+     * the reference behind it comes along rooted.
+     *
+     * @param array<string, array{file: string|false, written: string}> $rootedFileParts
+     */
+    public function keepRootedFileParts(array $rootedFileParts): void
+    {
+        $this->rootedFileParts += $rootedFileParts;
+    }
+
+    /**
      * The document as written, judged by `SpecDiagnostics`: its errors stop generation here, all of them
-     * in one message, before anything is read; its warnings are kept for the run to report.
+     * in one message, before anything is read; its warnings are kept for the run to report. Returns the
+     * document as the warnings read it (`SpecDiagnostics::repaired()`): a blank `description:` gone,
+     * `readOnly: 'true'` the boolean, …
      *
      * @param array<array-key, mixed> $document
+     * @return array<array-key, mixed>
      */
-    private function diagnose(array $document, ?string $sourceFile): void
+    private function diagnose(array $document, ?string $sourceFile): array
     {
         $errors = [];
-        $findings = SpecDiagnostics::of(
+        ['findings' => $findings, 'repairs' => $repairs] = SpecDiagnostics::inspect(
             document: $document,
             file: $sourceFile ?? '',
-            assumedVersion: $this->run->rootOpenApiVersion,
+            assumedVersion: $this->run->rootOpenApiVersion(),
             allowBacktrackingPatterns: $this->config->allowBacktrackingPatterns,
         );
         foreach ($findings as $finding) {
@@ -232,6 +328,8 @@ final class DocumentLoader
         if ($errors !== []) {
             throw new RuntimeException(implode("\n", $errors));
         }
+
+        return SpecDiagnostics::repaired(document: $document, repairs: $repairs);
     }
 
     /**
@@ -465,15 +563,28 @@ final class DocumentLoader
             $takenClassNames[strtolower(SchemaNames::schemaClassName((string)$schemaName))] = true;
         }
         $hoisted = [];
+        // symfony alone reads the tag through a type: its serializer builds a class only through the
+        // `#[DiscriminatorMap]` of an interface, so a union of classes beside a value is split wherever
+        // it is a type — a component, a property. yii3 picks the member by the tag itself.
+        $splitsValueUnions = $this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_SYMFONY;
         foreach ($schemas as $schemaName => $schema) {
-            if (is_array($schema)) {
-                $schemas[$schemaName] = $this->withDiscriminatedUnionsHoisted(
-                    schema: $schema,
-                    segments: [(string)$schemaName],
-                    takenClassNames: $takenClassNames,
-                    hoisted: $hoisted,
-                );
+            if (!is_array($schema)) {
+                continue;
             }
+            $valueUnion = $splitsValueUnions ? $this->discriminatedValueUnionSplit($schema) : null;
+            if ($valueUnion !== null) {
+                $name = $this->hoistedUnionName(union: $valueUnion, segments: [(string)$schemaName, 'members'], takenClassNames: $takenClassNames, hoisted: $hoisted);
+                $schemas[$schemaName] = self::valueUnionBesideHoisted(property: $schema, hoistedRef: '#/components/schemas/' . $name);
+
+                continue;
+            }
+            $schemas[$schemaName] = $this->withDiscriminatedUnionsHoisted(
+                schema: $schema,
+                segments: [(string)$schemaName],
+                takenClassNames: $takenClassNames,
+                hoisted: $hoisted,
+                splitsValueUnions: $splitsValueUnions,
+            );
         }
         $openApi['components']['schemas'] = $schemas + $hoisted;
 
@@ -493,19 +604,20 @@ final class DocumentLoader
      * @param array<string, array<mixed>> $hoisted
      * @return array<mixed>
      */
-    private function withDiscriminatedUnionsHoisted(array $schema, array $segments, array &$takenClassNames, array &$hoisted): array
+    private function withDiscriminatedUnionsHoisted(array $schema, array $segments, array &$takenClassNames, array &$hoisted, bool $splitsValueUnions): array
     {
         // An inline object written as a `oneOf` / `anyOf` / `allOf` branch, a list item or a map value
         // is a class too, and its properties are that class's: a discriminated union there was left
         // inline, and symfony built its first member while yii3 checked the first member's tag.
         $schema = $this->withInlineSubschemasMapped(
             schema: $schema,
-            map: function (array $subschema, string $segment) use ($segments, &$takenClassNames, &$hoisted): array {
+            map: function (array $subschema, string $segment) use ($segments, &$takenClassNames, &$hoisted, $splitsValueUnions): array {
                 return $this->withDiscriminatedUnionsHoisted(
                     schema: $subschema,
                     segments: [...$segments, $segment],
                     takenClassNames: $takenClassNames,
                     hoisted: $hoisted,
+                    splitsValueUnions: $splitsValueUnions,
                 );
             },
         );
@@ -521,12 +633,19 @@ final class DocumentLoader
             // `null` beside the members — `oneOf: [$ref Square, $ref Hexagon, {type: null}]`, or 3.0's
             // `nullable: true` — is the hoisted union, made nullable where it is referenced.
             [$withoutNull, $nullable] = $this->discriminatedUnionWithoutNull($property);
+            $valueUnion = $splitsValueUnions ? $this->discriminatedValueUnionSplit($property) : null;
+            if ($valueUnion !== null) {
+                $name = $this->hoistedUnionName(union: $valueUnion, segments: $propertySegments, takenClassNames: $takenClassNames, hoisted: $hoisted);
+                $schema['properties'][$propertyName] = self::valueUnionBesideHoisted(property: $property, hoistedRef: '#/components/schemas/' . $name);
+                continue;
+            }
             if (!$this->isHoistableDiscriminatedUnion($withoutNull)) {
                 $schema['properties'][$propertyName] = $this->withDiscriminatedUnionsHoisted(
                     schema: $property,
                     segments: $propertySegments,
                     takenClassNames: $takenClassNames,
                     hoisted: $hoisted,
+                    splitsValueUnions: $splitsValueUnions,
                 );
                 continue;
             }
@@ -540,20 +659,7 @@ final class DocumentLoader
                     $union[$keyword] = $value;
                 }
             }
-            // The same union hoisted twice would be two interfaces over the same members, and a member
-            // of two discriminated unions has no single base to implement: the second one was written
-            // with no members at all. One union, one type.
-            ksort($union);
-            $name = array_search($union, $hoisted, true);
-            if (!is_string($name)) {
-                $name = $this->hoistedSchemaName(
-                    pointer: '#/components/schemas/' . implode('/', $propertySegments),
-                    segments: $propertySegments,
-                    takenClassNames: $takenClassNames,
-                );
-                $takenClassNames[strtolower(SchemaNames::schemaClassName($name))] = true;
-                $hoisted[$name] = $union;
-            }
+            $name = $this->hoistedUnionName(union: $union, segments: $propertySegments, takenClassNames: $takenClassNames, hoisted: $hoisted);
             $reference = $nullable
                 ? ['oneOf' => [['$ref' => '#/components/schemas/' . $name], ['type' => 'null']]]
                 : ['$ref' => '#/components/schemas/' . $name];
@@ -561,6 +667,124 @@ final class DocumentLoader
         }
 
         return $schema;
+    }
+
+    /**
+     * The component a hoisted union is: the one hoisted already for the same union, or a new one named after
+     * its path. The same union hoisted twice would be two interfaces over the same members, and a member of
+     * two discriminated unions has no single base to implement: the second one was written with no members
+     * at all. One union, one type.
+     *
+     * @param array<mixed> $union
+     * @param list<string> $segments
+     * @param array<string, true> $takenClassNames
+     * @param array<string, array<mixed>> $hoisted
+     */
+    private function hoistedUnionName(array $union, array $segments, array &$takenClassNames, array &$hoisted): string
+    {
+        ksort($union);
+        $name = array_search($union, $hoisted, true);
+        if (is_string($name)) {
+            return $name;
+        }
+        $name = $this->hoistedSchemaName(
+            pointer: '#/components/schemas/' . implode('/', $segments),
+            segments: $segments,
+            takenClassNames: $takenClassNames,
+        );
+        $takenClassNames[strtolower(SchemaNames::schemaClassName($name))] = true;
+        $hoisted[$name] = $union;
+
+        return $name;
+    }
+
+    /**
+     * symfony: a discriminated union whose `$ref` members stand beside VALUE members — `oneOf: [$ref Kitten,
+     * $ref Hound, {type: string}]`, a `null` among them or not — split in two: the members with the
+     * discriminator, hoisted as a union of their own (an interface with `#[DiscriminatorMap]`), and the property
+     * a union of that interface and the values, the discriminator gone from it. Typed `Hound|Kitten|string`, the
+     * serializer built the first class in name order that took the object whatever its tag said, so
+     * `{"kind": "Kitten", "meow": 1}` was a Hound — refused (5.4.0 previews) or passed with `meow` lost (5.3.15).
+     * Typed `ProbeA|string`, the tag picks the class. The same check: an object is the interface's (its tag,
+     * then the member it names), a value one of the value members, under the same `oneOf` / `anyOf`.
+     *
+     * Null when the union is not one: no value member, no `$ref` member, a member that is neither (written
+     * inline, composed), or a `mapping` naming a schema the union does not list. A `mapping` that names one
+     * schema by two tags splits as well: the member writes the tag it holds (`writeOpenApiTag`), not the map's.
+     * Otherwise the union to hoist: the `$ref` members and the discriminator — see
+     * {@see valueUnionBesideHoisted()} for the property. A component is split the same way: the component is
+     * then the union of the interface and the values.
+     *
+     * @param array<mixed> $property
+     * @return array<string, mixed>|null
+     */
+    private function discriminatedValueUnionSplit(array $property): ?array
+    {
+        $discriminator = $property['discriminator'] ?? null;
+        $keywords = array_values(array_intersect(['oneOf', 'anyOf'], array_keys($property)));
+        if (!is_array($discriminator) || !is_string($discriminator['propertyName'] ?? null) || count($keywords) !== 1 || !is_array($property[$keywords[0]])) {
+            return null;
+        }
+        $refs = [];
+        $values = 0;
+        foreach ($property[$keywords[0]] as $member) {
+            if (SchemaBranches::isAnnotatedReference($this->schemaClassifier, $member)) {
+                $refs[] = $member;
+            } elseif (!NestedContainerValidation::admitsNoObject($member)) {
+                return null;
+            } elseif ($member !== ['type' => 'null']) {
+                $values++;
+            }
+        }
+        if ($refs === [] || $values === 0) {
+            return null;
+        }
+        $mapping = $discriminator['mapping'] ?? [];
+        if (!is_array($mapping)) {
+            return null;
+        }
+        $named = array_column($refs, '$ref');
+        foreach ($mapping as $mapped) {
+            if (!is_string($mapped) || !in_array($mapped, $named, true)) {
+                return null;
+            }
+        }
+
+        return [$keywords[0] => $refs, 'discriminator' => $discriminator];
+    }
+
+    /**
+     * The property of a split value union ({@see discriminatedValueUnionSplit()}): the interface hoisted where
+     * its first class stood, the value members where they were, the discriminator gone — the interface
+     * carries it — and every other keyword as written.
+     *
+     * @param array<mixed> $property
+     * @return array<mixed>
+     */
+    private static function valueUnionBesideHoisted(array $property, string $hoistedRef): array
+    {
+        $beside = [];
+        foreach ($property as $keyword => $value) {
+            if ($keyword === 'discriminator') {
+                continue;
+            }
+            if (!in_array($keyword, ['oneOf', 'anyOf'], true) || !is_array($value)) {
+                $beside[$keyword] = $value;
+
+                continue;
+            }
+            $members = [];
+            foreach ($value as $member) {
+                if (NestedContainerValidation::admitsNoObject($member)) {
+                    $members[] = $member;
+                } elseif (!in_array(['$ref' => $hoistedRef], $members, true)) {
+                    $members[] = ['$ref' => $hoistedRef];
+                }
+            }
+            $beside[$keyword] = $members;
+        }
+
+        return $beside;
     }
 
     /**
@@ -692,7 +916,7 @@ final class DocumentLoader
 
         $result = [];
         foreach ($node as $key => $value) {
-            if (!$namesKeys && in_array($key, self::DATA_VALUED_KEYWORDS, true)) {
+            if (!$namesKeys && in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true)) {
                 $result[$key] = $value;
                 continue;
             }
@@ -761,13 +985,14 @@ final class DocumentLoader
             if ($fresh === []) {
                 break;
             }
-            /** @var array<string, mixed> $schemas */
+            // A component named like a number (`"123"`) is an integer key here.
+            /** @var array<array-key, mixed> $schemas */
             $schemas = $openApi['components']['schemas'];
             // A name is taken when its CLASS is: `widgetPropertiesInner` and `WidgetPropertiesInner`
             // are one class, and a pointer that took the second beside the first stopped generation.
             $takenClassNames = [];
             foreach (array_keys($schemas) as $schemaName) {
-                $takenClassNames[strtolower(SchemaNames::schemaClassName($schemaName))] = true;
+                $takenClassNames[strtolower(SchemaNames::schemaClassName((string)$schemaName))] = true;
             }
             /** @var array<string, array<mixed>> $copies */
             $copies = [];
@@ -1015,7 +1240,7 @@ final class DocumentLoader
         };
         $this->normalizingFiles[] = $sourceFile ?? '';
         try {
-            return (new SchemaNormalizer(rules: SchemaNormalizer::GENERATION_RULES, documentLoader: $loader))->normalize(document: $document, assumedVersion: $this->run->rootOpenApiVersion);
+            return (new SchemaNormalizer(rules: SchemaNormalizer::GENERATION_RULES, documentLoader: $loader))->normalize(document: $document, assumedVersion: $this->run->rootOpenApiVersion());
         } finally {
             array_pop($this->normalizingFiles);
         }
@@ -1028,8 +1253,8 @@ final class DocumentLoader
      */
     public function externalSchemasOf(string $filePath): array
     {
-        if (array_key_exists($filePath, $this->run->externalDocSchemas)) {
-            return $this->run->externalDocSchemas[$filePath];
+        if (array_key_exists($filePath, $this->externalDocSchemas)) {
+            return $this->externalDocSchemas[$filePath];
         }
 
         $data = $this->parseSpecFile(filePath: $filePath, referenced: true);
@@ -1042,25 +1267,25 @@ final class DocumentLoader
         // Fold this external document's own `$defs` into its components.schemas (and rewrite
         // its internal `#/$defs/` pointers) so cross-file `file#/$defs/X` references resolve.
         $data = $this->preparedDocument(document: $data, sourceFile: $filePath);
-        $this->run->preparedDocuments[$filePath] = $data;
+        $this->run->recordPreparedDocument(file: $filePath, document: $data);
         // Cached before its references are rewritten: a file they lead to may point back here, and
         // finds the components it declares.
-        $this->run->externalDocuments[$filePath] = $data;
-        $this->run->externalDocSchemas[$filePath] = $this->extractSchemas($data);
+        $this->externalDocuments[$filePath] = $data;
+        $this->externalDocSchemas[$filePath] = $this->extractSchemas($data);
 
         $data = $this->rewriteSchemaPointers(document: $data, sourceFile: $filePath, isRootDocument: false);
         // The components given to pointers into this file meanwhile — its own, and those of files
         // that point back into it — are kept beside what it declares.
         $components = is_array($data['components'] ?? null) ? $data['components'] : [];
         $schemas = is_array($components['schemas'] ?? null) ? $components['schemas'] : [];
-        foreach ($this->run->pointedSchemaComponents[$filePath] ?? [] as $name) {
-            $schemas[$name] = $this->run->externalDocuments[$filePath]['components']['schemas'][$name] ?? null;
+        foreach ($this->pointedSchemaComponents[$filePath] ?? [] as $name) {
+            $schemas[$name] = $this->externalDocuments[$filePath]['components']['schemas'][$name] ?? null;
         }
         $components['schemas'] = $schemas;
         $data['components'] = $components;
-        $this->run->externalDocuments[$filePath] = $data;
+        $this->externalDocuments[$filePath] = $data;
 
-        return $this->run->externalDocSchemas[$filePath] = $this->extractSchemas($data);
+        return $this->externalDocSchemas[$filePath] = $this->extractSchemas($data);
     }
 
     /**
@@ -1209,10 +1434,10 @@ final class DocumentLoader
             }
             $file = $resolved[0];
         }
-        $document = $this->countedDocuments[$file] ?? $this->run->externalDocuments[$file] ?? null;
+        $document = $this->countedDocuments[$file] ?? $this->externalDocuments[$file] ?? null;
         if ($document === null && $file !== '') {
             $this->externalSchemasOf($file);
-            $document = $this->run->externalDocuments[$file] ?? null;
+            $document = $this->externalDocuments[$file] ?? null;
         }
         $segments = $pointer === '' ? [] : array_map(
             static fn(string $segment): string => str_replace(['~1', '~0'], ['/', '~'], rawurldecode($segment)),
@@ -1296,7 +1521,7 @@ final class DocumentLoader
         }
         $result = [];
         foreach ($node as $key => $value) {
-            if (!$namesKeys && (in_array($key, self::DATA_VALUED_KEYWORDS, true) || (is_string($key) && str_starts_with($key, 'x-')))) {
+            if (!$namesKeys && (in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) || (is_string($key) && str_starts_with($key, 'x-')))) {
                 $result[$key] = $value;
                 continue;
             }
@@ -1307,9 +1532,16 @@ final class DocumentLoader
             if (!$namesKeys && $key === 'discriminator' && is_array($value) && is_array($value['mapping'] ?? null)) {
                 $mapping = [];
                 foreach ($value['mapping'] as $wireValue => $target) {
-                    // A bare name is a component name, not a reference.
                     $isReference = is_string($target)
                         && (str_contains($target, '#') || preg_match('/\.(ya?ml|json)$/i', $target) === 1);
+                    // A bare name is a component name, not a reference (OAS 3.1): written as the reference to that
+                    // component of this document, which every reader of a mapping resolves — left bare, the run
+                    // stopped at it ("must reference #/components/schemas/*").
+                    $components = $context['document']['components']['schemas'] ?? null;
+                    if (!$isReference && is_string($target) && is_array($components) && array_key_exists($target, $components)) {
+                        $target = '#/components/schemas/' . str_replace(['~', '/'], ['~0', '~1'], $target);
+                        $isReference = true;
+                    }
                     $mapping[$wireValue] = $isReference ? $this->pointedSchemaReference(ref: $target, context: $context) : $target;
                 }
                 $value['mapping'] = $mapping;
@@ -1341,8 +1573,14 @@ final class DocumentLoader
         // An anchor, a remote URI and a component are someone else's to resolve.
         $isAnchor = $pointer !== '' && !str_starts_with($pointer, '/');
         $isRemote = preg_match('#^[A-Za-z][A-Za-z0-9+.-]*:#', $filePart) === 1;
-        if ($isAnchor || $isRemote || str_starts_with($pointer, '/components/schemas/')) {
+        // A pointer below a component of ANOTHER file (`other.yaml#/components/schemas/Gear/properties/o`) is
+        // lifted like any other pointer there: left as written, no reader took it, and it was typed `mixed`.
+        $namesAComponent = preg_match('#^/components/schemas/[^/]+$#', $pointer) === 1;
+        if ($isAnchor || $isRemote || ($filePart === '' && str_starts_with($pointer, '/components/schemas/'))) {
             return $ref;
+        }
+        if ($namesAComponent) {
+            return $this->rootedFilePart(filePart: $filePart, context: $context) . substr($ref, $hash);
         }
 
         if ($filePart === '') {
@@ -1374,7 +1612,60 @@ final class DocumentLoader
             return $ref;
         }
 
-        return $filePart . '#/components/schemas/' . $this->pointedSchemaComponent(file: $resolved[0], pointer: $pointer, ref: $ref);
+        return $this->rootedFilePart(filePart: $filePart, context: $context)
+            . '#/components/schemas/'
+            . $this->pointedSchemaComponent(file: $resolved[0], pointer: $pointer, ref: $this->writtenReference($ref));
+    }
+
+    /**
+     * The file part of a schema `$ref` in a referenced document, spelled so that it names the same file
+     * wherever the schema is read (5.4.0).
+     *
+     * A relative `$ref` is relative to the document it is written in. A schema of another document is read
+     * outside it all the time — an inline `allOf` over it merges its members into a class of the root, a
+     * union branch, a check spelled out where it is used — and every such reader resolved the reference
+     * beside the document it was in instead: `place.yaml#/…` written in `common/shared.yaml` was looked up
+     * beside the root ("Referenced OpenAPI file not found"), and a `place.yaml` there was READ in its stead.
+     * So a referenced document's references are spelled by the file they name, the canonical absolute
+     * path — a spelling no reading place changes — and {@see resolveExternalSchemaPointer()} looks that
+     * spelling up here, judging the file as it would have judged the written one. The root document's own
+     * references stay as written: they are read from its directory, the base every reader falls back to.
+     *
+     * @param array{document: array<string, mixed>, sourceFile: ?string, isRootDocument: bool} $context
+     */
+    private function rootedFilePart(string $filePart, array $context): string
+    {
+        $writtenIn = $context['sourceFile'];
+        if ($writtenIn === null || $filePart === '' || array_key_exists($filePart, $this->rootedFileParts)) {
+            return $filePart;
+        }
+        $trimmed = rtrim($filePart, '/');
+        $effectivePart = preg_replace('/\.(dist|example|local|sample)$/i', '', $trimmed) ?? $trimmed;
+        // A file that is no document is refused where it is read, by the message that names it as written.
+        if (str_contains($trimmed, "\0") || !in_array(strtolower(pathinfo($effectivePart, PATHINFO_EXTENSION)), ['yaml', 'yml', 'json'], true)) {
+            return $filePart;
+        }
+        $joined = dirname($writtenIn) . DIRECTORY_SEPARATOR . $trimmed;
+        $real = realpath($joined);
+        $file = $real === false ? false : $this->canonicalSourceFile($real);
+        // A missing file keeps a spelling of its own, so it is still missing wherever it is read — never a
+        // file of that name beside the reader.
+        $rooted = SchemaNormalizer::rootedFilePart($file === false ? $joined : $file);
+        $this->rootedFileParts[$rooted] ??= ['file' => $real === false ? false : $real, 'written' => $trimmed];
+
+        return $rooted;
+    }
+
+    /**
+     * A reference as its document wrote it, for a message: a rooted file part (`rootedFilePart()`) is
+     * named as written — an absolute path of this machine is no part of what the document says.
+     */
+    public function writtenReference(string $ref): string
+    {
+        $hash = strpos($ref, '#');
+        $rooted = $this->rootedFileParts[$hash === false ? $ref : substr($ref, 0, $hash)] ?? null;
+
+        return $rooted === null ? $ref : $rooted['written'] . ($hash === false ? '' : substr($ref, $hash));
     }
 
     /**
@@ -1400,8 +1691,15 @@ final class DocumentLoader
             throw new RuntimeException(sprintf('Referenced file must be a .yaml, .yml or .json document: %s', $reportedRef));
         }
 
-        // A NUL byte names no file, and `realpath()` throws a ValueError at it.
-        $absoluteFile = str_contains($filePart, "\0") ? false : realpath(dirname($currentSourceFile) . DIRECTORY_SEPARATOR . $filePart);
+        $rooted = $this->rootedFileParts[$filePart] ?? null;
+        if ($rooted !== null) {
+            // Spelled by the file it names (`rootedFilePart()`): judged as the reference written there.
+            $reportedRef = $this->writtenReference($reportedRef);
+            $absoluteFile = $rooted['file'];
+        } else {
+            // A NUL byte names no file, and `realpath()` throws a ValueError at it.
+            $absoluteFile = str_contains($filePart, "\0") ? false : realpath(dirname($currentSourceFile) . DIRECTORY_SEPARATOR . $filePart);
+        }
         if ($absoluteFile === false) {
             throw new RuntimeException(sprintf('Referenced OpenAPI file not found: %s', str_replace("\0", '\0', $reportedRef)));
         }
@@ -1421,7 +1719,7 @@ final class DocumentLoader
             return $realPath;
         }
 
-        return $this->run->canonicalSourceFiles[$stat['dev'] . ':' . $stat['ino']] ??= $realPath;
+        return $this->canonicalSourceFiles[$stat['dev'] . ':' . $stat['ino']] ??= $realPath;
     }
 
     /**
@@ -1436,11 +1734,11 @@ final class DocumentLoader
      */
     public function assertReferenceReadable(string $ref, string $realFile): void
     {
-        if ($this->run->rootSpecFile === null) {
+        if ($this->run->rootSpecFile() === null) {
             return;
         }
 
-        $rootDirectory = dirname($this->run->rootSpecFile);
+        $rootDirectory = dirname($this->run->rootSpecFile());
         if ($this->isWithin(path: $realFile, directory: $rootDirectory)) {
             return;
         }
@@ -1459,7 +1757,7 @@ final class DocumentLoader
 
     private function isWithin(string $path, string $directory): bool
     {
-        return $this->within[$path][$directory] ??= (new GeneratedFilePublisher())->isWithin(path: $path, directory: $directory);
+        return $this->within[$path][$directory] ??= OutputPaths::isWithin(path: $path, directory: $directory);
     }
 
     /**
@@ -1665,8 +1963,8 @@ final class DocumentLoader
      */
     private function pointedSchemaComponent(string $file, string $pointer, string $ref): string
     {
-        if (array_key_exists($pointer, $this->run->pointedSchemaComponents[$file] ?? [])) {
-            return $this->run->pointedSchemaComponents[$file][$pointer];
+        if (array_key_exists($pointer, $this->pointedSchemaComponents[$file] ?? [])) {
+            return $this->pointedSchemaComponents[$file][$pointer];
         }
 
         $declared = $this->externalSchemasOf($file);
@@ -1675,7 +1973,7 @@ final class DocumentLoader
         if (array_key_exists($pointer, $knownAfterReading)) {
             return $knownAfterReading[$pointer];
         }
-        $document = $this->run->externalDocuments[$file] ?? [];
+        $document = $this->externalDocuments[$file] ?? [];
         if ($pointer === '') {
             if (array_key_exists('openapi', $document) || array_key_exists('swagger', $document) || array_key_exists('paths', $document)) {
                 throw new RuntimeException(sprintf(
@@ -1692,27 +1990,36 @@ final class DocumentLoader
             }
             $schema = $this->withoutReservedKeywords(schema: $schema, ref: $ref);
         } else {
+            // In an OpenAPI document a pointer must end at a schema: `#/info` became a class of its metadata.
+            $isOpenApi = array_key_exists('openapi', $document) || array_key_exists('swagger', $document) || array_key_exists('paths', $document);
+            $segments = array_map(
+                callback: static fn(string $segment): string => str_replace(['~1', '~0'], ['/', '~'], $segment),
+                array: array_slice(explode('/', $pointer), 1),
+            );
+            if ($isOpenApi && !SpecDiagnostics::namesASchema($segments)) {
+                throw new RuntimeException(sprintf('Unresolvable reference "%s": the pointer leads to no schema of that OpenAPI document.', $ref));
+            }
             $schema = $this->schemaAtPointer(document: $document, pointer: $pointer, ref: $ref);
         }
 
         $name = $this->pointedSchemaName(pointer: $pointer, file: $file, taken: array_map(strval(...), array_keys($declared)));
-        $this->run->pointedSchemaComponents[$file][$pointer] = $name;
+        $this->pointedSchemaComponents[$file][$pointer] = $name;
         $context = ['document' => $document, 'sourceFile' => $file, 'isRootDocument' => false];
         $schema = $this->normalizeEnumSpelling($this->rewriteSchemaNodePointers(node: $schema, context: $context));
         // A pointer at a schema there that only names one of its components is that component.
         $aliased = $this->pointedAliasTarget($schema);
-        if ($aliased !== null && $aliased !== $name && array_key_exists($aliased, $this->run->externalDocSchemas[$file] ?? [])) {
-            $this->run->pointedSchemaComponents[$file][$pointer] = $aliased;
+        if ($aliased !== null && $aliased !== $name && array_key_exists($aliased, $this->externalDocSchemas[$file] ?? [])) {
+            $this->pointedSchemaComponents[$file][$pointer] = $aliased;
 
             return $aliased;
         }
 
-        $this->run->externalDocSchemas[$file][$name] = $schema;
-        $components = is_array($this->run->externalDocuments[$file]['components'] ?? null) ? $this->run->externalDocuments[$file]['components'] : [];
+        $this->externalDocSchemas[$file][$name] = $schema;
+        $components = is_array($this->externalDocuments[$file]['components'] ?? null) ? $this->externalDocuments[$file]['components'] : [];
         $schemas = is_array($components['schemas'] ?? null) ? $components['schemas'] : [];
         $schemas[$name] = $schema;
         $components['schemas'] = $schemas;
-        $this->run->externalDocuments[$file]['components'] = $components;
+        $this->externalDocuments[$file]['components'] = $components;
 
         return $name;
     }
@@ -1804,7 +2111,7 @@ final class DocumentLoader
         $base = $base === '' || ctype_digit($base[0]) ? 'Pointed' . $base : $base;
 
         $folded = array_map(strtolower(...), $taken);
-        foreach ($this->run->pointedSchemaComponents[(string)$file] ?? [] as $name) {
+        foreach ($this->pointedSchemaComponents[(string)$file] ?? [] as $name) {
             $folded[] = strtolower($name);
         }
         $name = $base;
@@ -1870,7 +2177,7 @@ final class DocumentLoader
      */
     private function pointedSchemaComponentsOf(string $file): array
     {
-        return $this->run->pointedSchemaComponents[$file] ?? [];
+        return $this->pointedSchemaComponents[$file] ?? [];
     }
 
     /**
@@ -1881,31 +2188,31 @@ final class DocumentLoader
      */
     private function localPointedSchema(string $ref, string $pointer, array $context): string
     {
-        if (array_key_exists($pointer, $this->run->localPointedSchemas)) {
-            return $this->run->localPointedSchemas[$pointer]['name'];
+        if (array_key_exists($pointer, $this->localPointedSchemas)) {
+            return $this->localPointedSchemas[$pointer]['name'];
         }
         $schema = $this->schemaAtPointer(document: $context['document'], pointer: $pointer, ref: $ref);
         $taken = array_keys(is_array($context['document']['components']['schemas'] ?? null) ? $context['document']['components']['schemas'] : []);
-        foreach ($this->run->localPointedSchemas as $lifted) {
+        foreach ($this->localPointedSchemas as $lifted) {
             $taken[] = $lifted['name'];
         }
         $name = $this->pointedSchemaName(pointer: $pointer, file: null, taken: $taken);
         // Named before its own references are rewritten, so one that leads back here terminates.
-        $this->run->localPointedSchemas[$pointer] = ['name' => $name, 'schema' => $schema];
+        $this->localPointedSchemas[$pointer] = ['name' => $name, 'schema' => $schema];
         $rewritten = $this->rewriteSchemaNodePointers(node: $schema, context: $context);
         $aliased = $this->pointedAliasTarget($rewritten);
         if ($aliased !== null && $aliased !== $name) {
             // A pointer at a schema that only names a component is that component: lifted, it was an
             // alias every reference had to be redirected from.
             $kept = [];
-            foreach ($this->run->localPointedSchemas as $keptPointer => $lifted) {
+            foreach ($this->localPointedSchemas as $keptPointer => $lifted) {
                 $kept[$keptPointer] = $keptPointer === $pointer ? ['name' => $aliased, 'schema' => null] : $lifted;
             }
-            $this->run->localPointedSchemas = $kept;
+            $this->localPointedSchemas = $kept;
 
             return $aliased;
         }
-        $this->run->localPointedSchemas[$pointer]['schema'] = $rewritten;
+        $this->localPointedSchemas[$pointer]['schema'] = $rewritten;
 
         return $name;
     }
@@ -1917,11 +2224,11 @@ final class DocumentLoader
      */
     public function stripDocumentSelfPrefix(string $ref): string
     {
-        if ($this->run->documentSelfUri === null || !str_starts_with($ref, $this->run->documentSelfUri)) {
+        if ($this->run->documentSelfUri() === null || !str_starts_with($ref, $this->run->documentSelfUri())) {
             return $ref;
         }
 
-        $remainder = substr($ref, strlen($this->run->documentSelfUri));
+        $remainder = substr($ref, strlen($this->run->documentSelfUri()));
 
         return $remainder === '' || $remainder[0] !== '#' ? $ref : $remainder;
     }
@@ -1932,8 +2239,8 @@ final class DocumentLoader
      */
     private function swapLocalPointedSchemas(array $replacement): array
     {
-        $previous = $this->run->localPointedSchemas;
-        $this->run->localPointedSchemas = $replacement;
+        $previous = $this->localPointedSchemas;
+        $this->localPointedSchemas = $replacement;
 
         return $previous;
     }
@@ -2135,7 +2442,7 @@ final class DocumentLoader
                 return [$node, $sourceFile];
             }
 
-            $ref = $sourceFile === $this->run->rootSpecFile ? $this->stripDocumentSelfPrefix($ref) : $ref;
+            $ref = $sourceFile === $this->run->rootSpecFile() ? $this->stripDocumentSelfPrefix($ref) : $ref;
             [$filePart, $pointer] = explode('#', $ref, 2) + [1 => ''];
             if ($filePart !== '') {
                 $sourceFile = $this->readableReferencedFile(filePart: $filePart, currentSourceFile: $sourceFile);
@@ -2149,7 +2456,7 @@ final class DocumentLoader
                 return null;
             }
 
-            $document = $sourceFile === null || $sourceFile === $this->run->rootSpecFile
+            $document = $sourceFile === null || $sourceFile === $this->run->rootSpecFile()
                 ? $openApi
                 : $this->externalDocumentOf($sourceFile);
             $node = $document['components'][$section][$name] ?? null;
@@ -2196,6 +2503,6 @@ final class DocumentLoader
     {
         $this->externalSchemasOf($filePath);
 
-        return $this->run->externalDocuments[$filePath] ?? [];
+        return $this->externalDocuments[$filePath] ?? [];
     }
 }

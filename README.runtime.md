@@ -94,6 +94,15 @@ services are the project's code:
 }
 ```
 
+### `opcache.save_comments=0`
+
+A generated DTO does not need its doc comments at run time: the item class of a list or map is read
+from `getNormalizationMap()` (`metadata.arrayItemType`), not from the `@var` docblock, so it hydrates
+and validates the same with `opcache.save_comments=0` (since 5.4.0). A HAND-WRITTEN DTO has only its
+docblock to say what an `array` property holds. With comments discarded that is unknown, and the
+deserializer throws a `LogicException` naming the class and property instead of building untyped,
+unchecked items. Regenerate such a class, or keep `opcache.save_comments=1` (PHP's default).
+
 ## Request in, response out
 
 ```php
@@ -116,7 +125,7 @@ foreach ($deserializer->deserializeStream($request, TranscriptLine::class) as $l
 $item = $deserializer->deserializeValue($decodedElement, Item::class, '3');
 
 // response: validate (the JSON it writes, by the class's wire schema) then normalize, or normalize
-// alone when the data is already trusted
+// alone when the data is already trusted — see "Not judging a request twice" for the opt-in
 $payload = $normalizer->validateAndNormalizeToArray($dto);
 $payload = $normalizer->toArray($dto);
 $json    = $normalizer->toJson($dto);
@@ -183,6 +192,62 @@ try {
 
 `$refused->getMessage()` is already in the templates' words; `$violation->message()` gives one failure in
 the default ones, `$violation->message($templates)` in any others.
+
+### Not judging a request twice (opt-in, 5.4.0)
+
+`deserialize()` judges a JSON body by the class's wire schema before it builds anything, and
+`validateAndNormalizeToArray()` / `validate()` judge the DTO again, as the JSON it writes. For a handler that
+writes back the DTO it was handed, the second judgement is about 40 % of the time the runtime services take.
+Hand one `DtoJudgedObjects` to both services and the normalizer takes the object the deserializer built as
+judged:
+
+```php
+use OpenapiPhpDtoGenerator\Service\DtoJudgedObjects;
+
+$judged       = new DtoJudgedObjects();          // one per container, beside the two services
+$deserializer = new DtoDeserializer(judgedObjects: $judged);
+$normalizer   = new DtoNormalizer(judgedObjects: $judged);
+
+$dto = $deserializer->deserialize($request, PetPostRequest::class);
+$payload = $normalizer->validateAndNormalizeToArray($dto);   // written, not judged again
+```
+
+What is skipped, and what is not:
+
+- only the very object `deserialize()` returned for a JSON body the wire schema of that class accepted
+  whole. A body some property of which a route attribute, the query or the form filled, a form or multipart
+  body, a subtype a discriminator picked, `deserializeValue()`, `deserializeCollection()` and
+  `deserializeStream()` note nothing;
+- a nested DTO handed to the normalizer on its own, a `clone`, the copy a `with…()` returns, and every DTO
+  the application built itself are judged in full, as without the option;
+- only an object built losing nothing its wire schema judged. Building drops a key no `properties` declares
+  (unless an `additionalProperties` schema keeps it) and writes a date in its own spelling (`Z` as
+  `+00:00`), so the written body can be refused where the received one was accepted. Where the class's
+  schema judges such a key — `minProperties`/`maxProperties`, `propertyNames`, an object `enum`/`const` or a
+  `dependentSchemas` entry naming it — and `additionalProperties` is not set (or is `true`), the generator warns once per
+  class (`Widget: minProperties: 1 counts keys the class does not declare …`), saying per keyword what the
+  dropped key can do: fail the write-back (`minProperties`, an object `enum`/`const`, `dependentSchemas`) or
+  only get the request refused (`maxProperties`, `propertyNames`). A `minProperties` the required keys reach
+  on their own is not warned. Declare the keys, give
+  `additionalProperties` a schema to keep them (`undeclaredProperties()`), or set it `false` to refuse
+  them. Deserialization itself says nothing and keeps ignoring the key. The object is noted
+  only when the class's wire schema, and every class schema it reaches, uses keywords from a safe list —
+  `type`, `properties`, `required` (of keys its `properties` declare), `items` (one schema),
+  `additionalProperties`, `allOf`, scalar `enum`/`const`, number and string bounds, `pattern`,
+  `minItems`/`maxItems`, `uniqueItems` over plain scalars, `format`, a nullable `anyOf: [{type: null}, X]`
+  and `oneOf`/`anyOf` among plain scalars, plus annotations — AND the accepted body held no key the build
+  drops, at any depth. A string bound, `pattern`, `enum` or `const` beside `date`/`date-time`/`time`,
+  `readOnly`/`writeOnly` (a request and a response are held to different `required` rules),
+  `minProperties`/`maxProperties`, `dependentRequired`/`dependentSchemas`, `patternProperties`,
+  `propertyNames`, `unevaluated*`, `oneOf`/`anyOf` over objects, `not`, `if`, `contains`, `prefixItems`,
+  `default` or any keyword not on the list: the DTO is judged as it is written, as without the option;
+- the registry is a `WeakMap`: a DTO leaves it when the application lets go of it, so a long-running worker
+  keeps nothing, and two coroutines' objects never meet in it.
+
+**The caveat: a change in place is not seen.** The generated `addItemTo…()` adders change a DTO without
+making a new object, here or in a DTO nested in it. A DTO changed that way after `deserialize()` is written
+unjudged. Call `$judged->forget($dto)` after changing one, or leave the option off where DTOs are changed
+before they are written. Without the option nothing changes: every DTO is judged as it is written.
 
 ### Streams of JSON values: `itemSchema`
 
@@ -507,8 +572,10 @@ A worker serves request after request from one PHP process, and Swoole runs seve
 process as coroutines, so whatever a request leaves in static state the next one — or a concurrent one —
 sees. 3.0 keeps nothing of a request there.
 
-**What is static: metadata caches, nothing else.** The runtime services hold fifteen static caches
-(`DtoDeserializer`, `DtoNormalizer`, `DtoValidator`, `DtoServiceSupport`). Each is keyed by a class, an
+**What is static: metadata caches, nothing else.** The runtime services hold fourteen static caches
+(`DtoClassMetadata`, `DtoScalarCasting`, `DtoNormalizer`, `DtoServiceSupport`; before 5.4.0 they sat in
+`DtoDeserializer` and `DtoValidator`, which hold none now), and `DtoVerdict` its one immutable "accepted"
+and "not applied" verdict, which carry no failure and nothing of a request. Each is keyed by a class, an
 enum, a declared type name, a DTO source file or a `pattern` the document wrote, and holds what is derived
 from it alone: reflection, field maps, the emitted constraint literals, enum cases, compiled regexes. None
 is keyed by or holds a request value, so they stop growing once every class and pattern has been seen —
@@ -523,7 +590,7 @@ validator's own per-call record is saved and restored in a `finally`.
 
 **Why it is safe in coroutines.** A coroutine switches only at I/O. The services read the request they
 are handed and do one file read of their own: a generated class's source, for its `use` imports, the
-first time a class whose docblock names an item class is met — once per class per process. A cache entry
+first time a class whose item type names a class is met — once per class per process. A cache entry
 is computed and stored without a switch in between, and two coroutines that both miss compute and store
 the same value, so there is no lost update and no lock. The per-call copy above is what makes the one
 read harmless: before 3.0 the call state sat on the shared instance, so a request that started while

@@ -79,7 +79,7 @@ interface {{ className }}
 }
 {%- else %}
 
-final class {{ className }}{% if implementedInterfaces is defined and implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
+{{ foldsReadableAttribute|default('') }}final class {{ className }}{% if implementedInterfaces is defined and implementedInterfaces is not empty %} implements {{ implementedInterfaces|join(', ') }}{% endif %}
 
 {
 {% if interpreterTraitUse|default('') is not empty %}
@@ -156,9 +156,9 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% endfor %}
 {% if receivedUndeclared|default(null) is not null %}
     /**
-     * Keys a schema using this class requires that none of its properties declares, by wire name, as
-     * received: the serializer hands each to its setter below, and the payload view shows it to the
-     * enclosing class's check. Never written out.
+     * Keys a schema using this class requires, or the class's own `then` / `not` / `dependentRequired` / …
+     * reads, that none of its properties declares, by wire name, as received: the serializer hands each to
+     * its setter below, and the payload view shows it to the checks. Never written out.
      *
      * @var array<string, mixed>
      */
@@ -319,8 +319,8 @@ final class {{ className }}{% if implementedInterfaces is defined and implemente
 {% for openApiName, setter in receivedUndeclared.setters|default([]) %}
 
     /**
-     * `{{ openApiName|php_doc }}`, which a schema using this class requires and none of its properties
-     * declares. Called by the serializer — not part of this class's API.
+     * `{{ openApiName|php_doc }}`, which a schema using this class requires, or the class's own conditions
+     * read, and none of its properties declares. Called by the serializer — not part of this class's API.
      *
      * @internal
      */

@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
+use stdClass;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -909,6 +910,49 @@ final class SymfonyWireShapeTest extends TestCase
         $query = $this->resolveQuery(\WireNull\RatingsGetQueryParams::class, '/ratings?limit=');
         $this->assertNull($query->getLimit());
         $this->assertFalse($query->isLimitProvided());
+    }
+
+    /**
+     * An untyped required property (`hue: {}`, or `true`) is `mixed`, and `mixed` admits null: typed
+     * so in the constructor, the serializer passed null for the missing key and `{}` was accepted.
+     * Reduced from the JSON-Schema-Test-Suite's dynamicRef.json ("incorrect extended schema"), where
+     * `required: [a]` with `a: true` sat behind a `$dynamicRef`.
+     */
+    public function testARequiredUntypedPropertyMustBePresent(): void
+    {
+        $target = $this->outputDirectory . '/WireUntyped';
+        $spec = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'T', 'version' => '1.0.0'],
+            'paths' => [],
+            'components' => [
+                'schemas' => [
+                    'Swatch' => [
+                        'type' => 'object',
+                        'required' => ['hue', 'tint'],
+                        'properties' => [
+                            'hue' => new stdClass(),
+                            'tint' => true,
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        (new GenerateDtoCommand())->generateFromArray(json_decode((string)json_encode($spec), true), $target, 'WireUntyped', 'symfony');
+        require_once $target . '/Swatch.php';
+
+        $swatch = $this->serializer()->deserialize('{"hue":null,"tint":{"x":1}}', \WireUntyped\Swatch::class, 'json');
+        $this->assertNull($swatch->getHue());
+        $this->assertSame(['x' => 1], $swatch->getTint());
+
+        foreach (['{}' => ['hue', 'tint'], '{"hue":1}' => ['tint'], '{"tint":null}' => ['hue']] as $json => $missing) {
+            try {
+                $this->serializer()->deserialize($json, \WireUntyped\Swatch::class, 'json');
+                $this->fail($json . ' must not pass');
+            } catch (MissingConstructorArgumentsException $exception) {
+                $this->assertSame($missing, $exception->getMissingConstructorArguments(), $json);
+            }
+        }
     }
 
     /**

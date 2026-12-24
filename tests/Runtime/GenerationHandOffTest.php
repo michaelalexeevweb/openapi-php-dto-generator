@@ -98,7 +98,7 @@ final class GenerationHandOffTest extends TestCase
         self::assertInstanceOf(DtoGenerator::class, $generator);
         $types = (new ReflectionProperty($generator, 'types'))->getValue($generator);
         self::assertInstanceOf(TypeResolver::class, $types);
-        $schemaMetadata = $types->analyzeSchema(className: $className, schemaDefinition: $generator->run()->dtoSchemas[$className]);
+        $schemaMetadata = $types->analyzeSchema(className: $className, schemaDefinition: $generator->run()->dtoSchemas()[$className]);
         $emitter = (new ReflectionProperty($generator, 'modeEmitter'))->getValue($generator);
         self::assertInstanceOf(ModeEmitter::class, $emitter);
 

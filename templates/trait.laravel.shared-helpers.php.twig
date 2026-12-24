@@ -1,5 +1,48 @@
 {% include 'laravel.blank-strings.php.twig' %}
 
+{% if buildsFromArrays|default(false) %}
+    /**
+     * The payload with the values its class builds from arrays as arrays. A `{}` the raw-body walk put back as a
+     * `\stdClass` reaches a class or a map where another branch of a union leaves the member open (`anyOf: [{x: $ref
+     * Leaf}, {x: {}}]`): handed over so, `fromValidated()` threw a `TypeError` on a valid body (5.4.0). What the class
+     * holds as sent is not named here and keeps its objects.
+     *
+     * @template TPayload of array
+     * @param TPayload $data
+     * @param array<array-key, int> $levels wire name => how many containers stand around what is built
+     * @return TPayload
+     */
+    private static function openApiArraysAt(array $data, array $levels): array
+    {
+        foreach ($levels as $name => $level) {
+            $value = $data[$name] ?? null;
+            if ($value instanceof \stdClass || $level > 0 && is_array($value)) {
+                $data[$name] = self::openApiArrayed($value, $level);
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * An object as the array of its members, and so are its items `$level` containers down.
+     */
+    private static function openApiArrayed(mixed $value, int $level): mixed
+    {
+        $value = $value instanceof \stdClass ? get_object_vars($value) : $value;
+        if ($level === 0 || !is_array($value)) {
+            return $value;
+        }
+        foreach ($value as $key => $item) {
+            if ($item instanceof \stdClass || $level > 1 && is_array($item)) {
+                $value[$key] = self::openApiArrayed($item, $level - 1);
+            }
+        }
+
+        return $value;
+    }
+
+{% endif %}
     /**
      * The payload with every JSON object of the raw body a `\stdClass` again. Decoded, `{}` is the empty
      * PHP array `[]` is and `{"0": "a"}` the list `["a"]`, so the interpreter matched an object against the
@@ -90,4 +133,952 @@
 
         // `field "region" is required when code is present` — a dependency names the property it is about.
         return preg_match('/^field "([^"]+)"/', $error, $match) === 1 ? $match[1] : 'payload';
+    }
+
+    /**
+     * The validator's data with every JSON object the raw body sent where the wire schema does not say object
+     * or list a `\stdClass` again, at any depth: a free-form value (no type, a member no schema names), a
+     * `type: [object, array]`, a union of a map and a list. Decoded, `{}` is the `[]` a list is, so such a value
+     * went out of `toArray()` as `[]` — below a class two lists down, below a union branch no class stands for,
+     * where the paths written out for the request class never reached. Walked as
+     * {@see openApiEmptyObjectsBySchema()} walks, beside the raw body; a class keeps its arrays (it builds from
+     * them), and so does a union branch that is one.
+     */
+    private static function withOpenApiRawObjectsBySchema(\Illuminate\Validation\Validator $validator, mixed $raw, string $class): void
+    {
+        // `getData()` holds every `.` and `*` of a payload KEY as a placeholder; the raw body does not.
+        $wireKey = (fn(): \Closure => fn(string $key): string => $this->replacePlaceholderInString($key))->call($validator);
+        $data = self::openApiRawObjectsBySchema(
+            data: $validator->getData(),
+            raw: $raw,
+            schema: ['x-php-schema-of' => $class],
+            wireKey: $wireKey,
+            depth: 0,
+        );
+        if (is_array($data)) {
+            (function (array $data): void {
+                $this->data = $data;
+            })->call($validator, $data);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $memo what the walk read so far: by class, the members each class met reads
+     *     (a class held a hundred times is read once a walk); by `"\0"`, place and union, what a union whose branches
+     *     both may be the value wrote there — each branch walks the whole value, and below it the same union is met
+     *     again at the same place once a branch: read once, the walk stays as long as the body
+     */
+    private static function openApiRawObjectsBySchema(mixed $data, mixed $raw, mixed $schema, \Closure $wireKey, int $depth, ?bool $asObject = null, array &$memo = [], bool $built = true, string $at = ''): mixed
+    {
+        // An object an earlier step put back (a list-or-map the body sent as one) is walked as its members.
+        if ($data instanceof \stdClass) {
+            $walked = self::openApiRawObjectsBySchema(
+                data: get_object_vars($data),
+                raw: $raw,
+                schema: $schema,
+                wireKey: $wireKey,
+                depth: $depth,
+                asObject: $asObject,
+                memo: $memo,
+                built: $built,
+                at: $at,
+            );
+
+            return is_array($walked) ? (object)$walked : $walked;
+        }
+        // A value that builds no class is held as the body decoded it: its empty object is the `{}` sent,
+        // whatever class the schema names there.
+        if (!$built && $data === [] && $raw instanceof \stdClass && $asObject !== false) {
+            return new \stdClass();
+        }
+        if (!is_array($data) || !$raw instanceof \stdClass && !is_array($raw) || $depth > 512) {
+            return $data;
+        }
+        // A class read before in this walk, first: no union is kept under its name at any place (a union class is
+        // walked as its branches, and kept as one only when no branch can hold an open object, which needs no key).
+        $memoKey = is_array($schema) && count($schema) === 1 && is_string($schema['x-php-schema-of'] ?? null) ? $schema['x-php-schema-of'] : null;
+        if ($memoKey !== null && is_array($memo[$memoKey] ?? null)) {
+            [$members, $declared, $parts] = $memo[$memoKey];
+
+            return self::openApiRawObjectsOfClass(
+                data: $data,
+                raw: $raw,
+                members: $members,
+                declared: $declared,
+                parts: $parts,
+                wireKey: $wireKey,
+                depth: $depth,
+                memo: $memo,
+                built: $built,
+                at: $at,
+            );
+        }
+        // A union a definition or a class is, met again at this place (`openApiRawObjectsOfUnion()`): as it wrote it.
+        // The key is built only where the schema has a name: most places have none.
+        $origin = self::openApiSchemaOrigin($schema);
+        if ($origin !== null) {
+            $trial = "\0" . $at . "\0" . ($asObject === null ? 'NULL' : ($asObject ? 'true' : 'false')) . ($built ? '1' : '0') . "\0" . $origin;
+            if (array_key_exists($trial, $memo)) {
+                return $memo[$trial];
+            }
+        }
+        // The shapes met most, settled without the walk below: a free-form value, an object of free members, a
+        // definition that leaves every container as sent (`OPENAPI_AS_SENT_DEFINITIONS`), a list of one class.
+        if ($schema === [] || $schema === true || $schema === ['type' => 'object'] || is_array($schema) && array_key_exists('x-php-def', $schema) && self::openApiAsSentDefinition($schema)) {
+            $restored = self::openApiRawJsonObjects($data, $raw, $wireKey);
+            $asSent = $schema !== ['type' => 'object'] && $asObject !== false;
+
+            return !$asSent && $restored instanceof \stdClass ? get_object_vars($restored) : $restored;
+        }
+        if (is_array($raw) && is_array($schema) && count($schema) <= 2 && ($schema['type'] ?? 'array') === 'array' && is_array($schema['items'] ?? null) && count($schema['items']) === 1 && is_string($schema['items']['x-php-schema-of'] ?? null)) {
+            foreach ($data as $key => $item) {
+                if (is_array($item) && array_key_exists($key, $raw)) {
+                    $data[$key] = self::openApiRawObjectsBySchema(
+                        data: $item,
+                        raw: $raw[$key],
+                        schema: $schema['items'],
+                        wireKey: $wireKey,
+                        depth: $depth + 1,
+                        memo: $memo,
+                        built: $built,
+                        at: $at . "\x1F" . $key,
+                    );
+                }
+            }
+
+            return $data;
+        }
+        $conditional = false;
+        $parts = [];
+        $isClass = false;
+        // A class names the properties that may hold an open object (`OPENAPI_OPEN_OBJECT_KEYS`): the walk reads
+        // only those of it. A part beside the classes (`allOf: [Class, {properties: …}]`) names members of the class
+        // built there all the same, which no constant lists: each is read by the schema.
+        $openKeys = [];
+        $besideClasses = [];
+        $opaque = false;
+        $pending = [[$schema, false]];
+        while ($pending !== [] && count($parts) < 64) {
+            [$next, $inClass] = array_shift($pending);
+            $part = is_array($next) && array_key_exists('x-php-def', $next) ? self::openApiDefinitionOf($next) : $next;
+            $class = is_array($part) ? $part['x-php-schema-of'] ?? null : null;
+            if (is_string($class)) {
+                $isClass = true;
+                $inClass = true;
+                $openKeys = [...$openKeys, ...(defined($class . '::OPENAPI_OPEN_OBJECT_KEYS') ? (array)constant($class . '::OPENAPI_OPEN_OBJECT_KEYS') : [])];
+                $part = defined($class . '::OPENAPI_WIRE_SCHEMA') ? constant($class . '::OPENAPI_WIRE_SCHEMA') : null;
+                // A class whose schema is not here may name any member: none is taken for one it does not.
+                $opaque = $opaque || !is_array($part);
+            }
+            if (!is_array($part)) {
+                continue;
+            }
+            $parts[] = $part;
+            if (!$inClass) {
+                $besideClasses = [...$besideClasses, ...array_map('strval', array_keys(is_array($part['properties'] ?? null) ? $part['properties'] : []))];
+            }
+            foreach (is_array($part['allOf'] ?? null) ? $part['allOf'] : [] as $member) {
+                $pending[] = [$member, $inClass];
+            }
+            // The tag dispatch of a discriminated union: the member whose condition the body meets.
+            if (array_key_exists('if', $part)) {
+                $conditional = true;
+                $holds = self::openApiRawConditionHolds($part['if'], $raw);
+                $opaque = $opaque || $holds === null;
+                $taken = $holds === true ? 'then' : 'else';
+                if ($holds !== null && array_key_exists($taken, $part)) {
+                    $pending[] = [$part[$taken], $inClass];
+                }
+            }
+        }
+        // A member no keyword here names may still be named where the walk does not go — a condition it cannot
+        // read, a `$ref`, a recursion marker — and be a class: it stays as it is.
+        foreach ($parts as $part) {
+            $opaque = $opaque || array_intersect(['not', 'dependentSchemas', 'unevaluatedProperties', 'unevaluatedItems', '$ref', 'x-openapi-recurse'], array_keys($part)) !== [];
+        }
+        $unionPart = false;
+        foreach ($parts as $part) {
+            $unionPart = $unionPart || array_key_exists('oneOf', $part) || array_key_exists('anyOf', $part);
+        }
+        // A class of a union that names no open property is built from the arrays, whatever branch it is.
+        if ($isClass && $unionPart && $openKeys === [] && $besideClasses === []) {
+            if ($memoKey !== null && !$conditional) {
+                $memo[$memoKey] = [[], null, []];
+            }
+
+            return $data;
+        }
+        // A class: its open properties and the members a part beside it names, found by name — a key with no `.`
+        // or `*` is held as it is named.
+        if ($isClass && !$unionPart) {
+            $parts = array_values($parts);
+            $members = [];
+            foreach ($openKeys as $wire => $flag) {
+                $members[(string)$wire] = [self::openApiEmptyObjectsMemberSchema($parts, (string)$wire), str_ends_with((string)$flag, 'object'), !str_starts_with((string)$flag, 'raw')];
+            }
+            foreach ($besideClasses as $wire) {
+                $members[$wire] ??= [self::openApiEmptyObjectsMemberSchema($parts, $wire), null, true];
+            }
+            $declared = self::openApiRawDeclaredMembers($parts, $opaque);
+            if ($memoKey !== null && !$conditional) {
+                $memo[$memoKey] = [$members, $declared, $parts];
+            }
+
+            return self::openApiRawObjectsOfClass(
+                data: $data,
+                raw: $raw,
+                members: $members,
+                declared: $declared,
+                parts: $parts,
+                wireKey: $wireKey,
+                depth: $depth,
+                memo: $memo,
+                built: $built,
+                at: $at,
+            );
+        }
+        // Open is a schema of annotations alone: any other keyword (a recursion marker, a `$ref`, `required`) may
+        // stand for a class, which builds from the array.
+        $annotations = ['description', 'title', 'example', 'examples', 'default', 'deprecated', 'readOnly', 'writeOnly', 'nullable', '$comment', 'allOf'];
+        $shaped = $isClass;
+        $types = null;
+        foreach ($parts as $index => $part) {
+            $shaped = $shaped || array_diff(array_map('strval', array_keys($part)), $annotations) !== [];
+            if (array_key_exists('type', $part)) {
+                $types = $types === null ? (array)$part['type'] : array_values(array_intersect($types, (array)$part['type']));
+            }
+            foreach (['oneOf', 'anyOf'] as $keyword) {
+                if (is_array($part[$keyword] ?? null)) {
+                    $parts[$index] = array_diff_key($part, [$keyword => true]);
+                    // Beside each branch the parts go as read: what they compose is among them already, and read
+                    // again it would hand the branch this union once more.
+                    $parts = array_map(static fn(array $beside): array => array_diff_key($beside, ['allOf' => true, 'then' => true, 'else' => true]), $parts);
+
+                    return self::openApiRawObjectsOfUnion(
+                        data: $data,
+                        raw: $raw,
+                        branches: $part[$keyword],
+                        beside: array_values($parts),
+                        wireKey: $wireKey,
+                        depth: $depth,
+                        asObject: $asObject,
+                        memo: $memo,
+                        built: $built,
+                        at: $at,
+                        origin: $origin === null || $index === 0 ? $origin : $origin . '#' . $index . $keyword,
+                    );
+                }
+            }
+        }
+        if (!$shaped) {
+            $restored = self::openApiRawJsonObjects($data, $raw, $wireKey);
+
+            return $asObject === false && $restored instanceof \stdClass ? get_object_vars($restored) : $restored;
+        }
+        $rawMembers = $raw instanceof \stdClass ? get_object_vars($raw) : $raw;
+        $keyed = $raw instanceof \stdClass;
+        $walked = [];
+        $position = 0;
+        foreach ($data as $key => $member) {
+            $wire = $keyed && !array_key_exists($key, $rawMembers) ? $wireKey((string)$key) : $key;
+            $memberSchema = $keyed ? self::openApiEmptyObjectsMemberSchema(array_values($parts), (string)$wire) : self::openApiEmptyObjectsItemSchema(array_values($parts), $position);
+            $walked[$key] = (is_array($member) || $member instanceof \stdClass) && array_key_exists($wire, $rawMembers) && ($memberSchema !== null || !$opaque) ? self::openApiRawObjectsBySchema(
+                data: $member,
+                raw: $rawMembers[$wire],
+                schema: $memberSchema,
+                wireKey: $wireKey,
+                depth: $depth + 1,
+                memo: $memo,
+                built: $built,
+                at: $at . "\x1F" . $wire,
+            ) : $member;
+            $position++;
+        }
+        // An object where the type admits a list as well: no schema says which, the body does.
+        $openShape = $asObject !== false && $keyed && $depth > 0 && $types !== null && in_array('array', $types, true) && in_array('object', $types, true);
+
+        return $openShape ? (object)$walked : $walked;
+    }
+
+    /**
+     * Whether a schema names a definition that leaves every container of its value as the body sent it: its owner
+     * lists it in `OPENAPI_AS_SENT_DEFINITIONS`, decided at generation.
+     */
+    private static function openApiAsSentDefinition(mixed $schema): bool
+    {
+        if (!is_array($schema) || count($schema) !== 2 || !is_string($schema['x-php-def'] ?? null) || !is_string($schema['x-php-def-of'] ?? null)) {
+            return false;
+        }
+        $owner = $schema['x-php-def-of'];
+
+        return defined($owner . '::OPENAPI_AS_SENT_DEFINITIONS') && in_array($schema['x-php-def'], (array)constant($owner . '::OPENAPI_AS_SENT_DEFINITIONS'), true);
+    }
+
+    /**
+     * The union branches that differ in what the walks read of them — `type`, the members and items they name,
+     * their parts, a condition, a class, a definition, whether a keyword the walk does not read is there — each
+     * once: branches alike there write a value alike (`{type: object, additionalProperties: …, maxProperties: 5}`
+     * and the same with `maxProperties: 6`), and are walked once.
+     *
+     * @param list<mixed> $branches
+     * @return list<mixed>
+     */
+    private static function openApiDistinctBranches(array $branches): array
+    {
+        if (count($branches) < 2) {
+            return $branches;
+        }
+        $read = ['type' => true, 'properties' => true, 'patternProperties' => true, 'additionalProperties' => true, 'items' => true, 'prefixItems' => true, 'allOf' => true, 'oneOf' => true, 'anyOf' => true, 'if' => true, 'then' => true, 'else' => true, 'x-php-schema-of' => true, 'x-php-def' => true, 'x-php-def-of' => true];
+        $annotations = ['description', 'title', 'example', 'examples', 'default', 'deprecated', 'readOnly', 'writeOnly', 'nullable', '$comment'];
+        $distinct = [];
+        foreach ($branches as $branch) {
+            $shape = is_array($branch) ? [
+                array_intersect_key($branch, $read),
+                array_intersect(['not', 'dependentSchemas', 'unevaluatedProperties', 'unevaluatedItems', '$ref', 'x-openapi-recurse'], array_keys($branch)) !== [],
+                array_diff(array_map('strval', array_keys($branch)), $annotations) !== [],
+            ] : $branch;
+            $distinct[serialize($shape)] ??= $branch;
+        }
+
+        return array_values($distinct);
+    }
+
+    /**
+     * A name for the schema a walk is handed, where it has one at hand: a class (`x-php-schema-of`), a definition
+     * (`x-php-def` of its owner). Null for any other.
+     */
+    private static function openApiSchemaOrigin(mixed $schema): ?string
+    {
+        if (!is_array($schema) || count($schema) > 2) {
+            return null;
+        }
+        if (count($schema) === 1 && is_string($schema['x-php-schema-of'] ?? null)) {
+            return $schema['x-php-schema-of'];
+        }
+
+        return count($schema) === 2 && is_string($schema['x-php-def'] ?? null) && is_string($schema['x-php-def-of'] ?? null) ? $schema['x-php-def-of'] . '#' . $schema['x-php-def'] : null;
+    }
+
+    /**
+     * The members a class's parts name in `properties`, or null where a member it does not name there may still be
+     * one of it — a `patternProperties`, an `additionalProperties` schema, a keyword the walk does not read.
+     *
+     * @param list<array<array-key, mixed>> $parts
+     * @return array<string, true>|null
+     */
+    private static function openApiRawDeclaredMembers(array $parts, bool $opaque): ?array
+    {
+        if ($opaque) {
+            return null;
+        }
+        $declared = [];
+        foreach ($parts as $part) {
+            $extra = $part['additionalProperties'] ?? [];
+            if (array_key_exists('patternProperties', $part) || $extra !== [] && $extra !== true && $extra !== false && $extra !== ['not' => []]) {
+                return null;
+            }
+            foreach (is_array($part['properties'] ?? null) ? $part['properties'] : [] as $name => $propertySchema) {
+                $declared[(string)$name] = true;
+            }
+        }
+
+        return $declared;
+    }
+
+    /**
+     * {@see openApiRawObjectsBySchema()} for a class: its open properties alone, found by name — a key with no
+     * `.` or `*` in it is held as it is named — and each member it does not name (`$declared`) as the body sent
+     * it where the value is held as decoded (`$built` false): no property of the class, it is dropped where the
+     * class is built.
+     *
+     * @param array<string, array{mixed, bool|null, bool}> $members wire name => [its schema, whether the value itself may
+     *     be the object (null: as its schema says), whether it builds a class]
+     * @param array<string, true>|null $declared
+     * @param list<array<array-key, mixed>> $parts
+     * @param array<string, mixed> $memo
+     */
+    private static function openApiRawObjectsOfClass(mixed $data, mixed $raw, array $members, ?array $declared, array $parts, \Closure $wireKey, int $depth, array &$memo, bool $built, string $at): mixed
+    {
+        if (!$raw instanceof \stdClass || !is_array($data)) {
+            return $data;
+        }
+        foreach ($members as $wire => [$memberSchema, $memberAsObject, $memberBuilt]) {
+            $wire = (string)$wire;
+            $key = $wire;
+            if (str_contains($wire, '.') || str_contains($wire, '*')) {
+                foreach (array_keys($data) as $candidate) {
+                    if ($wireKey((string)$candidate) === $wire) {
+                        $key = $candidate;
+                    }
+                }
+            }
+            $member = $data[$key] ?? null;
+            if (!is_array($member) && !$member instanceof \stdClass || !property_exists($raw, $wire)) {
+                continue;
+            }
+            if ($memberSchema === [] || $memberSchema === true) {
+                // A free-form property, as the body sent it: what is met most, without a call more.
+                $restored = self::openApiRawJsonObjects($member instanceof \stdClass ? get_object_vars($member) : $member, $raw->{$wire}, $wireKey);
+                $data[$key] = $memberAsObject === false && $restored instanceof \stdClass ? get_object_vars($restored) : $restored;
+            } else {
+                $data[$key] = self::openApiRawObjectsBySchema(
+                    data: $data[$key],
+                    raw: $raw->{$wire},
+                    schema: $memberSchema,
+                    wireKey: $wireKey,
+                    depth: $depth + 1,
+                    asObject: $memberAsObject,
+                    memo: $memo,
+                    built: $built && $memberBuilt,
+                    at: $at . "\x1F" . $wire,
+                );
+            }
+        }
+        // A member the class does not name is dropped where the class is built: put back only where the value is
+        // held as decoded. Put back there too, a union branch the value meets by the wire schema handed its `{}`
+        // to the class the hydrator builds instead, which reads that member as a class of its own — a `TypeError`
+        // on a valid body (`anyOf: [{anyOf: [{properties: {y: $ref Self}}], properties: {y: integer}}, $ref Self]`
+        // with `{"y": {}}`, 5.4.0).
+        if ($declared === null || $built) {
+            return $data;
+        }
+        foreach (array_diff_key($data, $declared, $members) as $key => $member) {
+            $wire = property_exists($raw, (string)$key) ? (string)$key : $wireKey((string)$key);
+            if ((is_array($member) || $member instanceof \stdClass) && property_exists($raw, $wire) && !array_key_exists($wire, $declared) && !array_key_exists($wire, $members)) {
+                $data[$key] = self::openApiRawJsonObjects($member instanceof \stdClass ? get_object_vars($member) : $member, $raw->{$wire}, $wireKey);
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * {@see openApiRawObjectsBySchema()} for the branches of a `oneOf` / `anyOf`, each beside what the schema
+     * says next to the union: the branches the body's value may be — by its shape, and by the keys an object
+     * branch requires — walk it, and the value is theirs when they agree, as it is when they do not. An object
+     * where a branch admits a list too is a `\stdClass`, unless a class may be it (it builds from the array).
+     * What several branches wrote at a place is kept for the walk (`$memo`): the union met again there, below
+     * another branch of a union above, is not walked again — found by `$origin` before its branches are read,
+     * where the union is a definition's or a class's (`openApiSchemaOrigin()`).
+     *
+     * @param array<array-key, mixed> $branches
+     * @param list<array<array-key, mixed>> $beside
+     * @param array<string, mixed> $memo
+     */
+    private static function openApiRawObjectsOfUnion(mixed $data, mixed $raw, array $branches, array $beside, \Closure $wireKey, int $depth, ?bool $asObject, array &$memo, bool $built, string $at, ?string $origin): mixed
+    {
+        $trial = "\0" . $at . "\0" . ($asObject === null ? 'NULL' : ($asObject ? 'true' : 'false')) . ($built ? '1' : '0') . "\0";
+        if ($origin !== null && array_key_exists($trial . $origin, $memo)) {
+            return $memo[$trial . $origin];
+        }
+        $keyed = $raw instanceof \stdClass;
+        $rawMembers = $keyed ? get_object_vars($raw) : (array)$raw;
+        // What the schema says beside the union holds too: `type: object` there leaves no list to the branches.
+        $besideAdmitsList = true;
+        foreach ($beside as $part) {
+            $besideAdmitsList = $besideAdmitsList && (!array_key_exists('type', $part) || in_array('array', (array)$part['type'], true));
+        }
+        $surviving = [];
+        $admitsList = false;
+        $classMayBe = false;
+        foreach ($branches as $branch) {
+            $branch = self::openApiDefinitionOf($branch);
+            $class = is_array($branch) ? $branch['x-php-schema-of'] ?? null : null;
+            $resolved = is_string($class) && defined($class . '::OPENAPI_WIRE_SCHEMA') ? constant($class . '::OPENAPI_WIRE_SCHEMA') : $branch;
+            if (!is_array($resolved) && $resolved !== true) {
+                continue;
+            }
+            $types = is_array($resolved) && array_key_exists('type', $resolved) && !is_string($class) ? (array)$resolved['type'] : null;
+            $admitsList = $admitsList || !is_string($class) && $types !== null && in_array('array', $types, true);
+            // A branch that may stand for a class — named, inline with its keys, or a recursion — builds from the array.
+            $class = is_string($class) || is_array($resolved) && array_intersect(['properties', 'required', '$ref', 'x-openapi-recurse', 'allOf', 'oneOf', 'anyOf'], array_keys($resolved)) !== [] ? (string)$class : null;
+            $required = is_array($resolved) && is_array($resolved['required'] ?? null) ? array_map('strval', $resolved['required']) : [];
+            $refused = match (true) {
+                is_string($class) && $types === null => !$keyed || array_diff($required, array_map('strval', array_keys($rawMembers))) !== [],
+                $types === null => false,
+                $keyed => !in_array('object', $types, true) || array_diff($required, array_map('strval', array_keys($rawMembers))) !== [],
+                default => !in_array('array', $types, true),
+            };
+            if ($refused) {
+                continue;
+            }
+            $classMayBe = $classMayBe || is_string($class);
+            $surviving[] = $branch;
+        }
+        $surviving = self::openApiDistinctBranches($surviving);
+        $trial = count($surviving) > 1 ? $trial . ($origin ?? md5(serialize([$surviving, $beside]))) : null;
+        if ($trial !== null && array_key_exists($trial, $memo)) {
+            return $memo[$trial];
+        }
+        // Unions inside unions at one place (a branch that names the union again beside another): eight deep at
+        // most, as the value goes no deeper on the way.
+        $nesting = "\1" . $at;
+        if (($memo[$nesting] ?? 0) >= 8) {
+            return $data;
+        }
+        $memo[$nesting] = ($memo[$nesting] ?? 0) + 1;
+        $written = [];
+        $agreed = true;
+        $narrowed = false;
+        for ($index = 0; $index < count($surviving); $index++) {
+            $candidate = self::openApiRawObjectsBySchema(
+                data: $data,
+                raw: $raw,
+                schema: ['allOf' => [...$beside, $surviving[$index]]],
+                wireKey: $wireKey,
+                depth: $depth + 1,
+                asObject: $asObject,
+                memo: $memo,
+                built: $built,
+                at: $at,
+            );
+            if ($written !== [] && $candidate != $written[0]) {
+                // Branches that write the value apart: the ones the value meets decide, judged once — a class
+                // beside a map of lists, or beside a free object, wrote a `{}` inside the class as `[]`.
+                $held = $narrowed ? null : self::openApiBranchesHeld($data, $raw, $surviving, $beside);
+                $narrowed = $held !== null;
+                if ($held === null) {
+                    $agreed = false;
+
+                    break;
+                }
+                $surviving = $held;
+                $written = [];
+                $index = -1;
+
+                continue;
+            }
+            $written[] = $candidate;
+        }
+        $value = !$agreed || $written === [] ? $data : $written[0];
+        // Narrowed, the branches the value meets only give back the empty objects the decoded body wrote as `[]`:
+        // anything more they would write differently stays as decoded, as when the branches disagreed.
+        if ($agreed && $narrowed && !self::openApiOnlyEmptyObjectsRestored($data, $value)) {
+            $value = $data;
+        }
+        // A property the class says may hold the object (a list-or-map, a `mixed`) takes it whatever a branch is.
+        $asSent = $asObject ?? ($besideAdmitsList && !($classMayBe && $built));
+        $value = $agreed && !$narrowed && $keyed && $admitsList && $asSent && is_array($value) ? (object)$value : $value;
+        $memo[$nesting]--;
+        if ($trial !== null) {
+            $memo[$trial] = $value;
+        }
+
+        return $value;
+    }
+
+    /**
+     * Whether `$written` is `$data` with nothing changed but empty arrays turned into empty objects.
+     */
+    private static function openApiOnlyEmptyObjectsRestored(mixed $data, mixed $written): bool
+    {
+        if ($written instanceof \stdClass && !$data instanceof \stdClass) {
+            return $data === [] && get_object_vars($written) === [];
+        }
+        if ($written instanceof \stdClass || is_array($written)) {
+            $dataMembers = $data instanceof \stdClass ? get_object_vars($data) : $data;
+            $writtenMembers = $written instanceof \stdClass ? get_object_vars($written) : $written;
+            if (!is_array($dataMembers) || ($data instanceof \stdClass) !== ($written instanceof \stdClass) || array_keys($dataMembers) !== array_keys($writtenMembers)) {
+                return false;
+            }
+            foreach ($writtenMembers as $key => $member) {
+                if (!self::openApiOnlyEmptyObjectsRestored($dataMembers[$key], $member)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $data === $written;
+    }
+
+    /**
+     * The branches of a union the body's value meets, judged as the request was (5.4.0): null where no judge is
+     * at hand, or where it leaves none or every branch — the walk then writes the value as decoded.
+     *
+     * @param list<mixed> $branches
+     * @param list<array<string, mixed>> $beside
+     * @return list<mixed>|null
+     */
+    private static function openApiBranchesHeld(mixed $data, mixed $raw, array $branches, array $beside): ?array
+    {
+        if (!method_exists(self::class, 'validateOpenApiNode') || !property_exists(self::class, 'openApiJsonShapesKnown')) {
+            return null;
+        }
+        $value = self::openApiJudgedData($data, $raw);
+        $shapesKnown = self::$openApiJsonShapesKnown;
+        self::$openApiJsonShapesKnown = true;
+        try {
+            $held = [];
+            foreach ($branches as $branch) {
+                if (self::validateOpenApiNode($value, ['allOf' => [...$beside, $branch]], 'payload', 0) === []) {
+                    $held[] = $branch;
+                }
+            }
+        } finally {
+            self::$openApiJsonShapesKnown = $shapesKnown;
+        }
+
+        return $held === [] || count($held) === count($branches) ? null : $held;
+    }
+
+    /**
+     * Whether the body's value meets an `if` the walk can read — a `type`, `required`, and `properties` each a
+     * `const` or an `enum`, as a tag dispatch is written: null for any other.
+     */
+    private static function openApiRawConditionHolds(mixed $condition, mixed $raw): ?bool
+    {
+        if (!is_array($condition) || array_diff(array_map('strval', array_keys($condition)), ['type', 'required', 'properties']) !== []) {
+            return $condition === true ? true : null;
+        }
+        $keyed = $raw instanceof \stdClass;
+        if (array_key_exists('type', $condition) && !in_array($keyed ? 'object' : (is_array($raw) ? 'array' : 'scalar'), (array)$condition['type'], true)) {
+            return false;
+        }
+        if (!$keyed) {
+            return true;
+        }
+        $members = get_object_vars($raw);
+        foreach (is_array($condition['required'] ?? null) ? $condition['required'] : [] as $name) {
+            if (!array_key_exists((string)$name, $members)) {
+                return false;
+            }
+        }
+        foreach (is_array($condition['properties'] ?? null) ? $condition['properties'] : [] as $name => $propertySchema) {
+            if (!is_array($propertySchema) || array_diff(array_map('strval', array_keys($propertySchema)), ['const', 'enum', 'x-php-inline-enum']) !== []) {
+                return null;
+            }
+            if (!array_key_exists((string)$name, $members)) {
+                continue;
+            }
+            if (array_key_exists('const', $propertySchema) && $members[(string)$name] !== $propertySchema['const']
+                || is_array($propertySchema['enum'] ?? null) && !in_array($members[(string)$name], $propertySchema['enum'], true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * `$data` with every array the raw body sent as a JSON object a `\stdClass`, at any depth.
+     */
+    private static function openApiRawJsonObjects(mixed $data, mixed $raw, \Closure $wireKey): mixed
+    {
+        if (!is_array($data) || !$raw instanceof \stdClass && !is_array($raw)) {
+            return $data;
+        }
+        $keyed = $raw instanceof \stdClass;
+        $members = $keyed ? get_object_vars($raw) : $raw;
+        $rebuilt = [];
+        foreach ($data as $key => $value) {
+            // A key the body names as it is held needs no translating: only one with a `.` or `*` in it does.
+            $wire = $keyed && !array_key_exists($key, $members) ? $wireKey((string)$key) : $key;
+            // An empty one is what its raw counterpart says, an object or a list, without a call.
+            $rebuilt[$wire] = match (true) {
+                !is_array($value) => $value,
+                $value === [] => ($members[$wire] ?? null) instanceof \stdClass ? new \stdClass() : [],
+                default => self::openApiRawJsonObjects($value, $members[$wire] ?? null, $wireKey),
+            };
+        }
+
+        return $keyed ? (object)$rebuilt : $rebuilt;
+    }
+
+    /**
+     * A value with every empty container written the way its schema says it is: `{}` where the schema says
+     * object (`type: object`, a class), `[]` where it says list. Down through `properties`,
+     * `patternProperties`, `additionalProperties`, `items`, `prefixItems`, `allOf`, the branches of a
+     * `oneOf` / `anyOf` the value may be, and the classes the schema names (`x-php-schema-of`, read off that
+     * class's `OPENAPI_WIRE_SCHEMA`). It reads the decoded value and the written one alike: an object is an
+     * array or a `\stdClass`. What the schema leaves open — branches that disagree, a pattern PCRE cannot
+     * read, a value of no type — stays as it is, and so does a value below a definition that leaves every container as
+     * sent (`OPENAPI_AS_SENT_DEFINITIONS`).
+     *
+     * @param array<string, mixed> $memo what a union whose branches both may be the value wrote at each place, kept for
+     *     the walk: met again there below another branch of a union above, it is not walked again
+     */
+    private static function openApiEmptyObjectsBySchema(mixed $value, mixed $schema, int $depth, mixed $held = null, string $at = '', array &$memo = []): mixed
+    {
+        // `$held` is what the class holds there: a class it built wrote itself, and is not walked again.
+        // Each helper asked only where it can answer: nothing held is no built class, and a schema without `x-php-def`
+        // names no definition — asked at every node, the calls cost the walk more than its own work.
+        if (!is_array($value) && !$value instanceof \stdClass || !is_array($schema) || $depth > 512 || $held !== null && self::openApiBuiltThrough($held) || array_key_exists('x-php-def', $schema) && self::openApiAsSentDefinition($schema)) {
+            return $value;
+        }
+        // A class's parts are read once a walk (`$memo`, by class): a grid of a hundred items is one class a hundred
+        // times. Not where a condition chose a branch by the value.
+        $partsKey = count($schema) === 1 && is_string($schema['x-php-schema-of'] ?? null) ? "\2" . $schema['x-php-schema-of'] : null;
+        [$parts, $isObject, $isList, $conditional] = $partsKey !== null && is_array($memo[$partsKey] ?? null) ? $memo[$partsKey] : [[], false, false, false];
+        $pending = $parts === [] ? [$schema] : [];
+        while ($pending !== [] && count($parts) < 64) {
+            $part = array_shift($pending);
+            $part = is_array($part) && array_key_exists('x-php-def', $part) ? self::openApiDefinitionOf($part) : $part;
+            $class = is_array($part) ? $part['x-php-schema-of'] ?? null : null;
+            if (is_string($class)) {
+                $isObject = true;
+                $part = defined($class . '::OPENAPI_WIRE_SCHEMA') ? constant($class . '::OPENAPI_WIRE_SCHEMA') : null;
+            }
+            if (!is_array($part)) {
+                continue;
+            }
+            $types = (array)($part['type'] ?? []);
+            $isObject = $isObject || in_array('object', $types, true) && !in_array('array', $types, true);
+            $isList = $isList || in_array('array', $types, true) && !in_array('object', $types, true);
+            $parts[] = $part;
+            array_push($pending, ...(is_array($part['allOf'] ?? null) ? array_values($part['allOf']) : []));
+            // The tag dispatch of a discriminated union: the member whose condition the value meets.
+            if (array_key_exists('if', $part)) {
+                $conditional = true;
+                $probe = is_array($value) && $value !== [] && !array_is_list($value) ? (object)$value : $value;
+                $holds = self::openApiRawConditionHolds($part['if'], $probe);
+                $taken = $holds === true ? 'then' : 'else';
+                if ($holds !== null && array_key_exists($taken, $part)) {
+                    $pending[] = $part[$taken];
+                }
+            }
+        }
+        if ($partsKey !== null && !$conditional) {
+            $memo[$partsKey] = [$parts, $isObject, $isList, false];
+        }
+        $origin = null;
+        foreach ($parts as $index => $part) {
+            foreach (['oneOf', 'anyOf'] as $keyword) {
+                if (is_array($part[$keyword] ?? null)) {
+                    $origin ??= self::openApiSchemaOrigin($schema);
+                    $value = self::openApiEmptyObjectsOfUnion(
+                        value: $value,
+                        branches: $part[$keyword],
+                        depth: $depth,
+                        held: $held,
+                        at: $at,
+                        memo: $memo,
+                        origin: $origin === null ? null : $origin . '#' . $index . $keyword,
+                    );
+                }
+            }
+        }
+        $members = $value instanceof \stdClass ? get_object_vars($value) : (array)$value;
+        if ($members === []) {
+            return match (true) {
+                $isObject === $isList => $value,
+                $isObject => new \stdClass(),
+                default => [],
+            };
+        }
+        $keyed = $isObject || !$isList && ($value instanceof \stdClass || !array_is_list($members));
+        $heldMembers = is_array($held) ? ($keyed ? $held : array_values($held)) : [];
+        $written = [];
+        $position = 0;
+        foreach ($members as $key => $item) {
+            $heldMember = $heldMembers[$keyed ? $key : $position] ?? null;
+            // A scalar has no container in it, and a class built there wrote itself.
+            if (!is_array($item) && !$item instanceof \stdClass || $heldMember instanceof \JsonSerializable) {
+                $written[$key] = $item;
+                $position++;
+
+                continue;
+            }
+            $written[$key] = self::openApiEmptyObjectsBySchema(
+                value: $item,
+                schema: match (true) {
+                    !$keyed => self::openApiEmptyObjectsItemSchema($parts, $position),
+                    $partsKey !== null && !$conditional => $memo[$partsKey . "\0" . $key] ??= self::openApiEmptyObjectsMemberSchema($parts, (string)$key),
+                    default => self::openApiEmptyObjectsMemberSchema($parts, (string)$key),
+                },
+                depth: $depth + 1,
+                held: $heldMember,
+                at: $at . "\x1F" . $key,
+                memo: $memo,
+            );
+            $position++;
+        }
+        // A map whose keys are `0..n-1` is the object still: PHP holds it as a list, which encodes as one.
+        $asObject = $value instanceof \stdClass || $depth > 0 && $isObject && !$isList && array_is_list($written);
+
+        return $asObject ? (object)$written : $written;
+    }
+
+    /**
+     * The definition a recursive schema names (`x-php-def` of the class `x-php-def-of`, under its wire schema's
+     * `$defs`), with what is said beside the name; any other schema as it is.
+     */
+    private static function openApiDefinitionOf(mixed $schema): mixed
+    {
+        $name = is_array($schema) ? $schema['x-php-def'] ?? null : null;
+        $owner = is_array($schema) ? $schema['x-php-def-of'] ?? null : null;
+        if (!is_string($name) || !is_string($owner) || !defined($owner . '::OPENAPI_WIRE_SCHEMA')) {
+            return $schema;
+        }
+        $definitions = constant($owner . '::OPENAPI_WIRE_SCHEMA');
+        $definition = is_array($definitions) && is_array($definitions['$defs'] ?? null) ? $definitions['$defs'][$name] ?? true : true;
+        $beside = array_diff_key($schema, ['x-php-def' => true, 'x-php-def-of' => true]);
+
+        return $beside === [] ? $definition : ['allOf' => [$beside, $definition]];
+    }
+
+    /**
+     * Whether a held value is a class the class built, or a non-empty list or map of them at any depth (a
+     * grid of classes): each wrote itself.
+     */
+    private static function openApiBuiltThrough(mixed $held, int $depth = 0): bool
+    {
+        if ($held instanceof \JsonSerializable) {
+            return true;
+        }
+        if (!is_array($held) || $held === [] || $depth > 512) {
+            return false;
+        }
+        foreach ($held as $item) {
+            if (!$item instanceof \JsonSerializable && !self::openApiBuiltThrough($item, $depth + 1)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * {@see openApiEmptyObjectsBySchema()} for the branches of a `oneOf` / `anyOf`: the value as the branches
+     * it may be write it, when they all write it alike; as it is when they do not, or none may be it. A branch
+     * is out when its `type` refuses the container, or it is an object that misses a key it requires — so
+     * `{"m": {}}` beside a class that requires `a` is the other branch's. What several branches wrote at a place
+     * is kept for the walk (`$memo`), found by `$origin` before its branches are read where it has one.
+     *
+     * @param array<array-key, mixed> $branches
+     * @param array<string, mixed> $memo
+     */
+    private static function openApiEmptyObjectsOfUnion(mixed $value, array $branches, int $depth, mixed $held, string $at, array &$memo, ?string $origin): mixed
+    {
+        $trial = "\0" . $at . "\0";
+        if ($origin !== null && array_key_exists($trial . $origin, $memo)) {
+            return $memo[$trial . $origin];
+        }
+        $members = $value instanceof \stdClass ? get_object_vars($value) : (array)$value;
+        $keyed = $value instanceof \stdClass || !array_is_list($members);
+        $surviving = [];
+        foreach ($branches as $branch) {
+            $branch = self::openApiDefinitionOf($branch);
+            $resolved = $branch;
+            $class = is_array($branch) ? $branch['x-php-schema-of'] ?? null : null;
+            if (is_string($class)) {
+                $resolved = defined($class . '::OPENAPI_WIRE_SCHEMA') ? constant($class . '::OPENAPI_WIRE_SCHEMA') : [];
+            }
+            if ($resolved === false) {
+                continue;
+            }
+            if (is_array($resolved)) {
+                $types = array_key_exists('type', $resolved) ? (array)$resolved['type'] : null;
+                $objectOnly = is_string($class) || $types !== null && in_array('object', $types, true) && !in_array('array', $types, true);
+                $required = is_array($resolved['required'] ?? null) ? $resolved['required'] : [];
+                $refused = match (true) {
+                    $types !== null && !in_array('object', $types, true) && !in_array('array', $types, true) => true,
+                    $members !== [] && $keyed && $types !== null && !in_array('object', $types, true) => true,
+                    $members !== [] && !$keyed && $objectOnly => true,
+                    default => $objectOnly && array_diff(array_map('strval', $required), array_map('strval', array_keys($members))) !== [],
+                };
+                if ($refused) {
+                    continue;
+                }
+            }
+            $surviving[] = $branch;
+        }
+        // Every branch that may be the value walks all of it, and so does each branch of a union below — the same
+        // union at the same place once a branch above: what it wrote there is kept, so each place is walked once a
+        // union, and the walk reaches as deep as `json_decode()` reads (512).
+        $surviving = self::openApiDistinctBranches($surviving);
+        $trial = count($surviving) > 1 ? $trial . ($origin ?? md5(serialize($surviving))) : null;
+        if ($trial !== null && array_key_exists($trial, $memo)) {
+            return $memo[$trial];
+        }
+        // Unions inside unions at one place: eight deep at most, as the value goes no deeper on the way.
+        $nesting = "\1" . $at;
+        if (($memo[$nesting] ?? 0) >= 8) {
+            return $value;
+        }
+        $memo[$nesting] = ($memo[$nesting] ?? 0) + 1;
+        $written = [];
+        foreach ($surviving as $branch) {
+            $candidate = self::openApiEmptyObjectsBySchema(
+                value: $value,
+                schema: $branch,
+                depth: $depth + 1,
+                held: $held,
+                at: $at,
+                memo: $memo,
+            );
+            if ($written !== [] && $candidate != $written[0]) {
+                $written = [];
+
+                break;
+            }
+            $written[] = $candidate;
+        }
+        $written = $written === [] ? $value : $written[0];
+        $memo[$nesting]--;
+        if ($trial !== null) {
+            $memo[$trial] = $written;
+        }
+
+        return $written;
+    }
+
+    /**
+     * The schema the member `$key` of an object answers to under `$parts`: its `properties` entry and every
+     * `patternProperties` entry its key matches, or else that part's `additionalProperties`. Null when none
+     * applies, or a pattern cannot be read — the member is left as it is.
+     *
+     * @param array<int, array<array-key, mixed>> $parts
+     */
+    private static function openApiEmptyObjectsMemberSchema(array $parts, string $key): mixed
+    {
+        $applying = [];
+        foreach ($parts as $part) {
+            $named = false;
+            if (is_array($part['properties'] ?? null) && array_key_exists($key, $part['properties'])) {
+                $applying[] = $part['properties'][$key];
+                $named = true;
+            }
+            foreach (is_array($part['patternProperties'] ?? null) ? $part['patternProperties'] : [] as $pattern => $patternSchema) {
+                set_error_handler(static fn(): bool => true);
+                try {
+                    $matched = preg_match('#' . str_replace('#', '\#', (string)$pattern) . '#u', $key);
+                } finally {
+                    restore_error_handler();
+                }
+                if ($matched === false) {
+                    return null;
+                }
+                if ($matched === 1) {
+                    $applying[] = $patternSchema;
+                    $named = true;
+                }
+            }
+            if (!$named && array_key_exists('additionalProperties', $part)) {
+                $applying[] = $part['additionalProperties'];
+            }
+        }
+
+        return count($applying) > 1 ? ['allOf' => $applying] : $applying[0] ?? null;
+    }
+
+    /**
+     * The schema the item at `$position` of a list answers to under `$parts`: its `prefixItems` entry, or
+     * else `items`. Null when none applies.
+     *
+     * @param array<int, array<array-key, mixed>> $parts
+     */
+    private static function openApiEmptyObjectsItemSchema(array $parts, int $position): mixed
+    {
+        $applying = [];
+        foreach ($parts as $part) {
+            if (is_array($part['prefixItems'] ?? null) && array_key_exists($position, $part['prefixItems'])) {
+                $applying[] = $part['prefixItems'][$position];
+            } elseif (array_key_exists('items', $part)) {
+                $applying[] = $part['items'];
+            }
+        }
+
+        return count($applying) > 1 ? ['allOf' => $applying] : $applying[0] ?? null;
     }

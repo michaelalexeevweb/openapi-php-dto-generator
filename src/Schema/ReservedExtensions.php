@@ -20,10 +20,7 @@ final class ReservedExtensions
 {
     private const array RESERVED_PREFIXES = ['x-php-', 'x-opg-', 'x-parameter-', 'x-discriminator-'];
 
-    private const array RESERVED_NAMES = ['x-openapi-recurse', 'x-null-is-typed'];
-
-    /** Keys whose value is data, not schema. */
-    private const array DATA_KEYWORDS = ['example', 'examples', 'default', 'enum', 'const'];
+    private const array RESERVED_NAMES = ['x-openapi-recurse', 'x-openapi-fold-of', 'x-null-is-typed'];
 
     /** Keys whose value is a map of names chosen by the document, each naming an object. */
     private const array NAME_MAPS = [
@@ -81,7 +78,7 @@ final class ReservedExtensions
 
                 continue;
             }
-            $stripped[$key] = in_array($key, self::DATA_KEYWORDS, true) || str_starts_with($key, 'x-')
+            $stripped[$key] = in_array($key, SchemaNormalizer::DATA_VALUED_KEYWORDS, true) || str_starts_with($key, 'x-')
                 ? $value
                 : self::strippedNode(node: $value, inNameMap: in_array($key, self::NAME_MAPS, true), pointer: $here, found: $found);
         }

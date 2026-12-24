@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Runtime;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
+use OpenapiPhpDtoGenerator\Service\DtoClassMetadata;
 use OpenapiPhpDtoGenerator\Service\DtoDeserializer;
 use OpenapiPhpDtoGenerator\Service\DtoNormalizer;
 use PHPUnit\Framework\TestCase;
@@ -64,15 +65,15 @@ final class RuntimeShapeFixesTest extends TestCase
      */
     public function testNestedGenericItemNamesItsContainer(): void
     {
-        $method = new ReflectionMethod(DtoDeserializer::class, 'itemTypeFromDocComment');
-        $deserializer = new DtoDeserializer();
+        $method = new ReflectionMethod(DtoClassMetadata::class, 'itemTypeFromDocComment');
+        $metadata = new DtoClassMetadata();
 
-        $this->assertSame('list', $method->invoke($deserializer, 'array<string, array<int, mixed>>'));
-        $this->assertSame('list', $method->invoke($deserializer, 'array<string, list<mixed>>'));
-        $this->assertSame('list', $method->invoke($deserializer, 'array<string, array<mixed>>'));
-        $this->assertSame('array', $method->invoke($deserializer, 'array<string, array<string, mixed>>'));
-        $this->assertSame('container', $method->invoke($deserializer, 'array<string, array>'));
-        $this->assertSame('container', $method->invoke($deserializer, 'list<array>'));
+        $this->assertSame('list', $method->invoke($metadata, 'array<string, array<int, mixed>>'));
+        $this->assertSame('list', $method->invoke($metadata, 'array<string, list<mixed>>'));
+        $this->assertSame('list', $method->invoke($metadata, 'array<string, array<mixed>>'));
+        $this->assertSame('array', $method->invoke($metadata, 'array<string, array<string, mixed>>'));
+        $this->assertSame('container', $method->invoke($metadata, 'array<string, array>'));
+        $this->assertSame('container', $method->invoke($metadata, 'list<array>'));
     }
 
     /**

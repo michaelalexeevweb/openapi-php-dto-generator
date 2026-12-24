@@ -1599,7 +1599,7 @@ final class ValidationParityContinuedTest extends TestCase
      * empty, as the plain `items: {type: object}` already did. Plain laravel wrote it `[]`: such items
      * went through `openApiJsonValue()`, which cannot tell an empty object from an empty list, and a map of
      * `{type: object}` values lost the braces of an empty one the same way. A union that also admits an
-     * array keeps writing the value as it is, `[]` for an empty one: the schema cannot say which it was.
+     * array cannot say which an empty one was: the request body does, read by the wire schema since 5.4.0.
      * laravel-data writes an empty map `[]` (README.support-matrix, "an empty map on the wire").
      */
     public function testAnEmptyObjectItemOfAUnionIsWrittenBackAsAnObject(): void
@@ -1623,7 +1623,7 @@ final class ValidationParityContinuedTest extends TestCase
                     'twig' => $object,
                     'bark' => ['allOf' => [$object]],
                     'sap' => ['anyOf' => [$object, ['type' => 'integer']]],
-                    // Control: an array member beside the object one, written as the value is.
+                    // An array member beside the object one: the body says which an empty one was.
                     'roots' => ['type' => 'array', 'items' => ['anyOf' => [$object, ['type' => 'array']]]],
                 ]],
             ]],
@@ -1645,7 +1645,7 @@ final class ValidationParityContinuedTest extends TestCase
             '{"twig":{}}' => '{"twig":{}}',
             '{"bark":{}}' => '{"bark":{}}',
             '{"sap":{}}' => '{"sap":{}}',
-            '{"roots":[{},[]]}' => '{"roots":[[],[]]}',
+            '{"roots":[{},[]]}' => '{"roots":[{},[]]}',
         ];
 
         $this->assertSame(

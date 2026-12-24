@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenapiPhpDtoGenerator\Tests\Fuzz;
 
 use ReflectionClass;
+use ReflectionClassConstant;
 
 /**
  * Rules every generated document keeps, whatever schema it came from — checked over generated output as a whole
@@ -187,7 +188,16 @@ final class GeneratedOutputInvariants
         }
         $violations = [];
         $recurse = $node['x-openapi-recurse'] ?? null;
-        if (is_string($recurse) && !in_array($recurse, $foldNames, true)) {
+        $holder = $node['x-openapi-fold-of'] ?? null;
+        if (is_string($recurse) && $holder !== null) {
+            // A fold another class holds (yii3, 5.4.0): that class must be a generated DTO holding it.
+            $folds = is_string($holder) && class_exists($holder) && (new ReflectionClass($holder))->hasConstant('OPENAPI_RECURSIVE_SCHEMAS')
+                ? (new ReflectionClassConstant($holder, 'OPENAPI_RECURSIVE_SCHEMAS'))->getValue()
+                : null;
+            if (!is_array($folds) || !is_array($folds[$recurse] ?? null)) {
+                $violations[] = sprintf('%s: marker "%s" names %s, which holds no such fold', $path, $recurse, is_string($holder) ? $holder : get_debug_type($holder));
+            }
+        } elseif (is_string($recurse) && !in_array($recurse, $foldNames, true)) {
             $violations[] = sprintf('%s: marker "%s" names no fold of its class', $path, $recurse);
         }
         if (array_key_exists('x-php-raw-object', $node) && (!is_array($node['x-php-raw-object']) || $node['x-php-raw-object'] === [])) {

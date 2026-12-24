@@ -6,7 +6,7 @@ namespace OpenapiPhpDtoGenerator\Command\Emit;
 
 use OpenapiPhpDtoGenerator\Command\GenerateDtoCommand;
 use OpenapiPhpDtoGenerator\Command\Generation\GenerationConfig;
-use OpenapiPhpDtoGenerator\Command\Generation\GenerationRun;
+use OpenapiPhpDtoGenerator\Command\Generation\SchemaRegistryView;
 use OpenapiPhpDtoGenerator\Command\Rendering\GlobalFunctionImports;
 use OpenapiPhpDtoGenerator\Command\Rendering\QualifiedNameImports;
 use OpenapiPhpDtoGenerator\Command\Schema\SchemaPlacement;
@@ -31,11 +31,16 @@ use Twig\TwigFunction;
  */
 final class PhpEmission
 {
+    /** @var array<string, list<string>> lowercased short name => the generated names spelled so */
+    private array $foldedClassNames = [];
+
+    private int $foldedClassNameCount = -1;
+
     private ?Environment $twig = null;
 
     public function __construct(
         private readonly GenerationConfig $config,
-        private readonly GenerationRun $run,
+        private readonly SchemaRegistryView $view,
         private readonly SchemaPlacement $placement,
     ) {
     }
@@ -268,10 +273,10 @@ final class PhpEmission
     {
         // Keyed by lowercased short name: a lookup, not a scan of every class per reference.
         foreach ($this->generatedClassNamesByFoldedName()[strtolower($shortName)] ?? [] as $declared) {
-            if (array_key_exists($declared, $this->run->dtoSchemas) && ($this->run->schemaNamespaces[$declared] ?? $this->run->baseNamespace) === $namespace) {
+            if (array_key_exists($declared, $this->view->dtoSchemas()) && ($this->view->schemaNamespaces()[$declared] ?? $this->view->baseNamespace()) === $namespace) {
                 return true;
             }
-            if (array_key_exists($declared, $this->run->enumSchemas) && ($this->run->enumNamespaces[$declared] ?? $this->run->baseNamespace) === $namespace) {
+            if (array_key_exists($declared, $this->view->enumSchemas()) && ($this->view->enumNamespaces()[$declared] ?? $this->view->baseNamespace()) === $namespace) {
                 return true;
             }
         }
@@ -307,16 +312,16 @@ final class PhpEmission
      */
     private function generatedClassNamesByFoldedName(): array
     {
-        $known = count($this->run->dtoSchemas) + count($this->run->enumSchemas);
-        if ($known !== $this->run->foldedClassNameCount) {
-            $this->run->foldedClassNames = [];
-            foreach ([...array_keys($this->run->dtoSchemas), ...array_keys($this->run->enumSchemas)] as $name) {
-                $this->run->foldedClassNames[strtolower($name)][] = $name;
+        $known = count($this->view->dtoSchemas()) + count($this->view->enumSchemas());
+        if ($known !== $this->foldedClassNameCount) {
+            $this->foldedClassNames = [];
+            foreach ([...array_keys($this->view->dtoSchemas()), ...array_keys($this->view->enumSchemas())] as $name) {
+                $this->foldedClassNames[strtolower($name)][] = $name;
             }
-            $this->run->foldedClassNameCount = $known;
+            $this->foldedClassNameCount = $known;
         }
 
-        return $this->run->foldedClassNames;
+        return $this->foldedClassNames;
     }
 
     /** The Twig environment, if a template was rendered this run. */
@@ -397,7 +402,7 @@ final class PhpEmission
         // The union interfaces this class implements (a member) or extends (a nested union interface):
         // a member a referenced document's run writes into another namespace names an interface of
         // THIS run's namespace, and without the import `implements Shape` resolved next to the member.
-        foreach ($this->run->unionInterfacesByClass[$className] ?? [] as $unionInterface) {
+        foreach ($this->view->unionInterfacesByClass()[$className] ?? [] as $unionInterface) {
             $this->appendImportForClass(
                 imports: $imports,
                 className: $unionInterface,
@@ -445,8 +450,8 @@ final class PhpEmission
     {
         return array_values(array_filter(
             array: $this->extractReferencedClassNamesFromType($type),
-            callback: fn(string $class): bool => array_key_exists($class, $this->run->dtoSchemas)
-                || array_key_exists($class, $this->run->enumSchemas),
+            callback: fn(string $class): bool => array_key_exists($class, $this->view->dtoSchemas())
+                || array_key_exists($class, $this->view->enumSchemas()),
         ));
     }
 

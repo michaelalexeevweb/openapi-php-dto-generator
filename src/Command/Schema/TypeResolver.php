@@ -71,20 +71,20 @@ final class TypeResolver
         $processed = [];
 
         while (true) {
-            $unprocessed = array_diff(array_keys($this->run->dtoSchemas), array_keys($processed));
+            $unprocessed = array_diff(array_keys($this->run->dtoSchemas()), array_keys($processed));
             if ($unprocessed === []) {
                 return;
             }
 
             foreach ($unprocessed as $className) {
                 $processed[$className] = true;
-                $schemaDefinition = $this->run->dtoSchemas[$className];
+                $schemaDefinition = $this->run->dtoSchemas()[$className];
                 // Its references resolve against the document that declares it, as when it is rendered.
-                $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
+                $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($className);
                 try {
                     $this->collectNestedFromSchema(ownerClassName: $className, schemaDefinition: $schemaDefinition);
                 } finally {
-                    $this->run->constraintSourceFile = null;
+                    $this->run->extraction->constraintSourceFile = null;
                 }
             }
         }
@@ -145,7 +145,7 @@ final class TypeResolver
      */
     public function analyzeSchema(string $className, array $schemaDefinition): array
     {
-        if (!$this->run->registryComplete) {
+        if (!$this->run->registryComplete()) {
             $this->schemaPropertiesRead = [];
         }
         if (array_key_exists('allOf', $schemaDefinition) && is_array($schemaDefinition['allOf'])) {
@@ -158,16 +158,13 @@ final class TypeResolver
                 'properties' => $this->classLevelUnionObjectProperties(schemaDefinition: $schemaDefinition, className: $className),
                 'extends' => null,
                 'unionTypes' => [],
-                'discriminator' => $this->run->discriminatorSchemas[$className] ?? null,
+                'discriminator' => $this->run->discriminatorSchemas()[$className] ?? null,
             ];
         }
 
-        if (array_key_exists('oneOf', $schemaDefinition) && is_array($schemaDefinition['oneOf'])) {
-            return $this->analyzeUnionSchema(className: $className, schemaDefinition: $schemaDefinition, variants: $schemaDefinition['oneOf'], keyword: 'oneOf');
-        }
-
-        if (array_key_exists('anyOf', $schemaDefinition) && is_array($schemaDefinition['anyOf'])) {
-            return $this->analyzeUnionSchema(className: $className, schemaDefinition: $schemaDefinition, variants: $schemaDefinition['anyOf'], keyword: 'anyOf');
+        $keyword = SchemaShapes::interfaceUnionKeyword($schemaDefinition);
+        if ($keyword !== null) {
+            return $this->analyzeUnionSchema(className: $className, schemaDefinition: $schemaDefinition, variants: $schemaDefinition[$keyword], keyword: $keyword);
         }
 
         // A plain-object schema that is a mapping target of a oneOf/anyOf discriminator base has no
@@ -179,7 +176,7 @@ final class TypeResolver
             'properties' => $this->extractProperties(schemaDefinition: $schemaDefinition, ownerClassName: $className),
             'extends' => $memberExtends,
             'unionTypes' => [],
-            'discriminator' => $this->run->discriminatorSchemas[$className] ?? null,
+            'discriminator' => $this->run->discriminatorSchemas()[$className] ?? null,
         ];
     }
 
@@ -191,7 +188,7 @@ final class TypeResolver
      */
     private function analyzeUnionSchema(string $className, array $schemaDefinition, array $variants, string $keyword): array
     {
-        if (array_key_exists($className, $this->run->discriminatorSchemas)) {
+        if (array_key_exists($className, $this->run->discriminatorSchemas())) {
             return $this->discriminatorBaseMetadata($className, $schemaDefinition);
         }
 
@@ -268,7 +265,7 @@ final class TypeResolver
             'properties' => $allProperties,
             'extends' => $extends,
             'unionTypes' => [],
-            'discriminator' => $this->run->discriminatorSchemas[$className] ?? null,
+            'discriminator' => $this->run->discriminatorSchemas()[$className] ?? null,
         ];
     }
 
@@ -392,7 +389,7 @@ final class TypeResolver
             'properties' => $this->extractProperties($schemaDefinition, $className),
             'extends' => $this->inheritance->unionBaseParent($className),
             'unionTypes' => [],
-            'discriminator' => $this->run->discriminatorSchemas[$className],
+            'discriminator' => $this->run->discriminatorSchemas()[$className],
             'abstract' => true,
         ];
     }
@@ -448,6 +445,18 @@ final class TypeResolver
         $result = [];
         /** @var array<string, string> $normalizedToOpenApiName */
         $normalizedToOpenApiName = [];
+        // What every property's PHP name must clear, the same for each: built once per class, where rebuilt for
+        // every property it made a class of N properties cost N^2 name normalizations (5.4.0).
+        $classPropertyNames = [
+            ...array_map(
+                callback: $this->shapes->normalizePropertyName(...),
+                array: array_map('strval', array_keys($properties)),
+            ),
+            ...array_map('strval', array_keys($siblingProperties)),
+        ];
+        $reserved = $this->details->generatedMemberNames($classPropertyNames);
+        /** @var array<string, true> $claimedLower the keys of `$normalizedToOpenApiName`, lower-cased */
+        $claimedLower = [];
 
         foreach ($properties as $propertyName => $propertySchema) {
             // A property whose WHOLE schema is a boolean. `true` is the empty schema and constrains
@@ -506,11 +515,14 @@ final class TypeResolver
             $normalizedName = $this->claimPhpPropertyName(
                 openApiPropertyName: $openApiPropertyName,
                 ownerClassName: $ownerClassName,
-                properties: $properties,
+                classPropertyNames: $classPropertyNames,
+                reserved: $reserved,
                 siblingProperties: $siblingProperties,
                 normalizedToOpenApiName: $normalizedToOpenApiName,
+                claimedLower: $claimedLower,
             );
             $normalizedToOpenApiName[$normalizedName] = $openApiPropertyName;
+            $claimedLower[strtolower($normalizedName)] = true;
 
             $result[] = [
                 'name' => $normalizedName,
@@ -575,18 +587,18 @@ final class TypeResolver
         // another one — Laravel spells a `$ref` union member out from its class's properties while the
         // union is still being extracted. Read as a nested entry, the property skipped the inlining,
         // and a `$ref` to a list alias kept `type: array` and lost its `items.maxLength`.
-        $sourceFileBefore = $this->run->constraintSourceFile;
-        $rootUnmaterializedBefore = $this->run->constraintRootUnmaterialized;
-        $extractionDepthBefore = $this->run->constraintExtractionDepth;
-        $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($ownerClassName) ?? $sourceFileBefore;
-        $this->run->constraintRootUnmaterialized = ltrim($type, '?') === 'mixed';
-        $this->run->constraintExtractionDepth = 0;
+        $sourceFileBefore = $this->run->extraction->constraintSourceFile;
+        $rootUnmaterializedBefore = $this->run->extraction->constraintRootUnmaterialized;
+        $extractionDepthBefore = $this->run->extraction->constraintExtractionDepth;
+        $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($ownerClassName) ?? $sourceFileBefore;
+        $this->run->extraction->constraintRootUnmaterialized = ltrim($type, '?') === 'mixed';
+        $this->run->extraction->constraintExtractionDepth = 0;
         try {
             $constraints = $this->constraints->extractValidationConstraints($propertySchema);
         } finally {
-            $this->run->constraintSourceFile = $sourceFileBefore;
-            $this->run->constraintRootUnmaterialized = $rootUnmaterializedBefore;
-            $this->run->constraintExtractionDepth = $extractionDepthBefore;
+            $this->run->extraction->constraintSourceFile = $sourceFileBefore;
+            $this->run->extraction->constraintRootUnmaterialized = $rootUnmaterializedBefore;
+            $this->run->extraction->constraintExtractionDepth = $extractionDepthBefore;
         }
         $constraints = $this->unions->withOwnUnionBranchClassMarked(
             constraints: $constraints,
@@ -645,16 +657,21 @@ final class TypeResolver
      * The PHP name a property is emitted under: normalized, and clear of the names already taken,
      * of the generated members and of what the sibling `allOf` branches declare.
      *
-     * @param array<mixed> $properties the `properties` of the class
+     * @param list<string> $classPropertyNames the normalized names of the class's `properties`, then the PHP
+     *     names of what its `allOf` branches declare
+     * @param array<string, true> $reserved the members the class generates, see `generatedMemberNames()`
      * @param array<string, string> $siblingProperties PHP name => wire name of what the `allOf` branches of the class declare
      * @param array<string, string> $normalizedToOpenApiName PHP name => key of the properties named so far
+     * @param array<string, true> $claimedLower its keys, lower-cased
      */
     private function claimPhpPropertyName(
         string $openApiPropertyName,
         string $ownerClassName,
-        array $properties,
+        array $classPropertyNames,
+        array $reserved,
         array $siblingProperties,
         array $normalizedToOpenApiName,
+        array $claimedLower,
     ): string {
         $normalizedName = $this->shapes->normalizePropertyName($openApiPropertyName);
         $alreadyMappedOpenApiName = $normalizedToOpenApiName[$normalizedName] ?? null;
@@ -667,30 +684,43 @@ final class TypeResolver
                 $normalizedName,
             ));
         }
-        $caseName = $this->details->disambiguateCaseInsensitiveName($normalizedName, $openApiPropertyName, $normalizedToOpenApiName);
-        $classPropertyNames = [
-            ...array_map(
-                callback: $this->shapes->normalizePropertyName(...),
-                array: array_map('strval', array_keys($properties)),
-            ),
-            ...array_map('strval', array_keys($siblingProperties)),
-        ];
-        $reserved = $this->details->generatedMemberNames($classPropertyNames);
+        // A name no property took in any case is kept as it is — what the disambiguation answers too, without
+        // reading every name taken so far (each key of the map belongs to another wire key).
+        $caseName = array_key_exists(strtolower($normalizedName), $claimedLower)
+            ? $this->details->disambiguateCaseInsensitiveName($normalizedName, $openApiPropertyName, $normalizedToOpenApiName)
+            : $normalizedName;
         // Another `allOf` branch emits this PHP name for a DIFFERENT wire key — its own rename of
         // `this`, say — so the two must not merge as an override; the same wire key is one.
         $siblingWireName = $siblingProperties[$caseName] ?? null;
         if ($siblingWireName !== null && $siblingWireName !== $openApiPropertyName) {
             $reserved[strtolower($caseName)] = true;
         }
+        // Neither renamed nor reserved: nothing to clear, and the list of names taken is not built for it.
+        if ($caseName === $normalizedName && !array_key_exists(strtolower($caseName), $reserved)) {
+            return $caseName;
+        }
         // The suffixed name must miss the properties still to come as well: `this` renamed to
         // `this2` beside a real `this2` later in the list was a collision the order decided. A
         // case-only rename (`NAme` to `nAme2`) is a new name too, with members of its own.
-        return $this->details->avoidGeneratedMemberName(
+        $phpName = $this->details->avoidGeneratedMemberName(
             name: $caseName,
             reserved: $reserved,
             taken: [...array_keys($normalizedToOpenApiName), ...$classPropertyNames],
             renamed: $caseName !== $normalizedName,
         );
+        if ($phpName !== $caseName) {
+            $this->run->warnOnce(sprintf(
+                '%s: property "%s" is generated as $%s, read through %s: its own name is taken by a member '
+                . 'the generated class declares. The wire name stays "%s".',
+                $ownerClassName,
+                $openApiPropertyName,
+                $phpName,
+                ReservedMemberNames::accessorOf(mode: $this->config->mode, propertyName: $phpName),
+                $openApiPropertyName,
+            ));
+        }
+
+        return $phpName;
     }
 
     /**
@@ -703,12 +733,12 @@ final class TypeResolver
      */
     private function resolvePropertyType(array $propertySchema, string $ownerClassName, string $propertyName): array
     {
-        $sourceFileBefore = $this->run->constraintSourceFile;
-        $this->run->constraintSourceFile = $this->shapes->getSchemaSourceFile($ownerClassName) ?? $sourceFileBefore;
+        $sourceFileBefore = $this->run->extraction->constraintSourceFile;
+        $this->run->extraction->constraintSourceFile = $this->shapes->getSchemaSourceFile($ownerClassName) ?? $sourceFileBefore;
         try {
             return $this->resolvePropertyTypeOfOwner($propertySchema, $ownerClassName, $propertyName);
         } finally {
-            $this->run->constraintSourceFile = $sourceFileBefore;
+            $this->run->extraction->constraintSourceFile = $sourceFileBefore;
         }
     }
 
@@ -900,22 +930,15 @@ final class TypeResolver
         }
 
         // Keep legacy allOf behavior for refs/objects: single ref -> ref type, multi-part -> merged DTO.
+        // The ref is typed as a bare `$ref` is: an array alias is the list, not a class — `allOf: [$ref
+        // Head]` beside `items` over `Head: {type: array}` was typed `Head`, a class no run writes.
         if (count($propertySchema['allOf']) === 1 && array_key_exists('$ref', $propertySchema['allOf'][0])) {
-            $binaryType = $this->details->resolveBinaryRefType((string)$propertySchema['allOf'][0]['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-            if ($binaryType !== null) {
-                return [$binaryType, $nullable];
-            }
-
-            $temporalType = $this->details->resolveTemporalRefType((string)$propertySchema['allOf'][0]['$ref'], $this->shapes->getSchemaSourceFile($ownerClassName));
-            if ($temporalType !== null) {
-                return [$temporalType, $nullable];
-            }
-
-            $refType = $this->registry->schemaRefToClassName(
-                ref: $propertySchema['allOf'][0]['$ref'],
-                currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            return $this->resolveRefPropertyType(
+                ref: (string)$propertySchema['allOf'][0]['$ref'],
+                ownerClassName: $ownerClassName,
+                propertyName: $propertyName,
+                nullable: $nullable,
             );
-            return [$refType, $nullable];
         }
 
         // allOf wrapping a single composed union (e.g. `allOf: [{ oneOf: [...] }]`) resolves to
@@ -1089,17 +1112,35 @@ final class TypeResolver
      * Registers the class an inline object of a property becomes, `<Owner><Property>`, in the
      * owner's file, and returns the name it was registered under.
      *
+     * The same inline object in the same document met again below its own class is that class (5.4.0). A
+     * union alias with an inline object member that names the alias again — `T: {anyOf: [{type: object,
+     * properties: {k: {$ref: T}}}, {type: integer}]}` — is inlined where it is named, and its object made
+     * a class per property: `HolderT`, then `HolderTK` for that class's `k`, `HolderTKK`, … — the registry
+     * never completed, and the run ended when memory did, in every mode. A schema strictly inside another
+     * is never equal to it, so only a reference that came round again finds one above itself.
+     *
      * @param array<string, mixed> $schema
      */
     private function synthesizePropertyClass(array $schema, string $ownerClassName, string $propertyName): string
     {
+        $sourceFile = $this->shapes->getSchemaSourceFile($ownerClassName);
+        $inlineObject = 'inline:' . hash('xxh128', serialize([$sourceFile, $schema]));
+        $above = $this->run->sharedObjectClassesAbove()[$ownerClassName] ?? [];
+        if (array_key_exists($inlineObject, $above)) {
+            return $above[$inlineObject];
+        }
         $className = $this->registry->registerSynthesizedSchema(
             className: $ownerClassName . SchemaNames::normalizeClassName($propertyName),
             schemaDefinition: $schema,
-            sourceFile: $this->shapes->getSchemaSourceFile($ownerClassName),
+            sourceFile: $sourceFile,
         );
         $this->shapes->recordSynthesizedOrigin($className, $ownerClassName, $propertyName);
-        $this->run->placeBelow($className, $ownerClassName);
+        // Below every class its owner stands below (`GenerationRun::placeBelow()`), and below itself. Met again
+        // while the classes render, the record analysis made — perhaps more since — is kept.
+        $recorded = $this->run->sharedObjectClassesAbove()[$className] ?? null;
+        if ($className !== $ownerClassName && ($recorded[$inlineObject] ?? null) !== $className) {
+            $this->run->recordSharedObjectClasses(className: $className, classesAbove: [...($recorded ?? $above), $inlineObject => $className]);
+        }
 
         return $className;
     }
@@ -1125,7 +1166,7 @@ final class TypeResolver
     {
         $reference = $this->sharedObjectReference($propertySchema, $ownerClassName);
         // Whatever the walk below misses, the way down from a class never holds the same reference twice.
-        $above = $this->run->sharedObjectClassesAbove[$ownerClassName] ?? [];
+        $above = $this->run->sharedObjectClassesAbove()[$ownerClassName] ?? [];
         if (array_key_exists($reference, $above)) {
             return $above[$reference];
         }
@@ -1144,7 +1185,14 @@ final class TypeResolver
         }
 
         $className = $this->synthesizePropertyClass($sharedObject, $ownerClassName, $propertyName);
-        $this->run->sharedObjectClassesAbove[$className] = [...$above, $reference => $className];
+        // The class itself when one above holds the same object (`synthesizePropertyClass()`): placed there already.
+        if (in_array($className, $above, true)) {
+            return $className;
+        }
+        $this->run->recordSharedObjectClasses(
+            className: $className,
+            classesAbove: [...($this->run->sharedObjectClassesAbove()[$className] ?? $above), $reference => $className],
+        );
         if ($reachesItself) {
             $this->sharedObjectClasses[$reference] = $className;
         }
@@ -1226,7 +1274,7 @@ final class TypeResolver
             return [$this->sharedObjectReference($schema, $ownerClassName), $shared];
         }
         $className = $this->registry->schemaRefToClassName(ref: $ref, currentSourceFile: $this->shapes->getSchemaSourceFile($ownerClassName));
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
 
         return $inherits && is_array($definition) ? [$className, $definition] : null;
     }
@@ -1622,11 +1670,11 @@ final class TypeResolver
         }
 
         $parentType = $parentProperty['type'];
-        if (!array_key_exists($parentType, $this->run->enumSchemas)) {
+        if (!array_key_exists($parentType, $this->run->enumSchemas())) {
             return null;
         }
 
-        $parentEnum = $this->run->enumSchemas[$parentType];
+        $parentEnum = $this->run->enumSchemas()[$parentType];
         $parentValues = $parentEnum['values'];
         if ($parentValues === []) {
             return null;
@@ -1836,7 +1884,11 @@ final class TypeResolver
         }
 
         $types = array_values(array_unique($types));
-        $this->run->unionMembersByBranch[$ownerClassName . '|' . implode('|', $types)] = $membersByBranch;
+        // Read by runtime alone (`UnionModel::withUnionBranchMembersGrouped()`): the framework modes record nothing, and
+        // met again while a class rendered, the same owner and types held another union's branches (5.4.0).
+        if ($this->config->mode === GenerateDtoCommand::ATTRIBUTE_MODE_RUNTIME) {
+            $this->run->recordUnionMembersByBranch(key: $ownerClassName . '|' . implode('|', $types), membersByBranch: $membersByBranch);
+        }
         if ($types === []) {
             return ['mixed', $nullable];
         }
@@ -1923,7 +1975,7 @@ final class TypeResolver
         // a value too: declared non-null, `{"ka": null}` was refused for a map of them.
         $valueRef = $additionalProperties['$ref'] ?? null;
         if (!$valueNullable && is_string($valueRef) && str_starts_with($valueRef, '#/components/schemas/')) {
-            $valueComponent = $this->run->dtoSchemas[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($valueRef))] ?? null;
+            $valueComponent = $this->run->dtoSchemas()[SchemaNames::schemaClassName(SchemaNames::componentNameInPointer($valueRef))] ?? null;
             $valueNullable = is_array($valueComponent) && $this->schemaClassifier->componentAdmitsNull($valueComponent);
         }
 
@@ -2023,7 +2075,7 @@ final class TypeResolver
         }
 
         $className = SchemaNames::schemaClassName($schemaName);
-        $definition = $this->run->dtoSchemas[$className] ?? null;
+        $definition = $this->run->dtoSchemas()[$className] ?? null;
         if (!is_array($definition)) {
             return null;
         }
@@ -2095,7 +2147,7 @@ final class TypeResolver
         $aliasesInProgress = array_keys($this->arrayAliasesInProgress);
         sort($allOfInProgress);
         sort($aliasesInProgress);
-        $key = implode("\0", [$this->run->registryComplete ? 'complete' : 'analysis', $className, $this->run->constraintSourceFile ?? '', implode(',', $allOfInProgress), implode(',', $aliasesInProgress)]);
+        $key = implode("\0", [$this->run->registryComplete() ? 'complete' : 'analysis', $className, $this->run->extraction->constraintSourceFile ?? '', implode(',', $allOfInProgress), implode(',', $aliasesInProgress)]);
         if (array_key_exists($className, $visiting)) {
             return $this->schemaPropertiesUnread(className: $className, visiting: $visiting);
         }
@@ -2112,7 +2164,7 @@ final class TypeResolver
      */
     private function schemaPropertiesUnread(string $className, array $visiting): array
     {
-        $schemaDefinition = $this->run->dtoSchemas[$className] ?? null;
+        $schemaDefinition = $this->run->dtoSchemas()[$className] ?? null;
         if ($schemaDefinition === null) {
             return [];
         }
@@ -2246,8 +2298,9 @@ final class TypeResolver
                     continue;
                 }
                 foreach ($this->details->unionBranchKeyNames(branch: $branch, className: $className) as $name) {
-                    if (is_string($name) && !in_array($name, $declaredNames, true)) {
-                        $names[$name] = [];
+                    // A name that reads as an integer ("7") is an int key of `properties`: read as the string it is.
+                    if ((is_string($name) || is_int($name)) && !in_array((string)$name, $declaredNames, true)) {
+                        $names[(string)$name] = [];
                     }
                 }
             }
@@ -2343,7 +2396,7 @@ final class TypeResolver
                 );
                 // A cycle through `allOf` is reported where the class is built; here its raw names do.
                 if (array_key_exists($refClassName, $this->allOfPropertiesInProgress)) {
-                    $branch = $this->run->dtoSchemas[$refClassName] ?? [];
+                    $branch = $this->run->dtoSchemas()[$refClassName] ?? [];
                 } else {
                     $this->allOfPropertiesInProgress[$refClassName] = true;
                     try {
